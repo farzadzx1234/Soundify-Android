@@ -324,7 +324,7 @@ function SearchPageInner() {
     [canAccessGlobal, searchSource, debouncedQuery],
   );
   const [externalError, setExternalError] = useState<string | null>(null);
-  const [extSortMode, setExtSortMode] = useState<"releaseDate" | "relevance">("releaseDate");
+  const [extSortMode, setExtSortMode] = useState<"releaseDate" | "relevance">("relevance");
   const [extPage, setExtPage] = useState(1);
   const [extLoadingMore, setExtLoadingMore] = useState(false);
   const [extHasMore, setExtHasMore] = useState(true);

@@ -510,6 +510,7 @@ export function BitChordNowPlaying() {
   const sheetPosRef = useRef(0);
   const sheetVelRef = useRef(0);
   const sheetRafRef = useRef<number | null>(null);
+  const sheetWaapiRef = useRef<Animation | null>(null);
   const lastDragYRef = useRef(0);
   const shareTimerRef = useRef<number | null>(null);
   const touchStartY = useRef(0);
@@ -522,6 +523,12 @@ export function BitChordNowPlaying() {
     if (sheetRafRef.current !== null) {
       cancelAnimationFrame(sheetRafRef.current);
       sheetRafRef.current = null;
+    }
+    if (sheetWaapiRef.current) {
+      try {
+        sheetWaapiRef.current.cancel();
+      } catch {}
+      sheetWaapiRef.current = null;
     }
   }, []);
 
@@ -654,6 +661,32 @@ export function BitChordNowPlaying() {
     if (reducedMotion) {
       sheetPosRef.current = 0;
       paintSheetY(0);
+    } else if (typeof dialog.animate === "function") {
+      stopSheetSpring();
+      sheetPosRef.current = 0;
+      sheetVelRef.current = 0;
+      paintSheetY(0);
+      try {
+        const anim = dialog.animate(
+          [
+            { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.94 },
+            { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          ],
+          { duration: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+        );
+        sheetWaapiRef.current = anim;
+        anim.onfinish = () => {
+          if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
+          try {
+            anim.cancel();
+          } catch {}
+          paintSheetY(0);
+        };
+      } catch {
+        sheetPosRef.current = travel;
+        paintSheetY(travel);
+        runSheetSpring(0, 0);
+      }
     } else {
       sheetPosRef.current = travel;
       paintSheetY(travel);
@@ -681,6 +714,31 @@ export function BitChordNowPlaying() {
       setIsClosing(true);
       const initialVelPxPerSec = typeof initialVelOrEvent === "number" ? initialVelOrEvent : 0;
       const travel = typeof window !== "undefined" ? Math.max(window.innerHeight, 640) : 800;
+      const dlg = containerRef.current;
+      if (!reducedMotion && initialVelPxPerSec === 0 && dlg && typeof dlg.animate === "function") {
+        stopSheetSpring();
+        try {
+          const startY = Math.max(0, sheetPosRef.current);
+          const anim = dlg.animate(
+            [
+              { transform: `translate3d(0, ${startY}px, 0)`, opacity: 1 },
+              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.92 },
+            ],
+            { duration: 250, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+          );
+          sheetWaapiRef.current = anim;
+          anim.onfinish = () => {
+            if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
+            isClosingRef.current = false;
+            setIsLyricsFullscreen(false);
+            setExpanded(false);
+            setIsClosing(false);
+            setDragY(0);
+            lastDragYRef.current = 0;
+          };
+          return;
+        } catch {}
+      }
       runSheetSpring(travel, Math.max(0, initialVelPxPerSec), () => {
         isClosingRef.current = false;
         setIsLyricsFullscreen(false);
@@ -690,7 +748,7 @@ export function BitChordNowPlaying() {
         lastDragYRef.current = 0;
       });
     },
-    [runSheetSpring, setExpanded],
+    [reducedMotion, runSheetSpring, setExpanded, stopSheetSpring],
   );
 
   useEffect(() => {
@@ -997,7 +1055,7 @@ export function BitChordNowPlaying() {
           pageUrl={currentTrack.pageUrl}
           accentColor={currentTrack.accentColor}
           alt=""
-          className="h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
+          className="hidden md:block h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
         />
         <div
           className="bc-ambient-breathe absolute inset-0 transition-opacity duration-500"

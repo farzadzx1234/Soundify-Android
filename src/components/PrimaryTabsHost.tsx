@@ -103,6 +103,8 @@ export function PrimaryTabsHost({
   }
 
   const scrollPositionsRef = useRef<Record<string, number>>({});
+  const tabContainersRef = useRef<Partial<Record<PrimaryTabRoute, HTMLDivElement | null>>>({});
+  const activeAnimRef = useRef<Animation | null>(null);
   const prevTabRef = useRef<string | null>(activeTab);
 
   useLayoutEffect(() => {
@@ -112,11 +114,41 @@ export function PrimaryTabsHost({
     if (prevKey && prevKey !== nextKey) {
       scrollPositionsRef.current[prevKey] = window.scrollY;
     }
+    let rafId: number | null = null;
     if (nextKey && prevKey !== nextKey) {
       const savedY = scrollPositionsRef.current[nextKey] ?? 0;
       window.scrollTo({ top: savedY, behavior: "auto" });
+      const prefersReduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const targetEl = tabContainersRef.current[nextKey];
+      if (!prefersReduced && targetEl && typeof targetEl.animate === "function") {
+        // Defer compositor transition by 1 frame after display:none->block so initial layout never eats animation frames
+        targetEl.style.opacity = "0";
+        rafId = window.requestAnimationFrame(() => {
+          activeAnimRef.current?.cancel();
+          targetEl.style.opacity = "";
+          const anim = targetEl.animate(
+            [
+              { opacity: 0.01, transform: "translate3d(0, 14px, 0)" },
+              { opacity: 1, transform: "translate3d(0, 0, 0)" },
+            ],
+            { duration: 240, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+          );
+          activeAnimRef.current = anim;
+          anim.onfinish = () => {
+            if (activeAnimRef.current === anim) activeAnimRef.current = null;
+            try {
+              anim.cancel();
+            } catch {}
+          };
+        });
+      }
     }
     prevTabRef.current = nextKey;
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [activeTab]);
 
   return (
@@ -126,7 +158,10 @@ export function PrimaryTabsHost({
         return (
           <div
             key={tab}
-            style={{ display: isCurrent ? "block" : "none" }}
+            ref={(el) => {
+              tabContainersRef.current[tab] = el;
+            }}
+            style={{ display: isCurrent ? "block" : "none", contain: "layout style" }}
             className={isCurrent ? enterClassName : undefined}
           >
             {renderTabComponent(tab)}

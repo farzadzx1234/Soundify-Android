@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 
@@ -72,5 +74,13 @@ describe("Frontend External Search Client", () => {
     expect(res.results.length).toBe(1);
     expect(res.results[0].source).toBe("spotify");
     expect(res.results[0].qualityLabel).toBe("Spotify High");
+  });
+
+  it("defaults global external search sorting to relevance instead of releaseDate", () => {
+    const searchPage = fs.readFileSync(
+      path.resolve(__dirname, "../app/search/page.tsx"),
+      "utf8",
+    );
+    expect(searchPage).toContain('useState<"releaseDate" | "relevance">("relevance")');
   });
 });

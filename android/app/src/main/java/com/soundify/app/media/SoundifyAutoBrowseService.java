@@ -11,6 +11,7 @@ import android.service.media.MediaBrowserService;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.FileProvider;
 
 import org.json.JSONObject;
 
@@ -170,7 +171,21 @@ public class SoundifyAutoBrowseService extends MediaBrowserService {
                         .setMediaUri(Uri.fromFile(f));
                     File coverFile = new File(privateDir, baseName + ".jpg");
                     if (coverFile.exists()) {
-                        desc.setIconUri(Uri.fromFile(coverFile));
+                        try {
+                            Uri artUri = FileProvider.getUriForFile(
+                                this,
+                                getPackageName() + ".fileprovider",
+                                coverFile
+                            );
+                            grantUriPermission(
+                                "com.google.android.projection.gearhead",
+                                artUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            );
+                            desc.setIconUri(artUri);
+                        } catch (Exception ignored) {
+                            desc.setIconUri(Uri.fromFile(coverFile));
+                        }
                     }
                     items.add(new MediaBrowser.MediaItem(desc.build(), MediaBrowser.MediaItem.FLAG_PLAYABLE));
                 }

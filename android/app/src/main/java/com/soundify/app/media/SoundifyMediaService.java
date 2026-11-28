@@ -90,8 +90,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_NATIVE_STREAM = "com.soundify.app.action.PLAY_NATIVE_STREAM";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.0.51";
-    private static final String APP_VERSION_HEADER = "1.0.51";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.0.52";
+    private static final String APP_VERSION_HEADER = "1.0.52";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -1230,6 +1230,33 @@ public class SoundifyMediaService extends Service {
                 } else {
                     currentPositionSec = explicitPlayPos;
                     acquireWakeLock();
+                    if ((currentTrackId == null || currentTrackId.isEmpty())
+                        && nativeQueue.isEmpty()
+                        && (currentTitle == null || currentTitle.isEmpty() || "Soundify".equals(currentTitle))) {
+                        java.io.File privateDir = new java.io.File(getFilesDir(), "soundify_offline");
+                        java.io.File[] files = privateDir.listFiles();
+                        if (files != null) {
+                            for (java.io.File f : files) {
+                                if (!f.isFile() || !f.getName().endsWith(".mp3") || f.length() <= 1024L) continue;
+                                String baseName = f.getName().substring(0, f.getName().length() - 4);
+                                String offlineId = baseName;
+                                java.io.File metaFile = new java.io.File(privateDir, baseName + ".meta.json");
+                                if (metaFile.exists()) {
+                                    try {
+                                        String raw = new String(
+                                            java.nio.file.Files.readAllBytes(metaFile.toPath()),
+                                            java.nio.charset.StandardCharsets.UTF_8
+                                        );
+                                        JSONObject meta = new JSONObject(raw);
+                                        String parsedId = meta.optString("trackId", "");
+                                        if (!parsedId.isEmpty()) offlineId = parsedId;
+                                    } catch (Exception ignored) {}
+                                }
+                                playFromCarMediaId("offline:" + offlineId);
+                                break;
+                            }
+                        }
+                    }
                     isPlaying = true;
                     updatePlaybackState(true, currentPositionSec, currentDurationSec, currentPlaybackRate);
                     MediaSessionPlugin.sendMediaAction("play", null);

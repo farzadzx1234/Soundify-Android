@@ -39,7 +39,6 @@ import {
 } from "@/lib/networkResilience";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isBitChordBootActive } from "@/bitchord/designMode";
-import { CarMonitorDisplay } from "./CarMonitorDisplay";
 import {
   PrimaryTabsHost,
   navigatePrimaryOrFallback,
@@ -83,12 +82,7 @@ const subscribeNoop = () => () => {};
 export function AppShell({ children }: { children: React.ReactNode }) {
   const bitChordActive = useSyncExternalStore(subscribeNoop, isBitChordBootActive, () => false);
 
-  return (
-    <>
-      <CarMonitorDisplay />
-      {bitChordActive ? <BitChordShell>{children}</BitChordShell> : <DefaultAppShell>{children}</DefaultAppShell>}
-    </>
-  );
+  return bitChordActive ? <BitChordShell>{children}</BitChordShell> : <DefaultAppShell>{children}</DefaultAppShell>;
 }
 
 function DefaultAppShell({ children }: { children: React.ReactNode }) {

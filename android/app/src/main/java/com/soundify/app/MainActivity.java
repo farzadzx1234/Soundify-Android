@@ -202,7 +202,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaSessionPlugin.class);
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(NativeAudioPlugin.class);
-        registerPlugin(com.soundify.app.media.CarCompanionPlugin.class);
 
         super.onCreate(savedInstanceState);
 

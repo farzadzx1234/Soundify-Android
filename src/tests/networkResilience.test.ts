@@ -107,7 +107,8 @@ describe("Intelligent Network Resilience Service", () => {
 
     // 1. togglePlay must branch cleanly with `else` before calling audio.pause()
     expect(source).toMatch(/const shouldStartPlaying =[\s\S]*!isPlayingRef\.current &&[\s\S]*!isRetryingPlayRef\.current;/);
-    expect(source).toContain("await attemptPlayWithRetry(audio, curr, isDownloadedSync);");
+    expect(source).toContain("attemptPlayWithRetry(audio, curr, true, offlineResumeSrc");
+    expect(source).toContain("await attemptPlayWithRetry(audio, curr, false);");
     expect(source).toContain("} else {\n      userPausedIntentRef.current = true;");
 
     // 2. Remote toggle must send explicit PLAY / PAUSE with an optimistic lock against stale SSE state

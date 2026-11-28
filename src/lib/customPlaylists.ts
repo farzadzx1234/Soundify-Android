@@ -176,6 +176,10 @@ export function customRecordToPlaylist(record: CustomPlaylistRecord): Playlist {
     .filter((t) => !isCorruptedOrBlobCover(t.id, t.coverUrl))
     .map((t) => t.coverUrl)
     .slice(0, 4);
+  const totalDurationSec = record.tracks.reduce(
+    (sum, tr) => sum + (Number.isFinite(tr?.durationSec) && tr.durationSec > 0 ? tr.durationSec : 0),
+    0,
+  );
 
   return {
     id: record.id,
@@ -187,6 +191,7 @@ export function customRecordToPlaylist(record: CustomPlaylistRecord): Playlist {
     isFeatured: false,
     accentColor: record.accentColor || "#6366f1",
     trackCount: record.tracks.length,
+    totalDurationSec,
     coverUrls,
     createdAt: record.createdAt,
   };

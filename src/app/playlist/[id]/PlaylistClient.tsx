@@ -34,6 +34,7 @@ import {
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
 import { useDownloadedTracks } from "@/lib/downloadManager";
+import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import { extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
 import { isMatchingExternalFallback } from "@/lib/externalFallbackMatcher";
 import { getDownloadedTrack } from "@/lib/offlineAudioStorage";
@@ -255,6 +256,9 @@ export default function PlaylistClient() {
     setActionErr("");
     if (isCustomPlaylist) {
       removeTrackFromCustomPlaylist(playlist.id, trackId);
+      if (customRecord?.cloudPlaylistId && !trackId.startsWith("ext-")) {
+        void api.removeTrackFromPlaylist(customRecord.cloudPlaylistId, trackId).catch(() => {});
+      }
       return;
     }
     try {
@@ -274,6 +278,9 @@ export default function PlaylistClient() {
 
   const handleDeleteCustom = () => {
     if (!isCustomPlaylist) return;
+    if (customRecord?.cloudPlaylistId) {
+      void api.deletePlaylist(customRecord.cloudPlaylistId).catch(() => {});
+    }
     deleteCustomPlaylist(playlist.id);
     router.push("/library");
   };
@@ -314,8 +321,16 @@ export default function PlaylistClient() {
           <div className="flex-1 min-w-0 space-y-3">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-black/10 dark:bg-white/10 backdrop-blur-md border border-black/10 dark:border-white/10 px-3.5 py-1 text-xs font-semibold text-[var(--sf-text)]">
               <PlaylistIcon size={14} weight="bold" aria-hidden="true" />
-              <span>
+              <span className="tabular-nums">
                 {formatNum(tracks.length)} {t("tracksCount")}
+                {(() => {
+                  const sumSec = tracks.reduce(
+                    (acc, tr) => acc + (Number.isFinite(tr?.durationSec) && tr.durationSec > 0 ? tr.durationSec : 0),
+                    0,
+                  ) || playlist.totalDurationSec || 0;
+                  const formatted = formatPlaylistTotalDuration(sumSec, lang);
+                  return formatted ? ` • ${formatted}` : "";
+                })()}
               </span>
             </span>
 

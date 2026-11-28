@@ -113,6 +113,7 @@ export interface Playlist {
   isFeatured: boolean;
   accentColor: string;
   trackCount: number;
+  totalDurationSec?: number;
   coverUrls: string[];
   createdAt?: string;
 }

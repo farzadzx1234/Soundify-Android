@@ -47,6 +47,7 @@ export interface NativeMediaSessionPluginInterface {
   startMediaService?: () => Promise<void>;
   stopMediaService?: () => Promise<void>;
   updateMetadata?: (meta: AndroidMediaMetadata) => Promise<void>;
+  updateCarLyric?: (options: { lyricLine: string }) => Promise<void>;
   updatePlaybackState?: (state: AndroidPlaybackState) => Promise<void>;
   requestAudioFocus?: () => Promise<{ granted: boolean }>;
   abandonAudioFocus?: () => Promise<void>;
@@ -423,6 +424,17 @@ export async function updateAndroidPlaybackState(state: AndroidPlaybackState): P
 /**
  * Starts the native Android Foreground Media Service.
  */
+export async function updateAndroidCarLyric(lyricLine: string): Promise<void> {
+  const nativePlugin = getNativePlugin();
+  if (nativePlugin?.updateCarLyric) {
+    try {
+      await nativePlugin.updateCarLyric({ lyricLine: lyricLine || "" });
+    } catch {
+      // Safe fallback
+    }
+  }
+}
+
 export async function startNativeMediaService(): Promise<void> {
   const nativePlugin = getNativePlugin();
   if (nativePlugin?.startMediaService) {

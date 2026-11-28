@@ -27,6 +27,7 @@ import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
 import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
@@ -360,6 +361,11 @@ export default function HomePage() {
                       </p>
                       <span className="inline-block text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 pt-0.5 tabular-nums">
                         {formatNum(mix.tracks.length)} {t("tracksCount")}
+                        {(() => {
+                          const sec = mix.tracks.reduce((sum, tr) => sum + (tr.durationSec || 0), 0);
+                          const dur = formatPlaylistTotalDuration(sec, lang);
+                          return dur ? ` • ${dur}` : "";
+                        })()}
                       </span>
                     </Link>
                   </div>

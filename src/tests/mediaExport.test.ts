@@ -164,7 +164,7 @@ describe("mediaExport", () => {
       const callArgs = mockSaveAudio.mock.calls[0][0];
       expect(callArgs.title).toBe(mockTrack.title);
       expect(callArgs.artist).toBe(mockTrack.artistName);
-      expect(callArgs.album).toBe("Soundify");
+      expect(callArgs.album).toBe(mockTrack.album);
       expect(callArgs.base64).toBeDefined();
     });
 

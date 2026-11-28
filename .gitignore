@@ -40,3 +40,5 @@ android/captures/
 .cxx/
 *.apk
 *.aab
+*.idsig
+sample/

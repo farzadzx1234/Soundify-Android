@@ -7,8 +7,11 @@ import {
   PlusIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
+import { api } from "@/lib/api";
+import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import {
   addTrackToCustomPlaylist,
   createCustomPlaylist,
@@ -17,7 +20,7 @@ import {
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import type { Track } from "@/lib/types";
+import type { Playlist, Track } from "@/lib/types";
 
 const OPEN_PLAYLIST_PICKER_EVENT = "soundify-open-playlist-picker";
 
@@ -36,7 +39,8 @@ export function openPlaylistPicker(track: Track): void {
 }
 
 export function PlaylistPickerSheet() {
-  const { pickText, formatNum, t } = useI18n();
+  const { user } = useAuth();
+  const { pickText, formatNum, t, lang } = useI18n();
   const customPlaylists = useCustomPlaylists();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -45,6 +49,49 @@ export function PlaylistPickerSheet() {
   const [newTitle, setNewTitle] = useState("");
   const [selectedAccent, setSelectedAccent] = useState(PLAYLIST_ACCENTS[0]);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [cloudPlaylists, setCloudPlaylists] = useState<Playlist[]>([]);
+  const [cloudMemberIds, setCloudMemberIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!targetTrack || !user) return;
+    let active = true;
+    void api
+      .getPlaylists(true)
+      .then((res) => {
+        if (!active) return;
+        const owned = (res.playlists || []).filter(
+          (pl) => !customPlaylists.some((cp) => cp.cloudPlaylistId === pl.id),
+        );
+        setCloudPlaylists(owned);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [targetTrack, user, customPlaylists]);
+
+  const handleToggleCloudPlaylist = async (pl: Playlist) => {
+    if (!targetTrack) return;
+    void triggerHapticFeedback("selection");
+    const isAdded = cloudMemberIds.has(pl.id);
+    try {
+      if (isAdded) {
+        await api.removeTrackFromPlaylist(pl.id, targetTrack.id);
+        setCloudMemberIds((prev) => {
+          const next = new Set(prev);
+          next.delete(pl.id);
+          return next;
+        });
+        setFeedback(pickText(`Removed from "${pl.title}"`, `از «${pl.titleFa || pl.title}» حذف شد`));
+      } else {
+        await api.addTrackToPlaylist(pl.id, targetTrack.id, targetTrack);
+        setCloudMemberIds((prev) => new Set(prev).add(pl.id));
+        setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
+      }
+    } catch {
+      setFeedback(t("actionFailed"));
+    }
+  };
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -224,7 +271,7 @@ export function PlaylistPickerSheet() {
 
           {/* Existing User Custom Playlists List */}
           <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pe-0.5">
-            {customPlaylists.length === 0 ? (
+            {customPlaylists.length === 0 && cloudPlaylists.length === 0 ? (
               <div className="py-8 text-center text-xs text-[var(--sf-muted)]">
                 {pickText(
                   "You haven't created a playlist yet. Tap Create New Playlist above.",
@@ -232,49 +279,96 @@ export function PlaylistPickerSheet() {
                 )}
               </div>
             ) : (
-              customPlaylists.map((pl) => {
-                const hasTrack = isTrackInCustomPlaylist(pl, targetTrack);
-                const coverUrls = pl.tracks
-                  .map((tr) => tr.coverUrl)
-                  .filter((u): u is string => Boolean(u && !u.startsWith("blob:")))
-                  .slice(0, 4);
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    onClick={() => handleTogglePlaylist(pl.id, hasTrack, pl.title)}
-                    className={`sf-row-press w-full flex items-center justify-between gap-3 rounded-2xl p-2.5 text-start cursor-pointer border transition-colors ${
-                      hasTrack
-                        ? "bg-indigo-500/10 border-indigo-500/30"
-                        : "bg-black/[0.02] dark:bg-white/[0.03] border-black/[0.05] dark:border-white/[0.06]"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <PlaylistMosaic
-                        coverUrls={coverUrls}
-                        tracks={pl.tracks}
-                        className="h-12 w-12 rounded-xl shrink-0 shadow-sm"
-                      />
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm truncate text-[var(--sf-text)]">{pl.title}</p>
-                        <p className="text-xs text-[var(--sf-muted)] tabular-nums">
-                          {formatNum(pl.tracks.length)} {t("tracksCount")}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span
-                      className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+              <>
+                {customPlaylists.map((pl) => {
+                  const hasTrack = isTrackInCustomPlaylist(pl, targetTrack);
+                  const coverUrls = pl.tracks
+                    .map((tr) => tr.coverUrl)
+                    .filter((u): u is string => Boolean(u && !u.startsWith("blob:")))
+                    .slice(0, 4);
+                  const totalSec = pl.tracks.reduce((sum, tr) => sum + (tr.durationSec || 0), 0);
+                  const durLabel = formatPlaylistTotalDuration(totalSec, lang);
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => handleTogglePlaylist(pl.id, hasTrack, pl.title)}
+                      className={`sf-row-press w-full flex items-center justify-between gap-3 rounded-2xl p-2.5 text-start cursor-pointer border transition-colors ${
                         hasTrack
-                          ? "bg-emerald-500 text-white"
-                          : "bg-black/[0.06] dark:bg-white/[0.1] text-transparent"
+                          ? "bg-indigo-500/10 border-indigo-500/30"
+                          : "bg-black/[0.02] dark:bg-white/[0.03] border-black/[0.05] dark:border-white/[0.06]"
                       }`}
                     >
-                      <CheckCircleIcon size={18} weight="fill" aria-hidden="true" />
-                    </span>
-                  </button>
-                );
-              })
+                      <div className="flex items-center gap-3 min-w-0">
+                        <PlaylistMosaic
+                          coverUrls={coverUrls}
+                          tracks={pl.tracks}
+                          className="h-12 w-12 rounded-xl shrink-0 shadow-sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm truncate text-[var(--sf-text)]">{pl.title}</p>
+                          <p className="text-xs text-[var(--sf-muted)] tabular-nums">
+                            {formatNum(pl.tracks.length)} {t("tracksCount")}
+                            {durLabel ? ` • ${durLabel}` : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          hasTrack
+                            ? "bg-emerald-500 text-white"
+                            : "bg-black/[0.06] dark:bg-white/[0.1] text-transparent"
+                        }`}
+                      >
+                        <CheckCircleIcon size={18} weight="fill" aria-hidden="true" />
+                      </span>
+                    </button>
+                  );
+                })}
+                {cloudPlaylists.map((pl) => {
+                  const hasTrack = cloudMemberIds.has(pl.id);
+                  const durLabel = pl.totalDurationSec ? formatPlaylistTotalDuration(pl.totalDurationSec, lang) : "";
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => void handleToggleCloudPlaylist(pl)}
+                      className={`sf-row-press w-full flex items-center justify-between gap-3 rounded-2xl p-2.5 text-start cursor-pointer border transition-colors ${
+                        hasTrack
+                          ? "bg-indigo-500/10 border-indigo-500/30"
+                          : "bg-black/[0.02] dark:bg-white/[0.03] border-black/[0.05] dark:border-white/[0.06]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <PlaylistMosaic
+                          coverUrls={pl.coverUrls}
+                          className="h-12 w-12 rounded-xl shrink-0 shadow-sm"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm truncate text-[var(--sf-text)]">
+                            {pickText(pl.title, pl.titleFa)}
+                          </p>
+                          <p className="text-xs text-[var(--sf-muted)] tabular-nums">
+                            {formatNum(pl.trackCount)} {t("tracksCount")}
+                            {durLabel ? ` • ${durLabel}` : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          hasTrack
+                            ? "bg-emerald-500 text-white"
+                            : "bg-black/[0.06] dark:bg-white/[0.1] text-transparent"
+                        }`}
+                      >
+                        <CheckCircleIcon size={18} weight="fill" aria-hidden="true" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </>
             )}
           </div>
         </div>

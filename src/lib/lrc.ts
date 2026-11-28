@@ -82,3 +82,38 @@ export function formatDuration(seconds: number): string {
   const secs = String(whole % 60).padStart(2, "0");
   return `${mins}:${secs}`;
 }
+
+export function formatPlaylistTotalDuration(
+  totalSeconds: number,
+  lang: "fa" | "en" = "fa",
+): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+    return "";
+  }
+  const whole = Math.round(totalSeconds);
+  const hours = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  const toDigits = (n: number) =>
+    lang === "fa"
+      ? String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)] || d)
+      : String(n);
+
+  if (hours > 0) {
+    return lang === "fa"
+      ? mins > 0
+        ? `${toDigits(hours)} ساعت و ${toDigits(mins)} دقیقه`
+        : `${toDigits(hours)} ساعت`
+      : mins > 0
+        ? `${hours}h ${mins}m`
+        : `${hours}h`;
+  }
+  if (mins > 0) {
+    return lang === "fa"
+      ? `${toDigits(mins)} دقیقه`
+      : `${mins} min`;
+  }
+  return lang === "fa"
+    ? `${toDigits(Math.max(1, secs))} ثانیه`
+    : `${Math.max(1, secs)} sec`;
+}

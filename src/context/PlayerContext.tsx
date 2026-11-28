@@ -60,6 +60,7 @@ import { prebufferTrack, recordPlaybackSessionStep } from "@/lib/audioBufferMana
 import { prefetchCover } from "@/lib/coverCacheManager";
 import {
   initAndroidMediaSession,
+  updateAndroidCarLyric,
   updateAndroidMediaMetadata,
   updateAndroidPlaybackState,
   blobUrlToJpegDataUrl,
@@ -100,6 +101,40 @@ import { WarningCircleIcon, XIcon } from "@phosphor-icons/react";
 import type { DeviceInfo, LyricLine, Track } from "@/lib/types";
 
 export type RepeatMode = "off" | "all" | "one";
+
+const REPEAT_MODE_STORAGE_KEY = "soundify_repeat_mode";
+
+function parseRepeatMode(raw: unknown): RepeatMode | null {
+  return raw === "off" || raw === "all" || raw === "one" ? raw : null;
+}
+
+function readStoredRepeatMode(): RepeatMode | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const explicit = parseRepeatMode(window.localStorage?.getItem(REPEAT_MODE_STORAGE_KEY));
+    if (explicit) return explicit;
+    const saved = window.localStorage?.getItem("soundify_player_state");
+    if (saved) {
+      const parsed = JSON.parse(saved) as { repeat?: unknown };
+      return parseRepeatMode(parsed?.repeat);
+    }
+  } catch {}
+  return null;
+}
+
+function persistRepeatMode(mode: RepeatMode): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(REPEAT_MODE_STORAGE_KEY, mode);
+    const saved = window.localStorage?.getItem("soundify_player_state");
+    if (saved) {
+      const parsed = JSON.parse(saved) as Record<string, unknown>;
+      if (parsed && typeof parsed === "object" && parsed.repeat !== mode) {
+        window.localStorage?.setItem("soundify_player_state", JSON.stringify({ ...parsed, repeat: mode }));
+      }
+    }
+  } catch {}
+}
 
 export interface LyricsRefreshResult {
   found: boolean;
@@ -458,6 +493,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [offlineNotice]);
 
   const savePlayerState = useCallback((timeOverride?: number) => {
+    persistRepeatMode(repeatRef.current);
     const track = currentTrackRef.current;
     if (!track) return;
     try {
@@ -1990,8 +2026,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             typeof HTMLMediaElement !== "undefined" &&
             audio.networkState === HTMLMediaElement.NETWORK_LOADING;
 
-          // Re-establish fresh HTTP socket on retry for online streams ONLY if media encountered an error or stalled without active downloading
-          const rawSource = baseAudioSource || resolveMediaUrl(track.audioUrl);
+          // Re-establish fresh HTTP socket on retry for online streams ONLY if not downloaded locally and stream stalled without active buffering
+          const rawSource =
+            baseAudioSource ||
+            (isDownloaded
+              ? audio.src && (audio.src.startsWith("blob:") || audio.src.startsWith("file:") || audio.src.startsWith("content:"))
+                ? audio.src
+                : ""
+              : resolveMediaUrl(track.audioUrl));
           if (
             rawSource &&
             !rawSource.startsWith("blob:") &&
@@ -2487,6 +2529,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             audioSource = nativeFileUri;
           } else if (resolvedBlobUrl) {
             audioSource = resolvedBlobUrl;
+          } else if (localDeviceUri) {
+            audioSource = localDeviceUri;
+          } else if (audioSource.startsWith("http://") || audioSource.startsWith("https://") || audioSource.startsWith("/")) {
+            // Do NOT silently fall back to server streaming if track is locally downloaded; force offline source resolution
+            audioSource = "";
           }
           if (coverBlobUrl) {
             trackToPlay = { ...trackToPlay, coverUrl: coverBlobUrl };
@@ -2570,9 +2617,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (
             nativeAudioActiveRef.current &&
             (!isDownloaded || isLocalNativeStream) &&
-            typeof startTime !== "number" &&
-            !isPlayingRef.current &&
-            !isBufferingRef.current
+            (typeof startTime !== "number" || startTime === 0) &&
+            !isPlayingRef.current
           ) {
             userPausedIntentRef.current = false;
             setIsPlaying(true);
@@ -3000,10 +3046,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(true);
         isPlayingRef.current = true;
         await nativeAudioPlay();
-      } else if (localDeviceUri) {
-        await attemptPlayWithRetry(audio, curr, isDownloadedSync, localDeviceUri);
+      } else if (isDownloadedSync) {
+        const offlineResumeSrc =
+          localDeviceUri ||
+          getCachedAudioBlobUrl(offlineId) ||
+          (matchedOfflineId ? await getDownloadedTrackBlobUrl(offlineId).catch(() => null) : null) ||
+          (audio.src && audio.src.startsWith("blob:") ? audio.src : undefined);
+        await attemptPlayWithRetry(audio, curr, true, offlineResumeSrc, currentTimeRef.current || audio.currentTime || 0);
       } else {
-        await attemptPlayWithRetry(audio, curr, isDownloadedSync);
+        await attemptPlayWithRetry(audio, curr, false);
       }
     } else {
       userPausedIntentRef.current = true;
@@ -3245,6 +3296,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setRepeat((r) => {
       const nextR = r === "off" ? "all" : r === "all" ? "one" : "off";
       repeatRef.current = nextR;
+      persistRepeatMode(nextR);
       if (isNativeAudioAvailable()) {
         void nativeAudioSetRepeatMode(nextR);
         syncNativeQueueSnapshot(queueRef.current, currentTrackRef.current, shuffleRef.current, nextR);
@@ -3475,9 +3527,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             volumeRef.current = parsed.volume;
             setVolumeState(parsed.volume);
           }
-          if (parsed.repeat) {
-            repeatRef.current = parsed.repeat;
-            setRepeat(parsed.repeat);
+          const explicitRepeat = readStoredRepeatMode();
+          const restoredRepeat = explicitRepeat ?? parseRepeatMode(parsed.repeat);
+          if (restoredRepeat) {
+            repeatRef.current = restoredRepeat;
+            setRepeat(restoredRepeat);
           }
           if (typeof parsed.shuffle === "boolean") {
             shuffleRef.current = parsed.shuffle;
@@ -3486,6 +3540,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (typeof parsed.playbackContextId === "string" && parsed.playbackContextId) {
             playbackContextIdRef.current = parsed.playbackContextId;
             setPlaybackContextId(parsed.playbackContextId);
+          }
+        } else {
+          const explicitRepeat = readStoredRepeatMode();
+          if (explicitRepeat) {
+            repeatRef.current = explicitRepeat;
+            setRepeat(explicitRepeat);
           }
         }
       } catch {}
@@ -3745,9 +3805,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       currentTimeRef.current = compensatedTime;
       setCurrentTime(compensatedTime);
     }
-    if (syncState.repeat && repeatRef.current !== syncState.repeat) {
+    if (!isThisDeviceActive && syncState.repeat && repeatRef.current !== syncState.repeat) {
       repeatRef.current = syncState.repeat;
       setRepeat(syncState.repeat);
+      persistRepeatMode(syncState.repeat);
     }
     if (typeof syncState.shuffle === "boolean" && shuffleRef.current !== syncState.shuffle) {
       shuffleRef.current = syncState.shuffle;
@@ -5391,6 +5452,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     () => findActiveLyricIndex(lyrics, currentTime * 1000 - lyricsOffsetMs),
     [lyrics, currentTime, lyricsOffsetMs],
   );
+
+  // Sync active lyric line cleanly to Car Bluetooth AVRCP / Android Auto display
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let enabled = true;
+    try {
+      enabled = window.localStorage?.getItem("soundify_car_live_lyrics") !== "false";
+    } catch {}
+    const lineText =
+      enabled && isPlaying && activeLyricIndex >= 0
+        ? lyrics[activeLyricIndex]?.text?.trim() || ""
+        : "";
+    void updateAndroidCarLyric(lineText);
+  }, [activeLyricIndex, isPlaying, lyrics]);
 
   const playerValue = useMemo<PlayerContextValue>(
     () => ({

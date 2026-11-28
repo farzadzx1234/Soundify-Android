@@ -11,6 +11,7 @@ import {
   ClockCounterClockwiseIcon,
   FadersIcon,
   FloppyDiskIcon,
+  GlobeHemisphereWestIcon,
   ListDashesIcon,
   MagicWandIcon,
   MagnifyingGlassIcon,
@@ -109,6 +110,8 @@ export interface LyricsPanelProps {
   onExternalToolsOpenChange?: (open: boolean) => void;
   externalSourcesOpen?: boolean;
   onExternalSourcesOpenChange?: (open: boolean) => void;
+  externalTranslateTarget?: "off" | "fa" | "en";
+  onExternalTranslateTargetChange?: (target: "off" | "fa" | "en") => void;
   onToggleFullScreen?: () => void;
   showFullScreenButton?: boolean;
   showControls?: boolean;
@@ -129,6 +132,8 @@ export function LyricsPanel({
   onExternalToolsOpenChange,
   externalSourcesOpen,
   onExternalSourcesOpenChange,
+  externalTranslateTarget,
+  onExternalTranslateTargetChange,
   onToggleFullScreen,
   showFullScreenButton = true,
   showControls = true,
@@ -194,6 +199,18 @@ export function LyricsPanel({
   const [savingOffset, setSavingOffset] = useState(false);
   const [offsetSavedMsg, setOffsetSavedMsg] = useState("");
   const [applyingSource, setApplyingSource] = useState<string | null>(null);
+  const [translateTargetState, setTranslateTargetState] = useState<"off" | "fa" | "en">("off");
+  const translateTarget = externalTranslateTarget ?? translateTargetState;
+  const setTranslateTarget = useCallback(
+    (next: "off" | "fa" | "en") => {
+      if (onExternalTranslateTargetChange) onExternalTranslateTargetChange(next);
+      else setTranslateTargetState(next);
+    },
+    [onExternalTranslateTargetChange],
+  );
+  const [translatedLines, setTranslatedLines] = useState<string[]>([]);
+  const [translatingLyrics, setTranslatingLyrics] = useState(false);
+  const translationCacheRef = useRef<Map<string, string[]>>(new Map());
 
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [queryTitle, setQueryTitle] = useState(currentTrack?.title ?? "");
@@ -209,7 +226,46 @@ export function LyricsPanel({
     setShowSyncBar(false);
     setShowSourcesModal(false);
     setOffsetSavedMsg("");
+    setTranslatedLines([]);
   }
+
+  useEffect(() => {
+    if (translateTarget === "off" || !currentTrack?.id || lyrics.length === 0) {
+      return;
+    }
+    const rawLines = lyrics.map((l) => l.text || "");
+    const cacheKey = `${currentTrack.id}:${translateTarget}:${rawLines.length}:${rawLines[0] || ""}`;
+    const cached = translationCacheRef.current.get(cacheKey);
+    if (cached && cached.length === rawLines.length) {
+      Promise.resolve().then(() => {
+        setTranslatedLines(cached);
+        setTranslatingLyrics(false);
+      });
+      return;
+    }
+
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) setTranslatingLyrics(true);
+    });
+    void api
+      .translateLyrics({ lines: rawLines, targetLang: translateTarget })
+      .then((res) => {
+        if (!active) return;
+        if (Array.isArray(res?.translatedLines) && res.translatedLines.length === rawLines.length) {
+          translationCacheRef.current.set(cacheKey, res.translatedLines);
+          setTranslatedLines(res.translatedLines);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setTranslatingLyrics(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [currentTrack?.id, lyrics, translateTarget]);
 
   useEffect(() => {
     hasInitialScrolledRef.current = false;
@@ -470,6 +526,56 @@ export function LyricsPanel({
                 : "gap-1.5"
             }`}
           >
+            {/* Translate Lyrics toggle (off -> fa -> en -> off) */}
+            {lyrics.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  const nextTarget =
+                    translateTarget === "off"
+                      ? lang === "fa"
+                        ? "fa"
+                        : "en"
+                      : translateTarget === "fa"
+                        ? "en"
+                        : "off";
+                  setTranslateTarget(nextTarget);
+                  if (nextTarget === "off") setTranslatedLines([]);
+                }}
+                aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
+                title={
+                  translateTarget === "off"
+                    ? lang === "fa"
+                      ? "ترجمه متن آهنگ (فارسی / انگلیسی)"
+                      : "Translate lyrics (FA / EN)"
+                    : translateTarget === "fa"
+                      ? "ترجمه فارسی فعال (کلیک برای انگلیسی)"
+                      : "English translation active (click to turn off)"
+                }
+                className={`sf-btn relative inline-flex ${borderless ? "h-7 px-2" : "h-8 px-2.5"} items-center justify-center gap-1 rounded-full cursor-pointer transition-colors shrink-0 text-[11px] font-bold ${
+                  translateTarget !== "off"
+                    ? darkSurface || isEffectiveFullScreen
+                      ? "bg-emerald-400/22 text-emerald-200 border border-emerald-400/35"
+                      : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+                    : darkSurface || isEffectiveFullScreen
+                      ? borderless
+                        ? "text-white/80 hover:text-white hover:bg-white/15"
+                        : "bg-white/10 text-white hover:bg-white/20"
+                      : "bg-black/[0.06] text-[var(--sf-muted)] hover:bg-black/[0.1] dark:bg-white/[0.1]"
+                }`}
+              >
+                <GlobeHemisphereWestIcon
+                  size={borderless ? 14 : 15}
+                  className={translatingLyrics ? "animate-spin" : ""}
+                  aria-hidden="true"
+                />
+                {translateTarget !== "off" && (
+                  <span>{translateTarget === "fa" ? "فا" : "EN"}</span>
+                )}
+              </button>
+            )}
+
             {/* Sync Timing Offset Tuner toggle */}
             <button
               type="button"
@@ -920,6 +1026,15 @@ export function LyricsPanel({
                 >
                   {line.text}
                 </span>
+                {translateTarget !== "off" && lyrics.length > 0 && translatedLines[index] && (
+                  <span
+                    dir={translateTarget === "fa" ? "rtl" : "ltr"}
+                    style={{ textAlign: "center", width: "100%" }}
+                    className="block text-center w-full mx-auto text-[0.58em] font-medium opacity-80 mt-1 leading-snug text-emerald-200/95 dark:text-emerald-200/90 break-words"
+                  >
+                    {translatedLines[index]}
+                  </span>
+                )}
                 {!isEffectiveFullScreen && (
                   <span
                     className="absolute end-3 top-1/2 -translate-y-1/2 hidden sm:inline-block opacity-0 group-hover:opacity-40 transition-opacity text-xs font-mono tabular-nums shrink-0 select-none pointer-events-none"

@@ -919,7 +919,7 @@ export const api = {
       if (params?.genre && params.genre !== "all") qs.set("genre", params.genre);
       if (params?.mood && params.mood !== "all") qs.set("mood", params.mood);
       if (params?.sort) qs.set("sort", params.sort);
-      if (params?.limit) qs.set("limit", String(params.limit));
+      qs.set("limit", String(params?.limit || 250));
       if (params?.liked) qs.set("liked", "true");
       if (params?.reposted) qs.set("reposted", "true");
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -933,7 +933,14 @@ export const api = {
         if (params?.reposted) {
           filtered = filtered.filter((t) => Boolean(t.repostedByMe));
         }
-        if (!suffix && filtered.length > 0) {
+        const isDefaultCatalogQuery =
+          !params?.q &&
+          (!params?.genre || params.genre === "all") &&
+          (!params?.mood || params.mood === "all") &&
+          !params?.liked &&
+          !params?.reposted &&
+          !params?.sort;
+        if (isDefaultCatalogQuery && filtered.length > 0) {
           writeCatalogCache("tracks", filtered);
         }
         return { tracks: filtered };
@@ -942,38 +949,38 @@ export const api = {
       // Backend unreachable or offline: try cached live server catalog before bundled fallback
     }
 
-    const cachedLiveTracks = !params?.q && (!params?.genre || params.genre === "all") && (!params?.mood || params.mood === "all") && !params?.liked && !params?.reposted
-      ? getCachedCatalogTracks()
-      : null;
-    if (cachedLiveTracks) {
-      return { tracks: filterSensitiveTracks(cachedLiveTracks) };
+    const filterTrackList = (sourceList: Track[]) => {
+      let list = [...sourceList];
+      if (params?.liked) list = list.filter((t) => Boolean(t.likedByMe));
+      if (params?.reposted) list = list.filter((t) => Boolean(t.repostedByMe));
+      if (params?.q) {
+        const fold = (s: string) =>
+          (s || "")
+            .replace(/[\u200c\u200d]/g, " ")
+            .replace(/\u064a/g, "\u06cc")
+            .replace(/\u0643/g, "\u06a9")
+            .toLowerCase();
+        const tokens = fold(params.q).trim().split(/\s+/).filter(Boolean);
+        list = list.filter((t) => {
+          const hay = fold(`${t.title} ${t.titleFa || ""} ${t.artistName} ${t.artistNameFa || ""} ${t.album || ""} ${t.genre || ""}`);
+          return tokens.every((tok) => hay.includes(tok));
+        });
+      }
+      if (params?.genre && params.genre !== "all") {
+        list = list.filter((t) => t.genre.toLowerCase() === params.genre!.toLowerCase());
+      }
+      if (params?.mood && params.mood !== "all") {
+        list = list.filter((t) => t.mood.toLowerCase() === params.mood!.toLowerCase());
+      }
+      return filterSensitiveTracks(list).map(normalizeTrack);
+    };
+
+    const cachedLiveTracks = getCachedCatalogTracks();
+    if (cachedLiveTracks && cachedLiveTracks.length > 0) {
+      return { tracks: filterTrackList(cachedLiveTracks) };
     }
 
-    let filtered = [...FALLBACK_TRACKS];
-    if (params?.liked) {
-      filtered = filtered.filter((t) => Boolean(t.likedByMe));
-    }
-    if (params?.reposted) {
-      filtered = filtered.filter((t) => Boolean(t.repostedByMe));
-    }
-    if (params?.q) {
-      const q = params.q.toLowerCase().trim();
-      filtered = filtered.filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.titleFa?.toLowerCase().includes(q) ||
-          t.artistName.toLowerCase().includes(q) ||
-          t.artistNameFa?.toLowerCase().includes(q),
-      );
-    }
-    if (params?.genre && params.genre !== "all") {
-      filtered = filtered.filter((t) => t.genre.toLowerCase() === params.genre!.toLowerCase());
-    }
-    if (params?.mood && params.mood !== "all") {
-      filtered = filtered.filter((t) => t.mood.toLowerCase() === params.mood!.toLowerCase());
-    }
-    const filteredTracks = filterSensitiveTracks(filtered);
-    return { tracks: filteredTracks.map(normalizeTrack) };
+    return { tracks: filterTrackList(FALLBACK_TRACKS) };
   },
   async searchExternal(
     q: string,
@@ -2596,5 +2603,28 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+  async translateLyrics(payload: {
+    lines: string[];
+    targetLang: "fa" | "en";
+    sourceLang?: string;
+  }): Promise<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }> {
+    try {
+      return await apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
+        "/api/mobile/v1/lyrics/translate",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+      );
+    } catch {
+      return apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
+        "/api/lyrics/translate",
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+      );
+    }
   },
 };

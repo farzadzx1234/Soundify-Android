@@ -98,6 +98,7 @@ export default function SettingsPage() {
 
   const [highQuality, handleToggleHighQuality] = useLocalStorageBool("soundify_hq", true);
   const [offlineCache, handleToggleOfflineCache] = useLocalStorageBool("soundify_offline_cache", true);
+  const [carLiveLyrics, handleToggleCarLiveLyrics] = useLocalStorageBool("soundify_car_live_lyrics", true);
   const autoMixEnabled = useAutoMixEnabled();
 
   // Storage management controls
@@ -682,6 +683,31 @@ export default function SettingsPage() {
               onCheckedChange={handleToggleOfflineCache}
             />
           </div>
+
+          {isAndroidNative() && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/15 shrink-0">
+                  <WaveformIcon size={18} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                    {lang === "fa" ? "نمایش زنده متن در بلوتوث خودرو" : "Car Bluetooth Live Lyrics"}
+                  </span>
+                  <span className="block text-xs text-[var(--sf-muted)]">
+                    {lang === "fa"
+                      ? "ارسال خط‌به‌خط متن آهنگ و کاور روی مانیتور خودرو و Android Auto"
+                      : "Send live lyrics & cover art to car Bluetooth / Android Auto display"}
+                  </span>
+                </div>
+              </div>
+              <Switch
+                aria-label={lang === "fa" ? "نمایش زنده متن در بلوتوث خودرو" : "Car Bluetooth Live Lyrics"}
+                checked={carLiveLyrics}
+                onCheckedChange={handleToggleCarLiveLyrics}
+              />
+            </div>
+          )}
         </div>
       </section>
 

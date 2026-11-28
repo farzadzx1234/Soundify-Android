@@ -176,8 +176,9 @@
 @media (max-width: 768px), (pointer: coarse) {
   .bc-pill-glass,
   .bc-mini-pill {
-    backdrop-filter: blur(16px) saturate(1.8) brightness(1.04) !important;
-    -webkit-backdrop-filter: blur(16px) saturate(1.8) brightness(1.04) !important;
+    backdrop-filter: blur(12px) saturate(1.65) brightness(1.03) !important;
+    -webkit-backdrop-filter: blur(12px) saturate(1.65) brightness(1.03) !important;
+    will-change: transform;
   }
 }
 
@@ -593,17 +594,18 @@
 @keyframes bc-page-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 10px, 0) scale3d(0.992, 0.992, 1);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
   }
 }
 
 :root[data-ui-skin="bitchord"] .bc-page-enter {
-  animation: bc-page-enter 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bc-page-enter 0.28s var(--bc-ease-spring) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 :root[data-ui-skin="bitchord"] .bc-page-enter > .sf-fade-up {
@@ -706,36 +708,43 @@ html[data-app-state="background"] .bc-automix-label-pulse {
 .bc-sheet-in {
   animation: bc-sheet-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-sheet-out {
   animation: bc-sheet-out 0.32s cubic-bezier(0.32, 0.72, 0, 1) forwards;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-menu-pop {
   animation: bc-menu-pop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-view-switch {
-  animation: bc-view-switch 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bc-view-switch 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-subview-in {
-  animation: bc-subview-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bc-subview-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-track-next {
-  animation: bc-track-next 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bc-track-next 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-track-prev {
-  animation: bc-track-prev 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: bc-track-prev 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
+  will-change: transform, opacity;
 }
 
 .bc-ambient-breathe {

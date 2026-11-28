@@ -15,6 +15,7 @@ import {
   DownloadSimpleIcon,
   FadersIcon,
   GaugeIcon,
+  GlobeHemisphereWestIcon,
   HeartIcon,
   InfinityIcon,
   InfoIcon,
@@ -480,6 +481,7 @@ export function BitChordNowPlaying() {
   const [lyricsSearchOpen, setLyricsSearchOpen] = useState(false);
   const [lyricsToolsOpen, setLyricsToolsOpen] = useState(false);
   const [lyricsSourcesOpen, setLyricsSourcesOpen] = useState(false);
+  const [lyricsTranslateTarget, setLyricsTranslateTarget] = useState<"off" | "fa" | "en">("off");
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextMenuPage, setContextMenuPage] = useState<"main" | "sleep">("main");
   const [customSleepMinutes, setCustomSleepMinutes] = useState("20");
@@ -1057,6 +1059,34 @@ export function BitChordNowPlaying() {
                         <span className="truncate max-w-[140px]">{lyricsSource}</span>
                       </button>
                     )}
+                    {lyrics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerHapticFeedback("selection");
+                          setLyricsTranslateTarget((prev) =>
+                            prev === "off" ? (lang === "fa" ? "fa" : "en") : prev === "fa" ? "en" : "off",
+                          );
+                        }}
+                        aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
+                        className={`bc-control-btn h-10 px-3 rounded-full inline-flex items-center justify-center gap-1.5 border border-white/15 text-xs font-bold cursor-pointer ${
+                          lyricsTranslateTarget !== "off"
+                            ? "bg-emerald-400/25 text-emerald-200 border-emerald-400/40"
+                            : "bg-white/10 hover:bg-white/18 text-white"
+                        }`}
+                      >
+                        <GlobeHemisphereWestIcon size={16} aria-hidden="true" />
+                        <span>
+                          {lyricsTranslateTarget === "off"
+                            ? lang === "fa"
+                              ? "ترجمه"
+                              : "Translate"
+                            : lyricsTranslateTarget === "fa"
+                              ? "فارسی"
+                              : "EN"}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setLyricsSearchOpen((p) => !p)}
@@ -1112,6 +1142,8 @@ export function BitChordNowPlaying() {
                   onExternalToolsOpenChange={setLyricsToolsOpen}
                   externalSourcesOpen={lyricsSourcesOpen}
                   onExternalSourcesOpenChange={setLyricsSourcesOpen}
+                  externalTranslateTarget={lyricsTranslateTarget}
+                  onExternalTranslateTargetChange={setLyricsTranslateTarget}
                   showControls={false}
                   className="h-full"
                 />
@@ -1372,6 +1404,8 @@ export function BitChordNowPlaying() {
                       onExternalToolsOpenChange={setLyricsToolsOpen}
                       externalSourcesOpen={lyricsSourcesOpen}
                       onExternalSourcesOpenChange={setLyricsSourcesOpen}
+                      externalTranslateTarget={lyricsTranslateTarget}
+                      onExternalTranslateTargetChange={setLyricsTranslateTarget}
                       showControls={false}
                       className="h-full"
                     />
@@ -1758,6 +1792,28 @@ export function BitChordNowPlaying() {
                         <span className="truncate">{lyricsSource}</span>
                       </button>
                     )}
+                    {lyrics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerHapticFeedback("selection");
+                          setLyricsTranslateTarget((prev) =>
+                            prev === "off" ? (lang === "fa" ? "fa" : "en") : prev === "fa" ? "en" : "off",
+                          );
+                        }}
+                        aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
+                        className={`bc-control-btn h-9 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+                          lyricsTranslateTarget !== "off"
+                            ? "bg-emerald-400/25 text-emerald-200 border border-emerald-400/40"
+                            : "bg-white/14 text-white"
+                        }`}
+                      >
+                        <GlobeHemisphereWestIcon size={15} aria-hidden="true" />
+                        {lyricsTranslateTarget !== "off" && (
+                          <span>{lyricsTranslateTarget === "fa" ? "فا" : "EN"}</span>
+                        )}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setLyricsSearchOpen((p) => !p)}
@@ -1806,6 +1862,8 @@ export function BitChordNowPlaying() {
                     onExternalToolsOpenChange={setLyricsToolsOpen}
                     externalSourcesOpen={lyricsSourcesOpen}
                     onExternalSourcesOpenChange={setLyricsSourcesOpen}
+                    externalTranslateTarget={lyricsTranslateTarget}
+                    onExternalTranslateTargetChange={setLyricsTranslateTarget}
                     showControls={false}
                     className="h-full"
                   />

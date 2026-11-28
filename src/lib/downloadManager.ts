@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { isAndroidNative } from "./androidBridge";
 import { triggerHapticFeedback } from "./hapticFeedback";
 import { parseLrc } from "./lrc";
 import {
@@ -753,7 +754,7 @@ export function processDownloadQueue(): void {
     return;
   }
 
-  while (activeDownloads.size < MAX_CONCURRENT_DOWNLOADS && downloadQueue.length > 0) {
+  while (activeDownloads.size < (isAndroidNative() ? 1 : MAX_CONCURRENT_DOWNLOADS) && downloadQueue.length > 0) {
     const nextTrack = downloadQueue.shift();
     if (!nextTrack) break;
     const trackId = nextTrack.id;
@@ -1094,9 +1095,15 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     notifyStoreChangeListeners();
     void triggerHapticFeedback("downloadComplete");
 
-    // Export to device public Music/Soundify + permanent private offline dir immediately
+    // Export to device public Music/Soundify + permanent private offline dir immediately (with cover + lyrics ID3 tags)
     try {
-      const expRes = await exportTrackToDeviceStorage(track, audioBlob, coverBlob);
+      const plainLyricsText = lyricsData?.lines
+        ? lyricsData.lines
+            .map((l) => (l?.text || "").trim())
+            .filter(Boolean)
+            .join("\n")
+        : "";
+      const expRes = await exportTrackToDeviceStorage(track, audioBlob, coverBlob, plainLyricsText);
       const localUri = expRes.privateUri || expRes.uri;
       if (expRes.success && localUri) {
         registerDeviceLocalAudioFile({

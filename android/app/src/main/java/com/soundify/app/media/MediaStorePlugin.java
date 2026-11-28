@@ -29,17 +29,24 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Capacitor Plugin allowing Soundify to save, discover, index, and read audio + artwork files
@@ -55,6 +62,8 @@ public class MediaStorePlugin extends Plugin {
 
     private ActivityResultLauncher<IntentSenderRequest> deleteRequestLauncher;
     private PluginCall pendingDeleteCall;
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final Map<String, File> pendingChunkUploads = new ConcurrentHashMap<>();
 
     @Override
     public void load() {
@@ -123,11 +132,99 @@ public class MediaStorePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void beginAudioUpload(PluginCall call) {
+        try {
+            File cacheDir = new File(getContext().getCacheDir(), "soundify_chunks");
+            if (!cacheDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                cacheDir.mkdirs();
+            }
+            String uploadId = "up_" + System.currentTimeMillis() + "_" + Math.round(Math.random() * 100000);
+            File tempFile = new File(cacheDir, uploadId + ".tmp");
+            if (tempFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tempFile.delete();
+            }
+            pendingChunkUploads.put(uploadId, tempFile);
+            JSObject ret = new JSObject();
+            ret.put("uploadId", uploadId);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to initialize chunk upload: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void appendAudioChunk(PluginCall call) {
+        String uploadId = call.getString("uploadId", "");
+        String chunkBase64 = call.getString("base64", "");
+        File tempFile = uploadId != null ? pendingChunkUploads.get(uploadId) : null;
+        if (tempFile == null || chunkBase64 == null || chunkBase64.isEmpty()) {
+            call.reject("Invalid chunk upload state");
+            return;
+        }
+        try {
+            if (chunkBase64.contains(",")) {
+                chunkBase64 = chunkBase64.substring(chunkBase64.indexOf(",") + 1);
+            }
+            byte[] chunkBytes = Base64.decode(chunkBase64, Base64.DEFAULT);
+            try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempFile, true), 32 * 1024)) {
+                bos.write(chunkBytes);
+                bos.flush();
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Failed to append chunk: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void finishAudioUpload(PluginCall call) {
+        String uploadId = call.getString("uploadId", "");
+        File tempFile = uploadId != null ? pendingChunkUploads.remove(uploadId) : null;
+        if (tempFile == null || !tempFile.exists() || tempFile.length() == 0L) {
+            call.reject("Chunk upload file missing or empty");
+            return;
+        }
+        String fileName = call.getString("fileName");
+        String trackId = call.getString("trackId", "");
+        String coverBase64 = call.getString("coverBase64", "");
+        String lyricsText = call.getString("lyricsText", "");
+        String title = call.getString("title", "Unknown Title");
+        String artist = call.getString("artist", "Unknown Artist");
+        String album = call.getString("album", "Soundify");
+        String mimeType = call.getString("mimeType", "audio/mpeg");
+
+        ioExecutor.execute(() -> {
+            try {
+                JSObject result = persistAudioFileFromSource(
+                    tempFile,
+                    fileName,
+                    trackId,
+                    coverBase64,
+                    lyricsText,
+                    title,
+                    artist,
+                    album,
+                    mimeType
+                );
+                call.resolve(result);
+            } catch (Exception e) {
+                call.reject("Failed to save audio to device storage: " + e.getMessage(), e);
+            } finally {
+                //noinspection ResultOfMethodCallIgnored
+                tempFile.delete();
+            }
+        });
+    }
+
+    @PluginMethod
     public void saveAudioToDevice(PluginCall call) {
         String base64Data = call.getString("base64");
         String fileName = call.getString("fileName");
         String trackId = call.getString("trackId", "");
         String coverBase64 = call.getString("coverBase64", "");
+        String lyricsText = call.getString("lyricsText", "");
         String title = call.getString("title", "Unknown Title");
         String artist = call.getString("artist", "Unknown Artist");
         String album = call.getString("album", "Soundify");
@@ -137,53 +234,115 @@ public class MediaStorePlugin extends Plugin {
             call.reject("Audio data (base64) is required");
             return;
         }
+        if (base64Data.contains(",")) {
+            base64Data = base64Data.substring(base64Data.indexOf(",") + 1);
+        }
 
+        final String cleanB64 = base64Data;
+        ioExecutor.execute(() -> {
+            File tempRaw = null;
+            try {
+                byte[] audioBytes = Base64.decode(cleanB64, Base64.DEFAULT);
+                File cacheDir = new File(getContext().getCacheDir(), "soundify_chunks");
+                if (!cacheDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cacheDir.mkdirs();
+                }
+                tempRaw = File.createTempFile("raw_audio_", ".tmp", cacheDir);
+                try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 32 * 1024)) {
+                    bos.write(audioBytes);
+                    bos.flush();
+                }
+                audioBytes = null;
+                JSObject ret = persistAudioFileFromSource(
+                    tempRaw,
+                    fileName,
+                    trackId,
+                    coverBase64,
+                    lyricsText,
+                    title,
+                    artist,
+                    album,
+                    mimeType
+                );
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to save audio to device storage: " + e.getMessage(), e);
+            } finally {
+                if (tempRaw != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tempRaw.delete();
+                }
+            }
+        });
+    }
+
+    private JSObject persistAudioFileFromSource(
+        File rawSourceFile,
+        String fileName,
+        String trackId,
+        String coverBase64,
+        String lyricsText,
+        String title,
+        String artist,
+        String album,
+        String mimeType
+    ) throws Exception {
         if (fileName == null || fileName.isEmpty()) {
             fileName = "Soundify_" + System.currentTimeMillis() + ".mp3";
         }
-
-        // Clean fileName to remove illegal characters
         fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
         if (!fileName.toLowerCase(Locale.US).endsWith(".mp3")) {
             fileName += ".mp3";
         }
 
-        if (base64Data.contains(",")) {
-            base64Data = base64Data.substring(base64Data.indexOf(",") + 1);
-        }
-
-        byte[] audioBytes;
-        try {
-            audioBytes = Base64.decode(base64Data, Base64.DEFAULT);
-        } catch (Exception e) {
-            call.reject("Failed to decode base64 audio data: " + e.getMessage());
-            return;
-        }
-
         Context context = getContext();
         ContentResolver resolver = context.getContentResolver();
 
-        // Always persist a permanent app-private copy + cover + metadata (immune to WebView DB clears & scoped permissions)
-        String privateUriStr = "";
-        String coverPathStr = "";
-        if (trackId != null && !trackId.trim().isEmpty()) {
+        byte[] coverBytes = null;
+        if (coverBase64 != null && !coverBase64.trim().isEmpty()) {
             try {
-                File privateDir = getPrivateOfflineDir(context);
-                String safeId = sanitizeIdForFile(trackId);
-                File privateMp3 = new File(privateDir, safeId + ".mp3");
-                if (!privateMp3.exists() || privateMp3.length() == 0L) {
-                    try (FileOutputStream fos = new FileOutputStream(privateMp3)) {
-                        fos.write(audioBytes);
-                        fos.flush();
-                    }
-                }
-                privateUriStr = Uri.fromFile(privateMp3).toString();
+                String cleanCoverB64 = coverBase64.contains(",")
+                    ? coverBase64.substring(coverBase64.indexOf(",") + 1)
+                    : coverBase64;
+                coverBytes = Base64.decode(cleanCoverB64, Base64.DEFAULT);
+            } catch (Exception ignored) {
+                coverBytes = null;
+            }
+        }
 
-                if (coverBase64 != null && !coverBase64.trim().isEmpty()) {
-                    String cleanCoverB64 = coverBase64.contains(",")
-                        ? coverBase64.substring(coverBase64.indexOf(",") + 1)
-                        : coverBase64;
-                    byte[] coverBytes = Base64.decode(cleanCoverB64, Base64.DEFAULT);
+        // Write ID3v2.3 tags (TIT2, TPE1, TALB, APIC cover art, USLT lyrics) into tagged temp file
+        File cacheDir = new File(context.getCacheDir(), "soundify_chunks");
+        if (!cacheDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            cacheDir.mkdirs();
+        }
+        File taggedSource = File.createTempFile("tagged_", ".mp3", cacheDir);
+        try {
+            boolean tagged = Mp3Id3Tagger.writeId3v23ToFile(
+                rawSourceFile,
+                taggedSource,
+                title != null && !title.trim().isEmpty() ? title : fileName.replaceFirst("\\.[^.]+$", ""),
+                artist != null ? artist : "",
+                album != null && !album.trim().isEmpty() ? album : "Soundify",
+                coverBytes,
+                lyricsText != null ? lyricsText : ""
+            );
+            File readyFile = (tagged && taggedSource.exists() && taggedSource.length() > 0L) ? taggedSource : rawSourceFile;
+
+            // Always persist a permanent app-private copy + cover + lyrics + metadata
+            String privateUriStr = "";
+            String coverPathStr = "";
+            if (trackId != null && !trackId.trim().isEmpty()) {
+                try {
+                    File privateDir = getPrivateOfflineDir(context);
+                    String safeId = sanitizeIdForFile(trackId);
+                    File privateMp3 = new File(privateDir, safeId + ".mp3");
+                    if (!privateMp3.exists() || privateMp3.length() == 0L || (coverBytes != null && coverBytes.length > 0) || (lyricsText != null && !lyricsText.trim().isEmpty())) {
+                        Mp3Id3Tagger.copyFileStreaming(readyFile, privateMp3);
+                    }
+                    privateUriStr = Uri.fromFile(privateMp3).toString();
+
                     if (coverBytes != null && coverBytes.length > 0) {
                         File privateCover = new File(privateDir, safeId + ".jpg");
                         try (FileOutputStream cfos = new FileOutputStream(privateCover)) {
@@ -192,167 +351,173 @@ public class MediaStorePlugin extends Plugin {
                         }
                         coverPathStr = Uri.fromFile(privateCover).toString();
                     }
-                }
 
-                File metaFile = new File(privateDir, safeId + ".meta.json");
-                JSONObject metaJson = new JSONObject();
-                metaJson.put("trackId", trackId);
-                metaJson.put("fileName", fileName);
-                metaJson.put("title", title != null ? title : "");
-                metaJson.put("artist", artist != null ? artist : "");
-                metaJson.put("sizeBytes", audioBytes.length);
-                try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
-                    mfos.write(metaJson.toString().getBytes(StandardCharsets.UTF_8));
-                    mfos.flush();
-                }
-            } catch (Exception ignored) {}
-        }
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                Uri collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
-                File publicFile = new File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                    "Soundify" + File.separator + fileName
-                );
-
-                // Prevent duplicate entries in Music/Soundify if track was already saved
-                boolean alreadySaved = false;
-                Uri existingPublicUri = null;
-                try (Cursor cursor = resolver.query(
-                    collection,
-                    new String[]{MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE},
-                    MediaStore.Audio.Media.DISPLAY_NAME + " = ? AND " + MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?",
-                    new String[]{fileName, "%Soundify%"},
-                    null
-                )) {
-                    if (cursor != null && cursor.moveToFirst()) {
-                        long id = cursor.getLong(0);
-                        int sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
-                        long existingSize = sizeCol >= 0 ? cursor.getLong(sizeCol) : 1L;
-                        if (existingSize > 0) {
-                            alreadySaved = true;
-                            existingPublicUri = ContentUris.withAppendedId(collection, id);
+                    if (lyricsText != null && !lyricsText.trim().isEmpty()) {
+                        File privateLrc = new File(privateDir, safeId + ".lrc");
+                        try (FileOutputStream lfos = new FileOutputStream(privateLrc)) {
+                            lfos.write(lyricsText.getBytes(StandardCharsets.UTF_8));
+                            lfos.flush();
                         }
                     }
-                } catch (Exception ignored) {}
 
-                if (alreadySaved) {
+                    File metaFile = new File(privateDir, safeId + ".meta.json");
+                    JSONObject metaJson = new JSONObject();
+                    metaJson.put("trackId", trackId);
+                    metaJson.put("fileName", fileName);
+                    metaJson.put("title", title != null ? title : "");
+                    metaJson.put("artist", artist != null ? artist : "");
+                    metaJson.put("sizeBytes", readyFile.length());
+                    try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
+                        mfos.write(metaJson.toString().getBytes(StandardCharsets.UTF_8));
+                        mfos.flush();
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Uri collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                    File publicFile = new File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                        "Soundify" + File.separator + fileName
+                    );
+
+                    boolean alreadySaved = false;
+                    Uri existingPublicUri = null;
+                    try (Cursor cursor = resolver.query(
+                        collection,
+                        new String[]{MediaStore.Audio.Media._ID, MediaStore.Audio.Media.SIZE},
+                        MediaStore.Audio.Media.DISPLAY_NAME + " = ? AND " + MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?",
+                        new String[]{fileName, "%Soundify%"},
+                        null
+                    )) {
+                        if (cursor != null && cursor.moveToFirst()) {
+                            long id = cursor.getLong(0);
+                            int sizeCol = cursor.getColumnIndex(MediaStore.Audio.Media.SIZE);
+                            long existingSize = sizeCol >= 0 ? cursor.getLong(sizeCol) : 1L;
+                            if (existingSize > 0) {
+                                alreadySaved = true;
+                                existingPublicUri = ContentUris.withAppendedId(collection, id);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+
+                    if (alreadySaved) {
+                        JSObject ret = new JSObject();
+                        ret.put("success", true);
+                        ret.put("alreadyExists", true);
+                        if (existingPublicUri != null) {
+                            ret.put("uri", existingPublicUri.toString());
+                        }
+                        if (!privateUriStr.isEmpty()) ret.put("privateUri", privateUriStr);
+                        if (!coverPathStr.isEmpty()) ret.put("coverPath", coverPathStr);
+                        ret.put("path", publicFile.getAbsolutePath());
+                        return ret;
+                    }
+
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Audio.Media.DISPLAY_NAME, fileName);
+                    values.put(MediaStore.Audio.Media.TITLE, title);
+                    values.put(MediaStore.Audio.Media.ARTIST, artist);
+                    values.put(MediaStore.Audio.Media.ALBUM, album);
+                    values.put(MediaStore.Audio.Media.MIME_TYPE, mimeType);
+                    values.put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Soundify");
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 1);
+
+                    Uri itemUri = resolver.insert(collection, values);
+                    if (itemUri == null) {
+                        if (!privateUriStr.isEmpty()) {
+                            JSObject fallbackRet = new JSObject();
+                            fallbackRet.put("success", true);
+                            fallbackRet.put("alreadyExists", false);
+                            fallbackRet.put("uri", privateUriStr);
+                            fallbackRet.put("privateUri", privateUriStr);
+                            if (!coverPathStr.isEmpty()) fallbackRet.put("coverPath", coverPathStr);
+                            fallbackRet.put("path", privateUriStr);
+                            return fallbackRet;
+                        }
+                        throw new Exception("Failed to create MediaStore audio entry");
+                    }
+
+                    try (InputStream is = new BufferedInputStream(new FileInputStream(readyFile), 32 * 1024);
+                         OutputStream os = resolver.openOutputStream(itemUri)) {
+                        if (os == null) {
+                            throw new Exception("Failed to open output stream for MediaStore entry");
+                        }
+                        byte[] buf = new byte[32 * 1024];
+                        int n;
+                        while ((n = is.read(buf)) > 0) {
+                            os.write(buf, 0, n);
+                        }
+                        os.flush();
+                    }
+
+                    values.clear();
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 0);
+                    resolver.update(itemUri, values, null, null);
+
+                    MediaScannerConnection.scanFile(
+                        context,
+                        new String[]{publicFile.getAbsolutePath()},
+                        new String[]{mimeType},
+                        null
+                    );
+
                     JSObject ret = new JSObject();
                     ret.put("success", true);
-                    ret.put("alreadyExists", true);
-                    if (existingPublicUri != null) {
-                        ret.put("uri", existingPublicUri.toString());
-                    }
+                    ret.put("alreadyExists", false);
+                    ret.put("uri", itemUri.toString());
                     if (!privateUriStr.isEmpty()) ret.put("privateUri", privateUriStr);
                     if (!coverPathStr.isEmpty()) ret.put("coverPath", coverPathStr);
                     ret.put("path", publicFile.getAbsolutePath());
-                    call.resolve(ret);
-                    return;
-                }
-
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Audio.Media.DISPLAY_NAME, fileName);
-                values.put(MediaStore.Audio.Media.TITLE, title);
-                values.put(MediaStore.Audio.Media.ARTIST, artist);
-                values.put(MediaStore.Audio.Media.ALBUM, album);
-                values.put(MediaStore.Audio.Media.MIME_TYPE, mimeType);
-                values.put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Soundify");
-                values.put(MediaStore.Audio.Media.IS_PENDING, 1);
-
-                Uri itemUri = resolver.insert(collection, values);
-
-                if (itemUri == null) {
-                    if (!privateUriStr.isEmpty()) {
-                        JSObject fallbackRet = new JSObject();
-                        fallbackRet.put("success", true);
-                        fallbackRet.put("alreadyExists", false);
-                        fallbackRet.put("uri", privateUriStr);
-                        fallbackRet.put("privateUri", privateUriStr);
-                        if (!coverPathStr.isEmpty()) fallbackRet.put("coverPath", coverPathStr);
-                        fallbackRet.put("path", privateUriStr);
-                        call.resolve(fallbackRet);
-                        return;
+                    return ret;
+                } else {
+                    File musicDir = new File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                        "Soundify"
+                    );
+                    if (!musicDir.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        musicDir.mkdirs();
                     }
-                    call.reject("Failed to create MediaStore audio entry");
-                    return;
-                }
-
-                try (OutputStream os = resolver.openOutputStream(itemUri)) {
-                    if (os == null) {
-                        call.reject("Failed to open output stream for MediaStore entry");
-                        return;
+                    File outFile = new File(musicDir, fileName);
+                    boolean already = outFile.exists() && outFile.length() > 0;
+                    if (!already) {
+                        Mp3Id3Tagger.copyFileStreaming(readyFile, outFile);
                     }
-                    os.write(audioBytes);
-                    os.flush();
+
+                    MediaScannerConnection.scanFile(
+                        context,
+                        new String[]{outFile.getAbsolutePath()},
+                        new String[]{mimeType},
+                        null
+                    );
+
+                    JSObject ret = new JSObject();
+                    ret.put("success", true);
+                    ret.put("alreadyExists", already);
+                    ret.put("uri", Uri.fromFile(outFile).toString());
+                    if (!privateUriStr.isEmpty()) ret.put("privateUri", privateUriStr);
+                    if (!coverPathStr.isEmpty()) ret.put("coverPath", coverPathStr);
+                    ret.put("path", outFile.getAbsolutePath());
+                    return ret;
                 }
-
-                values.clear();
-                values.put(MediaStore.Audio.Media.IS_PENDING, 0);
-                resolver.update(itemUri, values, null, null);
-
-                MediaScannerConnection.scanFile(
-                    context,
-                    new String[]{publicFile.getAbsolutePath()},
-                    new String[]{mimeType},
-                    null
-                );
-
-                JSObject ret = new JSObject();
-                ret.put("success", true);
-                ret.put("alreadyExists", false);
-                ret.put("uri", itemUri.toString());
-                if (!privateUriStr.isEmpty()) ret.put("privateUri", privateUriStr);
-                if (!coverPathStr.isEmpty()) ret.put("coverPath", coverPathStr);
-                ret.put("path", publicFile.getAbsolutePath());
-                call.resolve(ret);
-            } else {
-                File musicDir = new File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                    "Soundify"
-                );
-                if (!musicDir.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    musicDir.mkdirs();
+            } catch (Exception e) {
+                if (!privateUriStr.isEmpty()) {
+                    JSObject fallbackRet = new JSObject();
+                    fallbackRet.put("success", true);
+                    fallbackRet.put("alreadyExists", false);
+                    fallbackRet.put("uri", privateUriStr);
+                    fallbackRet.put("privateUri", privateUriStr);
+                    if (!coverPathStr.isEmpty()) fallbackRet.put("coverPath", coverPathStr);
+                    fallbackRet.put("path", privateUriStr);
+                    return fallbackRet;
                 }
-                File outFile = new File(musicDir, fileName);
-                boolean already = outFile.exists() && outFile.length() > 0;
-                if (!already) {
-                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                        fos.write(audioBytes);
-                        fos.flush();
-                    }
-                }
-
-                MediaScannerConnection.scanFile(
-                    context,
-                    new String[]{outFile.getAbsolutePath()},
-                    new String[]{mimeType},
-                    null
-                );
-
-                JSObject ret = new JSObject();
-                ret.put("success", true);
-                ret.put("alreadyExists", already);
-                ret.put("uri", Uri.fromFile(outFile).toString());
-                if (!privateUriStr.isEmpty()) ret.put("privateUri", privateUriStr);
-                if (!coverPathStr.isEmpty()) ret.put("coverPath", coverPathStr);
-                ret.put("path", outFile.getAbsolutePath());
-                call.resolve(ret);
+                throw e;
             }
-        } catch (Exception e) {
-            if (!privateUriStr.isEmpty()) {
-                JSObject fallbackRet = new JSObject();
-                fallbackRet.put("success", true);
-                fallbackRet.put("alreadyExists", false);
-                fallbackRet.put("uri", privateUriStr);
-                fallbackRet.put("privateUri", privateUriStr);
-                if (!coverPathStr.isEmpty()) fallbackRet.put("coverPath", coverPathStr);
-                fallbackRet.put("path", privateUriStr);
-                call.resolve(fallbackRet);
-                return;
-            }
-            call.reject("Failed to save audio to device storage: " + e.getMessage(), e);
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            taggedSource.delete();
         }
     }
 

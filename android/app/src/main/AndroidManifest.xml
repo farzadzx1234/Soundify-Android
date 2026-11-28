@@ -46,6 +46,19 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <service
+            android:name=".media.SoundifyAutoBrowseService"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <!-- Media Button Receiver for Headsets, Bluetooth AVRCP and Smartwatches -->
         <receiver
             android:name=".media.MediaButtonReceiver"

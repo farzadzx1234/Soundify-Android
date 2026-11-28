@@ -36,6 +36,15 @@ export interface DeviceSoundifyAudioFile {
 }
 
 function getMediaStorePluginNative(): {
+  beginAudioUpload?: () => Promise<{ uploadId: string }>;
+  appendAudioChunk?: (options: { uploadId: string; base64: string }) => Promise<void>;
+  finishAudioUpload?: (options: Record<string, unknown>) => Promise<{
+    success: boolean;
+    alreadyExists?: boolean;
+    path?: string;
+    uri?: string;
+    privateUri?: string;
+  }>;
   saveAudioToDevice?: (options: Record<string, unknown>) => Promise<{
     success: boolean;
     alreadyExists?: boolean;
@@ -380,19 +389,77 @@ function triggerWebBlobDownload(blob: Blob, fileName: string): boolean {
  * 3. In Web/PWA or upon native failure, initiates a standard browser file download
  *    which saves directly to the user's phone "Download" directory.
  */
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  const subChunkSize = 0x8000;
+  const parts: string[] = [];
+  for (let i = 0; i < bytes.byteLength; i += subChunkSize) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(bytes.byteLength, i + subChunkSize))));
+  }
+  return btoa(parts.join(""));
+}
+
+async function streamBlobToNativePlugin(
+  plugin: NonNullable<ReturnType<typeof getMediaStorePluginNative>>,
+  audioBlob: Blob,
+  meta: {
+    fileName: string;
+    trackId: string;
+    coverBase64: string;
+    lyricsText: string;
+    title: string;
+    artist: string;
+    album: string;
+    mimeType: string;
+  },
+): Promise<{
+  success: boolean;
+  alreadyExists?: boolean;
+  path?: string;
+  uri?: string;
+  privateUri?: string;
+} | null> {
+  if (
+    typeof plugin.beginAudioUpload === "function" &&
+    typeof plugin.appendAudioChunk === "function" &&
+    typeof plugin.finishAudioUpload === "function"
+  ) {
+    const { uploadId } = await plugin.beginAudioUpload();
+    if (!uploadId) return null;
+    const CHUNK_BYTES = 256 * 1024;
+    const total = audioBlob.size;
+    for (let offset = 0; offset < total; offset += CHUNK_BYTES) {
+      const slice = audioBlob.slice(offset, Math.min(total, offset + CHUNK_BYTES));
+      const buf = await slice.arrayBuffer();
+      const b64 = uint8ToBase64(new Uint8Array(buf));
+      await plugin.appendAudioChunk({ uploadId, base64: b64 });
+    }
+    return plugin.finishAudioUpload({ uploadId, ...meta });
+  }
+  if (typeof plugin.saveAudioToDevice === "function") {
+    const base64Data = await blobToBase64(audioBlob);
+    return plugin.saveAudioToDevice({ base64: base64Data, ...meta });
+  }
+  return null;
+}
+
 export async function exportTrackToDeviceStorage(
   track: Track,
   providedBlob?: Blob,
   providedCoverBlob?: Blob,
+  providedLyricsText?: string,
 ): Promise<ExportResult> {
   if (!track || !track.id) {
     return { success: false, method: "web-download", error: "Invalid track data" };
   }
 
   const fileName = getExportFileName(track);
+  const cleanLyricsText = (providedLyricsText || "").trim();
 
-  // Prevent duplicate exports only if NOT saving initial permanent offline copy or if already exported cleanly
-  if (isTrackExported(track.id) && !providedCoverBlob) {
+  // Prevent duplicate exports only if NOT saving initial permanent offline copy or adding cover/lyrics tags
+  if (isTrackExported(track.id) && !providedCoverBlob && !cleanLyricsText) {
     return {
       success: true,
       alreadyExists: true,
@@ -431,27 +498,26 @@ export async function exportTrackToDeviceStorage(
     };
   }
 
-  // 2. If running in native Android APK, attempt direct MediaStore + permanent app-private insertion
+  // 2. If running in native Android APK, stream in 256KB chunks to prevent WebView/JVM OOM crashes
   if (isAndroidNative()) {
     try {
       const mediaStorePlugin = getMediaStorePluginNative();
 
-      if (mediaStorePlugin && typeof mediaStorePlugin.saveAudioToDevice === "function") {
-        const base64Data = await blobToBase64(audioBlob);
+      if (mediaStorePlugin) {
         let coverBase64 = "";
         if (providedCoverBlob instanceof Blob && providedCoverBlob.size > 0 && providedCoverBlob.size <= 1.5 * 1024 * 1024) {
           try {
             coverBase64 = await blobToBase64(providedCoverBlob);
           } catch {}
         }
-        const result = await mediaStorePlugin.saveAudioToDevice({
-          base64: base64Data,
+        const result = await streamBlobToNativePlugin(mediaStorePlugin, audioBlob, {
           fileName,
           trackId: track.id,
           coverBase64,
+          lyricsText: cleanLyricsText,
           title: track.title || "",
           artist: track.artistName || "",
-          album: "Soundify",
+          album: track.album || "Soundify",
           mimeType: "audio/mpeg",
         });
 

@@ -38,11 +38,11 @@ export interface PreservedPlaybackIntent {
 
 type ResilienceListener = (event: NetworkResilienceEvent) => void;
 
-const PROBE_TIMEOUT_MS = 5500;
-const FAST_RECOVERY_INTERVAL_MS = 1500;
-const STEADY_RECOVERY_INTERVAL_MS = 3500;
+const PROBE_TIMEOUT_MS = 2400;
+const FAST_RECOVERY_INTERVAL_MS = 750;
+const STEADY_RECOVERY_INTERVAL_MS = 1800;
 const HEALTHY_HEARTBEAT_INTERVAL_MS = 18000;
-const MAX_FAST_PROBES = 10;
+const MAX_FAST_PROBES = 12;
 
 class NetworkResilienceManager {
   private status: ResilienceStatus = "online";
@@ -89,6 +89,8 @@ class NetworkResilienceManager {
 
     window.addEventListener("online", this.boundOnline);
     window.addEventListener("offline", this.boundOffline);
+    window.addEventListener("focus", this.boundOnline);
+    window.addEventListener("pageshow", this.boundOnline);
 
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.boundVisibility);
@@ -112,6 +114,8 @@ class NetworkResilienceManager {
 
     window.removeEventListener("online", this.boundOnline);
     window.removeEventListener("offline", this.boundOffline);
+    window.removeEventListener("focus", this.boundOnline);
+    window.removeEventListener("pageshow", this.boundOnline);
 
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.boundVisibility);
@@ -262,7 +266,7 @@ class NetworkResilienceManager {
       resolveApiUrl(`/api/health?_ping=${Date.now()}`),
     ];
 
-    for (const url of endpoints) {
+    const probeOne = async (url: string): Promise<number> => {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
       try {
@@ -274,19 +278,23 @@ class NetworkResilienceManager {
           },
           signal: controller.signal,
         });
-        clearTimeout(timeoutId);
-
-        // Any HTTP response from our server (even 401/404/503) proves network reachability
         if (res.status > 0 && res.status < 500) {
-          const latencyMs = Math.round(
+          return Math.round(
             (typeof performance !== "undefined" ? performance.now() : Date.now()) - start,
           );
-          this.reportNetworkSuccess(latencyMs);
-          return true;
         }
-      } catch {
+        throw new Error(`HTTP ${res.status}`);
+      } finally {
         clearTimeout(timeoutId);
       }
+    };
+
+    try {
+      const latencyMs = await Promise.any(endpoints.map(probeOne));
+      this.reportNetworkSuccess(latencyMs);
+      return true;
+    } catch {
+      // Both endpoints unreachable or timed out
     }
 
     // Both endpoints failed to reach the server

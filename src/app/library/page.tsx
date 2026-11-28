@@ -44,7 +44,7 @@ import {
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
-import { formatDuration } from "@/lib/lrc";
+import { formatDuration, formatPlaylistTotalDuration } from "@/lib/lrc";
 import { Button, Glass, Input } from "@/components/GlassControls";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
@@ -179,6 +179,10 @@ export default function LibraryPage() {
     setPlaylistPendingDelete(null);
     setActionErr("");
     if (isCustom) {
+      const targetRec = customPlaylists.find((cp) => cp.id === id);
+      if (targetRec?.cloudPlaylistId) {
+        void api.deletePlaylist(targetRec.cloudPlaylistId).catch(() => {});
+      }
       deleteCustomPlaylist(id);
       return;
     }
@@ -1145,6 +1149,7 @@ export default function LibraryPage() {
                         </h3>
                         <p className="text-xs text-[var(--sf-muted)] tabular-nums">
                           {formatNum(pl.trackCount)} {t("tracksCount")}
+                          {pl.totalDurationSec ? ` • ${formatPlaylistTotalDuration(pl.totalDurationSec, lang)}` : ""}
                         </p>
                       </div>
                     </Link>
@@ -1175,6 +1180,7 @@ export default function LibraryPage() {
                       </h3>
                       <p className="text-xs text-[var(--sf-muted)] tabular-nums">
                         {formatNum(pl.trackCount)} {t("tracksCount")}
+                        {pl.totalDurationSec ? ` • ${formatPlaylistTotalDuration(pl.totalDurationSec, lang)}` : ""}
                       </p>
                     </div>
                   </Link>
@@ -1225,8 +1231,13 @@ export default function LibraryPage() {
                         <h3 className="font-bold text-sm truncate text-[var(--sf-text)]">
                           {lang === "fa" ? mix.titleFa : mix.title}
                         </h3>
-                        <p className="text-[11px] text-[var(--sf-muted)] truncate">
+                        <p className="text-[11px] text-[var(--sf-muted)] truncate tabular-nums">
                           {formatNum(mix.tracks.length)} {t("tracksCount")}
+                          {(() => {
+                            const sec = mix.tracks.reduce((a, tr) => a + (tr.durationSec || 0), 0);
+                            const dur = formatPlaylistTotalDuration(sec, lang);
+                            return dur ? ` • ${dur}` : "";
+                          })()}
                         </p>
                       </div>
                     </Link>

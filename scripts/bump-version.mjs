@@ -50,4 +50,14 @@ if (fs.existsSync(swPath)) {
   fs.writeFileSync(swPath, swText, "utf8");
 }
 
+// 5. Update SoundifyMediaService.java User-Agent & X-App-Version constants
+const mediaServicePath = path.join(rootDir, "android", "app", "src", "main", "java", "com", "soundify", "app", "media", "SoundifyMediaService.java");
+if (fs.existsSync(mediaServicePath)) {
+  let javaText = fs.readFileSync(mediaServicePath, "utf8");
+  javaText = javaText
+    .replace(/APP_USER_AGENT\s*=\s*"Soundify-Android\/[^"]+";/, `APP_USER_AGENT = "Soundify-Android/${nextVersion}";`)
+    .replace(/APP_VERSION_HEADER\s*=\s*"[^"]+";/, `APP_VERSION_HEADER = "${nextVersion}";`);
+  fs.writeFileSync(mediaServicePath, javaText, "utf8");
+}
+
 console.log(`Bumped Soundify Android version to v${nextVersion} (versionCode ${nextBuildCode})`);

@@ -123,6 +123,20 @@ public class MediaSessionPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void updateCarLyric(PluginCall call) {
+        try {
+            String lyricLine = call.getString("lyricLine", "");
+            SoundifyMediaService service = SoundifyMediaService.getInstance();
+            if (service != null) {
+                service.setCarLyricLine(lyricLine != null ? lyricLine : "");
+            }
+            call.resolve();
+        } catch (Throwable ignored) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
     public void updatePlaybackState(PluginCall call) {
         try {
             Boolean isPlaying = call.getBoolean("isPlaying", false);

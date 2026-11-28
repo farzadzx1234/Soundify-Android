@@ -471,9 +471,9 @@ export default function LibraryPage() {
       <div className="mx-auto max-w-7xl w-full overflow-x-hidden space-y-5 sf-fade-up px-1 sm:px-2">
         {/* Apple Music HIG Clean Library Header */}
         <header className="space-y-4 pt-1 sm:pt-2">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="min-w-0 space-y-0.5">
-              <h1 className="text-[26px] sm:text-3xl font-black text-[var(--sf-text)] tracking-tight truncate">
+              <h1 className="text-[24px] sm:text-3xl font-black text-[var(--sf-text)] tracking-tight leading-tight">
                 {t("libraryTitle")}
               </h1>
               <p className="text-xs text-[var(--sf-muted)] font-medium truncate">
@@ -493,7 +493,7 @@ export default function LibraryPage() {
                   variant="filled"
                   onClick={handlePlayAll}
                   icon={<PlayIcon size={16} weight="fill" aria-hidden="true" />}
-                  className="!min-h-[44px] !px-4 text-xs font-bold"
+                  className="!min-h-[40px] !px-4 text-xs font-bold"
                 >
                   {t("playNow")}
                 </Button>
@@ -503,7 +503,7 @@ export default function LibraryPage() {
                   onClick={handleShuffle}
                   icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
                   aria-label={t("shuffle")}
-                  className="!min-h-[44px] !px-3.5 text-xs font-bold"
+                  className="!min-h-[40px] !w-[40px] !p-0 text-xs font-bold"
                 />
               </div>
             )}
@@ -690,8 +690,8 @@ export default function LibraryPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0">
-                  {/* Export All to Device Button */}
+                <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
+                  {/* Export All to Device Button (shows concise label on all screen sizes, zero empty capsule) */}
                   {!selectMode && filteredDownloadedTracks.length > 0 && (
                     <Button
                       type="button"
@@ -700,69 +700,71 @@ export default function LibraryPage() {
                       disabled={exportAllRunning}
                       icon={
                         exportAllRunning ? (
-                          <CircleNotchIcon size={15} className="animate-spin text-indigo-500" aria-hidden="true" />
+                          <CircleNotchIcon size={16} className="animate-spin text-emerald-500" aria-hidden="true" />
                         ) : (
-                          <ArrowLineDownIcon size={15} weight="bold" aria-hidden="true" />
+                          <ArrowLineDownIcon size={16} weight="bold" aria-hidden="true" />
                         )
                       }
-                      className="!min-h-[36px] !px-3 text-xs font-semibold"
+                      className="!min-h-[40px] !px-3.5 text-xs font-bold"
                       title={t("exportAllToDevice")}
                     >
-                      <span className="max-[400px]:hidden">{exportAllRunning ? t("exportingToDevice") : t("exportAllToDevice")}</span>
+                      {exportAllRunning ? t("exportingToDevice") : pickText("Save to Phone", "ذخیره در گوشی")}
                     </Button>
                   )}
 
-                  <Button
-                    type="button"
-                    variant={selectMode ? "filled" : "glass"}
-                    onClick={() => {
-                      setSelectMode(!selectMode);
-                      setSelectedTrackIds(new Set());
-                      setConfirmDeleteSelected(false);
-                    }}
-                    className="!min-h-[36px] !px-3 text-xs font-semibold"
-                  >
-                    {selectMode ? t("cancelSelect") : t("selectMode")}
-                  </Button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      variant={selectMode ? "filled" : "glass"}
+                      onClick={() => {
+                        setSelectMode(!selectMode);
+                        setSelectedTrackIds(new Set());
+                        setConfirmDeleteSelected(false);
+                      }}
+                      className="!min-h-[40px] !px-3.5 text-xs font-bold"
+                    >
+                      {selectMode ? t("cancelSelect") : t("selectMode")}
+                    </Button>
 
-                  {/* View Mode Toggle (List / Grid) anchored on far trailing edge */}
-                  {!selectMode && (
-                    <div className="inline-flex rounded-full bg-black/[0.04] dark:bg-white/[0.06] p-0.5 border border-black/[0.04] dark:border-white/[0.06]">
-                      <button
-                        type="button"
-                        onClick={() => setDownloadViewMode("list")}
-                        aria-label={t("viewModeList")}
-                        title={t("viewModeList")}
-                        className={`p-1.5 rounded-full transition-all cursor-pointer ${
-                          downloadViewMode === "list"
-                            ? "bg-white dark:bg-white/20 text-indigo-500 shadow-sm"
-                            : "text-[var(--sf-muted)] hover:text-[var(--sf-text)]"
-                        }`}
-                      >
-                        <ListDashesIcon size={15} weight="bold" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDownloadViewMode("grid")}
-                        aria-label={t("viewModeGrid")}
-                        title={t("viewModeGrid")}
-                        className={`p-1.5 rounded-full transition-all cursor-pointer ${
-                          downloadViewMode === "grid"
-                            ? "bg-white dark:bg-white/20 text-indigo-500 shadow-sm"
-                            : "text-[var(--sf-muted)] hover:text-[var(--sf-text)]"
-                        }`}
-                      >
-                        <SquaresFourIcon size={15} weight="bold" />
-                      </button>
-                    </div>
-                  )}
+                    {/* View Mode Toggle (List / Grid) anchored on far trailing edge */}
+                    {!selectMode && (
+                      <div className="inline-flex h-10 items-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1 border border-black/[0.06] dark:border-white/[0.09]">
+                        <button
+                          type="button"
+                          onClick={() => setDownloadViewMode("list")}
+                          aria-label={t("viewModeList")}
+                          title={t("viewModeList")}
+                          className={`h-8 w-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                            downloadViewMode === "list"
+                              ? "bg-white text-zinc-950 dark:bg-white dark:text-zinc-950 shadow-sm"
+                              : "text-[var(--sf-muted)] hover:text-[var(--sf-text)]"
+                          }`}
+                        >
+                          <ListDashesIcon size={16} weight="bold" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDownloadViewMode("grid")}
+                          aria-label={t("viewModeGrid")}
+                          title={t("viewModeGrid")}
+                          className={`h-8 w-8 rounded-full flex items-center justify-center transition-all cursor-pointer ${
+                            downloadViewMode === "grid"
+                              ? "bg-white text-zinc-950 dark:bg-white dark:text-zinc-950 shadow-sm"
+                              : "text-[var(--sf-muted)] hover:text-[var(--sf-text)]"
+                          }`}
+                        >
+                          <SquaresFourIcon size={16} weight="bold" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
 
             {/* Contextual Batch Action Bar when selectMode is Active */}
             {selectMode && filteredDownloadedTracks.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/25 sf-fade-up">
+              <div className="sf-content-card flex flex-wrap items-center justify-between gap-2 p-3 rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] sf-fade-up">
                 <div className="flex items-center gap-2">
                   <Button
                     type="button"
@@ -770,12 +772,12 @@ export default function LibraryPage() {
                     onClick={handleSelectAll}
                     icon={
                       selectedTrackIds.size === filteredDownloadedTracks.length && filteredDownloadedTracks.length > 0 ? (
-                        <CheckSquareIcon size={16} weight="fill" className="text-indigo-500" aria-hidden="true" />
+                        <CheckSquareIcon size={17} weight="fill" className="text-emerald-500" aria-hidden="true" />
                       ) : (
-                        <SquareIcon size={16} aria-hidden="true" />
+                        <SquareIcon size={17} aria-hidden="true" />
                       )
                     }
-                    className="!min-h-[34px] !px-2.5 text-xs font-bold"
+                    className="!min-h-[36px] !px-2.5 text-xs font-bold"
                   >
                     {t("selectAll")}
                   </Button>
@@ -866,7 +868,7 @@ export default function LibraryPage() {
                       onClick={() => handleToggleSelectTrack(record.trackId)}
                       className={`flex items-center justify-between gap-3 p-3 sm:px-4 cursor-pointer transition-colors ${
                         isChecked
-                          ? "bg-indigo-500/10 dark:bg-indigo-500/15"
+                          ? "bg-emerald-500/10 dark:bg-emerald-500/12"
                           : "hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
                       }`}
                     >
@@ -881,7 +883,7 @@ export default function LibraryPage() {
                           className="shrink-0 p-1 text-slate-700 dark:text-slate-200"
                         >
                           {isChecked ? (
-                            <CheckSquareIcon size={20} weight="fill" className="text-indigo-500" />
+                            <CheckSquareIcon size={20} weight="fill" className="text-emerald-500" />
                           ) : (
                             <SquareIcon size={20} className="text-[var(--sf-muted)]" />
                           )}
@@ -935,7 +937,7 @@ export default function LibraryPage() {
               </div>
             ) : downloadViewMode === "list" ? (
               /* Apple Music / Spotify Sleek Scannable Row List */
-              <div className="rounded-2xl sf-content-card border border-black/[0.05] dark:border-white/[0.07] shadow-sm divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
+              <div className="rounded-[24px] sf-content-card border border-black/[0.06] dark:border-white/[0.09] shadow-sm divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">
                 {filteredDownloadedTracks.map((record) => {
                   const trackTitle = pickText(record.track.title, record.track.titleFa);
                   const artistTitle = pickText(record.track.artistName, record.track.artistNameFa);
@@ -947,14 +949,14 @@ export default function LibraryPage() {
                     <div
                       key={record.trackId}
                       onClick={() => handlePlayDownloadedTrack(record.track)}
-                      className={`sf-row-press group flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5 sm:py-3 cursor-pointer select-none ${
+                      className={`sf-row-press group flex items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 sm:py-3 cursor-pointer select-none ${
                         isCurrent
-                          ? "bg-indigo-500/[0.08] dark:bg-indigo-500/[0.12]"
+                          ? "bg-emerald-500/[0.09] dark:bg-emerald-500/[0.12]"
                           : "hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
                       }`}
                     >
-                      {/* Leading: Apple Music 44x44 Album Art with Playing Indicator */}
-                      <div className="relative h-11 w-11 sm:h-12 sm:w-12 rounded-[10px] overflow-hidden bg-slate-800 shrink-0 shadow-sm ring-1 ring-black/5 dark:ring-white/10 pointer-events-none">
+                      {/* Leading: Crisp 48x48 Album Art */}
+                      <div className="relative h-12 w-12 rounded-xl overflow-hidden bg-black/[0.08] dark:bg-white/[0.08] shrink-0 shadow-sm ring-1 ring-black/5 dark:ring-white/10 pointer-events-none">
                         <OptimizedTrackImage
                           src={record.track.coverUrl}
                           trackId={record.trackId}
@@ -986,9 +988,9 @@ export default function LibraryPage() {
                       <div className="min-w-0 flex-1 space-y-0.5 text-start">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <p
-                            className={`truncate text-[15px] leading-snug font-semibold ${
+                            className={`truncate text-sm leading-snug font-bold ${
                               isCurrent
-                                ? "text-indigo-600 dark:text-indigo-400 font-bold"
+                                ? "text-emerald-600 dark:text-emerald-400"
                                 : "text-[var(--sf-text)]"
                             }`}
                           >
@@ -996,7 +998,7 @@ export default function LibraryPage() {
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-1.5 text-xs text-[var(--sf-muted)] truncate">
+                        <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--sf-muted)] truncate">
                           <span className="truncate">{artistTitle}</span>
                           <span className="shrink-0 opacity-60">•</span>
                           <span className="shrink-0 font-semibold tabular-nums">
@@ -1012,7 +1014,7 @@ export default function LibraryPage() {
                               <MicrophoneStageIcon
                                 size={12}
                                 weight="fill"
-                                className="text-indigo-400 ms-0.5 shrink-0"
+                                className="text-emerald-400 ms-0.5 shrink-0"
                                 aria-label={t("hasLyricsBadge")}
                               />
                             </span>
@@ -1032,7 +1034,7 @@ export default function LibraryPage() {
                       </div>
 
                       {/* Trailing: Add to Playlist & Direct Delete */}
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1041,9 +1043,9 @@ export default function LibraryPage() {
                           }}
                           aria-label={`${t("addToPlaylist")} ${trackTitle}`}
                           title={t("addToPlaylist")}
-                          className="sf-press h-10 w-10 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[var(--sf-muted)] hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors cursor-pointer"
+                          className="sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full bg-black/[0.04] dark:bg-white/[0.06] flex items-center justify-center text-[var(--sf-text)]/80 hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                         >
-                          <ListPlusIcon size={18} weight="bold" aria-hidden="true" />
+                          <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -1052,9 +1054,9 @@ export default function LibraryPage() {
                             setTrackPendingDelete({ track: record.track, trackId: record.trackId });
                           }}
                           aria-label={`${pickText("Remove download", "حذف دانلود")} ${trackTitle}`}
-                          className="sf-press h-10 w-10 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-rose-500/80 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          className="sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full bg-rose-500/[0.08] flex items-center justify-center text-rose-500 hover:bg-rose-500/15 transition-colors cursor-pointer"
                         >
-                          <TrashIcon size={18} weight="bold" aria-hidden="true" />
+                          <TrashIcon size={17} weight="bold" aria-hidden="true" />
                         </button>
                       </div>
                     </div>

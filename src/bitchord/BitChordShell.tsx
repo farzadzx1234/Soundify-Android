@@ -1,6 +1,6 @@
 "use client";
 
-import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -22,6 +22,11 @@ import { DevicePickerPopover } from "@/components/DevicePickerPopover";
 import { Button, SearchField } from "@/components/GlassControls";
 import { InstallPwaButton } from "@/components/InstallPwaButton";
 import { PlaylistPickerSheet } from "@/components/PlaylistPickerSheet";
+import {
+  PrimaryTabsHost,
+  navigatePrimaryOrFallback,
+  useInstantPathname,
+} from "@/components/PrimaryTabsHost";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -511,7 +516,8 @@ function BitChordSleepTimerSync() {
 }
 
 export function BitChordShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const nextPathname = usePathname();
+  const pathname = useInstantPathname(nextPathname);
   const router = useRouter();
   const { user, openAuthDialog, logout } = useAuth();
   const { lang, dir, toggleLang, t } = useI18n();
@@ -521,19 +527,6 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [connectivityStatus, setConnectivityStatus] = useState<ServerConnectivityStatus>("online");
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [optimisticNav, setOptimisticNav] = useState<{ from: string; to: string } | null>(null);
-
-  useEffect(() => {
-    const routes = ["/", "/explore", "/search", "/library", "/settings"];
-    const timer = window.setTimeout(() => {
-      for (const route of routes) {
-        try {
-          router.prefetch(route);
-        } catch {}
-      }
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [router]);
 
   // Wire global Artist Profile overlay for New UI
   useEffect(() => {
@@ -688,15 +681,12 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
     [t],
   );
 
-  const effectivePathname =
-    optimisticNav && optimisticNav.from === pathname ? optimisticNav.to : pathname;
-
   const activeTabIndex = useMemo(
     () =>
       navItems.findIndex((item) =>
-        item.value === "/" ? effectivePathname === "/" || effectivePathname === "" : effectivePathname.startsWith(item.value),
+        item.value === "/" ? pathname === "/" || pathname === "" : pathname.startsWith(item.value),
       ),
-    [navItems, effectivePathname],
+    [navItems, pathname],
   );
 
   const isSubPage =
@@ -753,6 +743,10 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
                     <li key={item.value}>
                       <Link
                         href={item.href}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigatePrimaryOrFallback(item.href, (h) => router.push(h));
+                        }}
                         aria-current={active ? "page" : undefined}
                         className={`bc-control-btn group flex items-center gap-3 rounded-full px-4 py-2.5 text-[13.5px] ${
                           active
@@ -1074,8 +1068,10 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
           tabIndex={-1}
           className="flex-1 px-3 sm:px-6 pt-2 pb-[max(15.5rem,calc(13.5rem+var(--sab,env(safe-area-inset-bottom,0px))))] lg:pb-32"
         >
-          <div key={pathname} className="bc-page-enter mx-auto w-full max-w-[1600px]">
-            {children}
+          <div className="mx-auto w-full max-w-[1600px]">
+            <PrimaryTabsHost effectivePathname={pathname} enterClassName="bc-page-enter">
+              {children}
+            </PrimaryTabsHost>
           </div>
         </main>
       </div>
@@ -1099,10 +1095,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
           const item = navItems[idx];
           if (item && idx !== activeTabIndex) {
             void triggerHapticFeedback("selection");
-            setOptimisticNav({ from: pathname, to: item.href });
-            startTransition(() => {
-              router.push(item.href);
-            });
+            navigatePrimaryOrFallback(item.href, (h) => router.push(h));
           }
         }}
       />

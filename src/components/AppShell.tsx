@@ -40,6 +40,11 @@ import {
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isBitChordBootActive } from "@/bitchord/designMode";
 import { CarMonitorDisplay } from "./CarMonitorDisplay";
+import {
+  PrimaryTabsHost,
+  navigatePrimaryOrFallback,
+  useInstantPathname,
+} from "./PrimaryTabsHost";
 
 const BitChordShell = dynamic(
   () => import("@/bitchord/BitChordShell").then((m) => m.BitChordShell),
@@ -87,7 +92,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 }
 
 function DefaultAppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const nextPathname = usePathname();
+  const pathname = useInstantPathname(nextPathname);
   const router = useRouter();
   const { user, openAuthDialog, logout } = useAuth();
   const { lang, dir, toggleLang, t } = useI18n();
@@ -645,8 +651,10 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
         )}
 
         <main id="main-content" tabIndex={-1} className="flex-1 px-3 sm:px-6 pt-3 pb-[max(15.5rem,calc(13rem+var(--sab,env(safe-area-inset-bottom,0px))))] md:pb-48 lg:pb-32">
-          <div key={pathname} className="sf-page-enter mx-auto w-full max-w-[1600px]">
-            {children}
+          <div className="mx-auto w-full max-w-[1600px]">
+            <PrimaryTabsHost effectivePathname={pathname} enterClassName="sf-page-enter">
+              {children}
+            </PrimaryTabsHost>
           </div>
         </main>
       </div>
@@ -678,7 +686,13 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
                 <Link
                   key={item.value}
                   href={item.href}
-                  onClick={() => void triggerHapticFeedback("selection")}
+                  onClick={(e) => {
+                    void triggerHapticFeedback("selection");
+                    if (!active) {
+                      e.preventDefault();
+                      navigatePrimaryOrFallback(item.href, (h) => router.push(h));
+                    }
+                  }}
                   aria-label={item.label}
                   aria-current={active ? "page" : undefined}
                   className={`sf-press group relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-2xl cursor-pointer outline-none select-none touch-manipulation [-webkit-user-select:none] [-webkit-touch-callout:none] ${

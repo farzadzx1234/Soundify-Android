@@ -115,46 +115,9 @@
 :root[data-ui-skin="bitchord"] .sf-content-card {
   contain: layout style;
   transition:
-    transform 0.18s var(--bc-ease-spring),
-    background-color 0.16s ease,
-    border-color 0.16s ease;
-}
-
-/* Unify Library tab pills & buttons with Liquid Glass aesthetic */
-:root[data-ui-skin="bitchord"] .sf-tab-pill {
-  background: rgba(255, 255, 255, 0.06) !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
-  color: rgba(255, 255, 255, 0.72) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-:root[data-ui-skin="bitchord"] .sf-tab-pill[data-active="true"] {
-  background: rgba(255, 255, 255, 0.94) !important;
-  border-color: rgba(255, 255, 255, 1) !important;
-  color: #09090b !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 6px 20px rgba(0, 0, 0, 0.32) !important;
-}
-
-:root[data-ui-skin="bitchord"] .sf-tab-pill[data-active="true"] svg {
-  color: #09090b !important;
-}
-
-:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill {
-  background: rgba(15, 23, 42, 0.05) !important;
-  border-color: rgba(15, 23, 42, 0.08) !important;
-  color: #52525b !important;
-}
-
-:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill[data-active="true"] {
-  background: #18181b !important;
-  border-color: #18181b !important;
-  color: #ffffff !important;
-}
-
-:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill[data-active="true"] svg {
-  color: #ffffff !important;
+    transform 0.16s var(--bc-ease-spring),
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 :root[data-ui-skin="bitchord"] .sf-content-card:active {
@@ -214,9 +177,31 @@
 @media (max-width: 768px), (pointer: coarse) {
   .bc-pill-glass,
   .bc-mini-pill {
-    backdrop-filter: blur(12px) saturate(1.65) brightness(1.03) !important;
-    -webkit-backdrop-filter: blur(12px) saturate(1.65) brightness(1.03) !important;
-    will-change: transform;
+    background: rgba(20, 20, 26, 0.76) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 8px 24px rgba(0, 0, 0, 0.45) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+  }
+  .bc-pill-glass::before,
+  .bc-mini-pill::before,
+  :root[data-ui-skin="bitchord"] .bc-segmented-glass::before {
+    display: none !important;
+  }
+  :root[data-ui-skin="bitchord"] .bc-segmented-glass,
+  :root[data-ui-skin="bitchord"] .bc-menu-glass,
+  :root[data-ui-skin="bitchord"] .sf-dialog,
+  :root[data-ui-skin="bitchord"] .sf-picker-dialog > div,
+  :root[data-ui-skin="bitchord"] .sf-device-picker-dialog > div {
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+  }
+  :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .bc-pill-glass,
+  :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .bc-mini-pill {
+    background: rgba(250, 250, 254, 0.88) !important;
+    border: 1px solid rgba(15, 23, 42, 0.1) !important;
   }
 }
 

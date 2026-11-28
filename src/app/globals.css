@@ -551,8 +551,8 @@ dialog.sf-device-picker-dialog::backdrop {
 
 @media (max-width: 768px), (pointer: coarse) {
   .sf-glass-chrome {
-    -webkit-backdrop-filter: blur(12px) saturate(130%) !important;
-    backdrop-filter: blur(12px) saturate(130%) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    backdrop-filter: blur(8px) !important;
   }
 }
 
@@ -616,8 +616,8 @@ dialog.sf-device-picker-dialog::backdrop {
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.95),
       0 8px 28px rgba(15, 23, 42, 0.14) !important;
-    -webkit-backdrop-filter: blur(16px) saturate(150%) !important;
-    backdrop-filter: blur(16px) saturate(150%) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    backdrop-filter: blur(8px) !important;
     contain: layout style;
   }
   :root[data-resolved-theme="dark"] .sf-dock-glass,

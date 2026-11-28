@@ -303,7 +303,7 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
 
-                webView.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null);
+                webView.setLayerType(android.view.View.LAYER_TYPE_NONE, null);
                 WebSettings settings = webView.getSettings();
                 // Thermal & memory optimization: disable offscreen pre-rasterization to prevent GPU overheating during background playback
                 settings.setOffscreenPreRaster(false);

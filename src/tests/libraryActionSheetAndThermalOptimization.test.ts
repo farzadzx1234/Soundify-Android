@@ -191,7 +191,7 @@ describe("Library, Action Sheet Dismiss, FastStart & Thermal Performance Audit",
       expect(code).toContain('html[data-app-state="background"] *');
       expect(code).toContain("animation-play-state: paused !important;");
       expect(code).toContain("backdrop-filter: none !important;");
-      expect(code).toContain("blur(12px) saturate(130%) !important;");
+      expect(code).toContain("blur(8px) !important;");
     });
   });
 });

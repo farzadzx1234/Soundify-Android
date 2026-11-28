@@ -171,6 +171,10 @@ export function resolveMediaUrl(url: string | null | undefined): string {
     return ensureAppVersion(url);
   }
 
+  if (url.startsWith("content://") || url.startsWith("file://")) {
+    return url;
+  }
+
   // Preserve local bundled static assets so they load directly from APK / public assets
   if (
     url.startsWith("/covers/") ||

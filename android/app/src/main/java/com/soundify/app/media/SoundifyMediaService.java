@@ -88,10 +88,11 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_SEEK = "com.soundify.app.action.SEEK";
     public static final String ACTION_UPDATE_METADATA = "com.soundify.app.action.UPDATE_METADATA";
     public static final String ACTION_PLAY_NATIVE_STREAM = "com.soundify.app.action.PLAY_NATIVE_STREAM";
+    public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.0.53";
-    private static final String APP_VERSION_HEADER = "1.0.53";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.0.54";
+    private static final String APP_VERSION_HEADER = "1.0.54";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -1029,6 +1030,127 @@ public class SoundifyMediaService extends Service {
         return instance;
     }
 
+    public interface AutoStateListener {
+        void onAutoStateChanged();
+    }
+
+    public static final class AutoStateSnapshot {
+        public final String trackId;
+        public final String title;
+        public final String artist;
+        public final String album;
+        public final String coverUrl;
+        public final boolean isPlaying;
+        public final long positionMs;
+        public final long durationMs;
+        public final float playbackSpeed;
+        public final boolean shuffle;
+        public final String repeatMode;
+        public final boolean hasPrevious;
+        public final boolean hasNext;
+
+        AutoStateSnapshot(
+            String trackId,
+            String title,
+            String artist,
+            String album,
+            String coverUrl,
+            boolean isPlaying,
+            long positionMs,
+            long durationMs,
+            float playbackSpeed,
+            boolean shuffle,
+            String repeatMode,
+            boolean hasPrevious,
+            boolean hasNext
+        ) {
+            this.trackId = trackId;
+            this.title = title;
+            this.artist = artist;
+            this.album = album;
+            this.coverUrl = coverUrl;
+            this.isPlaying = isPlaying;
+            this.positionMs = positionMs;
+            this.durationMs = durationMs;
+            this.playbackSpeed = playbackSpeed;
+            this.shuffle = shuffle;
+            this.repeatMode = repeatMode;
+            this.hasPrevious = hasPrevious;
+            this.hasNext = hasNext;
+        }
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<AutoStateListener> autoStateListeners =
+        new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void registerAutoStateListener(AutoStateListener listener) {
+        if (listener != null) {
+            autoStateListeners.addIfAbsent(listener);
+        }
+    }
+
+    public static void unregisterAutoStateListener(AutoStateListener listener) {
+        if (listener != null) {
+            autoStateListeners.remove(listener);
+        }
+    }
+
+    private void notifyAutoStateListeners() {
+        for (AutoStateListener l : autoStateListeners) {
+            try {
+                l.onAutoStateChanged();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public AutoStateSnapshot getAutoStateSnapshot() {
+        long durMs = currentDurationSec > 0 ? Math.round(currentDurationSec * 1000.0) : 0L;
+        long posMs = Math.max(0L, Math.round(currentPositionSec * 1000.0));
+        if (nativeAudioActive && nativePlayer != null) {
+            try {
+                posMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                long nd = nativePlayer.getDuration();
+                if (nd > 0 && nd != androidx.media3.common.C.TIME_UNSET) {
+                    durMs = nd;
+                }
+            } catch (Throwable ignored) {}
+        }
+        String effectiveAlbum = (currentCarLyricLine != null && !currentCarLyricLine.isEmpty())
+            ? currentCarLyricLine
+            : currentAlbum;
+        return new AutoStateSnapshot(
+            currentTrackId != null ? currentTrackId : "",
+            currentTitle != null && !currentTitle.isEmpty() ? currentTitle : "Soundify",
+            currentArtist != null ? currentArtist : "",
+            effectiveAlbum != null ? effectiveAlbum : "",
+            currentCoverUrl != null ? currentCoverUrl : "",
+            isPlaying,
+            posMs,
+            durMs,
+            (float) (currentPlaybackRate > 0 ? currentPlaybackRate : 1.0),
+            nativeShuffle,
+            nativeRepeatMode,
+            !nativeQueue.isEmpty() || (currentTitle != null && !currentTitle.isEmpty()),
+            !nativeQueue.isEmpty() || (currentTitle != null && !currentTitle.isEmpty())
+        );
+    }
+
+    public void setShuffleFromCar(final boolean shuffle) {
+        nativeShuffle = shuffle;
+        JSObject data = new JSObject();
+        data.put("shuffle", shuffle);
+        MediaSessionPlugin.sendMediaAction("setShuffle", data);
+        notifyAutoStateListeners();
+    }
+
+    public void setRepeatFromCar(final String mode) {
+        nativeSetRepeatMode(mode);
+        JSObject data = new JSObject();
+        data.put("repeatMode", nativeRepeatMode);
+        MediaSessionPlugin.sendMediaAction("setRepeatMode", data);
+        notifyAutoStateListeners();
+    }
+
     public interface SessionTokenListener {
         void onTokenReady(MediaSession.Token token);
     }
@@ -1157,6 +1279,14 @@ public class SoundifyMediaService extends Service {
                     );
                 }
                 ensureForegroundNotification();
+                break;
+
+            case ACTION_PLAY_CAR_MEDIA_ID:
+                String carMediaId = intent.getStringExtra("mediaId");
+                ensureForegroundNotification();
+                if (carMediaId != null && !carMediaId.isEmpty()) {
+                    playFromCarMediaId(carMediaId);
+                }
                 break;
 
             case ACTION_SYNC_STATE:
@@ -1874,9 +2004,11 @@ public class SoundifyMediaService extends Service {
 
         applyPlaybackState();
         updateNotification();
+        notifyAutoStateListeners();
     }
 
     private void applyMediaMetadata() {
+        notifyAutoStateListeners();
         if (mediaSession == null) return;
         try {
             String effectiveAlbum = (currentCarLyricLine != null && !currentCarLyricLine.isEmpty())
@@ -3163,6 +3295,53 @@ public class SoundifyMediaService extends Service {
                         coverUri,
                         0.0,
                         tid
+                    );
+                    return;
+                }
+            } else if (rawId.startsWith("local:")) {
+                String contentUri = rawId.substring("local:".length());
+                if (contentUri.startsWith("content://")) {
+                    String title = "Device Audio";
+                    String artist = "On Device";
+                    String coverUri = "";
+                    try (android.database.Cursor c = getContentResolver().query(
+                        android.net.Uri.parse(contentUri),
+                        new String[] {
+                            android.provider.MediaStore.Audio.Media.TITLE,
+                            android.provider.MediaStore.Audio.Media.ARTIST,
+                            android.provider.MediaStore.Audio.Media.ALBUM_ID,
+                            android.provider.MediaStore.Audio.Media.DURATION
+                        },
+                        null,
+                        null,
+                        null
+                    )) {
+                        if (c != null && c.moveToFirst()) {
+                            String t = c.getString(0);
+                            String a = c.getString(1);
+                            long albumId = c.getLong(2);
+                            if (t != null && !t.isEmpty()) title = t;
+                            if (a != null && !a.isEmpty() && !"<unknown>".equalsIgnoreCase(a)) artist = a;
+                            if (albumId > 0) {
+                                coverUri = android.content.ContentUris.withAppendedId(
+                                    android.net.Uri.parse("content://media/external/audio/albumart"),
+                                    albumId
+                                ).toString();
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    playNativeStream(
+                        contentUri,
+                        "",
+                        0.0,
+                        1.0f,
+                        currentNativeVolume,
+                        title,
+                        artist,
+                        "On Device",
+                        coverUri,
+                        0.0,
+                        rawId
                     );
                     return;
                 }

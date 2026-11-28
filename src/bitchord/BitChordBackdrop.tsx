@@ -49,9 +49,9 @@ export function BitChordBackdrop() {
       data-paused={paused || expanded ? "true" : "false"}
       className="pointer-events-none fixed inset-0 -z-10 overflow-hidden contain-strict bg-[#f4f4f6] dark:bg-[#09090b] transition-colors duration-700"
     >
-      {/* Dynamic Artwork-Tinted Atmospheric Wash (Dark Mode) */}
+      {/* Dynamic Artwork-Tinted Atmospheric Wash (Dark Mode — static on mobile so backdrop-filter never re-blurs at idle) */}
       <div
-        className="bc-ambient-breathe hidden dark:block absolute -top-[18%] inset-x-[-10%] h-[70vh] opacity-45 transition-opacity duration-700"
+        className="md:bc-ambient-breathe hidden dark:block absolute -top-[18%] inset-x-[-10%] h-[70vh] opacity-45 transition-opacity duration-700"
         style={{
           backgroundImage: `radial-gradient(ellipse 75% 65% at 25% 20%, ${palette.ambientLeft}, transparent 70%), radial-gradient(ellipse 70% 60% at 78% 18%, ${palette.ambientRight}, transparent 72%)`,
         }}

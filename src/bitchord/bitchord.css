@@ -105,7 +105,9 @@
 :root[data-ui-skin="bitchord"] .track-list-row {
   border-radius: 18px;
   contain: layout style;
-  transition: transform 0.18s var(--bc-ease-spring), background-color 0.15s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+  transition: transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1), background-color 0.15s ease;
 }
 
 :root[data-ui-skin="bitchord"] .track-list-row:active {
@@ -114,8 +116,10 @@
 
 :root[data-ui-skin="bitchord"] .sf-content-card {
   contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 230px;
   transition:
-    transform 0.16s var(--bc-ease-spring),
+    transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1),
     background-color 0.15s ease,
     border-color 0.15s ease;
 }
@@ -305,7 +309,11 @@
 }
 
 .bc-control-btn {
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, background-color 0.18s ease;
+  transition:
+    transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1),
+    opacity 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.2s ease;
 }
 
 .bc-control-btn:active {

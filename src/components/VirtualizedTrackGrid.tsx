@@ -24,7 +24,7 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
   className = "",
   estimatedRowHeight = 350,
   overscanRows = 2,
-  threshold = 100,
+  threshold = 12,
   autoExpand = false,
 }: VirtualizedTrackGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);

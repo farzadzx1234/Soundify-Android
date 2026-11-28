@@ -76,6 +76,7 @@ import {
   startSleepTimerMinutes,
   useSleepTimer,
 } from "./sleepTimer";
+import { computeBestPartSeconds } from "./bestPart";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 900px)";
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
@@ -146,6 +147,7 @@ function BitChordPillScrubber({
   const { currentTime, duration } = usePlayerProgress();
   const safeDuration = Math.max(1, duration || defaultDuration || 1);
   const [scrubVal, setScrubVal] = useState<number | null>(null);
+  const [showTotalDuration, setShowTotalDuration] = useState(false);
 
   useEffect(() => {
     if (scrubVal === null) return;
@@ -228,11 +230,67 @@ function BitChordPillScrubber({
             {statusLabel}
           </span>
         )}
-        <span>-{formatDuration(remaining)}</span>
+        <button
+          type="button"
+          onClick={() => {
+            void triggerHapticFeedback("selection");
+            setShowTotalDuration((v) => !v);
+          }}
+          aria-label="Toggle remaining or total time"
+          className="cursor-pointer rounded px-1 py-0.5 text-white/65 hover:text-white transition-colors"
+        >
+          {showTotalDuration ? formatDuration(safeDuration) : `-${formatDuration(remaining)}`}
+        </button>
       </div>
     </div>
   );
 }
+
+const BitChordBestPartButton = React.memo(function BitChordBestPartButton({
+  className = "",
+}: {
+  className?: string;
+}) {
+  const { currentTrack, lyrics, isCrossfading, seek } = usePlayer();
+  const { currentTime, duration } = usePlayerProgress();
+  const { t } = useI18n();
+  const [tappedTrackId, setTappedTrackId] = useState<string | null>(null);
+
+  const trackId = currentTrack?.id || "";
+  const bestPart = useMemo(
+    () => computeBestPartSeconds(currentTrack, duration, lyrics),
+    [currentTrack, duration, lyrics],
+  );
+  const targetSec = bestPart?.seconds ?? null;
+
+  const visible =
+    targetSec !== null &&
+    !isCrossfading &&
+    tappedTrackId !== trackId &&
+    currentTime < targetSec - 2;
+
+  if (!visible || targetSec === null) return null;
+
+  return (
+    <button
+      type="button"
+      data-best-part-btn="true"
+      onClick={() => {
+        void triggerHapticFeedback("selection");
+        setTappedTrackId(trackId);
+        seek(targetSec);
+      }}
+      aria-label={t("jumpToBestPart")}
+      className={`bc-control-btn bc-menu-glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 min-h-[36px] text-[12px] font-bold text-white border border-white/25 bg-white/14 hover:bg-white/22 shadow-[0_8px_24px_rgba(0,0,0,0.38)] cursor-pointer ${className}`}
+    >
+      <MusicNoteSimpleIcon size={14} weight="fill" className="text-emerald-300 shrink-0" aria-hidden="true" />
+      <span>{t("bestPart")}</span>
+      <span dir="ltr" className="text-[11px] font-mono tabular-nums text-white/70">
+        {formatDuration(targetSec)}
+      </span>
+    </button>
+  );
+});
 
 function BitChordVolumeBar({
   volume,
@@ -1285,6 +1343,10 @@ export function BitChordNowPlaying() {
                     </div>
                   </div>
 
+                  <div className="flex justify-center -mt-3 mb-1">
+                    <BitChordBestPartButton />
+                  </div>
+
                   <div className="w-full max-w-[390px] space-y-4">
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
@@ -1596,6 +1658,11 @@ export function BitChordNowPlaying() {
                         />
                       </div>
                     )}
+                  </div>
+                  <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 flex justify-center px-4">
+                    <div className="pointer-events-auto">
+                      <BitChordBestPartButton />
+                    </div>
                   </div>
                 </div>
 

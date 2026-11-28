@@ -153,6 +153,7 @@ export function BitChordMiniPlayer() {
     isPlaying,
     isBuffering,
     isCrossfading,
+    crossfadeFromTrack,
     duration,
     volume,
     muted,
@@ -395,15 +396,36 @@ export function BitChordMiniPlayer() {
               className={`${trackAnimDir === "prev" ? "bc-track-prev" : "bc-track-next"} flex items-center gap-2.5 min-w-0 flex-1`}
             >
               <div className="relative h-10 w-10 rounded-[8px] overflow-hidden shadow-md ring-1 ring-black/10 dark:ring-white/15 shrink-0">
-                <OptimizedTrackImage
-                  src={currentTrack.coverUrl}
-                  trackId={currentTrack.id}
-                  trackTitle={currentTrack.title}
-                  artistName={currentTrack.artistName}
-                  pageUrl={currentTrack.pageUrl}
-                  alt={title}
-                  className="h-full w-full object-cover"
-                />
+                <div
+                  key={currentTrack.id}
+                  className={`h-full w-full ${isCrossfading && crossfadeFromTrack ? "sf-automix-artwork-in" : ""}`}
+                >
+                  <OptimizedTrackImage
+                    src={currentTrack.coverUrl}
+                    trackId={currentTrack.id}
+                    trackTitle={currentTrack.title}
+                    artistName={currentTrack.artistName}
+                    pageUrl={currentTrack.pageUrl}
+                    alt={title}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
+                  <div
+                    aria-hidden="true"
+                    className="sf-automix-dissolve-out pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                  >
+                    <OptimizedTrackImage
+                      src={crossfadeFromTrack.coverUrl}
+                      trackId={crossfadeFromTrack.id}
+                      trackTitle={crossfadeFromTrack.title}
+                      artistName={crossfadeFromTrack.artistName}
+                      pageUrl={crossfadeFromTrack.pageUrl}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="min-w-0 flex-1 text-start">
@@ -458,15 +480,36 @@ export function BitChordMiniPlayer() {
             className="flex items-center gap-3 min-w-0 w-56 xl:w-64 text-start cursor-pointer group shrink-0"
           >
             <div className="relative h-11 w-11 rounded-[10px] overflow-hidden shadow-md ring-1 ring-black/10 dark:ring-white/15 shrink-0 transition-transform duration-200 group-hover:scale-105">
-              <OptimizedTrackImage
-                src={currentTrack.coverUrl}
-                trackId={currentTrack.id}
-                trackTitle={currentTrack.title}
-                artistName={currentTrack.artistName}
-                pageUrl={currentTrack.pageUrl}
-                alt={title}
-                className="h-full w-full object-cover"
-              />
+              <div
+                key={currentTrack.id}
+                className={`h-full w-full ${isCrossfading && crossfadeFromTrack ? "sf-automix-artwork-in" : ""}`}
+              >
+                <OptimizedTrackImage
+                  src={currentTrack.coverUrl}
+                  trackId={currentTrack.id}
+                  trackTitle={currentTrack.title}
+                  artistName={currentTrack.artistName}
+                  pageUrl={currentTrack.pageUrl}
+                  alt={title}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+              {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
+                <div
+                  aria-hidden="true"
+                  className="sf-automix-dissolve-out pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                >
+                  <OptimizedTrackImage
+                    src={crossfadeFromTrack.coverUrl}
+                    trackId={crossfadeFromTrack.id}
+                    trackTitle={crossfadeFromTrack.title}
+                    artistName={crossfadeFromTrack.artistName}
+                    pageUrl={crossfadeFromTrack.pageUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate font-bold text-sm text-slate-900 dark:text-white">{title}</p>

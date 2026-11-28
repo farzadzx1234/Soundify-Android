@@ -296,17 +296,15 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
 
   return (
     <div className="relative aspect-square w-full h-full overflow-hidden bg-slate-800/40 select-none">
-      {/* Blur/Color Skeleton Placeholder with Shimmer */}
+      {/* Static radial placeholder (zero idle GPU pulse/shimmer across scroll grids) */}
       {!isLoaded && !hasError && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 z-0 animate-pulse"
+          className="absolute inset-0 z-0"
           style={{
-            background: `radial-gradient(circle at 50% 50%, ${accentColor}44 0%, rgba(15, 23, 42, 0.6) 100%)`,
+            background: `radial-gradient(circle at 50% 50%, ${accentColor}38 0%, rgba(15, 23, 42, 0.55) 100%)`,
           }}
-        >
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/[0.08] to-transparent sf-skeleton-shimmer" />
-        </div>
+        />
       )}
 
       {/* Fallback Glass Music Disc Container on Error */}

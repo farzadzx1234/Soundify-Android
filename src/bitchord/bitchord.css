@@ -104,19 +104,57 @@
 
 :root[data-ui-skin="bitchord"] .track-list-row {
   border-radius: 18px;
-  transition: transform 0.22s var(--bc-ease-spring), background-color 0.18s ease;
+  contain: layout style;
+  transition: transform 0.18s var(--bc-ease-spring), background-color 0.15s ease;
 }
 
 :root[data-ui-skin="bitchord"] .track-list-row:active {
-  transform: scale3d(0.982, 0.982, 1);
+  transform: scale3d(0.985, 0.985, 1);
 }
 
 :root[data-ui-skin="bitchord"] .sf-content-card {
+  contain: layout style;
   transition:
-    transform 0.24s var(--bc-ease-spring),
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    box-shadow 0.24s var(--bc-ease-out);
+    transform 0.18s var(--bc-ease-spring),
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+/* Unify Library tab pills & buttons with Liquid Glass aesthetic */
+:root[data-ui-skin="bitchord"] .sf-tab-pill {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:root[data-ui-skin="bitchord"] .sf-tab-pill[data-active="true"] {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-color: rgba(255, 255, 255, 1) !important;
+  color: #09090b !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 6px 20px rgba(0, 0, 0, 0.32) !important;
+}
+
+:root[data-ui-skin="bitchord"] .sf-tab-pill[data-active="true"] svg {
+  color: #09090b !important;
+}
+
+:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill {
+  background: rgba(15, 23, 42, 0.05) !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+  color: #52525b !important;
+}
+
+:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill[data-active="true"] {
+  background: #18181b !important;
+  border-color: #18181b !important;
+  color: #ffffff !important;
+}
+
+:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill[data-active="true"] svg {
+  color: #ffffff !important;
 }
 
 :root[data-ui-skin="bitchord"] .sf-content-card:active {
@@ -593,19 +631,17 @@
 
 @keyframes bc-page-enter {
   from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0) scale3d(0.992, 0.992, 1);
+    opacity: 0.65;
+    transform: translate3d(0, 5px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 :root[data-ui-skin="bitchord"] .bc-page-enter {
-  animation: bc-page-enter 0.28s var(--bc-ease-spring) both;
-  backface-visibility: hidden;
-  will-change: transform, opacity;
+  animation: bc-page-enter 0.15s var(--bc-ease-out) both;
 }
 
 :root[data-ui-skin="bitchord"] .bc-page-enter > .sf-fade-up {

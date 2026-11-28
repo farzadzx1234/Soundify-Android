@@ -90,8 +90,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_NATIVE_STREAM = "com.soundify.app.action.PLAY_NATIVE_STREAM";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.0.49";
-    private static final String APP_VERSION_HEADER = "1.0.49";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.0.50";
+    private static final String APP_VERSION_HEADER = "1.0.50";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -1029,6 +1029,30 @@ public class SoundifyMediaService extends Service {
         return instance;
     }
 
+    public interface SessionTokenListener {
+        void onTokenReady(MediaSession.Token token);
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<SessionTokenListener> sessionTokenListeners =
+        new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void registerSessionTokenListener(SessionTokenListener listener) {
+        if (listener == null) return;
+        sessionTokenListeners.addIfAbsent(listener);
+        SoundifyMediaService current = instance;
+        if (current != null && current.mediaSession != null) {
+            try {
+                listener.onTokenReady(current.mediaSession.getSessionToken());
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void unregisterSessionTokenListener(SessionTokenListener listener) {
+        if (listener != null) {
+            sessionTokenListeners.remove(listener);
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -1039,6 +1063,14 @@ public class SoundifyMediaService extends Service {
         initAudioManager();
         initWakeLock();
         registerBecomingNoisyReceiver();
+        if (mediaSession != null) {
+            MediaSession.Token token = mediaSession.getSessionToken();
+            for (SessionTokenListener l : sessionTokenListeners) {
+                try {
+                    l.onTokenReady(token);
+                } catch (Throwable ignored) {}
+            }
+        }
     }
 
     @Override
@@ -1417,6 +1449,43 @@ public class SoundifyMediaService extends Service {
             @Override
             public void onPlayFromMediaId(String mediaId, android.os.Bundle extras) {
                 playFromCarMediaId(mediaId);
+            }
+
+            @Override
+            public void onPlayFromSearch(String query, android.os.Bundle extras) {
+                String q = query != null ? query.trim().toLowerCase(java.util.Locale.ROOT) : "";
+                if (q.isEmpty()) {
+                    handleAction(new Intent(ACTION_PLAY));
+                    return;
+                }
+                for (BrowseTrackInfo entry : getQueueEntriesForBrowse()) {
+                    if ((entry.title != null && entry.title.toLowerCase(java.util.Locale.ROOT).contains(q))
+                        || (entry.artist != null && entry.artist.toLowerCase(java.util.Locale.ROOT).contains(q))) {
+                        playFromCarMediaId("queue:" + entry.id);
+                        return;
+                    }
+                }
+                java.io.File privateDir = new java.io.File(getFilesDir(), "soundify_offline");
+                java.io.File[] files = privateDir.listFiles();
+                if (files != null) {
+                    for (java.io.File f : files) {
+                        if (!f.isFile() || !f.getName().endsWith(".meta.json")) continue;
+                        try {
+                            String raw = new String(
+                                java.nio.file.Files.readAllBytes(f.toPath()),
+                                java.nio.charset.StandardCharsets.UTF_8
+                            );
+                            JSONObject meta = new JSONObject(raw);
+                            String t = meta.optString("title", "").toLowerCase(java.util.Locale.ROOT);
+                            String a = meta.optString("artist", "").toLowerCase(java.util.Locale.ROOT);
+                            String tid = meta.optString("trackId", "");
+                            if (!tid.isEmpty() && (t.contains(q) || a.contains(q))) {
+                                playFromCarMediaId("offline:" + tid);
+                                return;
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
             }
 
             @Override
@@ -1813,6 +1882,8 @@ public class SoundifyMediaService extends Service {
                 PlaybackState.ACTION_SKIP_TO_NEXT |
                 PlaybackState.ACTION_SKIP_TO_PREVIOUS |
                 PlaybackState.ACTION_SEEK_TO |
+                PlaybackState.ACTION_PLAY_FROM_MEDIA_ID |
+                PlaybackState.ACTION_PLAY_FROM_SEARCH |
                 PlaybackState.ACTION_STOP;
 
             int state = isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;

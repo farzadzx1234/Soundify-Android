@@ -66,6 +66,21 @@ function getMediaStorePluginNative(): {
     artist?: string;
   }) => Promise<{ success?: boolean; prompted?: boolean } | void>;
   deleteAllOfflineFiles?: () => Promise<{ success?: boolean; prompted?: boolean } | void>;
+  listDeviceAudioFiles?: () => Promise<{
+    permissionDenied?: boolean;
+    tracks?: Array<{
+      id: string;
+      mediaId?: number;
+      title: string;
+      artistName: string;
+      album?: string;
+      durationSec: number;
+      contentUri: string;
+      albumArtUri?: string;
+      sizeBytes?: number;
+      fileName?: string;
+    }>;
+  }>;
 } | null {
   if (!isAndroidNative()) return null;
   const win =
@@ -92,6 +107,52 @@ export async function listDeviceSoundifyAudioFiles(): Promise<DeviceSoundifyAudi
     return Array.isArray(res?.files) ? res.files.filter((f) => Boolean(f?.uri && f?.fileName)) : [];
   } catch {
     return [];
+  }
+}
+
+export async function listAllDeviceMusicTracks(): Promise<{ permissionDenied: boolean; tracks: Track[] }> {
+  try {
+    const plugin = getMediaStorePluginNative();
+    if (!plugin?.listDeviceAudioFiles) {
+      return { permissionDenied: false, tracks: [] };
+    }
+    const res = await plugin.listDeviceAudioFiles();
+    if (res?.permissionDenied) {
+      return { permissionDenied: true, tracks: [] };
+    }
+    const raw = Array.isArray(res?.tracks) ? res.tracks : [];
+    const tracks: Track[] = raw
+      .filter((item) => Boolean(item?.contentUri && item?.id))
+      .map((item) => ({
+        id: item.id,
+        title: item.title || item.fileName || "Audio Track",
+        titleFa: item.title || item.fileName || "قطعه صوتی",
+        artistId: `local-${(item.artistName || "unknown").toLowerCase().replace(/\s+/g, "-")}`,
+        artistName: item.artistName || "Unknown Artist",
+        artistNameFa: item.artistName || "هنرمند ناشناس",
+        artistAvatarColor: "#10b981",
+        album: item.album || "Local Music",
+        albumFa: item.album || "آهنگ‌های دستگاه",
+        genre: "Local",
+        mood: "Device",
+        durationSec: Math.max(1, Number(item.durationSec) || 180),
+        audioUrl: item.contentUri,
+        coverUrl: item.albumArtUri || "/images/logo-icon.png",
+        accentColor: "#10b981",
+        waveform: [0.35, 0.55, 0.72, 0.48, 0.8, 0.62, 0.45, 0.7, 0.52, 0.65],
+        hasLyrics: false,
+        lyricsSource: "none",
+        playsCount: 0,
+        likesCount: 0,
+        repostsCount: 0,
+        likedByMe: false,
+        repostedByMe: false,
+        uploadedBy: "device",
+        createdAt: new Date().toISOString(),
+      }));
+    return { permissionDenied: false, tracks };
+  } catch {
+    return { permissionDenied: false, tracks: [] };
   }
 }
 

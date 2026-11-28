@@ -65,6 +65,7 @@ import {
   updateAndroidPlaybackState,
   blobUrlToJpegDataUrl,
 } from "@/lib/androidMediaSession";
+import { getCarCompanionNative } from "@/lib/carCompanion";
 import { recordListeningEvent } from "@/lib/listeningPersonalization";
 import {
   isNativeAudioAvailable,
@@ -5466,6 +5467,93 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         : "";
     void updateAndroidCarLyric(lineText);
   }, [activeLyricIndex, isPlaying, lyrics]);
+
+  // Car Bluetooth Companion Host (streams cover + LRC + playback state to connected Android car monitor)
+  const lastCompanionTrackSentRef = useRef<string>("");
+  useEffect(() => {
+    const companion = getCarCompanionNative();
+    if (!companion || !currentTrack) return;
+    let active = true;
+
+    const pushState = async () => {
+      try {
+        await companion.startCompanionHost?.();
+      } catch {}
+      if (!active) return;
+
+      const isNewTrack = lastCompanionTrackSentRef.current !== currentTrack.id;
+      let coverBase64 = "";
+      let lyricsLrc = "";
+
+      if (isNewTrack) {
+        lastCompanionTrackSentRef.current = currentTrack.id;
+        try {
+          const blobCover =
+            currentTrack.coverUrl && currentTrack.coverUrl.startsWith("blob:")
+              ? currentTrack.coverUrl
+              : getCachedCoverBlobUrl(currentTrack.id) || (await getDownloadedCoverBlobUrl(currentTrack.id).catch(() => null));
+          if (blobCover) {
+            coverBase64 = (await blobUrlToJpegDataUrl(blobCover, 192)) || "";
+          }
+        } catch {}
+        if (lyrics.length > 0) {
+          lyricsLrc = lyrics
+            .map((l) => {
+              const totalSec = Math.max(0, l.timeMs / 1000);
+              const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
+              const ss = (totalSec % 60).toFixed(2).padStart(5, "0");
+              return `[${mm}:${ss}]${l.text}`;
+            })
+            .join("\n");
+        }
+      }
+
+      if (!active) return;
+      void companion.broadcastTrackState?.({
+        id: currentTrack.id,
+        title: currentTrack.title || "",
+        artist: currentTrack.artistName || "",
+        album: currentTrack.album || "",
+        positionMs: Math.round((currentTimeRef.current || 0) * 1000),
+        durationMs: Math.round((duration || currentTrack.durationSec || 0) * 1000),
+        isPlaying,
+        lyricsLrc,
+        coverBase64,
+      });
+    };
+
+    void pushState();
+    return () => {
+      active = false;
+    };
+  }, [currentTrack, isPlaying, duration, lyrics]);
+
+  useEffect(() => {
+    const companion = getCarCompanionNative();
+    if (!companion?.addListener) return;
+    let handle: { remove: () => Promise<void> | void } | undefined;
+    let active = true;
+    const attach = async () => {
+      try {
+        handle = await companion.addListener?.("carCompanionCommand", (data) => {
+          if (!active) return;
+          const cmd = String(data?.command || "");
+          if (cmd === "NEXT") {
+            void next();
+          } else if (cmd === "PREV") {
+            void prev();
+          }
+        });
+      } catch {}
+    };
+    void attach();
+    return () => {
+      active = false;
+      try {
+        void handle?.remove();
+      } catch {}
+    };
+  }, [next, prev]);
 
   const playerValue = useMemo<PlayerContextValue>(
     () => ({

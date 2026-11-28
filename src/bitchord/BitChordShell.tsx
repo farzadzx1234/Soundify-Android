@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -425,10 +425,13 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
                   key={item.value}
                   href={item.href}
                   draggable={false}
-                  onClick={() => {
+                  onClick={(e) => {
                     void triggerHapticFeedback("selection");
                     if (active && typeof window !== "undefined") {
                       window.scrollTo({ top: 0, behavior: "smooth" });
+                    } else if (!active) {
+                      e.preventDefault();
+                      onSelectIndex(idx);
                     }
                   }}
                   aria-label={item.label}
@@ -518,6 +521,19 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [connectivityStatus, setConnectivityStatus] = useState<ServerConnectivityStatus>("online");
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [optimisticNav, setOptimisticNav] = useState<{ from: string; to: string } | null>(null);
+
+  useEffect(() => {
+    const routes = ["/", "/explore", "/search", "/library", "/settings"];
+    const timer = window.setTimeout(() => {
+      for (const route of routes) {
+        try {
+          router.prefetch(route);
+        } catch {}
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [router]);
 
   // Wire global Artist Profile overlay for New UI
   useEffect(() => {
@@ -672,12 +688,15 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
     [t],
   );
 
+  const effectivePathname =
+    optimisticNav && optimisticNav.from === pathname ? optimisticNav.to : pathname;
+
   const activeTabIndex = useMemo(
     () =>
       navItems.findIndex((item) =>
-        item.value === "/" ? pathname === "/" || pathname === "" : pathname.startsWith(item.value),
+        item.value === "/" ? effectivePathname === "/" || effectivePathname === "" : effectivePathname.startsWith(item.value),
       ),
-    [navItems, pathname],
+    [navItems, effectivePathname],
   );
 
   const isSubPage =
@@ -1080,7 +1099,10 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
           const item = navItems[idx];
           if (item && idx !== activeTabIndex) {
             void triggerHapticFeedback("selection");
-            router.push(item.href);
+            setOptimisticNav({ from: pathname, to: item.href });
+            startTransition(() => {
+              router.push(item.href);
+            });
           }
         }}
       />

@@ -11,6 +11,8 @@ import {
   CheckSquareIcon,
   CircleNotchIcon,
   ClockCounterClockwiseIcon,
+  DeviceMobileIcon,
+  FolderOpenIcon,
   HeartIcon,
   HardDriveIcon,
   LinkIcon,
@@ -34,7 +36,8 @@ import { useAuth } from "@/context/AuthContext";
 import { useI18n, type TranslationKey } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDownloadedTracks, useActiveDownloads } from "@/lib/downloadManager";
-import { exportTrackToDeviceStorage, getExportedTrackIds } from "@/lib/mediaExport";
+import { exportTrackToDeviceStorage, getExportedTrackIds, listAllDeviceMusicTracks } from "@/lib/mediaExport";
+import { isAndroidNative } from "@/lib/androidBridge";
 import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
 import {
   createCustomPlaylist,
@@ -53,7 +56,7 @@ import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { ExternalPlaylistImporter } from "@/components/ExternalPlaylistImporter";
 import type { Playlist, Track } from "@/lib/types";
 
-type LibraryTab = "downloaded" | "liked" | "reposts" | "playlists" | "history";
+type LibraryTab = "downloaded" | "local" | "liked" | "reposts" | "playlists" | "history";
 
 function formatStorageSize(
   bytes: number,
@@ -108,6 +111,69 @@ export default function LibraryPage() {
   const [exportAllRunning, setExportAllRunning] = useState(false);
   const [exportToast, setExportToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [trackPendingDelete, setTrackPendingDelete] = useState<{ track: Track; trackId: string } | null>(null);
+  const [localDeviceTracks, setLocalDeviceTracks] = useState<Track[]>([]);
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localPermissionDenied, setLocalPermissionDenied] = useState(false);
+  const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadLocalDeviceTracks = React.useCallback(async () => {
+    if (!isAndroidNative()) return;
+    setLocalLoading(true);
+    try {
+      const res = await listAllDeviceMusicTracks();
+      setLocalPermissionDenied(res.permissionDenied);
+      setLocalDeviceTracks(res.tracks);
+    } finally {
+      setLocalLoading(false);
+    }
+  }, []);
+
+  const handleLocalFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const picked: Track[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (!file) continue;
+      const objUrl = URL.createObjectURL(file);
+      const cleanName = file.name.replace(/\.[^.]+$/, "");
+      picked.push({
+        id: `web-local-${file.name}-${file.size}-${i}`,
+        title: cleanName,
+        titleFa: cleanName,
+        artistId: "local-device",
+        artistName: pickText("Device File", "فایل گوشی"),
+        artistNameFa: "فایل دستگاه",
+        artistAvatarColor: "#10b981",
+        album: "Local",
+        albumFa: "آهنگ‌های دستگاه",
+        genre: "Local",
+        mood: "Device",
+        durationSec: 180,
+        audioUrl: objUrl,
+        coverUrl: "/images/logo-icon.png",
+        accentColor: "#10b981",
+        waveform: [0.35, 0.6, 0.75, 0.5, 0.82, 0.6, 0.44, 0.72, 0.5, 0.68],
+        hasLyrics: false,
+        lyricsSource: "none",
+        playsCount: 0,
+        likesCount: 0,
+        repostsCount: 0,
+        likedByMe: false,
+        repostedByMe: false,
+        uploadedBy: "device",
+        createdAt: new Date().toISOString(),
+      });
+    }
+    if (picked.length > 0) {
+      setLocalDeviceTracks((prev) => {
+        const existing = new Set(prev.map((t) => t.id));
+        return [...picked.filter((p) => !existing.has(p.id)), ...prev];
+      });
+    }
+    e.target.value = "";
+  };
 
   useEffect(() => {
     if (!trackPendingDelete && !playlistPendingDelete) return;
@@ -379,7 +445,7 @@ export default function LibraryPage() {
     }
   };
 
-  const isGuestTabLocked = !user && tab !== "downloaded" && tab !== "playlists";
+  const isGuestTabLocked = !user && tab !== "downloaded" && tab !== "local" && tab !== "playlists";
 
   const handleRefresh = async () => {
     try {
@@ -454,6 +520,12 @@ export default function LibraryPage() {
                   icon: <ArrowCircleDownIcon size={15} weight="bold" />,
                 },
                 {
+                  id: "local" as const,
+                  label: pickText("My Songs", "آهنگ‌های من"),
+                  count: localDeviceTracks.length,
+                  icon: <DeviceMobileIcon size={15} weight="bold" />,
+                },
+                {
                   id: "liked" as const,
                   label: t("likedTracksTab"),
                   count: likedTracks.length,
@@ -490,6 +562,9 @@ export default function LibraryPage() {
                       setTab(tabItem.id);
                       setSelectMode(false);
                       setSelectedTrackIds(new Set());
+                      if (tabItem.id === "local" && isAndroidNative() && localDeviceTracks.length === 0 && !localPermissionDenied) {
+                        void loadLocalDeviceTracks();
+                      }
                     }}
                     data-active={isActive ? "true" : "false"}
                     className={`sf-tab-pill min-h-[40px] px-3.5 py-1.5 rounded-full flex items-center gap-1.5 text-xs sm:text-[13px] font-bold transition-all cursor-pointer select-none active:scale-95 shrink-0 ${
@@ -564,10 +639,10 @@ export default function LibraryPage() {
           /* Downloaded Tracks Section with Minimal Unified Sub-bar */
           <div className="space-y-4">
             {activeDownloads.length > 0 && (
-              <div className="rounded-2xl p-3.5 sm:p-4 space-y-2.5 border border-indigo-500/25 bg-indigo-500/[0.04]">
+              <div className="sf-content-card rounded-[24px] p-4 space-y-2.5 border border-emerald-500/25">
                 <div className="flex items-center justify-between">
                   <span className="font-extrabold text-xs sm:text-sm flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full bg-indigo-500 animate-ping" />
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
                     {pickText("Active Downloads", "دانلودهای در حال انجام")} ({formatNum(activeDownloads.length)})
                   </span>
                 </div>
@@ -578,7 +653,7 @@ export default function LibraryPage() {
                         <span className="font-bold truncate max-w-[200px] sm:max-w-md">
                           {dl.track ? pickText(dl.track.title, dl.track.titleFa) : dl.trackId}
                         </span>
-                        <span className="tabular-nums font-black text-indigo-500" dir="ltr">
+                        <span className="tabular-nums font-black text-emerald-500" dir="ltr">
                           {dl.progress}%
                         </span>
                       </div>
@@ -751,8 +826,8 @@ export default function LibraryPage() {
             )}
 
             {downloadedTracks.length === 0 ? (
-              <div className="sf-content-card rounded-3xl p-8 sm:p-10 text-center space-y-4 max-w-md mx-auto border border-black/[0.06] dark:border-white/[0.08]">
-                <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-2xl bg-indigo-500/12 text-indigo-500 border border-indigo-500/20">
+              <div className="sf-content-card rounded-[26px] p-8 sm:p-10 text-center space-y-4 max-w-md mx-auto border border-black/[0.06] dark:border-white/[0.08]">
+                <div className="flex h-12 w-12 mx-auto items-center justify-center rounded-2xl bg-black/[0.05] dark:bg-white/[0.08] text-[var(--sf-text)] border border-black/[0.06] dark:border-white/[0.1]">
                   <ArrowCircleDownIcon size={26} weight="duotone" aria-hidden="true" />
                 </div>
                 <div className="space-y-1">
@@ -764,7 +839,7 @@ export default function LibraryPage() {
                 <div className="pt-1 flex justify-center">
                   <Link
                     href="/search"
-                    className="sf-btn inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-indigo-600 hover:bg-indigo-500 px-5 py-2 text-xs font-bold text-white shadow-sm active:scale-[0.97] transition-all"
+                    className="sf-btn inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[var(--sf-accent)] px-5 py-2 text-xs font-bold text-white dark:text-zinc-950 shadow-sm active:scale-[0.97] transition-all"
                   >
                     <MagnifyingGlassIcon size={15} weight="bold" aria-hidden="true" />
                     <span>{pickText("Discover & Download Music", "جستجو و دانلود آهنگ")}</span>
@@ -994,6 +1069,171 @@ export default function LibraryPage() {
                 onTrackUpdated={handleTrackUpdated}
                 className="pb-4"
               />
+            )}
+          </div>
+        ) : tab === "local" ? (
+          /* My Songs — Local Device Audio Files */
+          <div className="space-y-4">
+            <input
+              ref={localFileInputRef}
+              type="file"
+              accept="audio/*"
+              multiple
+              className="hidden"
+              onChange={handleLocalFilePick}
+            />
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 max-w-md">
+                <Input
+                  aria-label={pickText("Search my device songs", "جستجو در آهنگ‌های گوشی")}
+                  placeholder={pickText("Search my device songs...", "جستجو در آهنگ‌های گوشی...")}
+                  value={localSearchQuery}
+                  onValueChange={setLocalSearchQuery}
+                  icon={<MagnifyingGlassIcon size={15} aria-hidden="true" />}
+                />
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {isAndroidNative() ? (
+                  <Button
+                    type="button"
+                    variant="glass"
+                    onClick={() => void loadLocalDeviceTracks()}
+                    disabled={localLoading}
+                    icon={
+                      localLoading ? (
+                        <CircleNotchIcon size={15} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <DeviceMobileIcon size={15} weight="bold" aria-hidden="true" />
+                      )
+                    }
+                    className="!min-h-[40px] !px-3.5 text-xs font-bold"
+                  >
+                    {pickText("Rescan Phone", "اسکن مجدد گوشی")}
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="glass"
+                    onClick={() => localFileInputRef.current?.click()}
+                    icon={<FolderOpenIcon size={15} weight="bold" aria-hidden="true" />}
+                    className="!min-h-[40px] !px-3.5 text-xs font-bold"
+                  >
+                    {pickText("Add Audio Files", "انتخاب فایل صوتی")}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {localLoading ? (
+              <div className="sf-content-card rounded-[26px] p-8 text-center space-y-3 max-w-md mx-auto">
+                <CircleNotchIcon size={28} className="animate-spin mx-auto text-[var(--sf-muted)]" />
+                <p className="text-xs font-semibold text-[var(--sf-muted)]">
+                  {pickText("Scanning device music library...", "در حال اسکن آهنگ‌های حافظه گوشی...")}
+                </p>
+              </div>
+            ) : localPermissionDenied ? (
+              <div className="sf-content-card rounded-[26px] p-8 text-center space-y-4 max-w-md mx-auto border border-black/[0.06] dark:border-white/[0.08]">
+                <DeviceMobileIcon size={30} className="mx-auto text-[var(--sf-muted)]" />
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold">{pickText("Audio Permission Required", "دسترسی به فایل‌های صوتی لازم است")}</h2>
+                  <p className="text-xs text-[var(--sf-muted)] leading-relaxed">
+                    {pickText(
+                      "Allow Soundify to read audio files stored on your phone so they appear in My Songs.",
+                      "برای نمایش آهنگ‌های ذخیره شده در حافظه گوشی، دسترسی خواندن فایل‌های صوتی را تایید کنید.",
+                    )}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="filled"
+                  onClick={() => void loadLocalDeviceTracks()}
+                >
+                  {pickText("Grant Permission", "تایید دسترسی")}
+                </Button>
+              </div>
+            ) : localDeviceTracks.length === 0 ? (
+              <div className="sf-content-card rounded-[26px] p-8 text-center space-y-4 max-w-md mx-auto border border-black/[0.06] dark:border-white/[0.08]">
+                <DeviceMobileIcon size={30} className="mx-auto text-[var(--sf-muted)]" />
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold">{pickText("My Songs", "آهنگ‌های من")}</h2>
+                  <p className="text-xs text-[var(--sf-muted)] leading-relaxed">
+                    {isAndroidNative()
+                      ? pickText("No local music files found on this device.", "آهنگ صوتی دیگری در حافظه گوشی پیدا نشد.")
+                      : pickText("Pick MP3, M4A, or FLAC files from your device to play them here.", "فایل‌های صوتی (MP3, M4A, FLAC) خود را برای پخش انتخاب کنید.")}
+                  </p>
+                </div>
+                {!isAndroidNative() && (
+                  <Button
+                    type="button"
+                    variant="filled"
+                    onClick={() => localFileInputRef.current?.click()}
+                    icon={<FolderOpenIcon size={16} weight="bold" aria-hidden="true" />}
+                  >
+                    {pickText("Choose Audio Files", "انتخاب آهنگ از دستگاه")}
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="sf-content-card rounded-[24px] border border-black/[0.06] dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
+                {localDeviceTracks
+                  .filter((tr) => {
+                    const q = localSearchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      tr.title.toLowerCase().includes(q) ||
+                      tr.artistName.toLowerCase().includes(q) ||
+                      (tr.album || "").toLowerCase().includes(q)
+                    );
+                  })
+                  .map((tr) => {
+                    const active = currentTrack?.id === tr.id;
+                    return (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => {
+                          if (active) {
+                            togglePlay();
+                          } else {
+                            void playTrack(tr, localDeviceTracks);
+                          }
+                        }}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer min-h-[60px]"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="h-11 w-11 rounded-xl overflow-hidden bg-black/[0.08] dark:bg-white/[0.08] shrink-0">
+                            <OptimizedTrackImage
+                              src={tr.coverUrl}
+                              alt={tr.title}
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className={`text-sm font-bold truncate ${active ? "text-emerald-500" : "text-[var(--sf-text)]"}`}>
+                              {tr.title}
+                            </p>
+                            <p className="text-xs text-[var(--sf-muted)] truncate">
+                              {tr.artistName}
+                              {tr.album ? ` • ${tr.album}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <span className="text-xs tabular-nums text-[var(--sf-muted)]" dir="ltr">
+                            {formatDuration(tr.durationSec)}
+                          </span>
+                          <span className="h-9 w-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center text-[var(--sf-text)]">
+                            {active && isBuffering ? (
+                              <CircleNotchIcon size={16} className="animate-spin" />
+                            ) : (
+                              <PlayIcon size={15} weight="fill" />
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+              </div>
             )}
           </div>
         ) : tab === "playlists" ? (

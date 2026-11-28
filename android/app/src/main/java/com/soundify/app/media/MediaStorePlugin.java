@@ -1,5 +1,6 @@
 package com.soundify.app.media;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.app.RecoverableSecurityException;
@@ -22,10 +23,13 @@ import androidx.activity.result.contract.ActivityResultContracts;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONObject;
 
@@ -53,7 +57,13 @@ import java.util.concurrent.Executors;
  * in both Android's public Music/Soundify directory (MediaStore) and app-private soundify_offline storage
  * so downloaded tracks stay 100% playable offline across upgrades/reinstalls without re-downloading.
  */
-@CapacitorPlugin(name = "MediaStorePlugin")
+@CapacitorPlugin(
+    name = "MediaStorePlugin",
+    permissions = {
+        @Permission(alias = "audioRead", strings = { Manifest.permission.READ_MEDIA_AUDIO }),
+        @Permission(alias = "storageRead", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
+    }
+)
 public class MediaStorePlugin extends Plugin {
 
     private static final String[] SUPPORTED_AUDIO_EXTS = {
@@ -1176,5 +1186,117 @@ public class MediaStorePlugin extends Plugin {
         } catch (Exception ignored) {}
 
         launchConsentDeleteIfNeeded(call, consentUris);
+    }
+
+    private String getAudioPermissionAlias() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "audioRead" : "storageRead";
+    }
+
+    private boolean hasAudioReadPermission() {
+        return getPermissionState(getAudioPermissionAlias()) == PermissionState.GRANTED;
+    }
+
+    @PluginMethod
+    public void listDeviceAudioFiles(PluginCall call) {
+        if (!hasAudioReadPermission()) {
+            requestPermissionForAlias(getAudioPermissionAlias(), call, "audioReadPermissionCallback");
+            return;
+        }
+        resolveDeviceAudioFiles(call);
+    }
+
+    @PermissionCallback
+    private void audioReadPermissionCallback(PluginCall call) {
+        if (!hasAudioReadPermission()) {
+            JSObject ret = new JSArray() != null ? new JSObject() : new JSObject();
+            ret.put("permissionDenied", true);
+            ret.put("tracks", new JSArray());
+            call.resolve(ret);
+            return;
+        }
+        resolveDeviceAudioFiles(call);
+    }
+
+    private void resolveDeviceAudioFiles(PluginCall call) {
+        ioExecutor.execute(() -> {
+            JSArray tracks = new JSArray();
+            Context context = getContext();
+            ContentResolver resolver = context.getContentResolver();
+            Uri collection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+
+            String[] projection = new String[]{
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.ALBUM_ID,
+                MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.SIZE,
+                MediaStore.Audio.Media.DISPLAY_NAME
+            };
+
+            String selection = MediaStore.Audio.Media.IS_MUSIC + " != 0 AND " + MediaStore.Audio.Media.DURATION + " >= 10000";
+            String sortOrder = MediaStore.Audio.Media.DATE_ADDED + " DESC";
+
+            try (Cursor cursor = resolver.query(collection, projection, selection, null, sortOrder)) {
+                if (cursor != null) {
+                    int idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID);
+                    int titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE);
+                    int artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST);
+                    int albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM);
+                    int albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID);
+                    int durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
+                    int sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE);
+                    int nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME);
+
+                    int count = 0;
+                    while (cursor.moveToNext() && count < 500) {
+                        long mediaId = cursor.getLong(idCol);
+                        Uri contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId);
+                        String title = cursor.getString(titleCol);
+                        String displayName = cursor.getString(nameCol);
+                        if (title == null || title.trim().isEmpty()) {
+                            title = displayName != null ? displayName.replaceFirst("\\.[^.]+$", "") : "Unknown Track";
+                        }
+                        String artist = cursor.getString(artistCol);
+                        if (artist == null || artist.trim().isEmpty() || "<unknown>".equalsIgnoreCase(artist.trim())) {
+                            artist = "Unknown Artist";
+                        }
+                        String album = cursor.getString(albumCol);
+                        if (album == null || album.trim().isEmpty() || "<unknown>".equalsIgnoreCase(album.trim())) {
+                            album = "Local Music";
+                        }
+                        long albumId = cursor.getLong(albumIdCol);
+                        Uri artUri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId);
+                        long durationMs = cursor.getLong(durCol);
+                        long sizeBytes = cursor.getLong(sizeCol);
+
+                        JSObject obj = new JSObject();
+                        obj.put("id", "device-audio-" + mediaId);
+                        obj.put("mediaId", mediaId);
+                        obj.put("title", title);
+                        obj.put("artistName", artist);
+                        obj.put("album", album);
+                        obj.put("durationSec", Math.max(1, Math.round(durationMs / 1000.0)));
+                        obj.put("contentUri", contentUri.toString());
+                        obj.put("albumArtUri", artUri.toString());
+                        obj.put("sizeBytes", sizeBytes);
+                        obj.put("fileName", displayName != null ? displayName : "");
+                        tracks.put(obj);
+                        count++;
+                    }
+                }
+            } catch (Exception e) {
+                call.reject("LIST_DEVICE_AUDIO_FAILED: " + e.getMessage());
+                return;
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("permissionDenied", false);
+            ret.put("tracks", tracks);
+            call.resolve(ret);
+        });
     }
 }

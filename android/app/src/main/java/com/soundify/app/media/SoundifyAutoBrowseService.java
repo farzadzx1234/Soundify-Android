@@ -32,10 +32,25 @@ public class SoundifyAutoBrowseService extends MediaBrowserService {
     private static final String NODE_QUEUE = "soundify_queue";
     private static final String NODE_OFFLINE = "soundify_offline";
 
+    private final SoundifyMediaService.SessionTokenListener tokenListener = token -> {
+        if (token != null && getSessionToken() == null) {
+            try {
+                setSessionToken(token);
+            } catch (Throwable ignored) {}
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
+        SoundifyMediaService.registerSessionTokenListener(tokenListener);
         attachActiveSessionTokenIfReady();
+    }
+
+    @Override
+    public void onDestroy() {
+        SoundifyMediaService.unregisterSessionTokenListener(tokenListener);
+        super.onDestroy();
     }
 
     private void attachActiveSessionTokenIfReady() {

@@ -105,27 +105,14 @@
 :root[data-ui-skin="bitchord"] .track-list-row {
   border-radius: 18px;
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
-  transition: transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1), background-color 0.15s ease;
-}
-
-:root[data-ui-skin="bitchord"] .track-list-row:active {
-  transform: scale3d(0.985, 0.985, 1);
+  transition: background-color 0.15s ease;
 }
 
 :root[data-ui-skin="bitchord"] .sf-content-card {
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 230px;
   transition:
-    transform 0.24s cubic-bezier(0.22, 1.35, 0.36, 1),
     background-color 0.15s ease,
     border-color 0.15s ease;
-}
-
-:root[data-ui-skin="bitchord"] .sf-content-card:active {
-  transform: scale3d(0.978, 0.978, 1);
 }
 
 /* ==========================================================================
@@ -491,26 +478,32 @@
 }
 
 :root[data-ui-skin="bitchord"] .sf-tab-pill {
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 0.5px solid rgba(255, 255, 255, 0.14) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  color: rgba(244, 244, 248, 0.82) !important;
+  background: rgba(24, 24, 30, 0.56) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 6px 18px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px) saturate(1.8);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8);
+  color: rgba(244, 244, 248, 0.85) !important;
   transition: transform 0.18s var(--bc-ease-spring), background-color 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
 :root[data-ui-skin="bitchord"] .sf-tab-pill[data-active="true"] {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.14) 100%) !important;
-  border: 0.5px solid rgba(255, 255, 255, 0.34) !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.14) 100%) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.36) !important;
   color: #ffffff !important;
   box-shadow:
     inset 0 1.25px 0 rgba(255, 255, 255, 0.45),
-    0 4px 14px rgba(0, 0, 0, 0.32) !important;
+    0 6px 18px rgba(0, 0, 0, 0.34) !important;
 }
 
 :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-tab-pill {
-  background: rgba(255, 255, 255, 0.7) !important;
+  background: rgba(255, 255, 255, 0.72) !important;
   border: 0.5px solid rgba(15, 23, 42, 0.08) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 8px rgba(15, 23, 42, 0.06);
+  backdrop-filter: blur(14px) saturate(1.8);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 4px 12px rgba(15, 23, 42, 0.08);
   color: #334155 !important;
 }
 

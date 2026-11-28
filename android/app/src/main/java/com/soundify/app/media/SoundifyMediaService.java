@@ -91,8 +91,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.0.54";
-    private static final String APP_VERSION_HEADER = "1.0.54";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.0.55";
+    private static final String APP_VERSION_HEADER = "1.0.55";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -2422,7 +2422,11 @@ public class SoundifyMediaService extends Service {
         return new DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
-            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING);
+            .setMp3ExtractorFlags(
+                Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING
+                    | Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING
+                    | Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
+            );
     }
 
     private DefaultLoadControl buildLoadControl() {
@@ -2521,6 +2525,9 @@ public class SoundifyMediaService extends Service {
                 double durSec = (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET)
                     ? durMs / 1000.0
                     : currentDurationSec;
+                if (durSec > 0 && currentDurationSec <= 0) {
+                    currentDurationSec = durSec;
+                }
                 boolean effectivePlaying = nativePlayer.getPlayWhenReady()
                     && state != Player.STATE_IDLE
                     && state != Player.STATE_ENDED;

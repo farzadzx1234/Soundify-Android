@@ -115,6 +115,7 @@ export default function LibraryPage() {
   const [localLoading, setLocalLoading] = useState(false);
   const [localPermissionDenied, setLocalPermissionDenied] = useState(false);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+  const [localVisibleCount, setLocalVisibleCount] = useState(40);
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadLocalDeviceTracks = React.useCallback(async () => {
@@ -705,7 +706,7 @@ export default function LibraryPage() {
                           <ArrowLineDownIcon size={16} weight="bold" aria-hidden="true" />
                         )
                       }
-                      className="!min-h-[40px] !px-3.5 text-xs font-bold"
+                      className="bc-pill-glass !min-h-[40px] !px-3.5 text-xs font-bold"
                       title={t("exportAllToDevice")}
                     >
                       {exportAllRunning ? t("exportingToDevice") : pickText("Save to Phone", "ذخیره در گوشی")}
@@ -721,14 +722,14 @@ export default function LibraryPage() {
                         setSelectedTrackIds(new Set());
                         setConfirmDeleteSelected(false);
                       }}
-                      className="!min-h-[40px] !px-3.5 text-xs font-bold"
+                      className={`${selectMode ? "" : "bc-pill-glass "}!min-h-[40px] !px-3.5 text-xs font-bold`}
                     >
                       {selectMode ? t("cancelSelect") : t("selectMode")}
                     </Button>
 
                     {/* View Mode Toggle (List / Grid) anchored on far trailing edge */}
                     {!selectMode && (
-                      <div className="inline-flex h-10 items-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1 border border-black/[0.06] dark:border-white/[0.09]">
+                      <div className="bc-pill-glass inline-flex h-10 items-center rounded-full p-1">
                         <button
                           type="button"
                           onClick={() => setDownloadViewMode("list")}
@@ -1175,68 +1176,89 @@ export default function LibraryPage() {
                   </Button>
                 )}
               </div>
-            ) : (
-              <div className="sf-content-card rounded-[24px] border border-black/[0.06] dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
-                {localDeviceTracks
-                  .filter((tr) => {
-                    const q = localSearchQuery.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      tr.title.toLowerCase().includes(q) ||
-                      tr.artistName.toLowerCase().includes(q) ||
-                      (tr.album || "").toLowerCase().includes(q)
-                    );
-                  })
-                  .map((tr) => {
-                    const active = currentTrack?.id === tr.id;
-                    return (
+            ) : (() => {
+              const filteredLocal = localDeviceTracks.filter((tr) => {
+                const q = localSearchQuery.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  tr.title.toLowerCase().includes(q) ||
+                  tr.artistName.toLowerCase().includes(q) ||
+                  (tr.album || "").toLowerCase().includes(q)
+                );
+              });
+              const visibleLocal = filteredLocal.slice(0, localVisibleCount);
+              const remainingLocal = Math.max(0, filteredLocal.length - visibleLocal.length);
+
+              return (
+                <div className="space-y-3">
+                  <div className="sf-content-card rounded-[24px] border border-black/[0.06] dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
+                    {visibleLocal.map((tr) => {
+                      const active = currentTrack?.id === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() => {
+                            if (active) {
+                              togglePlay();
+                            } else {
+                              void playTrack(tr, filteredLocal);
+                            }
+                          }}
+                          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer min-h-[60px]"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="h-11 w-11 rounded-xl overflow-hidden bg-black/[0.08] dark:bg-white/[0.08] shrink-0">
+                              <OptimizedTrackImage
+                                src={tr.coverUrl}
+                                alt={tr.title}
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-sm font-bold truncate ${active ? "text-emerald-500" : "text-[var(--sf-text)]"}`}>
+                                {tr.title}
+                              </p>
+                              <p className="text-xs text-[var(--sf-muted)] truncate">
+                                {tr.artistName}
+                                {tr.album ? ` • ${tr.album}` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="text-xs tabular-nums text-[var(--sf-muted)]" dir="ltr">
+                              {formatDuration(tr.durationSec)}
+                            </span>
+                            <span className="h-9 w-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center text-[var(--sf-text)]">
+                              {active && isBuffering ? (
+                                <CircleNotchIcon size={16} className="animate-spin" />
+                              ) : (
+                                <PlayIcon size={15} weight="fill" />
+                              )}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {remainingLocal > 0 && (
+                    <div className="flex justify-center pt-1">
                       <button
-                        key={tr.id}
                         type="button"
-                        onClick={() => {
-                          if (active) {
-                            togglePlay();
-                          } else {
-                            void playTrack(tr, localDeviceTracks);
-                          }
-                        }}
-                        className="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer min-h-[60px]"
+                        onClick={() => setLocalVisibleCount((prev) => prev + 40)}
+                        className="bc-pill-glass inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full px-5 py-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className="h-11 w-11 rounded-xl overflow-hidden bg-black/[0.08] dark:bg-white/[0.08] shrink-0">
-                            <OptimizedTrackImage
-                              src={tr.coverUrl}
-                              alt={tr.title}
-                              className="h-full w-full object-cover"
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className={`text-sm font-bold truncate ${active ? "text-emerald-500" : "text-[var(--sf-text)]"}`}>
-                              {tr.title}
-                            </p>
-                            <p className="text-xs text-[var(--sf-muted)] truncate">
-                              {tr.artistName}
-                              {tr.album ? ` • ${tr.album}` : ""}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <span className="text-xs tabular-nums text-[var(--sf-muted)]" dir="ltr">
-                            {formatDuration(tr.durationSec)}
-                          </span>
-                          <span className="h-9 w-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center text-[var(--sf-text)]">
-                            {active && isBuffering ? (
-                              <CircleNotchIcon size={16} className="animate-spin" />
-                            ) : (
-                              <PlayIcon size={15} weight="fill" />
-                            )}
-                          </span>
-                        </div>
+                        {pickText(
+                          `Show More (${formatNum(remainingLocal)} remaining)`,
+                          `نمایش بیشتر (${formatNum(remainingLocal)} آهنگ دیگر)`,
+                        )}
                       </button>
-                    );
-                  })}
-              </div>
-            )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         ) : tab === "playlists" ? (
         /* Playlists Section (Spotify-style Custom Playlists + Smart Artist Mixes) */

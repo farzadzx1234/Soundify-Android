@@ -1251,15 +1251,15 @@ dialog.sf-now-playing-dialog::backdrop {
   }
 
   .sf-automix-artwork-in {
-    animation: sf-automix-artwork-in 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: sf-automix-artwork-in 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
     backface-visibility: hidden;
-    will-change: transform, opacity, clip-path, filter;
+    will-change: transform, opacity;
   }
 
   .sf-automix-dissolve-out {
-    animation: sf-automix-dissolve-out 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    animation: sf-automix-dissolve-out 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     backface-visibility: hidden;
-    will-change: transform, opacity, filter;
+    will-change: transform, opacity;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1517,34 +1517,23 @@ dialog.sf-now-playing-dialog::backdrop {
 
 @keyframes sf-automix-artwork-in {
   0% {
-    opacity: 0.15;
-    filter: blur(8px);
-    clip-path: circle(16% at 50% 45%);
-    transform: scale3d(1.06, 1.06, 1);
-  }
-  55% {
-    opacity: 0.92;
-    filter: blur(2px);
-    clip-path: circle(68% at 50% 48%);
+    opacity: 0.98;
+    transform: scale3d(1.025, 1.025, 1);
   }
   100% {
     opacity: 1;
-    filter: blur(0px);
-    clip-path: circle(100% at 50% 50%);
     transform: scale3d(1, 1, 1);
   }
 }
 
 @keyframes sf-automix-dissolve-out {
   0% {
-    opacity: 0.96;
-    filter: blur(0px);
+    opacity: 1;
     transform: scale3d(1, 1, 1);
   }
   100% {
     opacity: 0;
-    filter: blur(7px);
-    transform: scale3d(0.95, 0.95, 1);
+    transform: scale3d(0.97, 0.97, 1);
   }
 }
 

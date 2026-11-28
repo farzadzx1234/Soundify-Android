@@ -37,6 +37,11 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { BitChordSettingsCard } from "@/bitchord/BitChordSettingsCard";
+import {
+  probeDirectYouTubeAccess,
+  setYouTubeVideoPreviewEnabled,
+  useYouTubeVideoPreviewEnabled,
+} from "@/lib/youtubeDirectPreview";
 
 const LOCAL_PREF_EVENT = "soundify-local-pref-change";
 
@@ -100,6 +105,8 @@ export default function SettingsPage() {
   const [offlineCache, handleToggleOfflineCache] = useLocalStorageBool("soundify_offline_cache", true);
   const [carLiveLyrics, handleToggleCarLiveLyrics] = useLocalStorageBool("soundify_car_live_lyrics", true);
   const autoMixEnabled = useAutoMixEnabled();
+  const ytVideoPreview = useYouTubeVideoPreviewEnabled();
+  const [ytDirectStatus, setYtDirectStatus] = useState<"idle" | "checking" | "ok" | "blocked">("idle");
 
   // Storage management controls
   const {
@@ -681,6 +688,69 @@ export default function SettingsPage() {
               aria-label={t("offlineCacheTitle")}
               checked={offlineCache}
               onCheckedChange={handleToggleOfflineCache}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/15 shrink-0">
+                <SparkleIcon size={18} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa"
+                    ? "پیش‌نمایش ویدیویی یوتیوب به جای کاور"
+                    : "YouTube Video Preview Artwork"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)]">
+                  {lang === "fa"
+                    ? "تنها در صورت دسترسی مستقیم گوشی به یوتیوب (بدون پروکسی سرور) جای کاور پخش می‌شود"
+                    : "Shows muted video preview instead of cover art when your phone reaches YouTube directly (no proxy)"}
+                </span>
+                {ytVideoPreview && ytDirectStatus !== "idle" && (
+                  <span
+                    className={`mt-1 inline-block text-[11px] font-semibold ${
+                      ytDirectStatus === "ok"
+                        ? "text-emerald-500"
+                        : ytDirectStatus === "blocked"
+                          ? "text-amber-500"
+                          : "text-[var(--sf-muted)]"
+                    }`}
+                  >
+                    {ytDirectStatus === "checking"
+                      ? lang === "fa"
+                        ? "در حال بررسی دسترسی مستقیم به یوتیوب..."
+                        : "Checking direct YouTube access..."
+                      : ytDirectStatus === "ok"
+                        ? lang === "fa"
+                          ? "دسترسی مستقیم به یوتیوب برقرار است"
+                          : "Direct YouTube access confirmed"
+                        : lang === "fa"
+                          ? "دسترسی مستقیم به یوتیوب مسدود است — کاور عادی نمایش داده می‌شود"
+                          : "Direct YouTube blocked — falling back to cover art"}
+                  </span>
+                )}
+              </div>
+            </div>
+            <Switch
+              aria-label={
+                lang === "fa"
+                  ? "پیش‌نمایش ویدیویی یوتیوب به جای کاور"
+                  : "YouTube Video Preview Artwork"
+              }
+              checked={ytVideoPreview}
+              onCheckedChange={(checked) => {
+                void triggerHapticFeedback("selection");
+                setYouTubeVideoPreviewEnabled(checked);
+                if (checked) {
+                  setYtDirectStatus("checking");
+                  void probeDirectYouTubeAccess(true).then((ok) => {
+                    setYtDirectStatus(ok ? "ok" : "blocked");
+                  });
+                } else {
+                  setYtDirectStatus("idle");
+                }
+              }}
             />
           </div>
 

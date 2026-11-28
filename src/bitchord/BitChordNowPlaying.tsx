@@ -77,6 +77,11 @@ import {
   useSleepTimer,
 } from "./sleepTimer";
 import { computeBestPartSeconds } from "./bestPart";
+import {
+  extractYouTubeVideoIdForPreview,
+  probeDirectYouTubeAccess,
+  useYouTubeVideoPreviewEnabled,
+} from "@/lib/youtubeDirectPreview";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 900px)";
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
@@ -145,7 +150,14 @@ function BitChordPillScrubber({
 }) {
   const { seek } = usePlayer();
   const { currentTime, duration } = usePlayerProgress();
-  const safeDuration = Math.max(1, duration || defaultDuration || 1);
+  const rawDuration =
+    Number.isFinite(duration) && duration > 0
+      ? duration
+      : Number.isFinite(defaultDuration) && defaultDuration > 0
+        ? defaultDuration
+        : 0;
+  const hasValidDuration = rawDuration > 0;
+  const safeDuration = hasValidDuration ? rawDuration : 1;
   const [scrubVal, setScrubVal] = useState<number | null>(null);
   const [showTotalDuration, setShowTotalDuration] = useState(false);
 
@@ -163,9 +175,11 @@ function BitChordPillScrubber({
     };
   }, [scrubVal, onScrubbingChange]);
 
-  const activeTime = Math.min(safeDuration, Math.max(0, scrubVal !== null ? scrubVal : currentTime));
-  const remaining = Math.max(0, safeDuration - activeTime);
-  const ratio = Math.max(0, Math.min(1, activeTime / safeDuration));
+  const activeTime = hasValidDuration
+    ? Math.min(safeDuration, Math.max(0, scrubVal !== null ? scrubVal : currentTime))
+    : Math.max(0, currentTime);
+  const remaining = hasValidDuration ? Math.max(0, safeDuration - activeTime) : 0;
+  const ratio = hasValidDuration ? Math.max(0, Math.min(1, activeTime / safeDuration)) : 0;
   const isScrubbing = scrubVal !== null;
 
   return (
@@ -198,12 +212,22 @@ function BitChordPillScrubber({
           min={0}
           max={safeDuration}
           step={0.25}
-          value={activeTime}
-          onPointerDown={() => {
-            setScrubVal(currentTime);
+          disabled={!hasValidDuration}
+          value={hasValidDuration ? activeTime : 0}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (!hasValidDuration) return;
+            setScrubVal(activeTime);
             onScrubbingChange?.(true);
           }}
+          onInput={(e) => {
+            if (!hasValidDuration) return;
+            const next = parseFloat((e.target as HTMLInputElement).value);
+            setScrubVal(next);
+            seek(next);
+          }}
           onChange={(e) => {
+            if (!hasValidDuration) return;
             const next = parseFloat(e.target.value);
             setScrubVal(next);
             seek(next);
@@ -212,7 +236,7 @@ function BitChordPillScrubber({
             setScrubVal(null);
             onScrubbingChange?.(false);
           }}
-          className="bc-scrubber-range absolute inset-0 w-full h-full cursor-pointer"
+          className="bc-scrubber-range absolute inset-0 w-full h-full cursor-pointer disabled:cursor-default"
         />
       </div>
 
@@ -233,13 +257,18 @@ function BitChordPillScrubber({
         <button
           type="button"
           onClick={() => {
+            if (!hasValidDuration) return;
             void triggerHapticFeedback("selection");
             setShowTotalDuration((v) => !v);
           }}
           aria-label="Toggle remaining or total time"
           className="cursor-pointer rounded px-1 py-0.5 text-white/65 hover:text-white transition-colors"
         >
-          {showTotalDuration ? formatDuration(safeDuration) : `-${formatDuration(remaining)}`}
+          {!hasValidDuration
+            ? "--:--"
+            : showTotalDuration
+              ? formatDuration(safeDuration)
+              : `-${formatDuration(remaining)}`}
         </button>
       </div>
     </div>
@@ -526,6 +555,22 @@ export function BitChordNowPlaying() {
     transferToThisDevice,
   } = useDeviceSync();
   const autoMixEnabled = useAutoMixEnabled();
+  const ytPreviewEnabled = useYouTubeVideoPreviewEnabled();
+  const [ytDirectReachable, setYtDirectReachable] = useState(false);
+
+  useEffect(() => {
+    if (!ytPreviewEnabled || !expanded) return;
+    let active = true;
+    void probeDirectYouTubeAccess().then((ok) => {
+      if (active) setYtDirectReachable(ok);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ytPreviewEnabled, expanded]);
+
+  const previewYtId =
+    ytPreviewEnabled && ytDirectReachable ? extractYouTubeVideoIdForPreview(currentTrack) : null;
   const { status: downloadStatus, progress: downloadProgress } = useTrackDownload(currentTrack);
   const { outputDevice, requestBluetoothNamesIfNeeded } = useAudioOutputDevice();
   const sleepTimer = useSleepTimer();
@@ -1324,6 +1369,15 @@ export function BitChordNowPlaying() {
                           className="h-full w-full object-cover"
                         />
                       </div>
+                      {previewYtId && isPlaying && !isCrossfading && (
+                        <iframe
+                          key={`yt-prev-d-${previewYtId}`}
+                          src={`https://www.youtube-nocookie.com/embed/${previewYtId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
+                          title="YouTube video preview"
+                          allow="autoplay; encrypted-media"
+                          className="pointer-events-none absolute inset-0 z-[5] h-full w-full scale-[1.35] border-0"
+                        />
+                      )}
                       {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
                         <div
                           aria-hidden="true"
@@ -1642,6 +1696,15 @@ export function BitChordNowPlaying() {
                         className="h-full w-full object-cover"
                       />
                     </div>
+                    {previewYtId && isPlaying && !isCrossfading && (
+                      <iframe
+                        key={`yt-prev-m-${previewYtId}`}
+                        src={`https://www.youtube-nocookie.com/embed/${previewYtId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
+                        title="YouTube video preview"
+                        allow="autoplay; encrypted-media"
+                        className="pointer-events-none absolute inset-0 z-[5] h-full w-full scale-[1.35] border-0"
+                      />
+                    )}
                     {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
                       <div
                         aria-hidden="true"

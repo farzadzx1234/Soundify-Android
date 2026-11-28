@@ -65,7 +65,14 @@ const AppUpdateDialog = dynamic(
 );
 
 function LazyBitChordNowPlaying() {
-  const { expanded } = usePlayer();
+  const { expanded, currentTrack } = usePlayer();
+  useEffect(() => {
+    if (!currentTrack) return;
+    const t = window.setTimeout(() => {
+      void import("./BitChordNowPlaying");
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [currentTrack]);
   if (!expanded) return null;
   return <BitChordNowPlaying />;
 }
@@ -436,7 +443,17 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
                       window.scrollTo({ top: 0, behavior: "smooth" });
                     } else if (!active) {
                       e.preventDefault();
-                      onSelectIndex(idx);
+                      const s = stateRef.current;
+                      if (!reducedMotion && s.target !== idx) {
+                        s.from = s.pos;
+                        s.target = idx;
+                        s.travelSign = Math.sign(idx - s.pos);
+                        s.lifted = true;
+                        startLoop();
+                      }
+                      React.startTransition(() => {
+                        onSelectIndex(idx);
+                      });
                     }
                   }}
                   aria-label={item.label}

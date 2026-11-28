@@ -669,10 +669,10 @@ export function BitChordNowPlaying() {
       try {
         const anim = dialog.animate(
           [
-            { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.94 },
+            { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.96 },
             { transform: "translate3d(0, 0, 0)", opacity: 1 },
           ],
-          { duration: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+          { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "both" },
         );
         sheetWaapiRef.current = anim;
         anim.onfinish = () => {
@@ -722,9 +722,9 @@ export function BitChordNowPlaying() {
           const anim = dlg.animate(
             [
               { transform: `translate3d(0, ${startY}px, 0)`, opacity: 1 },
-              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.92 },
+              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.94 },
             ],
-            { duration: 250, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+            { duration: 290, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
           );
           sheetWaapiRef.current = anim;
           anim.onfinish = () => {

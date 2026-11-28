@@ -177,41 +177,30 @@
 @media (max-width: 768px), (pointer: coarse) {
   .bc-pill-glass,
   .bc-mini-pill {
-    background: linear-gradient(180deg, rgba(28, 28, 36, 0.92) 0%, rgba(16, 16, 22, 0.94) 100%) !important;
-    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    background: rgba(18, 18, 22, 0.44) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.2),
-      0 8px 24px rgba(0, 0, 0, 0.45) !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-  .bc-pill-glass::before,
-  .bc-mini-pill::before,
-  :root[data-ui-skin="bitchord"] .bc-segmented-glass::before {
-    display: none !important;
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
+      0 10px 28px rgba(0, 0, 0, 0.46) !important;
+    backdrop-filter: blur(16px) saturate(1.85) brightness(1.06) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(1.85) brightness(1.06) !important;
   }
   :root[data-ui-skin="bitchord"] .bc-segmented-glass,
   :root[data-ui-skin="bitchord"] .bc-menu-glass,
   :root[data-ui-skin="bitchord"] .sf-dialog,
   :root[data-ui-skin="bitchord"] .sf-picker-dialog > div,
   :root[data-ui-skin="bitchord"] .sf-device-picker-dialog > div {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-  :root[data-ui-skin="bitchord"] .bc-segmented-glass {
-    background: rgba(24, 24, 30, 0.9) !important;
-  }
-  :root[data-ui-skin="bitchord"] .bc-menu-glass {
-    background: rgba(22, 22, 28, 0.96) !important;
+    backdrop-filter: blur(16px) saturate(1.8) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(1.8) !important;
   }
   :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .bc-pill-glass,
   :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .bc-mini-pill {
-    background: rgba(250, 250, 254, 0.95) !important;
-    border: 1px solid rgba(15, 23, 42, 0.1) !important;
-  }
-  :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .bc-segmented-glass,
-  :root[data-ui-skin="bitchord"][data-resolved-theme="light"] .bc-menu-glass {
-    background: rgba(252, 252, 255, 0.96) !important;
+    background: rgba(250, 250, 254, 0.56) !important;
+    border: 0.5px solid rgba(15, 23, 42, 0.1) !important;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      0 10px 26px rgba(15, 23, 42, 0.12) !important;
   }
 }
 
@@ -626,19 +615,15 @@
 
 @keyframes bc-page-enter {
   from {
-    opacity: 0.01;
-    transform: translate3d(0, 14px, 0);
+    opacity: 0.92;
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
 }
 
 :root[data-ui-skin="bitchord"] .bc-page-enter {
-  animation: bc-page-enter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
-  backface-visibility: hidden;
-  will-change: transform, opacity;
+  animation: bc-page-enter 0.12s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 :root[data-ui-skin="bitchord"] .bc-page-enter > .sf-fade-up {

@@ -78,6 +78,8 @@ export default function HomePage() {
   const [tracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
   const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
   const [genre, setGenre] = useState("all");
+  const [homePageTab, setHomePageTab] = useState(0);
+  const HOME_TRACKS_PER_TAB = 16;
 
   const safeTracks = useMemo(
     () =>
@@ -387,7 +389,10 @@ export default function HomePage() {
               <GlassSegmented
                 aria-label="Filter by genre"
                 value={genre}
-                onValueChange={setGenre}
+                onValueChange={(g) => {
+                  setGenre(g);
+                  setHomePageTab(0);
+                }}
                 items={genres.map((g) => ({
                   value: g,
                   label: g === "all" ? t("allGenres") : g,
@@ -395,14 +400,55 @@ export default function HomePage() {
               />
             </div>
 
-            <VirtualizedTrackGrid
-              tracks={filteredTracks}
-              queue={filteredTracks}
-              playlists={playlists}
-              onTrackUpdated={(updated) =>
-                setTracks((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
-              }
-            />
+            {(() => {
+              const totalTabs = Math.max(1, Math.ceil(filteredTracks.length / HOME_TRACKS_PER_TAB));
+              const activeTab = Math.min(homePageTab, totalTabs - 1);
+              const pagedTracks = filteredTracks.slice(
+                activeTab * HOME_TRACKS_PER_TAB,
+                (activeTab + 1) * HOME_TRACKS_PER_TAB,
+              );
+
+              return (
+                <>
+                  <VirtualizedTrackGrid
+                    tracks={pagedTracks}
+                    queue={filteredTracks}
+                    playlists={playlists}
+                    onTrackUpdated={(updated) =>
+                      setTracks((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+                    }
+                  />
+
+                  {totalTabs > 1 && (
+                    <div
+                      role="tablist"
+                      aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
+                      className="flex items-center justify-center flex-wrap gap-2 pt-2"
+                    >
+                      {Array.from({ length: totalTabs }, (_, idx) => {
+                        const isActive = idx === activeTab;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            data-active={isActive ? "true" : "false"}
+                            onClick={() => {
+                              void triggerHapticFeedback("selection");
+                              setHomePageTab(idx);
+                            }}
+                            className="sf-tab-pill min-h-[38px] min-w-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer select-none tabular-nums"
+                          >
+                            {pickText(`Page ${formatNum(idx + 1)}`, `صفحه ${formatNum(idx + 1)}`)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </section>
         </HomeSectionErrorBoundary>
       </div>

@@ -706,7 +706,7 @@ export default function LibraryPage() {
                           <ArrowLineDownIcon size={16} weight="bold" aria-hidden="true" />
                         )
                       }
-                      className="bc-pill-glass !min-h-[40px] !px-3.5 text-xs font-bold"
+                      className="sf-lg-pill-glass !min-h-[40px] !px-3.5 text-xs font-bold"
                       title={t("exportAllToDevice")}
                     >
                       {exportAllRunning ? t("exportingToDevice") : pickText("Save to Phone", "ذخیره در گوشی")}
@@ -722,14 +722,14 @@ export default function LibraryPage() {
                         setSelectedTrackIds(new Set());
                         setConfirmDeleteSelected(false);
                       }}
-                      className={`${selectMode ? "" : "bc-pill-glass "}!min-h-[40px] !px-3.5 text-xs font-bold`}
+                      className={`${selectMode ? "" : "sf-lg-pill-glass "}!min-h-[40px] !px-3.5 text-xs font-bold`}
                     >
                       {selectMode ? t("cancelSelect") : t("selectMode")}
                     </Button>
 
                     {/* View Mode Toggle (List / Grid) anchored on far trailing edge */}
                     {!selectMode && (
-                      <div className="bc-pill-glass inline-flex h-10 items-center rounded-full p-1">
+                      <div className="sf-lg-pill-glass inline-flex h-10 items-center rounded-full p-1">
                         <button
                           type="button"
                           onClick={() => setDownloadViewMode("list")}
@@ -1251,7 +1251,7 @@ export default function LibraryPage() {
                       <button
                         type="button"
                         onClick={() => setLocalVisibleCount((prev) => prev + 40)}
-                        className="bc-pill-glass inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full px-5 py-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
+                        className="sf-lg-pill-glass inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full px-5 py-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
                       >
                         {pickText(
                           `Show More (${formatNum(remainingLocal)} remaining)`,

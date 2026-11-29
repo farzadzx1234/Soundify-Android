@@ -63,12 +63,12 @@ import type { Track } from "@/lib/types";
 import { openNewUiArtistProfile } from "./artistNavigation";
 import { useAudioOutputDevice } from "./audioOutputHook";
 import {
-  BitChordOutputGlyph,
-  BitChordPlayPauseGlyph,
-  BitChordSkipGlyph,
-  BitChordTransportButton,
-} from "./BitChordGlyphs";
-import { BC_MOTION, dampingFromRatio, stepSpring, usePrefersReducedMotion } from "./motion";
+  LiquidGlassOutputGlyph,
+  LiquidGlassPlayPauseGlyph,
+  LiquidGlassSkipGlyph,
+  LiquidGlassTransportButton,
+} from "./LiquidGlassGlyphs";
+import { LG_MOTION, dampingFromRatio, stepSpring, usePrefersReducedMotion } from "./motion";
 import {
   cancelSleepTimer,
   setSleepTimerFadeOut,
@@ -132,7 +132,7 @@ function useIsDesktopViewport() {
   return useSyncExternalStore(subscribeDesktopViewport, getDesktopViewportSnapshot, () => true);
 }
 
-function BitChordPillScrubber({
+function LiquidGlassPillScrubber({
   defaultDuration,
   statusLabel,
   isCrossfading = false,
@@ -191,8 +191,8 @@ function BitChordPillScrubber({
         >
           {isCrossfading && !isScrubbing ? (
             <>
-              <div className="bc-automix-bar absolute inset-0 rounded-full" />
-              <div className="bc-automix-sheen absolute inset-0 rounded-full" />
+              <div className="sf-lg-automix-bar absolute inset-0 rounded-full" />
+              <div className="sf-lg-automix-sheen absolute inset-0 rounded-full" />
             </>
           ) : (
             <div
@@ -231,7 +231,7 @@ function BitChordPillScrubber({
             setScrubVal(null);
             onScrubbingChange?.(false);
           }}
-          className="bc-scrubber-range absolute inset-0 w-full h-full cursor-pointer disabled:cursor-default"
+          className="sf-lg-scrubber-range absolute inset-0 w-full h-full cursor-pointer disabled:cursor-default"
         />
       </div>
 
@@ -242,7 +242,7 @@ function BitChordPillScrubber({
             dir="auto"
             className={`pointer-events-none absolute inset-x-12 text-center font-sans text-[11px] font-semibold tracking-tight truncate ${
               isCrossfading
-                ? "bc-automix-label-pulse text-emerald-300"
+                ? "sf-lg-automix-label-pulse text-emerald-300"
                 : "text-white/75"
             }`}
           >
@@ -270,7 +270,7 @@ function BitChordPillScrubber({
   );
 }
 
-const BitChordBestPartButton = React.memo(function BitChordBestPartButton({
+const LiquidGlassBestPartButton = React.memo(function LiquidGlassBestPartButton({
   className = "",
 }: {
   className?: string;
@@ -305,7 +305,7 @@ const BitChordBestPartButton = React.memo(function BitChordBestPartButton({
         seek(targetSec);
       }}
       aria-label={t("jumpToBestPart")}
-      className={`bc-control-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 min-h-[36px] text-[12px] font-bold !text-white border !border-white/25 !bg-white/14 hover:!bg-white/22 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.38)] cursor-pointer ${className}`}
+      className={`sf-lg-control-btn sf-lg-glass-action inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 min-h-[36px] text-[12px] font-bold !text-white !border-emerald-300/35 cursor-pointer ${className}`}
     >
       <MusicNoteSimpleIcon size={14} weight="fill" className="text-emerald-300 shrink-0" aria-hidden="true" />
       <span>{t("bestPart")}</span>
@@ -316,7 +316,7 @@ const BitChordBestPartButton = React.memo(function BitChordBestPartButton({
   );
 });
 
-function BitChordVolumeBar({
+function LiquidGlassVolumeBar({
   volume,
   muted,
   label,
@@ -383,7 +383,7 @@ function BitChordVolumeBar({
             onVolumeChange(v / 100);
           }}
           onPointerUp={() => setDraggingVol(false)}
-          className="bc-scrubber-range absolute inset-0 w-full h-full cursor-pointer"
+          className="sf-lg-scrubber-range absolute inset-0 w-full h-full cursor-pointer"
         />
       </div>
       <SpeakerHighIcon size={16} className="text-white/70 shrink-0" aria-hidden="true" />
@@ -391,7 +391,7 @@ function BitChordVolumeBar({
   );
 }
 
-function BitChordLyricPreviewBar({ onOpenLyrics }: { onOpenLyrics: () => void }) {
+function LiquidGlassLyricPreviewBar({ onOpenLyrics }: { onOpenLyrics: () => void }) {
   const { lyrics, lyricsLoading } = usePlayer();
   const { activeLyricIndex } = usePlayerProgress();
   const { t, lang } = useI18n();
@@ -409,7 +409,7 @@ function BitChordLyricPreviewBar({ onOpenLyrics }: { onOpenLyrics: () => void })
         onOpenLyrics();
       }}
       aria-label={t("lyrics")}
-      className="bc-control-btn group w-full flex items-center gap-2 py-1 text-start text-white/75 hover:text-white cursor-pointer min-h-[32px]"
+      className="sf-lg-control-btn group w-full flex items-center gap-2 py-1 text-start text-white/75 hover:text-white cursor-pointer min-h-[32px]"
     >
       <MusicNoteSimpleIcon size={15} weight="fill" className="text-white/70 shrink-0" aria-hidden="true" />
       <span dir="auto" className="truncate text-[13px] font-medium leading-snug">
@@ -427,7 +427,7 @@ function BitChordLyricPreviewBar({ onOpenLyrics }: { onOpenLyrics: () => void })
   );
 }
 
-function BitChordQueueList({
+function LiquidGlassQueueList({
   queue,
   currentTrackId,
   onPlay,
@@ -447,7 +447,7 @@ function BitChordQueueList({
   }, [queue.length, currentTrackId]);
 
   return (
-    <ul className="bc-queue-fade flex-1 min-h-0 overflow-y-auto space-y-1.5 py-2 pe-1 sf-queue-scroll">
+    <ul className="sf-lg-queue-fade flex-1 min-h-0 overflow-y-auto space-y-1.5 py-2 pe-1 sf-queue-scroll">
       {queue.map((item) => {
         const active = item.id === currentTrackId;
         return (
@@ -458,7 +458,7 @@ function BitChordQueueList({
                 void triggerHapticFeedback("selection");
                 onPlay(item);
               }}
-              className={`bc-control-btn w-full flex items-center gap-3 p-2 rounded-2xl text-start cursor-pointer ${
+              className={`sf-lg-control-btn w-full flex items-center gap-3 p-2 rounded-2xl text-start cursor-pointer ${
                 active
                   ? "bg-white/18 ring-1 ring-white/20 shadow-md"
                   : "hover:bg-white/10"
@@ -504,7 +504,7 @@ function BitChordQueueList({
   );
 }
 
-export function BitChordNowPlaying() {
+export function LiquidGlassNowPlaying() {
   const { user, openAuthDialog } = useAuth();
   const isDesktop = useIsDesktopViewport();
   const { t, pickText, dir, lang } = useI18n();
@@ -631,7 +631,7 @@ export function BitChordNowPlaying() {
         return;
       }
       sheetVelRef.current = initialVel;
-      const damping = dampingFromRatio(BC_MOTION.SHEET_STIFFNESS, BC_MOTION.SHEET_DAMPING_RATIO);
+      const damping = dampingFromRatio(LG_MOTION.SHEET_STIFFNESS, LG_MOTION.SHEET_DAMPING_RATIO);
       let last = performance.now();
 
       const tick = (now: number) => {
@@ -642,7 +642,7 @@ export function BitChordNowPlaying() {
           sheetVelRef.current,
           targetY,
           dt,
-          BC_MOTION.SHEET_STIFFNESS,
+          LG_MOTION.SHEET_STIFFNESS,
           damping,
         );
         const clamped = Math.max(0, ny);
@@ -651,7 +651,7 @@ export function BitChordNowPlaying() {
         paintSheetY(clamped);
 
         if (
-          Math.abs(clamped - targetY) <= BC_MOTION.SHEET_SETTLED_PX &&
+          Math.abs(clamped - targetY) <= LG_MOTION.SHEET_SETTLED_PX &&
           Math.abs(nv) <= 12
         ) {
           sheetPosRef.current = targetY;
@@ -1121,7 +1121,7 @@ export function BitChordNowPlaying() {
         isClosing ? "pointer-events-none" : ""
       }`}
       style={{
-        "--bc-drag-y": `${dragY}px`,
+        "--sf-lg-drag-y": `${dragY}px`,
       } as React.CSSProperties}
     >
       {/* Dynamic Atmospheric Artwork Backdrop (offline-safe via OptimizedTrackImage) */}
@@ -1140,7 +1140,7 @@ export function BitChordNowPlaying() {
           className="hidden md:block h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
         />
         <div
-          className="bc-ambient-breathe absolute inset-0 transition-opacity duration-500"
+          className="sf-lg-ambient-breathe absolute inset-0 transition-opacity duration-500"
           style={{
             backgroundImage: `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`,
           }}
@@ -1151,7 +1151,7 @@ export function BitChordNowPlaying() {
       <div className="relative z-10 flex flex-col h-full w-full overflow-hidden">
         {isDesktop ? (
           /* =================================================================
-             DESKTOP BITCHORD 2-COLUMN IMMERSIVE PLAYER
+             DESKTOP LIQUID GLASS 2-COLUMN IMMERSIVE PLAYER
              ================================================================= */
           <>
             <header className="shrink-0 flex items-center justify-between gap-4 px-8 pt-5 pb-2 max-w-[1440px] mx-auto w-full">
@@ -1160,7 +1160,7 @@ export function BitChordNowPlaying() {
                   type="button"
                   onClick={dismissWithPhysics}
                   aria-label={t("collapse")}
-                  className="bc-control-btn inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 px-4 h-10 text-xs font-semibold text-white cursor-pointer"
+                  className="sf-lg-control-btn inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 px-4 h-10 text-xs font-semibold text-white cursor-pointer"
                 >
                   <CaretDownIcon size={16} weight="bold" aria-hidden="true" />
                   <span>{t("collapse")}</span>
@@ -1193,7 +1193,7 @@ export function BitChordNowPlaying() {
                       <button
                         type="button"
                         onClick={() => setLyricsSourcesOpen(true)}
-                        className="bc-control-btn inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 h-10 px-3.5 text-xs font-semibold text-emerald-300 cursor-pointer"
+                        className="sf-lg-control-btn inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/18 border border-white/15 h-10 px-3.5 text-xs font-semibold text-emerald-300 cursor-pointer"
                       >
                         <span className="h-2 w-2 rounded-full bg-emerald-400" />
                         <span className="truncate max-w-[140px]">{lyricsSource}</span>
@@ -1209,7 +1209,7 @@ export function BitChordNowPlaying() {
                           );
                         }}
                         aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
-                        className={`bc-control-btn h-10 px-3 rounded-full inline-flex items-center justify-center gap-1.5 border border-white/15 text-xs font-bold cursor-pointer ${
+                        className={`sf-lg-control-btn h-10 px-3 rounded-full inline-flex items-center justify-center gap-1.5 border border-white/15 text-xs font-bold cursor-pointer ${
                           lyricsTranslateTarget !== "off"
                             ? "bg-emerald-400/25 text-emerald-200 border-emerald-400/40"
                             : "bg-white/10 hover:bg-white/18 text-white"
@@ -1231,7 +1231,7 @@ export function BitChordNowPlaying() {
                       type="button"
                       onClick={() => setLyricsSearchOpen((p) => !p)}
                       aria-label={t("navSearch")}
-                      className={`bc-control-btn h-10 w-10 rounded-full inline-flex items-center justify-center border border-white/15 cursor-pointer ${
+                      className={`sf-lg-control-btn h-10 w-10 rounded-full inline-flex items-center justify-center border border-white/15 cursor-pointer ${
                         lyricsSearchOpen ? "bg-white text-slate-950" : "bg-white/10 hover:bg-white/18 text-white"
                       }`}
                     >
@@ -1241,7 +1241,7 @@ export function BitChordNowPlaying() {
                       type="button"
                       onClick={() => setLyricsToolsOpen((p) => !p)}
                       aria-label={t("lyricsSyncOffset")}
-                      className={`bc-control-btn relative h-10 w-10 rounded-full inline-flex items-center justify-center border border-white/15 cursor-pointer ${
+                      className={`sf-lg-control-btn relative h-10 w-10 rounded-full inline-flex items-center justify-center border border-white/15 cursor-pointer ${
                         lyricsToolsOpen ? "bg-white text-slate-950" : "bg-white/10 hover:bg-white/18 text-white"
                       }`}
                     >
@@ -1257,7 +1257,7 @@ export function BitChordNowPlaying() {
                   type="button"
                   onClick={() => setIsLyricsFullscreen((p) => !p)}
                   aria-label={isLyricsFullscreen ? t("exitFullScreenLyrics") : t("fullScreenLyrics")}
-                  className="bc-control-btn h-10 w-10 rounded-full inline-flex items-center justify-center bg-white/10 hover:bg-white/18 border border-white/15 text-white cursor-pointer"
+                  className="sf-lg-control-btn h-10 w-10 rounded-full inline-flex items-center justify-center bg-white/10 hover:bg-white/18 border border-white/15 text-white cursor-pointer"
                 >
                   {isLyricsFullscreen ? (
                     <ArrowsInSimpleIcon size={16} weight="bold" aria-hidden="true" />
@@ -1290,7 +1290,7 @@ export function BitChordNowPlaying() {
               </main>
             ) : (
               <main className="grid grid-cols-12 gap-10 items-center flex-1 min-h-0 max-w-[1360px] mx-auto w-full px-8 pb-6">
-            {/* Left Column: BitChord Artwork + Metadata + Controls */}
+            {/* Left Column: Liquid Glass Artwork + Metadata + Controls */}
                 <section className="col-span-5 flex flex-col items-center justify-center min-h-0 space-y-5">
                   {isRemotePlaybackActive && (
                     <div className="inline-flex items-center gap-2 rounded-full bg-white/12 border border-white/15 px-3.5 py-1.5 text-xs">
@@ -1333,8 +1333,8 @@ export function BitChordNowPlaying() {
                           isCrossfading && crossfadeFromTrack
                             ? "sf-automix-artwork-in"
                             : trackAnimDir === "prev"
-                              ? "bc-track-prev"
-                              : "bc-track-next"
+                              ? "sf-lg-track-prev"
+                              : "sf-lg-track-next"
                         }`}
                       >
                         <OptimizedTrackImage
@@ -1385,7 +1385,7 @@ export function BitChordNowPlaying() {
                           onClick={handleLike}
                           aria-label={t("like")}
                           aria-pressed={effectiveLiked}
-                          className="bc-control-btn h-10 w-10 rounded-full bg-white/12 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                          className="sf-lg-control-btn sf-lg-glass-action h-10 w-10 rounded-full flex items-center justify-center cursor-pointer"
                         >
                           <HeartIcon
                             size={19}
@@ -1401,7 +1401,7 @@ export function BitChordNowPlaying() {
                             setContextMenuOpen((p) => !p);
                           }}
                           aria-label="More actions"
-                          className="bc-control-btn h-10 w-10 rounded-full bg-white/12 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                          className="sf-lg-control-btn sf-lg-glass-action h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
                         >
                           <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
                         </button>
@@ -1409,7 +1409,7 @@ export function BitChordNowPlaying() {
                     </div>
 
                     <div className="flex items-center justify-end">
-                      <BitChordBestPartButton className="!min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
+                      <LiquidGlassBestPartButton className="!min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
                     </div>
 
                     {sleepTimer.mode !== "off" && (
@@ -1434,7 +1434,7 @@ export function BitChordNowPlaying() {
                       </div>
                     )}
 
-                    <BitChordPillScrubber
+                    <LiquidGlassPillScrubber
                       defaultDuration={safeDuration}
                       statusLabel={statusBadge}
                       isCrossfading={isCrossfading}
@@ -1450,36 +1450,36 @@ export function BitChordNowPlaying() {
                         }}
                         aria-label={t("shuffle")}
                         aria-pressed={shuffle}
-                        className={`bc-control-btn h-10 w-10 rounded-full flex items-center justify-center cursor-pointer ${
+                        className={`sf-lg-control-btn h-10 w-10 rounded-full flex items-center justify-center cursor-pointer ${
                           shuffle ? "bg-white/20 text-white" : "text-white/55 hover:text-white"
                         }`}
                       >
                         <ShuffleIcon size={18} aria-hidden="true" />
                       </button>
 
-                      <BitChordTransportButton
+                      <LiquidGlassTransportButton
                         onClick={triggerPrevTrack}
                         aria-label={t("prevTrack")}
-                        className="bc-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+                        className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
                       >
-                        <BitChordSkipGlyph
+                        <LiquidGlassSkipGlyph
                           direction="prev"
                           isRtl={dir === "rtl"}
                           tapCount={prevTapCount}
                           size={26}
                         />
-                      </BitChordTransportButton>
+                      </LiquidGlassTransportButton>
 
-                      <BitChordTransportButton
+                      <LiquidGlassTransportButton
                         onClick={() => {
                           void triggerHapticFeedback("playPause");
                           togglePlay();
                         }}
                         aria-label={isPlaying ? t("pause") : t("play")}
-                        className="bc-control-btn h-14 w-14 rounded-full bg-white text-slate-950 shadow-[0_8px_28px_rgba(255,255,255,0.28)] flex items-center justify-center cursor-pointer"
+                        className="sf-lg-control-btn h-14 w-14 rounded-full bg-white text-slate-950 shadow-[0_8px_28px_rgba(255,255,255,0.28)] flex items-center justify-center cursor-pointer"
                       >
                         {(pressed) => (
-                          <BitChordPlayPauseGlyph
+                          <LiquidGlassPlayPauseGlyph
                             isPlaying={isPlaying}
                             isBuffering={isBuffering}
                             variant="expanded"
@@ -1487,20 +1487,20 @@ export function BitChordNowPlaying() {
                             size={24}
                           />
                         )}
-                      </BitChordTransportButton>
+                      </LiquidGlassTransportButton>
 
-                      <BitChordTransportButton
+                      <LiquidGlassTransportButton
                         onClick={triggerNextTrack}
                         aria-label={t("nextTrack")}
-                        className="bc-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+                        className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
                       >
-                        <BitChordSkipGlyph
+                        <LiquidGlassSkipGlyph
                           direction="next"
                           isRtl={dir === "rtl"}
                           tapCount={nextTapCount}
                           size={26}
                         />
-                      </BitChordTransportButton>
+                      </LiquidGlassTransportButton>
 
                       <button
                         type="button"
@@ -1510,7 +1510,7 @@ export function BitChordNowPlaying() {
                         }}
                         aria-label={`${t("repeat")}: ${repeat}`}
                         aria-pressed={repeat !== "off"}
-                        className={`bc-control-btn h-10 w-10 rounded-full flex items-center justify-center cursor-pointer ${
+                        className={`sf-lg-control-btn h-10 w-10 rounded-full flex items-center justify-center cursor-pointer ${
                           repeat !== "off" ? "bg-white/20 text-white" : "text-white/55 hover:text-white"
                         }`}
                       >
@@ -1523,7 +1523,7 @@ export function BitChordNowPlaying() {
                     </div>
 
                     <div className="pt-1">
-                      <BitChordVolumeBar
+                      <LiquidGlassVolumeBar
                         volume={volume}
                         muted={muted}
                         label={t("volume")}
@@ -1561,7 +1561,7 @@ export function BitChordNowPlaying() {
                           {queue.length} {t("tracksCount")}
                         </span>
                       </div>
-                      <BitChordQueueList
+                      <LiquidGlassQueueList
                         queue={queue}
                         currentTrackId={currentTrack.id}
                         onPlay={(tr) => playTrack(tr, queue)}
@@ -1574,16 +1574,16 @@ export function BitChordNowPlaying() {
           </>
         ) : (
           /* =================================================================
-             MOBILE BITCHORD FULL-BLEED PLAYER / LYRICS / QUEUE (photo_1,3,5,6,8,9)
+             MOBILE LIQUID GLASS FULL-BLEED PLAYER / LYRICS / QUEUE (photo_1,3,5,6,8,9)
              ================================================================= */
           <div className="flex flex-col h-full w-full overflow-hidden">
             {mobileTab === "hero" ? (
               /* ---- PLAYER HERO VIEW (photo_1 & photo_5) ---- */
-              <div className="bc-view-switch relative flex flex-col h-full w-full min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="sf-lg-view-switch relative flex flex-col h-full w-full min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {/* Top Drag Handle + "Playing from ..." cleanly cleared below notch/status bar */}
                 <div
                   data-sheet-drag-handle="true"
-                  className="bc-player-top-scrim absolute top-0 inset-x-0 z-20 flex flex-col items-center pt-[max(1.1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.7rem))] pb-5 px-5"
+                  className="sf-lg-player-top-scrim absolute top-0 inset-x-0 z-20 flex flex-col items-center pt-[max(1.1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.7rem))] pb-5 px-5"
                 >
                   <button
                     type="button"
@@ -1637,7 +1637,7 @@ export function BitChordNowPlaying() {
                       transform: isScrubbing ? "scale3d(0.97, 0.97, 1)" : "scale3d(1, 1, 1)",
                       transition: "transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
-                    className="bc-hero-art-mask relative h-full w-full overflow-hidden [&>div]:!aspect-auto [&>div]:!bg-transparent"
+                    className="sf-lg-hero-art-mask relative h-full w-full overflow-hidden [&>div]:!aspect-auto [&>div]:!bg-transparent"
                   >
                     <div
                       key={currentTrack.id}
@@ -1645,8 +1645,8 @@ export function BitChordNowPlaying() {
                         isCrossfading && crossfadeFromTrack
                           ? "sf-automix-artwork-in"
                           : trackAnimDir === "prev"
-                            ? "bc-track-prev"
-                            : "bc-track-next"
+                            ? "sf-lg-track-prev"
+                            : "sf-lg-track-next"
                       }`}
                     >
                       <OptimizedTrackImage
@@ -1715,7 +1715,7 @@ export function BitChordNowPlaying() {
                         onClick={handleLike}
                         aria-label={t("like")}
                         aria-pressed={effectiveLiked}
-                        className="bc-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-full bg-white/14 hover:bg-white/22 flex items-center justify-center cursor-pointer"
+                        className="sf-lg-control-btn sf-lg-glass-action h-11 w-11 min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center cursor-pointer"
                       >
                         <HeartIcon
                           size={19}
@@ -1733,7 +1733,7 @@ export function BitChordNowPlaying() {
                           setContextMenuOpen(true);
                         }}
                         aria-label="Track options"
-                        className="bc-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-full bg-white/16 hover:bg-white/24 flex items-center justify-center text-white cursor-pointer"
+                        className="sf-lg-control-btn sf-lg-glass-action h-11 w-11 min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-white cursor-pointer"
                       >
                         <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
                       </button>
@@ -1743,13 +1743,13 @@ export function BitChordNowPlaying() {
                   {/* Live Lyric Preview Row + Compact Best Part Jump Pill */}
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="min-w-0 flex-1">
-                      <BitChordLyricPreviewBar onOpenLyrics={() => setMobileTab("lyrics")} />
+                      <LiquidGlassLyricPreviewBar onOpenLyrics={() => setMobileTab("lyrics")} />
                     </div>
-                    <BitChordBestPartButton className="shrink-0 !min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
+                    <LiquidGlassBestPartButton className="shrink-0 !min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
                   </div>
 
-                  {/* BitChord Tactile Pill Scrubber */}
-                  <BitChordPillScrubber
+                  {/* Liquid Glass Tactile Pill Scrubber */}
+                  <LiquidGlassPillScrubber
                     defaultDuration={safeDuration}
                     statusLabel={statusBadge}
                     isCrossfading={isCrossfading}
@@ -1758,29 +1758,29 @@ export function BitChordNowPlaying() {
 
                   {/* Large Tactile Transport Controls */}
                   <div className="flex items-center justify-around px-2 py-1">
-                    <BitChordTransportButton
+                    <LiquidGlassTransportButton
                       onClick={triggerPrevTrack}
                       aria-label={t("prevTrack")}
-                      className="bc-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
+                      className="sf-lg-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
                     >
-                      <BitChordSkipGlyph
+                      <LiquidGlassSkipGlyph
                         direction="prev"
                         isRtl={dir === "rtl"}
                         tapCount={prevTapCount}
                         size={34}
                       />
-                    </BitChordTransportButton>
+                    </LiquidGlassTransportButton>
 
-                    <BitChordTransportButton
+                    <LiquidGlassTransportButton
                       onClick={() => {
                         void triggerHapticFeedback("playPause");
                         togglePlay();
                       }}
                       aria-label={isPlaying ? t("pause") : t("play")}
-                      className="bc-control-btn h-16 w-16 min-h-[56px] min-w-[56px] rounded-full flex items-center justify-center text-white cursor-pointer"
+                      className="sf-lg-control-btn h-16 w-16 min-h-[56px] min-w-[56px] rounded-full flex items-center justify-center text-white cursor-pointer"
                     >
                       {(pressed) => (
-                        <BitChordPlayPauseGlyph
+                        <LiquidGlassPlayPauseGlyph
                           isPlaying={isPlaying}
                           isBuffering={isBuffering}
                           variant="expanded"
@@ -1788,24 +1788,24 @@ export function BitChordNowPlaying() {
                           size={38}
                         />
                       )}
-                    </BitChordTransportButton>
+                    </LiquidGlassTransportButton>
 
-                    <BitChordTransportButton
+                    <LiquidGlassTransportButton
                       onClick={triggerNextTrack}
                       aria-label={t("nextTrack")}
-                      className="bc-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
+                      className="sf-lg-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
                     >
-                      <BitChordSkipGlyph
+                      <LiquidGlassSkipGlyph
                         direction="next"
                         isRtl={dir === "rtl"}
                         tapCount={nextTapCount}
                         size={34}
                       />
-                    </BitChordTransportButton>
+                    </LiquidGlassTransportButton>
                   </div>
 
                   {/* Volume Row */}
-                  <BitChordVolumeBar
+                  <LiquidGlassVolumeBar
                     volume={volume}
                     muted={muted}
                     label={t("volume")}
@@ -1823,7 +1823,7 @@ export function BitChordNowPlaying() {
                           setMobileTab("lyrics");
                         }}
                         aria-label={t("showLyrics")}
-                        className="bc-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
+                        className="sf-lg-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
                       >
                         <QuotesIcon size={22} weight="fill" aria-hidden="true" />
                       </button>
@@ -1838,9 +1838,9 @@ export function BitChordNowPlaying() {
                           toggleDevicePicker();
                         }}
                         aria-label={t("devicesTitle")}
-                        className="bc-control-btn h-11 w-12 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                        className="sf-lg-control-btn h-11 w-12 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
                       >
-                        <BitChordOutputGlyph
+                        <LiquidGlassOutputGlyph
                           device={outputDevice}
                           isRemoteActive={isRemotePlaybackActive}
                           size={22}
@@ -1855,7 +1855,7 @@ export function BitChordNowPlaying() {
                           setMobileTab("queue");
                         }}
                         aria-label={t("queue")}
-                        className="bc-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
+                        className="sf-lg-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
                       >
                         <QueueIcon size={22} weight="bold" aria-hidden="true" />
                       </button>
@@ -1881,7 +1881,7 @@ export function BitChordNowPlaying() {
               </div>
             ) : mobileTab === "lyrics" ? (
               /* ---- IMMERSIVE LYRICS VIEW ---- */
-              <div className="bc-subview-in flex flex-col h-full w-full px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))]">
+              <div className="sf-lg-subview-in flex flex-col h-full w-full px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))]">
                 <div data-sheet-drag-handle="true" className="flex justify-center pb-2">
                   <button
                     type="button"
@@ -1937,7 +1937,7 @@ export function BitChordNowPlaying() {
                         }}
                         aria-label={t("lyricsSources")}
                         title={`${t("lyricsSyncedFrom")} ${lyricsSource}`}
-                        className="bc-control-btn inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full bg-white/14 text-emerald-300 text-[11px] font-semibold cursor-pointer max-w-[110px]"
+                        className="sf-lg-control-btn inline-flex items-center gap-1.5 h-9 px-2.5 rounded-full bg-white/14 text-emerald-300 text-[11px] font-semibold cursor-pointer max-w-[110px]"
                       >
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
                         <span className="truncate">{lyricsSource}</span>
@@ -1953,7 +1953,7 @@ export function BitChordNowPlaying() {
                           );
                         }}
                         aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
-                        className={`bc-control-btn h-9 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
+                        className={`sf-lg-control-btn h-9 px-2.5 rounded-full inline-flex items-center justify-center gap-1 text-[11px] font-bold cursor-pointer ${
                           lyricsTranslateTarget !== "off"
                             ? "bg-emerald-400/25 text-emerald-200 border border-emerald-400/40"
                             : "bg-white/14 text-white"
@@ -1969,7 +1969,7 @@ export function BitChordNowPlaying() {
                       type="button"
                       onClick={() => setLyricsSearchOpen((p) => !p)}
                       aria-label={t("navSearch")}
-                      className={`bc-control-btn h-9 w-9 rounded-full flex items-center justify-center cursor-pointer ${
+                      className={`sf-lg-control-btn h-9 w-9 rounded-full flex items-center justify-center cursor-pointer ${
                         lyricsSearchOpen ? "bg-white text-slate-950" : "bg-white/14 text-white"
                       }`}
                     >
@@ -1979,7 +1979,7 @@ export function BitChordNowPlaying() {
                       type="button"
                       onClick={() => setLyricsOffsetSheetOpen(true)}
                       aria-label={t("lyricsSyncOffset")}
-                      className={`bc-control-btn relative h-9 w-9 rounded-full flex items-center justify-center cursor-pointer ${
+                      className={`sf-lg-control-btn relative h-9 w-9 rounded-full flex items-center justify-center cursor-pointer ${
                         lyricsOffsetSheetOpen ? "bg-white text-slate-950" : "bg-white/14 text-white"
                       }`}
                     >
@@ -1992,14 +1992,14 @@ export function BitChordNowPlaying() {
                       type="button"
                       onClick={() => setContextMenuOpen(true)}
                       aria-label="Track options"
-                      className="bc-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer"
+                      className="sf-lg-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer"
                     >
                       <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
 
-                {/* Large Bold Apple-Music / BitChord Synced Lyrics */}
+                {/* Large Bold Apple-Music / Liquid Glass Synced Lyrics */}
                 <div className="flex-1 min-h-0">
                   <LyricsPanel
                     key={currentTrack.id}
@@ -2022,7 +2022,7 @@ export function BitChordNowPlaying() {
 
                 {/* Compact Bottom Transport + Tab Switcher */}
                 <div className="shrink-0 pt-2 space-y-2.5">
-                  <BitChordPillScrubber
+                  <LiquidGlassPillScrubber
                     defaultDuration={safeDuration}
                     statusLabel={isCrossfading ? statusBadge : null}
                     isCrossfading={isCrossfading}
@@ -2036,53 +2036,53 @@ export function BitChordNowPlaying() {
                         setMobileTab("hero");
                       }}
                       aria-label={t("nowPlaying")}
-                      className="bc-control-btn h-10 w-10 rounded-[10px] bg-white/22 text-white flex items-center justify-center cursor-pointer"
+                      className="sf-lg-control-btn h-10 w-10 rounded-[10px] bg-white/22 text-white flex items-center justify-center cursor-pointer"
                     >
                       <QuotesIcon size={20} weight="fill" aria-hidden="true" />
                     </button>
 
                     <div className="flex items-center gap-4">
-                      <BitChordTransportButton
+                      <LiquidGlassTransportButton
                         onClick={triggerPrevTrack}
                         aria-label={t("prevTrack")}
-                        className="bc-control-btn h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
+                        className="sf-lg-control-btn h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
                       >
-                        <BitChordSkipGlyph
+                        <LiquidGlassSkipGlyph
                           direction="prev"
                           isRtl={dir === "rtl"}
                           tapCount={prevTapCount}
                           size={24}
                         />
-                      </BitChordTransportButton>
+                      </LiquidGlassTransportButton>
 
-                      <BitChordTransportButton
+                      <LiquidGlassTransportButton
                         onClick={() => {
                           void triggerHapticFeedback("playPause");
                           togglePlay();
                         }}
                         aria-label={isPlaying ? t("pause") : t("play")}
-                        className="bc-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+                        className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
                       >
-                        <BitChordPlayPauseGlyph
+                        <LiquidGlassPlayPauseGlyph
                           isPlaying={isPlaying}
                           isBuffering={isBuffering}
                           variant="expanded"
                           size={30}
                         />
-                      </BitChordTransportButton>
+                      </LiquidGlassTransportButton>
 
-                      <BitChordTransportButton
+                      <LiquidGlassTransportButton
                         onClick={triggerNextTrack}
                         aria-label={t("nextTrack")}
-                        className="bc-control-btn h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
+                        className="sf-lg-control-btn h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
                       >
-                        <BitChordSkipGlyph
+                        <LiquidGlassSkipGlyph
                           direction="next"
                           isRtl={dir === "rtl"}
                           tapCount={nextTapCount}
                           size={24}
                         />
-                      </BitChordTransportButton>
+                      </LiquidGlassTransportButton>
                     </div>
 
                     <button
@@ -2093,7 +2093,7 @@ export function BitChordNowPlaying() {
                         setMobileTab("queue");
                       }}
                       aria-label={t("queue")}
-                      className="bc-control-btn h-10 w-10 rounded-xl text-white/75 hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                      className="sf-lg-control-btn h-10 w-10 rounded-xl text-white/75 hover:bg-white/10 flex items-center justify-center cursor-pointer"
                     >
                       <QueueIcon size={20} weight="bold" aria-hidden="true" />
                     </button>
@@ -2102,7 +2102,7 @@ export function BitChordNowPlaying() {
               </div>
             ) : (
               /* ---- QUEUE VIEW ---- */
-              <div className="bc-subview-in flex flex-col h-full w-full px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))]">
+              <div className="sf-lg-subview-in flex flex-col h-full w-full px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))]">
                 <div data-sheet-drag-handle="true" className="flex justify-center pb-2">
                   <button
                     type="button"
@@ -2153,7 +2153,7 @@ export function BitChordNowPlaying() {
                     type="button"
                     onClick={() => setContextMenuOpen(true)}
                     aria-label="Track options"
-                    className="bc-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer shrink-0"
+                    className="sf-lg-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
                   </button>
@@ -2181,7 +2181,7 @@ export function BitChordNowPlaying() {
                         : "Up Next"}
                 </p>
 
-                <BitChordQueueList
+                <LiquidGlassQueueList
                   queue={queue}
                   currentTrackId={currentTrack.id}
                   onPlay={(tr) => playTrack(tr, queue)}
@@ -2189,7 +2189,7 @@ export function BitChordNowPlaying() {
 
                 {/* Persistent Scrubber + Transport + [Lyrics | Shuffle/Repeat/AutoMix Pill | Queue] */}
                 <div className="shrink-0 pt-2 space-y-3">
-                  <BitChordPillScrubber
+                  <LiquidGlassPillScrubber
                     defaultDuration={safeDuration}
                     statusLabel={statusBadge}
                     isCrossfading={isCrossfading}
@@ -2197,47 +2197,47 @@ export function BitChordNowPlaying() {
                   />
 
                   <div className="flex items-center justify-around px-2">
-                    <BitChordTransportButton
+                    <LiquidGlassTransportButton
                       onClick={triggerPrevTrack}
                       aria-label={t("prevTrack")}
-                      className="bc-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+                      className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
                     >
-                      <BitChordSkipGlyph
+                      <LiquidGlassSkipGlyph
                         direction="prev"
                         isRtl={dir === "rtl"}
                         tapCount={prevTapCount}
                         size={30}
                       />
-                    </BitChordTransportButton>
+                    </LiquidGlassTransportButton>
 
-                    <BitChordTransportButton
+                    <LiquidGlassTransportButton
                       onClick={() => {
                         void triggerHapticFeedback("playPause");
                         togglePlay();
                       }}
                       aria-label={isPlaying ? t("pause") : t("play")}
-                      className="bc-control-btn h-14 w-14 rounded-full flex items-center justify-center text-white cursor-pointer"
+                      className="sf-lg-control-btn h-14 w-14 rounded-full flex items-center justify-center text-white cursor-pointer"
                     >
-                      <BitChordPlayPauseGlyph
+                      <LiquidGlassPlayPauseGlyph
                         isPlaying={isPlaying}
                         isBuffering={isBuffering}
                         variant="expanded"
                         size={34}
                       />
-                    </BitChordTransportButton>
+                    </LiquidGlassTransportButton>
 
-                    <BitChordTransportButton
+                    <LiquidGlassTransportButton
                       onClick={triggerNextTrack}
                       aria-label={t("nextTrack")}
-                      className="bc-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+                      className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
                     >
-                      <BitChordSkipGlyph
+                      <LiquidGlassSkipGlyph
                         direction="next"
                         isRtl={dir === "rtl"}
                         tapCount={nextTapCount}
                         size={30}
                       />
-                    </BitChordTransportButton>
+                    </LiquidGlassTransportButton>
                   </div>
 
                   {/* Bottom Bar with [Shuffle | Repeat | AutoMix] Segmented Pill (photo_6 & photo_9) */}
@@ -2250,7 +2250,7 @@ export function BitChordNowPlaying() {
                         setMobileTab("lyrics");
                       }}
                       aria-label={t("showLyrics")}
-                      className="bc-control-btn h-11 w-11 rounded-2xl flex items-center justify-center text-white/75 hover:bg-white/10 cursor-pointer shrink-0"
+                      className="sf-lg-control-btn h-11 w-11 rounded-2xl flex items-center justify-center text-white/75 hover:bg-white/10 cursor-pointer shrink-0"
                     >
                       <QuotesIcon size={21} weight="fill" aria-hidden="true" />
                     </button>
@@ -2320,7 +2320,7 @@ export function BitChordNowPlaying() {
                         setMobileTab("hero");
                       }}
                       aria-label={t("nowPlaying")}
-                      className="bc-control-btn h-11 w-11 rounded-2xl bg-white text-slate-950 flex items-center justify-center shadow-md cursor-pointer shrink-0"
+                      className="sf-lg-control-btn h-11 w-11 rounded-2xl bg-white text-slate-950 flex items-center justify-center shadow-md cursor-pointer shrink-0"
                     >
                       <QueueIcon size={21} weight="bold" aria-hidden="true" />
                     </button>
@@ -2347,10 +2347,10 @@ export function BitChordNowPlaying() {
           }}
         >
           <div
-            className="bc-glass-menu bc-menu-pop w-full max-w-[280px] max-h-[85dvh] overflow-y-auto rounded-[28px] text-white divide-y divide-white/[0.08]"
+            className="sf-lg-glass-menu sf-lg-menu-pop w-full max-w-[280px] max-h-[85dvh] overflow-y-auto rounded-[28px] text-white divide-y divide-white/[0.08]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div key={contextMenuPage} className="bc-subview-in divide-y divide-white/[0.08]">
+            <div key={contextMenuPage} className="sf-lg-subview-in divide-y divide-white/[0.08]">
             {contextMenuPage === "sleep" ? (
               <>
                 <div className="flex items-center gap-2.5 px-4 py-3.5">
@@ -2732,7 +2732,7 @@ export function BitChordNowPlaying() {
           onClick={() => setSongInfoOpen(false)}
         >
           <div
-            className="bc-menu-pop w-full max-w-[320px] rounded-[24px] bg-[#141418]/95 border border-white/14 shadow-2xl text-white divide-y divide-white/[0.08] overflow-hidden"
+            className="sf-lg-menu-pop w-full max-w-[320px] rounded-[24px] bg-[#141418]/95 border border-white/14 shadow-2xl text-white divide-y divide-white/[0.08] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 text-center space-y-1">
@@ -2816,7 +2816,7 @@ export function BitChordNowPlaying() {
           onClick={() => setLyricsOffsetSheetOpen(false)}
         >
           <div
-            className="bc-sheet-in bc-glass-menu w-full max-w-lg rounded-t-[28px] px-6 pt-3 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] text-white space-y-5"
+            className="sf-lg-sheet-in sf-lg-glass-menu w-full max-w-lg rounded-t-[28px] px-6 pt-3 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] text-white space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-center">
@@ -2865,7 +2865,7 @@ export function BitChordNowPlaying() {
                       const nextMs = parseInt(e.target.value, 10);
                       adjustLyricsOffset(nextMs - lyricsOffsetMs);
                     }}
-                    className="bc-scrubber-range absolute inset-0 w-full h-full cursor-pointer"
+                    className="sf-lg-scrubber-range absolute inset-0 w-full h-full cursor-pointer"
                   />
                 </div>
                 <button

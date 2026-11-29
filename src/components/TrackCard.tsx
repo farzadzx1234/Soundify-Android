@@ -281,7 +281,7 @@ export const TrackCard = memo(function TrackCard({
             onClick={handleRepost}
             aria-label={activeTrack.repostedByMe ? t("reposted") : t("repost")}
             aria-pressed={activeTrack.repostedByMe}
-            className={`sf-btn hidden sm:inline-flex items-center gap-1 rounded-full px-3 h-8 text-xs cursor-pointer min-h-[32px] ${
+            className={`sf-btn hidden 2xl:inline-flex items-center gap-1 rounded-full px-2.5 h-8 text-xs cursor-pointer min-h-[32px] ${
               activeTrack.repostedByMe
                 ? "sf-spring-pop text-emerald-700 dark:text-emerald-400 bg-emerald-500/12 font-semibold"
                 : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
@@ -294,7 +294,7 @@ export const TrackCard = memo(function TrackCard({
           <Link
             href={getTrackDetailHref(activeTrack.id)}
             aria-label={`${t("openTrackPage")}: ${title}`}
-            className="sf-btn hidden sm:inline-flex items-center justify-center rounded-full h-8 w-8 text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] min-h-[32px] min-w-[32px]"
+            className="sf-btn hidden md:inline-flex items-center justify-center rounded-full h-8 w-8 text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] min-h-[32px] min-w-[32px]"
           >
             <ChatCircleTextIcon size={14} aria-hidden="true" />
           </Link>

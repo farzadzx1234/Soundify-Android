@@ -87,7 +87,7 @@ export function Button({
     <button
       type={type}
       style={tint ? { color: tint, ...style } : style}
-      className={`sf-btn inline-flex items-center justify-center gap-2 rounded-full font-medium select-none cursor-pointer bg-white/85 hover:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.14] text-[var(--sf-text)] border border-black/[0.08] dark:border-white/[0.1] sm:backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_2px_8px_rgba(0,0,0,0.1)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_4px_14px_rgba(0,0,0,0.18)] active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed ${
+      className={`sf-btn inline-flex items-center justify-center gap-2 rounded-full font-medium select-none cursor-pointer bg-white/88 hover:bg-white dark:bg-white/[0.11] dark:hover:bg-white/[0.17] text-[var(--sf-text)] border border-black/[0.08] dark:border-white/[0.18] sm:backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_4px_14px_rgba(0,0,0,0.16)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.46),0_6px_18px_rgba(0,0,0,0.22)] active:scale-[0.95] disabled:opacity-40 disabled:cursor-not-allowed ${
         iconOnly ? "h-11 w-11 min-h-[44px] min-w-[44px] p-0" : "min-h-[44px] px-4 py-2 text-sm"
       } ${destructive ? "!text-rose-600 dark:!text-rose-400" : ""} ${className}`}
       {...rest}
@@ -427,16 +427,16 @@ export function Switch({
           if (!disabled) onCheckedChange(!checked);
         }}
         style={{ WebkitTapHighlightColor: "transparent", touchAction: "pan-y" }}
-        className="bc-switch relative inline-flex h-[26px] w-[60px] shrink-0 items-center rounded-full border-0 p-0 cursor-pointer select-none after:absolute after:-inset-y-2.5 after:-inset-x-1 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sf-accent)] disabled:opacity-35 disabled:cursor-default"
+        className="sf-lg-switch relative inline-flex h-[26px] w-[60px] shrink-0 items-center rounded-full border-0 p-0 cursor-pointer select-none after:absolute after:-inset-y-2.5 after:-inset-x-1 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sf-accent)] disabled:opacity-35 disabled:cursor-default"
       >
         {/* Track Base */}
         <span
           aria-hidden="true"
-          className="bc-switch-track absolute inset-0 rounded-full transition-colors duration-200 ease-out"
+          className="sf-lg-switch-track absolute inset-0 rounded-full transition-colors duration-200 ease-out"
           style={{
             backgroundColor: fillVisible
-              ? "var(--lg-on, #34c759)"
-              : "var(--lg-track, rgba(120, 120, 128, 0.34))",
+              ? "var(--sf-lg-on, #34c759)"
+              : "var(--sf-lg-track, rgba(120, 120, 128, 0.34))",
             boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.16)",
           }}
         />
@@ -444,7 +444,7 @@ export function Switch({
         {/* Strictly Contained iOS 26 Liquid Glass Pill Thumb */}
         <span
           aria-hidden="true"
-          className="bc-switch-thumb pointer-events-none absolute top-[2px] left-[2px] h-[22px] w-[36px] rounded-full"
+          className="sf-lg-switch-thumb pointer-events-none absolute top-[2px] left-[2px] h-[22px] w-[36px] rounded-full"
           style={{
             transform: `translate3d(${translateX}px, 0, 0) scale(${lifted ? 1.08 : 1})`,
             transition: dragProgress !== null
@@ -596,7 +596,7 @@ export function Menu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={handleToggle}
-        className="sf-btn bc-menu-trigger inline-flex h-11 w-11 sm:h-9 sm:w-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-full text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
+        className="sf-btn sf-lg-menu-trigger inline-flex h-11 w-11 sm:h-9 sm:w-9 min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-full text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer transition-colors"
       >
         <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
       </button>
@@ -615,7 +615,7 @@ export function Menu({
               transformOrigin: menuPos.origin,
               maxWidth: "min(230px, calc(100vw - 24px))",
             }}
-            className="sf-glass-chrome bc-menu-glass sf-popover-in z-[115] min-w-[180px] rounded-2xl p-1.5 shadow-2xl bg-white/95 dark:bg-[#0e101c]/95 border border-black/[0.08] dark:border-white/12 dark:shadow-[0_16px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
+            className="sf-glass-chrome sf-lg-menu-glass sf-popover-in z-[115] min-w-[180px] rounded-2xl p-1.5 shadow-2xl bg-white/95 dark:bg-[#0e101c]/95 border border-black/[0.08] dark:border-white/12 dark:shadow-[0_16px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
           >
             {items.map((item, idx) =>
               item === "separator" ? (
@@ -774,7 +774,7 @@ export function GlassSegmented({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`bc-segmented-glass relative max-w-full select-none rounded-full ${
+      className={`sf-lg-segmented-glass relative max-w-full select-none rounded-full ${
         fullWidth ? "overflow-hidden" : "overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       } ${
         darkSurface
@@ -791,7 +791,7 @@ export function GlassSegmented({
         {indicator.ready && (
           <div
             aria-hidden="true"
-            className={`bc-segmented-pill pointer-events-none absolute top-0 left-0 h-full rounded-full ${
+            className={`sf-lg-segmented-pill pointer-events-none absolute top-0 left-0 h-full rounded-full ${
               darkSurface && whiteActivePill
                 ? "bg-white shadow-[0_2px_12px_rgba(255,255,255,0.28),0_3px_10px_rgba(0,0,0,0.35)]"
                 : darkSurface

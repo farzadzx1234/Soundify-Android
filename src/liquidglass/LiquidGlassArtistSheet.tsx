@@ -25,10 +25,10 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import type { Track } from "@/lib/types";
-import { BitChordPlayPauseGlyph } from "./BitChordGlyphs";
+import { LiquidGlassPlayPauseGlyph } from "./LiquidGlassGlyphs";
 import { rubberBand } from "./motion";
 
-interface BitChordArtistSheetProps {
+interface LiquidGlassArtistSheetProps {
   artistName: string | null;
   seedTrack?: Track | null;
   onClose: () => void;
@@ -70,7 +70,7 @@ function matchesArtist(track: Track, targetName: string): boolean {
   return false;
 }
 
-export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChordArtistSheetProps) {
+export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: LiquidGlassArtistSheetProps) {
   const { lang, pickText, t, formatNum } = useI18n();
   const { currentTrack, isPlaying, queue, playTrack, togglePlay, setExpanded } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
@@ -224,7 +224,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
     const backdrop = backdropParallaxRef.current;
     if (!backdrop) return;
     const st = Math.max(0, e.currentTarget.scrollTop);
-    // BitChord DetailScreen PageBackground parallax (-0.55x smooth glide)
+    // Liquid Glass DetailScreen PageBackground parallax (-0.55x smooth glide)
     const offset = -Math.min(st * 0.55, 280);
     backdrop.style.transform = `translate3d(0, ${offset}px, 0)`;
   };
@@ -271,13 +271,13 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
         e.preventDefault();
         onClose();
       }}
-      className="fixed inset-0 z-[80] m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#f4f4f6] dark:bg-[#09090b] text-slate-950 dark:text-white overflow-hidden flex flex-col bc-sheet-in outline-none focus:outline-none"
+      className="fixed inset-0 z-[80] m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#f4f4f6] dark:bg-[#09090b] text-slate-950 dark:text-white overflow-hidden flex flex-col sf-lg-sheet-in outline-none focus:outline-none"
     >
       {/* Seamless Atmospheric Hero Backdrop (DetailScreen.kt PageBackground eased fade to solid wash) */}
       {heroTrack && (
         <div
           ref={backdropParallaxRef}
-          className="bc-artist-hero-mask pointer-events-none absolute inset-x-0 -top-16 h-[74vh] will-change-transform [&>div]:!aspect-auto [&>div]:!bg-transparent"
+          className="sf-lg-artist-hero-mask pointer-events-none absolute inset-x-0 -top-16 h-[74vh] will-change-transform [&>div]:!aspect-auto [&>div]:!bg-transparent"
           aria-hidden="true"
         >
           <OptimizedTrackImage
@@ -315,7 +315,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
             onClose();
           }}
           aria-label={lang === "fa" ? "بازگشت" : "Back"}
-          className="bc-pill-glass bc-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/45"
+          className="sf-lg-pill-glass sf-lg-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/45"
         >
           {lang === "fa" ? (
             <CaretRightIcon size={20} weight="bold" aria-hidden="true" />
@@ -324,12 +324,12 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
           )}
         </button>
 
-        <div className="bc-pill-glass inline-flex items-center gap-1 rounded-full p-1">
+        <div className="sf-lg-pill-glass inline-flex items-center gap-1 rounded-full p-1">
           <button
             type="button"
             onClick={() => setActionMenuOpen((p) => !p)}
             aria-label="More actions"
-            className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white cursor-pointer"
+            className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white cursor-pointer"
           >
             <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
           </button>
@@ -340,7 +340,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
               setExpanded(true);
             }}
             aria-label={t("nowPlaying")}
-            className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white cursor-pointer"
+            className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white cursor-pointer"
           >
             <XIcon size={17} weight="bold" aria-hidden="true" />
           </button>
@@ -362,7 +362,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
             transition: isOverscrolling ? "none" : "transform 0.42s cubic-bezier(0.22, 1.35, 0.36, 1)",
           }}
         >
-        {/* Centered BitChord DetailScreen Hero */}
+        {/* Centered Liquid Glass DetailScreen Hero */}
         <section className="mx-auto max-w-2xl flex flex-col items-center text-center pt-2 pb-6 space-y-4">
           <div className="h-44 w-44 sm:h-52 sm:w-52 rounded-[28px] overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-black/10 dark:ring-white/15 bg-black/10 dark:bg-white/5 flex items-center justify-center">
             {heroTrack ? (
@@ -396,7 +396,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
               onClick={() => handlePlayAll(true)}
               disabled={displayedTracks.length === 0}
               aria-label={t("shuffle")}
-              className="bc-pill-glass bc-control-btn h-12 w-12 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white disabled:opacity-40 cursor-pointer shrink-0"
+              className="sf-lg-pill-glass sf-lg-control-btn h-12 w-12 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white disabled:opacity-40 cursor-pointer shrink-0"
             >
               <ShuffleIcon size={20} weight="bold" aria-hidden="true" />
             </button>
@@ -405,9 +405,9 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
               type="button"
               onClick={() => handlePlayAll(false)}
               disabled={displayedTracks.length === 0}
-              className="bc-control-btn flex-1 h-12 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
+              className="sf-lg-control-btn flex-1 h-12 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
             >
-              <BitChordPlayPauseGlyph isPlaying={isPlayingArtist} variant="mini" size={18} />
+              <LiquidGlassPlayPauseGlyph isPlaying={isPlayingArtist} variant="mini" size={18} />
               <span>{isPlayingArtist ? t("pause") : t("play")}</span>
             </button>
           </div>
@@ -438,7 +438,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
                     key={alb.name}
                     type="button"
                     onClick={() => setSelectedAlbum(activeAlb ? null : alb.name)}
-                    className={`bc-control-btn shrink-0 w-32 text-start rounded-2xl p-2 border transition-colors cursor-pointer ${
+                    className={`sf-lg-control-btn shrink-0 w-32 text-start rounded-2xl p-2 border transition-colors cursor-pointer ${
                       activeAlb
                         ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950 border-transparent"
                         : "bg-white/75 dark:bg-white/[0.06] border-black/[0.06] dark:border-white/[0.08]"
@@ -570,7 +570,7 @@ export function BitChordArtistSheet({ artistName, seedTrack, onClose }: BitChord
           onClick={() => setActionMenuOpen(false)}
         >
           <div
-            className="bc-glass-menu bc-menu-pop w-56 rounded-[24px] text-white divide-y divide-white/10 overflow-hidden"
+            className="sf-lg-glass-menu sf-lg-menu-pop w-56 rounded-[24px] text-white divide-y divide-white/10 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <button

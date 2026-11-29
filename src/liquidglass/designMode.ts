@@ -2,29 +2,29 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 
-export const BITCHORD_DESIGN_STORAGE_KEY = "soundify_ui_bitchord_v1";
-export const BITCHORD_DESIGN_EVENT = "soundify-bitchord-design-change";
+export const LIQUID_GLASS_DESIGN_STORAGE_KEY = "soundify_ui_liquid_glass_v1";
+export const LIQUID_GLASS_DESIGN_EVENT = "soundify-liquid-glass-design-change";
 
 let cachedBootState: boolean | null = null;
 
-export function getBitChordDesignPreference(): boolean {
+export function getLiquidGlassDesignPreference(): boolean {
   if (typeof window === "undefined") return false;
   try {
-    return window.localStorage.getItem(BITCHORD_DESIGN_STORAGE_KEY) === "true";
+    return window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY) === "true";
   } catch {
     return false;
   }
 }
 
-export function setBitChordDesignPreference(enabled: boolean): void {
+export function setLiquidGlassDesignPreference(enabled: boolean): void {
   if (typeof window === "undefined") return;
   try {
     if (enabled) {
-      window.localStorage.setItem(BITCHORD_DESIGN_STORAGE_KEY, "true");
+      window.localStorage.setItem(LIQUID_GLASS_DESIGN_STORAGE_KEY, "true");
     } else {
-      window.localStorage.setItem(BITCHORD_DESIGN_STORAGE_KEY, "false");
+      window.localStorage.setItem(LIQUID_GLASS_DESIGN_STORAGE_KEY, "false");
     }
-    window.dispatchEvent(new Event(BITCHORD_DESIGN_EVENT));
+    window.dispatchEvent(new Event(LIQUID_GLASS_DESIGN_EVENT));
   } catch {
     // Ignore storage quota / privacy mode errors
   }
@@ -33,36 +33,36 @@ export function setBitChordDesignPreference(enabled: boolean): void {
 function subscribeDesignPreference(onStoreChange: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   const onStorage = (e: StorageEvent) => {
-    if (e.key === BITCHORD_DESIGN_STORAGE_KEY) onStoreChange();
+    if (e.key === LIQUID_GLASS_DESIGN_STORAGE_KEY) onStoreChange();
   };
   window.addEventListener("storage", onStorage);
-  window.addEventListener(BITCHORD_DESIGN_EVENT, onStoreChange);
+  window.addEventListener(LIQUID_GLASS_DESIGN_EVENT, onStoreChange);
   return () => {
     window.removeEventListener("storage", onStorage);
-    window.removeEventListener(BITCHORD_DESIGN_EVENT, onStoreChange);
+    window.removeEventListener(LIQUID_GLASS_DESIGN_EVENT, onStoreChange);
   };
 }
 
-export function useBitChordDesignPreference(): [boolean, (next: boolean) => void] {
+export function useLiquidGlassDesignPreference(): [boolean, (next: boolean) => void] {
   const pref = useSyncExternalStore(
     subscribeDesignPreference,
-    getBitChordDesignPreference,
+    getLiquidGlassDesignPreference,
     () => false,
   );
 
   const setPref = useCallback((next: boolean) => {
-    setBitChordDesignPreference(next);
+    setLiquidGlassDesignPreference(next);
   }, []);
 
   return [pref, setPref];
 }
 
 /**
- * Returns whether the current app session booted into BitChord UI mode.
+ * Returns whether the current app session booted into Liquid Glass UI mode.
  * Locked at startup so toggling in Settings cleanly prompts for an app restart
  * without jarring mid-session layout mutations.
  */
-export function isBitChordBootActive(): boolean {
+export function isLiquidGlassBootActive(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return false;
   }
@@ -70,13 +70,13 @@ export function isBitChordBootActive(): boolean {
     return cachedBootState;
   }
   const attr = document.documentElement.getAttribute("data-ui-skin");
-  if (attr === "bitchord") {
+  if (attr === "liquid-glass") {
     cachedBootState = true;
     return true;
   }
-  const pref = getBitChordDesignPreference();
+  const pref = getLiquidGlassDesignPreference();
   if (pref) {
-    document.documentElement.setAttribute("data-ui-skin", "bitchord");
+    document.documentElement.setAttribute("data-ui-skin", "liquid-glass");
   }
   cachedBootState = pref;
   return pref;

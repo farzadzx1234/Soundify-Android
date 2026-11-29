@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  BITCHORD_DESIGN_EVENT,
-  BITCHORD_DESIGN_STORAGE_KEY,
-  getBitChordDesignPreference,
-  setBitChordDesignPreference,
-} from "@/bitchord/designMode";
+  LIQUID_GLASS_DESIGN_EVENT,
+  LIQUID_GLASS_DESIGN_STORAGE_KEY,
+  getLiquidGlassDesignPreference,
+  setLiquidGlassDesignPreference,
+} from "@/liquidglass/designMode";
 
 function createMockWindow() {
   const store = new Map<string, string>();
@@ -27,7 +27,7 @@ function createMockWindow() {
   };
 }
 
-describe("BitChord Design Mode Isolation & Settings Toggle", () => {
+describe("Liquid Glass Design Mode Isolation & Settings Toggle", () => {
   const originalWindow = globalThis.window;
 
   beforeEach(() => {
@@ -45,63 +45,63 @@ describe("BitChord Design Mode Isolation & Settings Toggle", () => {
 
   it("defaults to disabled (false) and persists explicit toggles in localStorage with change event", () => {
     let events = 0;
-    window.addEventListener(BITCHORD_DESIGN_EVENT, () => {
+    window.addEventListener(LIQUID_GLASS_DESIGN_EVENT, () => {
       events += 1;
     });
 
-    expect(getBitChordDesignPreference()).toBe(false);
-    setBitChordDesignPreference(true);
-    expect(getBitChordDesignPreference()).toBe(true);
-    expect(window.localStorage.getItem(BITCHORD_DESIGN_STORAGE_KEY)).toBe("true");
+    expect(getLiquidGlassDesignPreference()).toBe(false);
+    setLiquidGlassDesignPreference(true);
+    expect(getLiquidGlassDesignPreference()).toBe(true);
+    expect(window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY)).toBe("true");
     expect(events).toBe(1);
 
-    setBitChordDesignPreference(false);
-    expect(getBitChordDesignPreference()).toBe(false);
-    expect(window.localStorage.getItem(BITCHORD_DESIGN_STORAGE_KEY)).toBe("false");
+    setLiquidGlassDesignPreference(false);
+    expect(getLiquidGlassDesignPreference()).toBe(false);
+    expect(window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY)).toBe("false");
     expect(events).toBe(2);
   });
 
   it("fails safe to false when window is undefined (SSR)", () => {
     delete (globalThis as unknown as { window?: unknown }).window;
-    expect(getBitChordDesignPreference()).toBe(false);
+    expect(getLiquidGlassDesignPreference()).toBe(false);
   });
 
-  it("keeps all BitChord CSS rules scoped to [data-ui-skin=\"bitchord\"] or .bc-*", () => {
-    const css = fs.readFileSync(path.resolve(__dirname, "../bitchord/bitchord.css"), "utf8");
-    expect(css).toContain(':root[data-ui-skin="bitchord"]');
-    expect(css).toContain(".bc-pill-glass");
-    expect(css).toContain(".bc-mini-pill");
-    expect(css).toContain(".bc-hero-art-mask");
+  it("keeps all Liquid Glass CSS rules scoped to [data-ui-skin=\"liquid-glass\"] or .lg-*", () => {
+    const css = fs.readFileSync(path.resolve(__dirname, "../liquidglass/liquidGlass.css"), "utf8");
+    expect(css).toContain(':root[data-ui-skin="liquid-glass"]');
+    expect(css).toContain(".sf-lg-pill-glass");
+    expect(css).toContain(".sf-lg-mini-pill");
+    expect(css).toContain(".sf-lg-hero-art-mask");
     expect(css).not.toContain("اپل موزیک");
   });
 
-  it("wires BitChordSettingsCard in Settings and dynamic BitChordShell in AppShell without mutating default shell or logic", () => {
+  it("wires LiquidGlassSettingsCard in Settings and dynamic LiquidGlassShell in AppShell without mutating default shell or logic", () => {
     const settingsSrc = fs.readFileSync(
       path.resolve(__dirname, "../app/settings/page.tsx"),
       "utf8",
     );
-    expect(settingsSrc).toContain("<BitChordSettingsCard />");
+    expect(settingsSrc).toContain("<LiquidGlassSettingsCard />");
 
     const appShellSrc = fs.readFileSync(
       path.resolve(__dirname, "../components/AppShell.tsx"),
       "utf8",
     );
-    expect(appShellSrc).toContain("isBitChordBootActive");
+    expect(appShellSrc).toContain("isLiquidGlassBootActive");
     expect(appShellSrc).toContain("DefaultAppShell");
-    expect(appShellSrc).toContain("@/bitchord/BitChordShell");
+    expect(appShellSrc).toContain("@/liquidglass/LiquidGlassShell");
 
     const layoutSrc = fs.readFileSync(
       path.resolve(__dirname, "../app/layout.tsx"),
       "utf8",
     );
-    expect(layoutSrc).toContain(BITCHORD_DESIGN_STORAGE_KEY);
+    expect(layoutSrc).toContain(LIQUID_GLASS_DESIGN_STORAGE_KEY);
     expect(layoutSrc).toContain('data-ui-skin');
   });
 
-  it("preserves offline-first OptimizedTrackImage contracts in BitChord MiniPlayer and NowPlaying", () => {
+  it("preserves offline-first OptimizedTrackImage contracts in Liquid Glass MiniPlayer and NowPlaying", () => {
     for (const rel of [
-      "../bitchord/BitChordMiniPlayer.tsx",
-      "../bitchord/BitChordNowPlaying.tsx",
+      "../liquidglass/LiquidGlassMiniPlayer.tsx",
+      "../liquidglass/LiquidGlassNowPlaying.tsx",
     ]) {
       const src = fs.readFileSync(path.resolve(__dirname, rel), "utf8");
       expect(src).toContain("<OptimizedTrackImage");
@@ -111,29 +111,29 @@ describe("BitChord Design Mode Isolation & Settings Toggle", () => {
   });
 
   it("enforces hydration-safe boot lock, zero external app branding, Bluetooth output, swipe gestures, and full feature parity", () => {
-    const css = fs.readFileSync(path.resolve(__dirname, "../bitchord/bitchord.css"), "utf8");
+    const css = fs.readFileSync(path.resolve(__dirname, "../liquidglass/liquidGlass.css"), "utf8");
     expect(css).toContain('button.sf-btn[style*="var(--sf-accent)"]');
-    expect(css).toContain(':root[data-ui-skin="bitchord"][data-resolved-theme="light"]');
+    expect(css).toContain(':root[data-ui-skin="liquid-glass"][data-resolved-theme="light"]');
 
     const settingsCardSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordSettingsCard.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassSettingsCard.tsx"),
       "utf8",
     );
     expect(settingsCardSrc).toContain("useSyncExternalStore");
-    expect(settingsCardSrc).not.toMatch(/New Design \(BitChord\)|طراحی جدید \(BitChord\)|BitChord Edition|inspired by BitChord|الهام‌گرفته از BitChord|ظاهر جدید BitChord/i);
+    expect(settingsCardSrc).not.toMatch(/Apple Music|Spotify Edition|اپل موزیک/i);
     expect(settingsCardSrc).toContain("شیشه مایع");
 
     const shellSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordShell.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassShell.tsx"),
       "utf8",
     );
-    expect(shellSrc).toContain('setAttribute("data-ui-skin", "bitchord")');
+    expect(shellSrc).toContain('setAttribute("data-ui-skin", "liquid-glass")');
     expect(shellSrc).toContain('pathname.startsWith("/settings")');
-    expect(shellSrc).toContain("<BitChordArtistSheet");
-    expect(shellSrc).not.toContain("BitChord Edition");
+    expect(shellSrc).toContain("<LiquidGlassArtistSheet");
+    expect(shellSrc).not.toContain("Liquid Glass Edition");
 
     const nowPlayingSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordNowPlaying.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassNowPlaying.tsx"),
       "utf8",
     );
     expect(nowPlayingSrc).toContain("setLyricsSourcesOpen(true)");
@@ -148,7 +148,7 @@ describe("BitChord Design Mode Isolation & Settings Toggle", () => {
     expect(nowPlayingSrc).toContain("likeBusyRef");
 
     const miniSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordMiniPlayer.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassMiniPlayer.tsx"),
       "utf8",
     );
     expect(miniSrc).toContain("dockTranslateY");

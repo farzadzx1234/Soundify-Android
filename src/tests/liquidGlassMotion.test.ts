@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  BC_MOTION,
+  LG_MOTION,
   PillSquashModel,
   dampingFromRatio,
   expandedSymbolAlpha,
@@ -13,33 +13,33 @@ import {
   rubberBand,
   smootherStep,
   stepSpring,
-} from "@/bitchord/motion";
+} from "@/liquidglass/motion";
 
-describe("BitChord Motion Physics & Contracts", () => {
+describe("Liquid Glass Motion Physics & Contracts", () => {
   it("converges critically damped sheet spring without overshoot and handles large dt safely", () => {
-    const damping = dampingFromRatio(BC_MOTION.SHEET_STIFFNESS, BC_MOTION.SHEET_DAMPING_RATIO);
+    const damping = dampingFromRatio(LG_MOTION.SHEET_STIFFNESS, LG_MOTION.SHEET_DAMPING_RATIO);
     let pos = 800;
     let vel = 0;
     for (let i = 0; i < 120; i++) {
-      [pos, vel] = stepSpring(pos, vel, 0, 1 / 60, BC_MOTION.SHEET_STIFFNESS, damping);
+      [pos, vel] = stepSpring(pos, vel, 0, 1 / 60, LG_MOTION.SHEET_STIFFNESS, damping);
       expect(pos).toBeGreaterThanOrEqual(-0.01);
     }
     expect(Math.abs(pos)).toBeLessThan(0.5);
 
     // Large dt clamp should never blow up numerically
-    const [safePos, safeVel] = stepSpring(100, 0, 0, 2.0, BC_MOTION.SHEET_STIFFNESS, damping);
+    const [safePos, safeVel] = stepSpring(100, 0, 0, 2.0, LG_MOTION.SHEET_STIFFNESS, damping);
     expect(Number.isFinite(safePos)).toBe(true);
     expect(Number.isFinite(safeVel)).toBe(true);
     expect(Math.abs(safePos)).toBeLessThan(100);
   });
 
   it("computes underdamped tab and play/pause springs that overshoot slightly and settle", () => {
-    const damping = dampingFromRatio(BC_MOTION.EXP_PLAY_STIFFNESS, BC_MOTION.EXP_PLAY_DAMPING_RATIO);
+    const damping = dampingFromRatio(LG_MOTION.EXP_PLAY_STIFFNESS, LG_MOTION.EXP_PLAY_DAMPING_RATIO);
     let pos = 0;
     let vel = 0;
     let maxSeen = 0;
     for (let i = 0; i < 120; i++) {
-      [pos, vel] = stepSpring(pos, vel, 1, 1 / 60, BC_MOTION.EXP_PLAY_STIFFNESS, damping);
+      [pos, vel] = stepSpring(pos, vel, 1, 1 / 60, LG_MOTION.EXP_PLAY_STIFFNESS, damping);
       if (pos > maxSeen) maxSeen = pos;
     }
     expect(maxSeen).toBeGreaterThan(1.0);
@@ -79,19 +79,19 @@ describe("BitChord Motion Physics & Contracts", () => {
     expect(mid.newScale).toBeGreaterThan(0);
     expect(mid.newScale).toBeLessThan(1);
 
-    const settled = playerSkipPose(BC_MOTION.SKIP_SETTLED);
+    const settled = playerSkipPose(LG_MOTION.SKIP_SETTLED);
     expect(settled.survivorTravel).toBeCloseTo(1, 5);
     expect(settled.newScale).toBeCloseTo(1, 5);
     expect(settled.newAlpha).toBeCloseTo(1, 5);
   });
 
   it("evaluates expanded play/pause helpers and quintic smootherStep", () => {
-    expect(expandedSymbolScale(0)).toBe(BC_MOTION.EXP_PLAY_MIN_SCALE);
-    expect(expandedSymbolScale(1.2)).toBe(BC_MOTION.EXP_PLAY_MAX_SCALE);
+    expect(expandedSymbolScale(0)).toBe(LG_MOTION.EXP_PLAY_MIN_SCALE);
+    expect(expandedSymbolScale(1.2)).toBe(LG_MOTION.EXP_PLAY_MAX_SCALE);
     expect(expandedSymbolAlpha(0)).toBe(0);
     expect(expandedSymbolAlpha(0.5)).toBeCloseTo(0.5, 5);
     expect(expandedSymbolAlpha(1)).toBe(1);
-    expect(expandedSymbolBlurPx(0, 38)).toBeCloseTo(38 * BC_MOTION.EXP_PLAY_BLUR_FRAC, 5);
+    expect(expandedSymbolBlurPx(0, 38)).toBeCloseTo(38 * LG_MOTION.EXP_PLAY_BLUR_FRAC, 5);
     expect(expandedSymbolBlurPx(1, 38)).toBe(0);
 
     expect(smootherStep(0)).toBe(0);
@@ -118,36 +118,36 @@ describe("BitChord Motion Physics & Contracts", () => {
 
   it("enforces AutoMix deduplication, Liquid Glass translucency, output glyphs, and seamless artist fade", () => {
     const nowPlayingSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordNowPlaying.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassNowPlaying.tsx"),
       "utf8",
     );
     expect(nowPlayingSrc).not.toContain("ساندیفای میکس در حال اجرا");
-    expect(nowPlayingSrc).toContain("bc-automix-bar");
-    expect(nowPlayingSrc).toContain("BitChordOutputGlyph");
-    expect(nowPlayingSrc).toContain("BC_MOTION.SHEET_STIFFNESS");
+    expect(nowPlayingSrc).toContain("sf-lg-automix-bar");
+    expect(nowPlayingSrc).toContain("LiquidGlassOutputGlyph");
+    expect(nowPlayingSrc).toContain("LG_MOTION.SHEET_STIFFNESS");
 
     const shellSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordShell.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassShell.tsx"),
       "utf8",
     );
     expect(shellSrc).toContain("PillSquashModel");
     expect(shellSrc).toContain("draggable={false}");
-    expect(shellSrc).toContain("bc-bottom-fade-scrim");
-    expect(shellSrc).toContain("bc-page-enter");
+    expect(shellSrc).toContain("sf-lg-bottom-fade-scrim");
+    expect(shellSrc).toContain("sf-lg-page-enter");
     expect(shellSrc).toContain("Math.abs(dx) < 22");
 
     const miniSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordMiniPlayer.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassMiniPlayer.tsx"),
       "utf8",
     );
     expect(miniSrc).toContain("text-start");
     expect(miniSrc).toContain("<bdi>");
 
     const cssSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/bitchord.css"),
+      path.resolve(__dirname, "../liquidglass/liquidGlass.css"),
       "utf8",
     );
-    expect(cssSrc).toContain(".bc-automix-bar");
+    expect(cssSrc).toContain(".sf-lg-automix-bar");
     expect(cssSrc).toContain("#10b981");
     expect(cssSrc).not.toContain("#ef4444");
     expect(cssSrc).not.toContain("#f43f5e");
@@ -157,23 +157,23 @@ describe("BitChord Motion Physics & Contracts", () => {
     expect(nowPlayingSrc).toContain("ساندکلود");
 
     const artistSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/BitChordArtistSheet.tsx"),
+      path.resolve(__dirname, "../liquidglass/LiquidGlassArtistSheet.tsx"),
       "utf8",
     );
-    expect(artistSrc).toContain("bc-artist-hero-mask");
-    expect(artistSrc).toContain("BitChordPlayPauseGlyph");
+    expect(artistSrc).toContain("sf-lg-artist-hero-mask");
+    expect(artistSrc).toContain("LiquidGlassPlayPauseGlyph");
     expect(artistSrc).toContain("#09090b 100%");
     expect(artistSrc).not.toContain("aspect-square bg-slate-800");
   });
 
   it("unifies Liquid Glass controls, eliminates heavy card blur & lag, and optimizes native battery drain", () => {
     const cssSrc = fs.readFileSync(
-      path.resolve(__dirname, "../bitchord/bitchord.css"),
+      path.resolve(__dirname, "../liquidglass/liquidGlass.css"),
       "utf8",
     );
-    expect(cssSrc).toContain(".bc-segmented-glass");
-    expect(cssSrc).toContain(".bc-segmented-pill");
-    expect(cssSrc).toContain(".bc-menu-glass");
+    expect(cssSrc).toContain(".sf-lg-segmented-glass");
+    expect(cssSrc).toContain(".sf-lg-segmented-pill");
+    expect(cssSrc).toContain(".sf-lg-menu-glass");
     expect(cssSrc).toContain(".sf-tab-pill[data-active=\"true\"]");
     expect(cssSrc).toContain("backdrop-filter: none;");
     expect(cssSrc).toContain("html[data-app-state=\"background\"]");
@@ -183,10 +183,10 @@ describe("BitChord Motion Physics & Contracts", () => {
       path.resolve(__dirname, "../components/GlassControls.tsx"),
       "utf8",
     );
-    expect(controlsSrc).toContain("bc-switch");
-    expect(controlsSrc).toContain("bc-menu-glass");
-    expect(controlsSrc).toContain("bc-segmented-glass");
-    expect(controlsSrc).toContain("bc-segmented-pill");
+    expect(controlsSrc).toContain("sf-lg-switch");
+    expect(controlsSrc).toContain("sf-lg-menu-glass");
+    expect(controlsSrc).toContain("sf-lg-segmented-glass");
+    expect(controlsSrc).toContain("sf-lg-segmented-pill");
 
     const librarySrc = fs.readFileSync(
       path.resolve(__dirname, "../app/library/page.tsx"),

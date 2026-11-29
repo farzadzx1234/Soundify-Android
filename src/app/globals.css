@@ -120,7 +120,7 @@
   --sf-chrome-shadow: var(--sf-chrome-shadow-light);
 
   /* Glisse Liquid Glass tokens */
-  --lg-fill: #0f172a;
+  --sf-lg-fill: #0f172a;
   --lg-rail: rgba(15, 23, 42, 0.12);
   --lg-glass: rgba(255, 255, 255, 0.72);
   --lg-blur: 24px;
@@ -156,7 +156,7 @@
     --sf-chrome-bg: var(--sf-chrome-bg-dark);
     --sf-chrome-border: var(--sf-chrome-border-dark);
     --sf-chrome-shadow: var(--sf-chrome-shadow-dark);
-    --lg-fill: #ffffff;
+    --sf-lg-fill: #ffffff;
     --lg-rail: rgba(255, 255, 255, 0.16);
     --lg-glass: rgba(14, 16, 26, 0.72);
     --lg-rim-shine: 0.15;
@@ -185,7 +185,7 @@
   --sf-chrome-bg: var(--sf-chrome-bg-dark);
   --sf-chrome-border: var(--sf-chrome-border-dark);
   --sf-chrome-shadow: var(--sf-chrome-shadow-dark);
-  --lg-fill: #ffffff;
+  --sf-lg-fill: #ffffff;
   --lg-rail: rgba(255, 255, 255, 0.16);
   --lg-glass: rgba(14, 16, 26, 0.72);
   --lg-rim-shine: 0.15;
@@ -212,7 +212,7 @@
   --sf-chrome-bg: var(--sf-chrome-bg-light);
   --sf-chrome-border: var(--sf-chrome-border-light);
   --sf-chrome-shadow: var(--sf-chrome-shadow-light);
-  --lg-fill: #0f172a;
+  --sf-lg-fill: #0f172a;
   --lg-rail: rgba(15, 23, 42, 0.12);
   --lg-glass: rgba(255, 255, 255, 0.72);
   --lg-rim-shine: 0.32;
@@ -238,7 +238,7 @@
     --sf-card-hover-border: light-dark(var(--sf-card-hover-border-light), var(--sf-card-hover-border-dark));
     --sf-card-shadow: light-dark(var(--sf-card-shadow-light), var(--sf-card-shadow-dark));
     --sf-card-shadow-hover: light-dark(var(--sf-card-shadow-hover-light), var(--sf-card-shadow-hover-dark));
-    --lg-fill: light-dark(#0f172a, #ffffff);
+    --sf-lg-fill: light-dark(#0f172a, #ffffff);
     --lg-rail: light-dark(rgba(15, 23, 42, 0.12), rgba(255, 255, 255, 0.16));
     --lg-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(14, 16, 26, 0.72));
     --lg-rim-shine: light-dark(0.32, 0.15);
@@ -810,7 +810,7 @@ dialog.sf-device-picker-dialog::backdrop {
   --lg-glass: rgba(255, 255, 255, 0.1) !important;
   --lg-glass-active: rgba(255, 255, 255, 0.18) !important;
   --lg-edge: rgba(255, 255, 255, 0.15) !important;
-  --lg-fill: #ffffff !important;
+  --sf-lg-fill: #ffffff !important;
   --lg-rail: rgba(255, 255, 255, 0.22) !important;
   --lg-segment-track: rgba(255, 255, 255, 0.12) !important;
   --lg-segment-thumb: rgba(255, 255, 255, 0.25) !important;
@@ -828,7 +828,7 @@ dialog.sf-device-picker-dialog::backdrop {
   --sf-hairline: rgba(255, 255, 255, 0.08) !important;
   --sf-subtle: rgba(255, 255, 255, 0.08) !important;
   --sf-subtle-hover: rgba(255, 255, 255, 0.14) !important;
-  --lg-fill: #ffffff !important;
+  --sf-lg-fill: #ffffff !important;
   --lg-rail: rgba(255, 255, 255, 0.22) !important;
   --lg-glass: rgba(14, 16, 26, 0.72) !important;
 }
@@ -840,7 +840,7 @@ dialog.sf-device-picker-dialog::backdrop {
   direction: ltr;
   --lg-slider-line: 5px;
   --lg-rail: rgba(15, 23, 42, 0.14);
-  --lg-fill: #0f172a;
+  --sf-lg-fill: #0f172a;
 }
 
 .sf-glisse-slim .lg-slider-bed {
@@ -862,7 +862,7 @@ dialog.sf-device-picker-dialog::backdrop {
   width: calc(100% * var(--lg-progress));
   height: 100%;
   border-radius: inherit;
-  background: var(--lg-fill);
+  background: var(--sf-lg-fill);
 }
 
 .sf-glisse-slim .lg-slider-thumb {
@@ -886,7 +886,7 @@ dialog.sf-device-picker-dialog::backdrop {
 :root[data-resolved-theme="dark"] .sf-glisse-slim .lg-slider,
 .sf-dark-overlay .sf-glisse-slim .lg-slider {
   --lg-rail: rgba(255, 255, 255, 0.24);
-  --lg-fill: #ffffff;
+  --sf-lg-fill: #ffffff;
 }
 
 :root.dark .sf-glisse-slim .lg-slider-thumb,

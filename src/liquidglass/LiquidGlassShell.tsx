@@ -41,16 +41,16 @@ import {
   subscribeNetworkResilience,
   triggerImmediateNetworkProbe,
 } from "@/lib/networkResilience";
-import { BitChordBackdrop } from "./BitChordBackdrop";
-import { BitChordMiniPlayer } from "./BitChordMiniPlayer";
-import { BitChordArtistSheet } from "./BitChordArtistSheet";
+import { LiquidGlassBackdrop } from "./LiquidGlassBackdrop";
+import { LiquidGlassMiniPlayer } from "./LiquidGlassMiniPlayer";
+import { LiquidGlassArtistSheet } from "./LiquidGlassArtistSheet";
 import { OPEN_ARTIST_PROFILE_EVENT, type OpenArtistDetail } from "./artistNavigation";
 import { notifySleepTimerTrackChanged, registerSleepTimerExpireHandler } from "./sleepTimer";
-import { BC_MOTION, PillSquashModel, stepSpring, usePrefersReducedMotion } from "./motion";
+import { LG_MOTION, PillSquashModel, stepSpring, usePrefersReducedMotion } from "./motion";
 import type { Track } from "@/lib/types";
 
-const BitChordNowPlaying = dynamic(
-  () => import("./BitChordNowPlaying").then((m) => m.BitChordNowPlaying),
+const LiquidGlassNowPlaying = dynamic(
+  () => import("./LiquidGlassNowPlaying").then((m) => m.LiquidGlassNowPlaying),
   { ssr: false },
 );
 
@@ -64,17 +64,17 @@ const AppUpdateDialog = dynamic(
   { ssr: false },
 );
 
-function LazyBitChordNowPlaying() {
+function LazyLiquidGlassNowPlaying() {
   const { expanded, currentTrack } = usePlayer();
   useEffect(() => {
     if (!currentTrack) return;
     const t = window.setTimeout(() => {
-      void import("./BitChordNowPlaying");
+      void import("./LiquidGlassNowPlaying");
     }, 150);
     return () => window.clearTimeout(t);
   }, [currentTrack]);
   if (!expanded) return null;
-  return <BitChordNowPlaying />;
+  return <LiquidGlassNowPlaying />;
 }
 
 function LazyAuthDialog() {
@@ -92,7 +92,7 @@ interface NavTabItem {
 }
 
 /**
- * BitChord FloatingBottomBar + GlassSelectionPill physics:
+ * Liquid Glass FloatingBottomBar + GlassSelectionPill physics:
  * - Travel spring: stiffness 280, damping 31.4
  * - Lift X/Y springs: stiffness 250, dampingX 19.0, dampingY 22.1
  * - Acceleration-coupled squash & stretch (STRETCH = 0.16, SQUASH = 0.5)
@@ -161,8 +161,8 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
       : Math.min(1, Math.abs(s.target - s.pos) / Math.max(1, span * 0.75));
 
     const dev = s.squash;
-    const stretchX = (1 + lag * BC_MOTION.TAB_STRETCH + s.liftX * 0.11) * (1 + dev);
-    const squashY = (1 - lag * BC_MOTION.TAB_STRETCH * BC_MOTION.TAB_SQUASH + s.liftY * 0.15) * (1 - dev);
+    const stretchX = (1 + lag * LG_MOTION.TAB_STRETCH + s.liftX * 0.11) * (1 + dev);
+    const squashY = (1 - lag * LG_MOTION.TAB_STRETCH * LG_MOTION.TAB_SQUASH + s.liftY * 0.15) * (1 - dev);
 
     pill.style.transform = `translate3d(${(visualStep * 100).toFixed(3)}%, 0, 0) scale3d(${stretchX.toFixed(4)}, ${squashY.toFixed(4)}, 1)`;
     pill.setAttribute("data-lifted", s.lifted || s.liftX > 0.04 ? "true" : "false");
@@ -184,8 +184,8 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
           s.vel,
           s.target,
           dt,
-          BC_MOTION.TAB_TRAVEL_STIFFNESS,
-          BC_MOTION.TAB_TRAVEL_DAMPING,
+          LG_MOTION.TAB_TRAVEL_STIFFNESS,
+          LG_MOTION.TAB_TRAVEL_DAMPING,
         );
         s.pos = np;
         s.vel = nv;
@@ -201,7 +201,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
 
       const span = Math.abs(s.target - s.from);
       const progress = span < 1e-4 ? 1 : Math.min(1, 1 - Math.abs(s.target - s.pos) / span);
-      if (!s.dragging && (travelSettled || progress >= BC_MOTION.TAB_HANDOVER_START)) {
+      if (!s.dragging && (travelSettled || progress >= LG_MOTION.TAB_HANDOVER_START)) {
         s.lifted = false;
       }
 
@@ -211,16 +211,16 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
         s.liftXVel,
         liftTarget,
         dt,
-        BC_MOTION.TAB_LIFT_STIFFNESS,
-        BC_MOTION.TAB_LIFT_DAMPING_X,
+        LG_MOTION.TAB_LIFT_STIFFNESS,
+        LG_MOTION.TAB_LIFT_DAMPING_X,
       );
       const [ly, lyv] = stepSpring(
         s.liftY,
         s.liftYVel,
         liftTarget,
         dt,
-        BC_MOTION.TAB_LIFT_STIFFNESS,
-        BC_MOTION.TAB_LIFT_DAMPING_Y,
+        LG_MOTION.TAB_LIFT_STIFFNESS,
+        LG_MOTION.TAB_LIFT_DAMPING_Y,
       );
       s.liftX = Math.abs(lx - liftTarget) < 0.001 && Math.abs(lxv) < 0.01 ? liftTarget : lx;
       s.liftXVel = s.liftX === liftTarget ? 0 : lxv;
@@ -404,7 +404,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
       aria-label="Mobile Navigation"
       className="lg:hidden fixed inset-x-[19px] bottom-[max(15px,calc(var(--sab,env(safe-area-inset-bottom,0px))+6px))] z-40 select-none touch-manipulation"
     >
-      <div className="bc-pill-glass mx-auto max-w-md rounded-full p-1">
+      <div className="sf-lg-pill-glass mx-auto max-w-md rounded-full p-1">
         <div
           ref={trackRef}
           onPointerDown={handlePointerDown}
@@ -424,7 +424,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
               <div
                 ref={pillRef}
                 data-lifted="false"
-                className="bc-tab-lens-pill h-full w-1/5 rounded-full will-change-transform"
+                className="sf-lg-tab-lens-pill h-full w-1/5 rounded-full will-change-transform"
               />
             </div>
           )}
@@ -485,9 +485,9 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
   );
 });
 
-const MemoBitChordBackdrop = React.memo(BitChordBackdrop);
+const MemoLiquidGlassBackdrop = React.memo(LiquidGlassBackdrop);
 
-function BitChordSleepTimerSync() {
+function LiquidGlassSleepTimerSync() {
   const { isPlaying, currentTrack, volume, togglePlay, setVolume } = usePlayer();
   const stateRef = useRef({ isPlaying, volume, togglePlay, setVolume });
 
@@ -532,7 +532,7 @@ function BitChordSleepTimerSync() {
   return null;
 }
 
-export function BitChordShell({ children }: { children: React.ReactNode }) {
+export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   const nextPathname = usePathname();
   const pathname = useInstantPathname(nextPathname);
   const router = useRouter();
@@ -557,10 +557,10 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener(OPEN_ARTIST_PROFILE_EVENT, onOpenArtist);
   }, []);
 
-  // Keep data-ui-skin="bitchord" locked on <html> even across hydration recovery passes
+  // Keep data-ui-skin="liquid-glass" locked on <html> even across hydration recovery passes
   useLayoutEffect(() => {
     if (typeof document === "undefined") return;
-    document.documentElement.setAttribute("data-ui-skin", "bitchord");
+    document.documentElement.setAttribute("data-ui-skin", "liquid-glass");
     return () => {
       document.documentElement.removeAttribute("data-ui-skin");
     };
@@ -722,16 +722,16 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative z-0 min-h-dvh flex flex-col lg:flex-row overflow-x-clip">
-      <MemoBitChordBackdrop />
-      <BitChordSleepTimerSync />
+      <MemoLiquidGlassBackdrop />
+      <LiquidGlassSleepTimerSync />
 
       <a href="#main-content" className="skip-link">
         {t("skipToContent")}
       </a>
 
-      {/* Desktop BitChord Obsidian Sidebar */}
+      {/* Desktop Liquid Glass Obsidian Sidebar */}
       <aside className="hidden lg:flex lg:fixed lg:inset-y-4 lg:start-4 lg:w-60 z-30">
-        <div className="bc-pill-glass w-full rounded-[28px] p-4 flex flex-col justify-between">
+        <div className="sf-lg-pill-glass w-full rounded-[28px] p-4 flex flex-col justify-between">
           <div className="space-y-6">
             <Link href="/" className="flex items-center gap-3 px-2 py-1 group">
               <img
@@ -765,7 +765,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
                           navigatePrimaryOrFallback(item.href, (h) => router.push(h));
                         }}
                         aria-current={active ? "page" : undefined}
-                        className={`bc-control-btn group flex items-center gap-3 rounded-full px-4 py-2.5 text-[13.5px] ${
+                        className={`sf-lg-control-btn group flex items-center gap-3 rounded-full px-4 py-2.5 text-[13.5px] ${
                           active
                             ? "bg-slate-900 text-white dark:bg-white dark:text-zinc-950 font-bold shadow-sm"
                             : "font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
@@ -831,7 +831,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
         {/* Desktop Header */}
         <header className="hidden lg:block sticky top-0 z-20 px-6 pt-3 pb-2">
           <div className="mx-auto w-full max-w-[1600px]">
-            <div className="bc-pill-glass rounded-full px-4 py-2 flex items-center justify-between gap-3">
+            <div className="sf-lg-pill-glass rounded-full px-4 py-2 flex items-center justify-between gap-3">
               <form onSubmit={handleQuickSearch} className="flex-1 max-w-sm transition-all duration-300 focus-within:max-w-md">
                 <SearchField
                   aria-label={t("navSearch")}
@@ -916,7 +916,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Mobile BitChord Top Header (photo_2 / photo_4 frosted circular & pill controls) */}
+        {/* Mobile Liquid Glass Top Header (photo_2 / photo_4 frosted circular & pill controls) */}
         <header className="lg:hidden sticky top-0 z-30 pt-[max(0.6rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-4 flex items-center justify-between gap-2 pointer-events-none bg-gradient-to-b from-[#f4f4f6]/95 via-[#f4f4f6]/68 to-transparent dark:from-[#09090b]/95 dark:via-[#09090b]/68">
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             {isSubPage ? (
@@ -931,7 +931,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
                   }
                 }}
                 aria-label={lang === "fa" ? "بازگشت" : "Back"}
-                className="bc-pill-glass bc-control-btn inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-slate-900 dark:text-white cursor-pointer"
+                className="sf-lg-pill-glass sf-lg-control-btn inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-slate-900 dark:text-white cursor-pointer"
               >
                 {lang === "fa" ? (
                   <CaretRightIcon size={20} weight="bold" aria-hidden="true" />
@@ -942,7 +942,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
             ) : (
               <Link
                 href="/"
-                className="bc-pill-glass inline-flex items-center gap-2 rounded-full ps-2 pe-3.5 py-1.5 min-h-[40px]"
+                className="sf-lg-pill-glass inline-flex items-center gap-2 rounded-full ps-2 pe-3.5 py-1.5 min-h-[40px]"
               >
                 <img
                   src="/images/logo-icon.png"
@@ -958,7 +958,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          <div className="bc-pill-glass pointer-events-auto inline-flex items-center gap-1 rounded-full px-2 py-1 min-h-[42px] shrink-0">
+          <div className="sf-lg-pill-glass pointer-events-auto inline-flex items-center gap-1 rounded-full px-2 py-1 min-h-[42px] shrink-0">
             <span
               aria-label="Server status"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-bold text-slate-700 dark:text-zinc-200"
@@ -1037,7 +1037,7 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
             role="alert"
             aria-live="assertive"
             style={{ top: "calc(env(safe-area-inset-top, 0px) + 64px)" }}
-            className="fixed inset-x-3.5 sm:inset-x-auto sm:start-1/2 sm:-translate-x-1/2 max-w-xl w-[calc(100%-28px)] sm:w-auto z-[9999] pointer-events-auto"
+            className="fixed inset-x-3.5 sm:inset-x-auto sm:left-1/2 sm:right-auto sm:-translate-x-1/2 max-w-xl w-[calc(100%-28px)] sm:w-auto z-[9999] pointer-events-auto"
           >
             <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[22px] bg-[#160d10]/95 border border-rose-500/35 shadow-2xl backdrop-blur-2xl text-white">
               <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1086,17 +1086,17 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
           className="flex-1 px-3 sm:px-6 pt-2 pb-[max(15.5rem,calc(13.5rem+var(--sab,env(safe-area-inset-bottom,0px))))] lg:pb-32"
         >
           <div className="mx-auto w-full max-w-[1600px]">
-            <PrimaryTabsHost effectivePathname={pathname} enterClassName="bc-page-enter">
+            <PrimaryTabsHost effectivePathname={pathname} enterClassName="sf-lg-page-enter">
               {children}
             </PrimaryTabsHost>
           </div>
         </main>
       </div>
 
-      {/* BitChord BottomFadeScrim behind floating bottom bars */}
+      {/* Liquid Glass BottomFadeScrim behind floating bottom bars */}
       <div
         aria-hidden="true"
-        className={`lg:hidden pointer-events-none fixed inset-x-0 bottom-0 z-[35] bc-bottom-fade-scrim transition-[height] duration-200 ease-out ${
+        className={`lg:hidden pointer-events-none fixed inset-x-0 bottom-0 z-[35] sf-lg-bottom-fade-scrim transition-[height] duration-200 ease-out ${
           currentTrack
             ? "h-[calc(8.5rem+max(15px,calc(var(--sab,env(safe-area-inset-bottom,0px))+6px)))]"
             : "h-[calc(5.2rem+max(15px,calc(var(--sab,env(safe-area-inset-bottom,0px))+6px)))]"
@@ -1117,9 +1117,9 @@ export function BitChordShell({ children }: { children: React.ReactNode }) {
         }}
       />
 
-      <BitChordMiniPlayer />
-      <LazyBitChordNowPlaying />
-      <BitChordArtistSheet
+      <LiquidGlassMiniPlayer />
+      <LazyLiquidGlassNowPlaying />
+      <LiquidGlassArtistSheet
         artistName={artistView?.name ?? null}
         seedTrack={artistView?.seedTrack ?? null}
         onClose={() => setArtistView(null)}

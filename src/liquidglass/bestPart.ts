@@ -113,7 +113,7 @@ function findLyricsChorusBestPart(lyrics: LyricLine[] | undefined, durationSec: 
 }
 
 /**
- * Deterministic "Best Part" detector inspired by BitChord's BestPart:
+ * Deterministic "Best Part" detector native audio/lyric drop detector:
  * 1) Prefers sustained chorus energy clusters in waveform data
  * 2) Falls back to repeated synced-lyric chorus detection
  * 3) Falls back cleanly to ~35% into tracks >= 45s (hidden on short interludes)

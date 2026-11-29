@@ -38,15 +38,15 @@ import {
   triggerImmediateNetworkProbe,
 } from "@/lib/networkResilience";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import { isBitChordBootActive } from "@/bitchord/designMode";
+import { isLiquidGlassBootActive } from "@/liquidglass/designMode";
 import {
   PrimaryTabsHost,
   navigatePrimaryOrFallback,
   useInstantPathname,
 } from "./PrimaryTabsHost";
 
-const BitChordShell = dynamic(
-  () => import("@/bitchord/BitChordShell").then((m) => m.BitChordShell),
+const LiquidGlassShell = dynamic(
+  () => import("@/liquidglass/LiquidGlassShell").then((m) => m.LiquidGlassShell),
   { ssr: false },
 );
 
@@ -80,9 +80,9 @@ function LazyAuthDialog() {
 const subscribeNoop = () => () => {};
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const bitChordActive = useSyncExternalStore(subscribeNoop, isBitChordBootActive, () => false);
+  const liquidGlassActive = useSyncExternalStore(subscribeNoop, isLiquidGlassBootActive, () => false);
 
-  return bitChordActive ? <BitChordShell>{children}</BitChordShell> : <DefaultAppShell>{children}</DefaultAppShell>;
+  return liquidGlassActive ? <LiquidGlassShell>{children}</LiquidGlassShell> : <DefaultAppShell>{children}</DefaultAppShell>;
 }
 
 function DefaultAppShell({ children }: { children: React.ReactNode }) {

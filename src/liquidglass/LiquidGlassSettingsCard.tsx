@@ -7,17 +7,17 @@ import { useI18n } from "@/context/I18nContext";
 import { Button, Switch } from "@/components/GlassControls";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
-  isBitChordBootActive,
+  isLiquidGlassBootActive,
   restartAppForDesignChange,
-  useBitChordDesignPreference,
+  useLiquidGlassDesignPreference,
 } from "./designMode";
 
 const subscribeNoop = () => () => {};
 
-export function BitChordSettingsCard() {
+export function LiquidGlassSettingsCard() {
   const { lang } = useI18n();
-  const [designEnabled, setDesignEnabled] = useBitChordDesignPreference();
-  const bootActive = useSyncExternalStore(subscribeNoop, isBitChordBootActive, () => false);
+  const [designEnabled, setDesignEnabled] = useLiquidGlassDesignPreference();
+  const bootActive = useSyncExternalStore(subscribeNoop, isLiquidGlassBootActive, () => false);
   const [restartPromptOpen, setRestartPromptOpen] = useState(false);
 
   const needsRestart = designEnabled !== bootActive;

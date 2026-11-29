@@ -10,7 +10,7 @@ import {
 } from "@phosphor-icons/react";
 import type { AudioOutputDeviceInfo } from "@/lib/nativeAudioBridge";
 import {
-  BC_MOTION,
+  LG_MOTION,
   dampingFromRatio,
   expandedSymbolAlpha,
   expandedSymbolBlurPx,
@@ -21,13 +21,13 @@ import {
 } from "./motion";
 
 /* ============================================================================
-   1. BitChord Play / Pause Animated Glyph
+   1. Liquid Glass Play / Pause Animated Glyph
    - Mini variant: PlayerPlayPauseMotion.kt pinch-and-pop spring (dip 0.12 -> bounce 1.05 -> 1.0)
    - Expanded variant: ExpandedPlayPauseMotion.kt (170 stiffness / 0.68 damping cross-scale,
      smoothstep opacity, brief silhouette blur + soft radial press disc)
    ============================================================================ */
 
-interface BitChordPlayPauseGlyphProps {
+interface LiquidGlassPlayPauseGlyphProps {
   isPlaying: boolean;
   isBuffering?: boolean;
   size?: number;
@@ -39,14 +39,14 @@ interface BitChordPlayPauseGlyphProps {
 const PLAY_PATH =
   "M8.5 5.45C8.5 4.42 9.64 3.8 10.5 4.36L19.48 10.16C20.27 10.67 20.27 11.83 19.48 12.34L10.5 18.14C9.64 18.7 8.5 18.08 8.5 17.05V5.45Z";
 
-export function BitChordPlayPauseGlyph({
+export function LiquidGlassPlayPauseGlyph({
   isPlaying,
   isBuffering = false,
   size = 24,
   variant = "mini",
   pressed = false,
   className = "",
-}: BitChordPlayPauseGlyphProps) {
+}: LiquidGlassPlayPauseGlyphProps) {
   const reducedMotion = usePrefersReducedMotion();
   const playLayerRef = useRef<SVGSVGElement>(null);
   const pauseLayerRef = useRef<SVGSVGElement>(null);
@@ -143,8 +143,8 @@ export function BitChordPlayPauseGlyph({
 
     if (variant === "expanded") {
       const damping = dampingFromRatio(
-        BC_MOTION.EXP_PLAY_STIFFNESS,
-        BC_MOTION.EXP_PLAY_DAMPING_RATIO,
+        LG_MOTION.EXP_PLAY_STIFFNESS,
+        LG_MOTION.EXP_PLAY_DAMPING_RATIO,
       );
       let last = performance.now();
       const loop = (now: number) => {
@@ -155,7 +155,7 @@ export function BitChordPlayPauseGlyph({
           phaseVelRef.current,
           target,
           dt,
-          BC_MOTION.EXP_PLAY_STIFFNESS,
+          LG_MOTION.EXP_PLAY_STIFFNESS,
           damping,
         );
         phaseRef.current = np;
@@ -176,10 +176,10 @@ export function BitChordPlayPauseGlyph({
       // MiniPlayer PlayPauseMotion: dip quickly toward 0.12, swap icon near pinch, rebound with 0.68 damping
       dippingRef.current = true;
       let swapped = false;
-      const dipDamping = dampingFromRatio(BC_MOTION.MINI_DIP_STIFFNESS, 1.0);
+      const dipDamping = dampingFromRatio(LG_MOTION.MINI_DIP_STIFFNESS, 1.0);
       const retDamping = dampingFromRatio(
-        BC_MOTION.MINI_RETURN_STIFFNESS,
-        BC_MOTION.MINI_RETURN_DAMPING_RATIO,
+        LG_MOTION.MINI_RETURN_STIFFNESS,
+        LG_MOTION.MINI_RETURN_DAMPING_RATIO,
       );
       let last = performance.now();
       const loop = (now: number) => {
@@ -189,9 +189,9 @@ export function BitChordPlayPauseGlyph({
           const [ns, nv] = stepSpring(
             pulseRef.current,
             pulseVelRef.current,
-            BC_MOTION.MINI_DIP_SCALE,
+            LG_MOTION.MINI_DIP_SCALE,
             dt,
-            BC_MOTION.MINI_DIP_STIFFNESS,
+            LG_MOTION.MINI_DIP_STIFFNESS,
             dipDamping,
           );
           pulseRef.current = ns;
@@ -200,7 +200,7 @@ export function BitChordPlayPauseGlyph({
             swapped = true;
             paintMiniGlyph(isPlaying);
           }
-          if (ns <= BC_MOTION.MINI_DIP_SCALE + 0.04) {
+          if (ns <= LG_MOTION.MINI_DIP_SCALE + 0.04) {
             dippingRef.current = false;
             if (!swapped) {
               swapped = true;
@@ -213,7 +213,7 @@ export function BitChordPlayPauseGlyph({
             pulseVelRef.current,
             1.0,
             dt,
-            BC_MOTION.MINI_RETURN_STIFFNESS,
+            LG_MOTION.MINI_RETURN_STIFFNESS,
             retDamping,
           );
           pulseRef.current = ns;
@@ -260,7 +260,7 @@ export function BitChordPlayPauseGlyph({
         style={{
           width: size,
           height: size,
-          transform: pressed && !reducedMotion ? `scale3d(${BC_MOTION.EXP_PLAY_PRESS_SCALE}, ${BC_MOTION.EXP_PLAY_PRESS_SCALE}, 1)` : "scale3d(1, 1, 1)",
+          transform: pressed && !reducedMotion ? `scale3d(${LG_MOTION.EXP_PLAY_PRESS_SCALE}, ${LG_MOTION.EXP_PLAY_PRESS_SCALE}, 1)` : "scale3d(1, 1, 1)",
           transition: "transform 100ms cubic-bezier(0, 0, 0.2, 1)",
         }}
         aria-hidden="true"
@@ -275,7 +275,7 @@ export function BitChordPlayPauseGlyph({
           style={{
             opacity: isPlaying ? 0 : 1,
             transform: isPlaying
-              ? `scale3d(${BC_MOTION.EXP_PLAY_MIN_SCALE}, ${BC_MOTION.EXP_PLAY_MIN_SCALE}, 1)`
+              ? `scale3d(${LG_MOTION.EXP_PLAY_MIN_SCALE}, ${LG_MOTION.EXP_PLAY_MIN_SCALE}, 1)`
               : "scale3d(1, 1, 1)",
           }}
         >
@@ -292,7 +292,7 @@ export function BitChordPlayPauseGlyph({
             opacity: isPlaying ? 1 : 0,
             transform: isPlaying
               ? "scale3d(1, 1, 1)"
-              : `scale3d(${BC_MOTION.EXP_PLAY_MIN_SCALE}, ${BC_MOTION.EXP_PLAY_MIN_SCALE}, 1)`,
+              : `scale3d(${LG_MOTION.EXP_PLAY_MIN_SCALE}, ${LG_MOTION.EXP_PLAY_MIN_SCALE}, 1)`,
           }}
         >
           <rect x="6" y="4.5" width="4.4" height="15" rx="1.6" />
@@ -337,13 +337,13 @@ export function BitChordPlayPauseGlyph({
 }
 
 /* ============================================================================
-   2. BitChord 3-Arrow Conveyor Skip Glyph (PlayerSkipMotion.kt)
+   2. Liquid Glass 3-Arrow Conveyor Skip Glyph (PlayerSkipMotion.kt)
    - Front arrowhead contracts and fades out by 35%
    - Back arrowhead glides smoothly forward along Hermite curve to front slot
    - New trailing arrowhead grows in from 28%..90%
    ============================================================================ */
 
-interface BitChordSkipGlyphProps {
+interface LiquidGlassSkipGlyphProps {
   direction: "next" | "prev";
   isRtl?: boolean;
   tapCount: number;
@@ -357,13 +357,13 @@ const FORWARD_FRONT_PATH =
   "M12.5 7.45C12.5 6.45 13.6 5.84 14.45 6.38L22.0 11.23C22.77 11.72 22.77 12.84 22.0 13.33L14.45 18.18C13.6 18.72 12.5 18.11 12.5 17.11V7.45Z";
 const ARROW_SHIFT_X = 9.9; // distance between back arrow center and front arrow center in 24x24 box
 
-export function BitChordSkipGlyph({
+export function LiquidGlassSkipGlyph({
   direction,
   isRtl = false,
   tapCount,
   size = 34,
   className = "",
-}: BitChordSkipGlyphProps) {
+}: LiquidGlassSkipGlyphProps) {
   const reducedMotion = usePrefersReducedMotion();
   const frontRef = useRef<SVGGElement>(null);
   const survivorRef = useRef<SVGGElement>(null);
@@ -380,7 +380,7 @@ export function BitChordSkipGlyph({
     if (!front || !survivor || !incoming) return;
 
     const p = progress % 1;
-    if (p <= 0 || p >= BC_MOTION.SKIP_SETTLED) {
+    if (p <= 0 || p >= LG_MOTION.SKIP_SETTLED) {
       front.style.opacity = "1";
       front.style.transform = "scale3d(1, 1, 1)";
       survivor.style.transform = "translate3d(0, 0, 0)";
@@ -424,7 +424,7 @@ export function BitChordSkipGlyph({
         rafRef.current = null;
         return;
       }
-      const speed = Math.max(1 / BC_MOTION.SKIP_DURATION_MS, dist / BC_MOTION.SKIP_DURATION_MS);
+      const speed = Math.max(1 / LG_MOTION.SKIP_DURATION_MS, dist / LG_MOTION.SKIP_DURATION_MS);
       cycleRef.current = Math.min(targetCycleRef.current, cycleRef.current + dt * speed);
       applyPose(cycleRef.current);
       rafRef.current = requestAnimationFrame(loop);
@@ -477,10 +477,10 @@ export function BitChordSkipGlyph({
 }
 
 /* ============================================================================
-   3. BitChord Tactile Press Circle Wrapper (playerPressCircle from PlayerSkipMotion.kt)
+   3. Liquid Glass Tactile Press Circle Wrapper (playerPressCircle from PlayerSkipMotion.kt)
    ============================================================================ */
 
-export function BitChordTransportButton({
+export function LiquidGlassTransportButton({
   onClick,
   ariaLabel,
   "aria-label": ariaLabelAttr,
@@ -571,7 +571,7 @@ export function BitChordTransportButton({
 
 /* ============================================================================
    4. Clean Monochrome Audio Output Glyph (PlayerControls.kt `rememberOutputGlyph`)
-   Replaces the jarring blue Bluetooth rune with Apple / BitChord monochrome output glyphs
+   Replaces the jarring blue Bluetooth rune with Apple / Liquid Glass monochrome output glyphs
    ============================================================================ */
 
 const BUDS_RE =
@@ -616,7 +616,7 @@ function EarbudsSvg({ size = 23 }: { size?: number }) {
   );
 }
 
-export function BitChordOutputGlyph({
+export function LiquidGlassOutputGlyph({
   device,
   isRemoteActive,
   size = 21,

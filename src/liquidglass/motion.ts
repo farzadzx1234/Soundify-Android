@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
- * BitChord Motion & Spring Physics Constants
- * Ported directly from upstream BitChord:
+ * Liquid Glass Motion & Spring Physics Constants
+ * Precision motion physics curves:
  * - FloatingBottomBar.kt (GlassSpring, STRETCH, SQUASH)
  * - GlassSelectionPill.kt (TRAVEL/LIFT/MATERIAL springs, PillSquashModel, 1/240s substeps)
  * - PlayerSheetMotion.kt (SLIDE_STIFFNESS = 195, critically damped)
@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * - MiniPlayer.kt (pullLift)
  */
 
-export const BC_MOTION = {
+export const LG_MOTION = {
   // Floating Tab Bar Pill (GlassSelectionPill.kt & FloatingBottomBar.kt)
   TAB_TRAVEL_STIFFNESS: 280,
   TAB_TRAVEL_DAMPING: 31.4,
@@ -106,15 +106,15 @@ export function rubberBand(rawDistance: number, containerPx: number): number {
   if (rawDistance === 0) return 0;
   const dimension = containerPx > 0 ? containerPx : 1200;
   const distance = Math.abs(rawDistance);
-  const c = BC_MOTION.RUBBER_BAND_C;
+  const c = LG_MOTION.RUBBER_BAND_C;
   const banded = (1 - 1 / ((distance * c) / dimension + 1)) * (dimension / c);
   return banded * Math.sign(rawDistance);
 }
 
 /** Mini-player rubber-band vertical lift during upward pull (MiniPlayer.kt `pullLift`). */
-export function pullLift(pulledPx: number, easePx = BC_MOTION.PULL_LIFT_EASE_PX): number {
+export function pullLift(pulledPx: number, easePx = LG_MOTION.PULL_LIFT_EASE_PX): number {
   if (pulledPx <= 0 || easePx <= 0) return 0;
-  return BC_MOTION.PULL_LIFT_RATE * 2 * easePx * (Math.sqrt(1 + pulledPx / easePx) - 1);
+  return LG_MOTION.PULL_LIFT_RATE * 2 * easePx * (Math.sqrt(1 + pulledPx / easePx) - 1);
 }
 
 export interface SkipPose {
@@ -142,12 +142,12 @@ function skipTravel(progress: number): number {
 /** Pure, non-overshooting 3-arrow conveyor pose from PlayerSkipMotion.kt. */
 export function playerSkipPose(progress: number): SkipPose {
   const p = clamp01(progress);
-  const contraction = clamp01(p / BC_MOTION.SKIP_FRONT_GONE);
+  const contraction = clamp01(p / LG_MOTION.SKIP_FRONT_GONE);
   const frontScale = 1 - skipSmoothStep(contraction);
   const frontAlpha = 1 - skipSmoothStep(contraction * contraction);
-  const travel = skipTravel(p / BC_MOTION.SKIP_SETTLED);
+  const travel = skipTravel(p / LG_MOTION.SKIP_SETTLED);
   const growth = skipSmoothStep(
-    (p - BC_MOTION.SKIP_NEW_ONSET) / (BC_MOTION.SKIP_SETTLED - BC_MOTION.SKIP_NEW_ONSET),
+    (p - LG_MOTION.SKIP_NEW_ONSET) / (LG_MOTION.SKIP_SETTLED - LG_MOTION.SKIP_NEW_ONSET),
   );
   return {
     frontScale,
@@ -160,7 +160,7 @@ export function playerSkipPose(progress: number): SkipPose {
 
 /** ExpandedPlayPauseMotion.kt helpers */
 export function expandedSymbolScale(weight: number): number {
-  return Math.min(BC_MOTION.EXP_PLAY_MAX_SCALE, Math.max(BC_MOTION.EXP_PLAY_MIN_SCALE, weight));
+  return Math.min(LG_MOTION.EXP_PLAY_MAX_SCALE, Math.max(LG_MOTION.EXP_PLAY_MIN_SCALE, weight));
 }
 
 export function expandedSymbolAlpha(weight: number): number {
@@ -169,7 +169,7 @@ export function expandedSymbolAlpha(weight: number): number {
 }
 
 export function expandedSymbolBlurPx(weight: number, iconSizePx: number): number {
-  return iconSizePx * BC_MOTION.EXP_PLAY_BLUR_FRAC * (1 - clamp01(weight));
+  return iconSizePx * LG_MOTION.EXP_PLAY_BLUR_FRAC * (1 - clamp01(weight));
 }
 
 /** Quintic smootherstep (6t^5 - 15t^4 + 10t^3) from DetailScreen.kt / FADE_CURVE_STOPS. */

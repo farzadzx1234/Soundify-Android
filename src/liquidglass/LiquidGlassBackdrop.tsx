@@ -5,7 +5,7 @@ import { usePlayer } from "@/context/PlayerContext";
 import { isAppInForeground, subscribeToAppState } from "@/lib/androidBridge";
 import { buildPaletteFromHex, extractCoverPalette, type CoverPalette } from "@/lib/coverPalette";
 
-export function BitChordBackdrop() {
+export function LiquidGlassBackdrop() {
   const { currentTrack, expanded } = usePlayer();
   const [paused, setPaused] = useState(() => !isAppInForeground());
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
@@ -51,7 +51,7 @@ export function BitChordBackdrop() {
     >
       {/* Dynamic Artwork-Tinted Atmospheric Wash (Dark Mode — static on mobile so backdrop-filter never re-blurs at idle) */}
       <div
-        className="md:bc-ambient-breathe hidden dark:block absolute -top-[18%] inset-x-[-10%] h-[70vh] opacity-45 transition-opacity duration-700"
+        className="md:sf-lg-ambient-breathe hidden dark:block absolute -top-[18%] inset-x-[-10%] h-[70vh] opacity-45 transition-opacity duration-700"
         style={{
           backgroundImage: `radial-gradient(ellipse 75% 65% at 25% 20%, ${palette.ambientLeft}, transparent 70%), radial-gradient(ellipse 70% 60% at 78% 18%, ${palette.ambientRight}, transparent 72%)`,
         }}
@@ -59,7 +59,7 @@ export function BitChordBackdrop() {
 
       {/* Light Mode Subtle Atmospheric Tint */}
       <div
-        className="bc-ambient-breathe block dark:hidden absolute -top-[15%] inset-x-[-10%] h-[55vh] opacity-20 transition-opacity duration-700"
+        className="sf-lg-ambient-breathe block dark:hidden absolute -top-[15%] inset-x-[-10%] h-[55vh] opacity-20 transition-opacity duration-700"
         style={{
           backgroundImage: `radial-gradient(ellipse 75% 65% at 25% 20%, ${palette.primaryHex}33, transparent 70%), radial-gradient(ellipse 70% 60% at 78% 18%, ${palette.secondaryHex}28, transparent 72%)`,
         }}

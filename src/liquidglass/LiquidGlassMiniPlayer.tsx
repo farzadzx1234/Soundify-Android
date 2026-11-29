@@ -23,10 +23,10 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
 import { calculateElasticDrag, createSwipeTouchHandlers } from "@/lib/touchGestures";
 import {
-  BitChordPlayPauseGlyph,
-  BitChordSkipGlyph,
-  BitChordTransportButton,
-} from "./BitChordGlyphs";
+  LiquidGlassPlayPauseGlyph,
+  LiquidGlassSkipGlyph,
+  LiquidGlassTransportButton,
+} from "./LiquidGlassGlyphs";
 import { pullLift } from "./motion";
 
 function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
@@ -35,7 +35,7 @@ function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
   const { activeLyricIndex } = usePlayerProgress();
   if (isCrossfading) {
     return (
-      <p className="bc-automix-label-pulse truncate text-start text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 leading-tight">
+      <p className="sf-lg-automix-label-pulse truncate text-start text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 leading-tight">
         <bdi>{lang === "fa" ? "در حال میکس..." : "Soundify Mix mixing..."}</bdi>
       </p>
     );
@@ -66,8 +66,8 @@ function MiniPlayerMobileProgress({
         aria-hidden="true"
         className="lg:hidden pointer-events-none absolute inset-x-5 bottom-0 h-[2.5px] overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.1]"
       >
-        <div className="bc-automix-bar h-full w-full rounded-full" />
-        <div className="bc-automix-sheen absolute inset-0 rounded-full" />
+        <div className="sf-lg-automix-bar h-full w-full rounded-full" />
+        <div className="sf-lg-automix-sheen absolute inset-0 rounded-full" />
       </div>
     );
   }
@@ -119,8 +119,8 @@ function DesktopScrubber({
       </span>
       {isCrossfading && scrubbing === null ? (
         <div className="relative flex-1 min-w-0 h-[6px] rounded-full overflow-hidden bg-white/15">
-          <div className="bc-automix-bar absolute inset-0 rounded-full" />
-          <div className="bc-automix-sheen absolute inset-0 rounded-full" />
+          <div className="sf-lg-automix-bar absolute inset-0 rounded-full" />
+          <div className="sf-lg-automix-sheen absolute inset-0 rounded-full" />
         </div>
       ) : (
         <div className="flex-1 min-w-0 flex items-center">
@@ -146,7 +146,7 @@ function DesktopScrubber({
   );
 }
 
-export function BitChordMiniPlayer() {
+export function LiquidGlassMiniPlayer() {
   const { t, pickText, dir } = useI18n();
   const {
     currentTrack,
@@ -328,7 +328,7 @@ export function BitChordMiniPlayer() {
     <div className="fixed inset-x-3.5 lg:inset-x-6 lg:ms-[272px] bottom-[calc(4.65rem+max(15px,calc(var(--sab,env(safe-area-inset-bottom,0px))+6px)))] lg:bottom-4 z-[45] pointer-events-none">
       {isRemotePlaybackActive && (
         <div className="mx-auto max-w-5xl mb-2 px-1 pointer-events-auto flex justify-center sm:justify-start">
-          <div className="bc-pill-glass inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-slate-900 dark:text-white text-xs max-w-full">
+          <div className="sf-lg-pill-glass inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-slate-900 dark:text-white text-xs max-w-full">
             <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
             <button
               type="button"
@@ -362,7 +362,7 @@ export function BitChordMiniPlayer() {
             ? "none"
             : "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className="bc-mini-pill relative pointer-events-auto mx-auto max-w-5xl rounded-full px-3 py-1.5 lg:px-5 lg:py-2.5 touch-none lg:touch-pan-y select-none overflow-hidden"
+        className="sf-lg-mini-pill relative pointer-events-auto mx-auto max-w-5xl rounded-full px-3 py-1.5 lg:px-5 lg:py-2.5 touch-none lg:touch-pan-y select-none overflow-hidden"
       >
         <MiniPlayerMobileProgress defaultDuration={safeDuration} isCrossfading={isCrossfading} />
 
@@ -393,7 +393,7 @@ export function BitChordMiniPlayer() {
           >
             <div
               key={currentTrack.id}
-              className={`${trackAnimDir === "prev" ? "bc-track-prev" : "bc-track-next"} flex items-center gap-2.5 min-w-0 flex-1`}
+              className={`${trackAnimDir === "prev" ? "sf-lg-track-prev" : "sf-lg-track-next"} flex items-center gap-2.5 min-w-0 flex-1`}
             >
               <div className="relative h-10 w-10 rounded-[8px] overflow-hidden shadow-md ring-1 ring-black/10 dark:ring-white/15 shrink-0">
                 <div
@@ -438,36 +438,36 @@ export function BitChordMiniPlayer() {
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
-            <BitChordTransportButton
+            <LiquidGlassTransportButton
               onClick={() => {
                 void triggerHapticFeedback("playPause");
                 togglePlay();
               }}
               circleDiameter={48}
               aria-label={isBuffering ? pickText("Buffering...", "در حال بارگذاری...") : isPlaying ? t("pause") : t("play")}
-              className="bc-control-btn h-11 w-10 min-h-[44px] min-w-[40px] rounded-full flex items-center justify-center text-slate-900 dark:text-white cursor-pointer"
+              className="sf-lg-control-btn h-11 w-10 min-h-[44px] min-w-[40px] rounded-full flex items-center justify-center text-slate-900 dark:text-white cursor-pointer"
             >
-              <BitChordPlayPauseGlyph
+              <LiquidGlassPlayPauseGlyph
                 isPlaying={isPlaying}
                 isBuffering={isBuffering}
                 variant="mini"
                 size={24}
               />
-            </BitChordTransportButton>
+            </LiquidGlassTransportButton>
 
-            <BitChordTransportButton
+            <LiquidGlassTransportButton
               onClick={triggerNextTrack}
               circleDiameter={48}
               aria-label={t("nextTrack")}
-              className="bc-control-btn h-11 w-10 min-h-[44px] min-w-[40px] rounded-full flex items-center justify-center text-slate-800 dark:text-white/95 cursor-pointer"
+              className="sf-lg-control-btn h-11 w-10 min-h-[44px] min-w-[40px] rounded-full flex items-center justify-center text-slate-800 dark:text-white/95 cursor-pointer"
             >
-              <BitChordSkipGlyph
+              <LiquidGlassSkipGlyph
                 direction="next"
                 isRtl={dir === "rtl"}
                 tapCount={nextTapCount}
                 size={23}
               />
-            </BitChordTransportButton>
+            </LiquidGlassTransportButton>
           </div>
         </div>
 
@@ -527,7 +527,7 @@ export function BitChordMiniPlayer() {
                 }}
                 aria-label={t("shuffle")}
                 aria-pressed={shuffle}
-                className={`bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center cursor-pointer ${
+                className={`sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center cursor-pointer ${
                   shuffle
                     ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
                     : "text-slate-500 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.1]"
@@ -536,47 +536,47 @@ export function BitChordMiniPlayer() {
                 <ShuffleIcon size={16} aria-hidden="true" />
               </button>
 
-              <BitChordTransportButton
+              <LiquidGlassTransportButton
                 onClick={triggerPrevTrack}
                 aria-label={t("prevTrack")}
-                className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-800 dark:text-white/90 cursor-pointer"
+                className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-800 dark:text-white/90 cursor-pointer"
               >
-                <BitChordSkipGlyph
+                <LiquidGlassSkipGlyph
                   direction="prev"
                   isRtl={dir === "rtl"}
                   tapCount={prevTapCount}
                   size={18}
                 />
-              </BitChordTransportButton>
+              </LiquidGlassTransportButton>
 
-              <BitChordTransportButton
+              <LiquidGlassTransportButton
                 onClick={() => {
                   void triggerHapticFeedback("playPause");
                   togglePlay();
                 }}
                 aria-label={isBuffering ? pickText("Buffering...", "در حال بارگذاری...") : isPlaying ? t("pause") : t("play")}
-                className="bc-control-btn h-10 w-10 rounded-full inline-flex items-center justify-center bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-md cursor-pointer"
+                className="sf-lg-control-btn h-10 w-10 rounded-full inline-flex items-center justify-center bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-md cursor-pointer"
               >
-                <BitChordPlayPauseGlyph
+                <LiquidGlassPlayPauseGlyph
                   isPlaying={isPlaying}
                   isBuffering={isBuffering}
                   variant="mini"
                   size={18}
                 />
-              </BitChordTransportButton>
+              </LiquidGlassTransportButton>
 
-              <BitChordTransportButton
+              <LiquidGlassTransportButton
                 onClick={triggerNextTrack}
                 aria-label={t("nextTrack")}
-                className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-800 dark:text-white/90 cursor-pointer"
+                className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-800 dark:text-white/90 cursor-pointer"
               >
-                <BitChordSkipGlyph
+                <LiquidGlassSkipGlyph
                   direction="next"
                   isRtl={dir === "rtl"}
                   tapCount={nextTapCount}
                   size={18}
                 />
-              </BitChordTransportButton>
+              </LiquidGlassTransportButton>
 
               <button
                 type="button"
@@ -586,7 +586,7 @@ export function BitChordMiniPlayer() {
                 }}
                 aria-label={`${t("repeat")}: ${repeat}`}
                 aria-pressed={repeat !== "off"}
-                className={`bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center cursor-pointer ${
+                className={`sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center cursor-pointer ${
                   repeat !== "off"
                     ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
                     : "text-slate-500 dark:text-white/60 hover:text-slate-900 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.1]"
@@ -637,7 +637,7 @@ export function BitChordMiniPlayer() {
                 setExpanded(true);
               }}
               aria-label={t("showLyrics")}
-              className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+              className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
             >
               <MusicNotesSimpleIcon size={17} aria-hidden="true" />
             </button>
@@ -653,7 +653,7 @@ export function BitChordMiniPlayer() {
                 }
               }}
               aria-label={t("queue")}
-              className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+              className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
             >
               <QueueIcon size={17} aria-hidden="true" />
             </button>
@@ -664,7 +664,7 @@ export function BitChordMiniPlayer() {
               type="button"
               onClick={toggleDevicePicker}
               aria-label={t("devicesTitle")}
-              className={`bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center cursor-pointer ${
+              className={`sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center cursor-pointer ${
                 isRemotePlaybackActive
                   ? "text-emerald-500 bg-emerald-500/15"
                   : "text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1]"
@@ -677,7 +677,7 @@ export function BitChordMiniPlayer() {
               type="button"
               onClick={() => setExpanded(true)}
               aria-label={t("expandPlayer")}
-              className="bc-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
+              className="sf-lg-control-btn h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-600 dark:text-white/75 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
             >
               <ArrowsOutSimpleIcon size={17} aria-hidden="true" />
             </button>

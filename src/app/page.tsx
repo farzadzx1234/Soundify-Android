@@ -437,14 +437,14 @@ export default function HomePage() {
                       <div
                         role="tablist"
                         aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
-                        className="bc-pill-glass inline-flex items-center gap-1 rounded-full p-1"
+                        className="sf-lg-pill-glass inline-flex items-center gap-1 rounded-full p-1"
                       >
                         <button
                           type="button"
                           disabled={activeTab === 0}
                           onClick={() => selectPageTab(Math.max(0, activeTab - 1))}
                           aria-label={pickText("Previous page", "صفحه قبلی")}
-                          className="bc-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                          className="sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
                         >
                           {lang === "fa" ? (
                             <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
@@ -462,9 +462,9 @@ export default function HomePage() {
                               role="tab"
                               aria-selected={isActive}
                               onClick={() => selectPageTab(idx)}
-                              className={`bc-control-btn h-8 min-w-[32px] px-2.5 rounded-full text-xs font-bold tabular-nums transition-all cursor-pointer select-none ${
+                              className={`sf-lg-control-btn h-8 min-w-[32px] px-2.5 rounded-full text-xs font-bold tabular-nums transition-all cursor-pointer select-none ${
                                 isActive
-                                  ? "bc-tab-lens-pill text-slate-950 dark:text-white shadow-sm"
+                                  ? "sf-lg-tab-lens-pill text-slate-950 dark:text-white shadow-sm"
                                   : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
                               }`}
                             >
@@ -478,7 +478,7 @@ export default function HomePage() {
                           disabled={activeTab >= totalTabs - 1}
                           onClick={() => selectPageTab(Math.min(totalTabs - 1, activeTab + 1))}
                           aria-label={pickText("Next page", "صفحه بعدی")}
-                          className="bc-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                          className="sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
                         >
                           {lang === "fa" ? (
                             <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />

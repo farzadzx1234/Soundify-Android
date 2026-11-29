@@ -36,7 +36,7 @@ import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
-import { BitChordSettingsCard } from "@/bitchord/BitChordSettingsCard";
+import { LiquidGlassSettingsCard } from "@/liquidglass/LiquidGlassSettingsCard";
 
 const LOCAL_PREF_EVENT = "soundify-local-pref-change";
 
@@ -594,8 +594,8 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* Group 1.5: New Interface Experience (BitChord Skin Toggle) */}
-      <BitChordSettingsCard />
+      {/* Group 1.5: New Interface Experience (Liquid Glass Skin Toggle) */}
+      <LiquidGlassSettingsCard />
 
       {/* Group 2: Audio & Playback */}
       <section aria-label={t("settingsPlaybackGroup")} className="space-y-2">

@@ -45,6 +45,7 @@ import {
   savePersistedOfflineLyrics,
   setCurrentlyPlayingTrackId,
   updateDownloadedLyrics,
+  updateDownloadedTrackMetadata,
 } from "@/lib/offlineAudioStorage";
 import {
   computeTrackDownloadFingerprint,
@@ -66,6 +67,7 @@ import {
   blobUrlToJpegDataUrl,
 } from "@/lib/androidMediaSession";
 import { recordListeningEvent } from "@/lib/listeningPersonalization";
+import { needsSmartMetadataRepair, resolveSmartTrackMetadata } from "@/lib/smartMetadataResolver";
 import {
   isNativeAudioAvailable,
   nativeAudioCancelCrossfade,
@@ -2603,6 +2605,60 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (trackToPlay.coverUrl !== currentTrackRef.current.coverUrl) {
           currentTrackRef.current = trackToPlay;
           setCurrentTrack(trackToPlay);
+        }
+        if (needsSmartMetadataRepair(trackToPlay)) {
+          const repairTargetId = trackToPlay.id;
+          const repairSourceTrack = trackToPlay;
+          const repairedOfflineId = offlineStorageId || repairTargetId;
+          void resolveSmartTrackMetadata(repairSourceTrack).then((repaired) => {
+            if (
+              repaired.title === repairSourceTrack.title &&
+              repaired.artistName === repairSourceTrack.artistName &&
+              repaired.coverUrl === repairSourceTrack.coverUrl
+            ) {
+              return;
+            }
+            if (currentTrackRef.current?.id === repairTargetId) {
+              const mergedCurrent: Track = {
+                ...currentTrackRef.current,
+                title: repaired.title,
+                titleFa: repaired.titleFa || repaired.title,
+                artistName: repaired.artistName,
+                artistNameFa: repaired.artistNameFa || repaired.artistName,
+                coverUrl: repaired.coverUrl || currentTrackRef.current.coverUrl,
+                pageUrl: repaired.pageUrl || currentTrackRef.current.pageUrl,
+              };
+              currentTrackRef.current = mergedCurrent;
+              setCurrentTrack(mergedCurrent);
+            }
+            setQueue((prevQueue) => {
+              const nextQ = prevQueue.map((qItem) =>
+                qItem.id === repairTargetId
+                  ? {
+                      ...qItem,
+                      title: repaired.title,
+                      titleFa: repaired.titleFa || repaired.title,
+                      artistName: repaired.artistName,
+                      artistNameFa: repaired.artistNameFa || repaired.artistName,
+                      coverUrl: repaired.coverUrl || qItem.coverUrl,
+                      pageUrl: repaired.pageUrl || qItem.pageUrl,
+                    }
+                  : qItem,
+              );
+              queueRef.current = nextQ;
+              return nextQ;
+            });
+            if (isDownloaded) {
+              void updateDownloadedTrackMetadata(repairedOfflineId, {
+                title: repaired.title,
+                titleFa: repaired.titleFa || repaired.title,
+                artistName: repaired.artistName,
+                artistNameFa: repaired.artistNameFa || repaired.artistName,
+                coverUrl: repaired.coverUrl || repairSourceTrack.coverUrl,
+                pageUrl: repaired.pageUrl || repairSourceTrack.pageUrl,
+              }).catch(() => false);
+            }
+          }).catch(() => {});
         }
         if (lyricsRef.current.length === 0) {
           void loadLyricsForTrack(track.id, false);

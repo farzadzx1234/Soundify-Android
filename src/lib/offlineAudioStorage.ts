@@ -1172,3 +1172,56 @@ export async function estimateStorageUsage(): Promise<StorageEstimateResult> {
     cacheBytes,
   };
 }
+
+/**
+ * Updates persisted track metadata and optional cover artwork for an already-downloaded track
+ * without touching the stored audio bytes.
+ */
+export async function updateDownloadedTrackMetadata(
+  trackId: string,
+  patch: Partial<Track>,
+  coverBlob?: Blob | null,
+): Promise<boolean> {
+  if (!trackId) return false;
+  const memRec = memoryFallbackStore.get(trackId);
+  if (memRec) {
+    memRec.track = { ...memRec.track, ...patch };
+    if (coverBlob instanceof Blob && coverBlob.size > 0) {
+      memRec.coverBlob = coverBlob;
+    }
+  }
+
+  try {
+    const db = await openOfflineDatabase();
+    return await new Promise<boolean>((resolve) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const getReq = store.get(trackId);
+
+      getReq.onsuccess = () => {
+        const record = getReq.result as DownloadedTrackRecord | undefined;
+        if (!record) {
+          resolve(Boolean(memRec));
+          return;
+        }
+        record.track = { ...record.track, ...patch };
+        if (coverBlob instanceof Blob && coverBlob.size > 0) {
+          record.coverBlob = coverBlob;
+          const staleUrl = activeCoverBlobUrls.get(trackId);
+          if (staleUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+            try {
+              URL.revokeObjectURL(staleUrl);
+            } catch {}
+            activeCoverBlobUrls.delete(trackId);
+          }
+        }
+        const putReq = store.put(record);
+        putReq.onsuccess = () => resolve(true);
+        putReq.onerror = () => resolve(false);
+      };
+      getReq.onerror = () => resolve(Boolean(memRec));
+    });
+  } catch {
+    return Boolean(memRec);
+  }
+}

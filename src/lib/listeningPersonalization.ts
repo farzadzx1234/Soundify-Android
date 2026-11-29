@@ -207,15 +207,26 @@ export function buildPersonalizedMixes(
   likedTracks: Track[],
   _lang: "fa" | "en" = "fa",
   profileOverride?: ListeningProfile,
+  options?: { serverOnly?: boolean },
 ): PersonalizedMix[] {
+  void _lang;
+  const serverOnly = Boolean(options?.serverOnly);
+  const serverTrackIds = serverOnly ? new Set(catalogTracks.map((tr) => tr.id)) : null;
   const profile = profileOverride ?? getListeningProfile();
-  const listenedSnapshots: Track[] = Object.values(profile.tracks)
-    .map((stat) => stat.trackSnapshot)
-    .filter((tr): tr is Track => Boolean(tr && tr.id));
+  const listenedSnapshots: Track[] = serverOnly
+    ? []
+    : Object.values(profile.tracks)
+        .map((stat) => stat.trackSnapshot)
+        .filter((tr): tr is Track => Boolean(tr && tr.id));
+
+  const effectiveDownloaded = serverOnly ? [] : downloadedTracks;
+  const effectiveLiked = serverTrackIds
+    ? likedTracks.filter((tr) => serverTrackIds.has(tr.id))
+    : likedTracks;
 
   const pool = dedupeTracks([
-    ...likedTracks,
-    ...downloadedTracks,
+    ...effectiveLiked,
+    ...effectiveDownloaded,
     ...listenedSnapshots,
     ...catalogTracks,
   ]);
@@ -234,11 +245,12 @@ export function buildPersonalizedMixes(
   // 1. On Repeat Mix — most replayed, liked & downloaded tracks
   const repeatCandidates: Track[] = [];
   for (const stat of listenedStats) {
+    if (serverTrackIds && !serverTrackIds.has(stat.trackId)) continue;
     const matched = poolMap.get(stat.trackId);
     if (matched) repeatCandidates.push(matched);
   }
-  for (const lt of likedTracks) repeatCandidates.push(lt);
-  for (const dt of downloadedTracks) repeatCandidates.push(dt);
+  for (const lt of effectiveLiked) repeatCandidates.push(lt);
+  for (const dt of effectiveDownloaded) repeatCandidates.push(dt);
 
   const onRepeatTracks = dedupeTracks(repeatCandidates).slice(0, 20);
   if (onRepeatTracks.length > 0) {

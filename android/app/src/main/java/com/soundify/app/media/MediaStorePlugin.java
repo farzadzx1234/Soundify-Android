@@ -556,7 +556,7 @@ public class MediaStorePlugin extends Plugin {
                     File metaFile = new File(privateDir, baseName + ".meta.json");
                     File coverFile = new File(privateDir, baseName + ".jpg");
 
-                    String trackId = baseName;
+                    String trackId = baseName.matches("^\\d{6,}$") ? ("ext-soundcloud-" + baseName) : baseName;
                     String fileName = f.getName();
                     String title = baseName;
                     String artist = "";

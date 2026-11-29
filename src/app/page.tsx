@@ -30,8 +30,8 @@ import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatPlaylistTotalDuration } from "@/lib/lrc";
-import { useDownloadedTracks } from "@/lib/downloadManager";
 import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
+import { isServerCatalogTrack } from "@/lib/smartMetadataResolver";
 import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
 import type { Playlist, Track } from "@/lib/types";
 
@@ -74,10 +74,9 @@ export default function HomePage() {
   const { user } = useAuth();
   const { t, pickText, formatNum, lang } = useI18n();
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
-  const { downloadedTracks } = useDownloadedTracks();
 
   // Initialize from cached live server catalog immediately so real tracks & artwork paint instantaneously
-  const [tracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
+  const [tracks, setTracks] = useState<Track[]>(() => (getCachedCatalogTracks() ?? FALLBACK_TRACKS).filter(isServerCatalogTrack));
   const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
   const [genre, setGenre] = useState("all");
   const [homePageTab, setHomePageTab] = useState(0);
@@ -87,7 +86,7 @@ export default function HomePage() {
   const safeTracks = useMemo(
     () =>
       (Array.isArray(tracks) ? tracks : FALLBACK_TRACKS).filter(
-        (tr): tr is Track => Boolean(tr && typeof tr === "object" && typeof tr.id === "string" && tr.id),
+        (tr): tr is Track => isServerCatalogTrack(tr),
       ),
     [tracks],
   );
@@ -99,7 +98,7 @@ export default function HomePage() {
       api.getTracks()
         .then((tRes) => {
           if (active && Array.isArray(tRes?.tracks) && tRes.tracks.length > 0) {
-            setTracks(tRes.tracks.filter((tr): tr is Track => Boolean(tr && typeof tr.id === "string" && tr.id)));
+            setTracks(tRes.tracks.filter((tr): tr is Track => isServerCatalogTrack(tr)));
           }
         })
         .catch(() => {});
@@ -160,15 +159,12 @@ export default function HomePage() {
 
   const personalizedMixes = useMemo(() => {
     try {
-      const dlTrackObjects = (Array.isArray(downloadedTracks) ? downloadedTracks : [])
-        .map((d) => d?.track)
-        .filter((tr): tr is Track => Boolean(tr && typeof tr.id === "string" && tr.id));
       const likedOnly = safeTracks.filter((tr) => Boolean(tr.likedByMe));
-      return buildPersonalizedMixes(safeTracks, dlTrackObjects, likedOnly, lang);
+      return buildPersonalizedMixes(safeTracks, [], likedOnly, lang, undefined, { serverOnly: true });
     } catch {
       return [];
     }
-  }, [downloadedTracks, lang, safeTracks]);
+  }, [lang, safeTracks]);
 
   const handleRefresh = async () => {
     try {

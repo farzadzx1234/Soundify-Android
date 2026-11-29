@@ -521,9 +521,10 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
  * Resolves SoundCloud track metadata if generic via SoundCloud oEmbed.
  */
 export async function resolveSoundCloudTrackStream(track: Track): Promise<Track> {
-  if (track.source !== "soundcloud") return track;
+  if (track.source !== "soundcloud" && !track.id?.includes("soundcloud")) return track;
   const isGeneric =
     !track.title ||
+    /^\d{4,}$/.test(track.title.trim()) ||
     track.title === "External Track" ||
     track.title.startsWith("Track ") ||
     track.artistName === "SoundCloud Artist" ||
@@ -531,17 +532,33 @@ export async function resolveSoundCloudTrackStream(track: Track): Promise<Track>
 
   if (!isGeneric) return track;
 
-  const targetUrl = track.pageUrl || (track.audioUrl ? extractCanonicalExternalUrl(track.audioUrl, track.id) : "");
-  if (targetUrl && targetUrl.includes("soundcloud.com/")) {
+  const numericFromId = track.id?.match(/ext-soundcloud-(\d{5,})/i)?.[1] || (/^\d{6,}$/.test(track.title?.trim() || "") ? track.title.trim() : "");
+  const targetUrl =
+    track.pageUrl && track.pageUrl.includes("soundcloud.com/")
+      ? track.pageUrl
+      : track.audioUrl && track.audioUrl.includes("soundcloud.com/")
+        ? extractCanonicalExternalUrl(track.audioUrl, track.id)
+        : numericFromId
+          ? `https://api.soundcloud.com/tracks/${numericFromId}`
+          : "";
+  if (targetUrl) {
     try {
       const res = await fetch(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(targetUrl)}`);
       if (res.ok) {
         const data = (await res.json()) as { title?: string; author_name?: string; thumbnail_url?: string };
+        const cleanAuthor = (data.author_name || "").trim();
+        let cleanTitle = (data.title || "").trim();
+        if (cleanAuthor && cleanTitle.toLowerCase().endsWith(` by ${cleanAuthor.toLowerCase()}`)) {
+          cleanTitle = cleanTitle.slice(0, cleanTitle.length - cleanAuthor.length - 4).trim();
+        }
         const resolved: Track = {
           ...track,
-          title: data.title || track.title,
-          artistName: data.author_name || track.artistName,
-          coverUrl: data.thumbnail_url || track.coverUrl,
+          title: cleanTitle || track.title,
+          titleFa: cleanTitle || track.titleFa || track.title,
+          artistName: cleanAuthor || track.artistName,
+          artistNameFa: cleanAuthor || track.artistNameFa || track.artistName,
+          coverUrl: (data.thumbnail_url ? data.thumbnail_url.replace("-large.", "-t500x500.") : "") || track.coverUrl,
+          pageUrl: track.pageUrl || targetUrl,
         };
         externalTracksCache.set(track.id, resolved);
         return resolved;
@@ -926,7 +943,15 @@ export const api = {
       const res = await apiFetch<{ tracks: Track[] }>(`/api/mobile/v1/tracks${suffix}`);
       if (res?.tracks && Array.isArray(res.tracks)) {
         const normalized = res.tracks.map(normalizeTrack);
-        let filtered = filterSensitiveTracks(normalized);
+        const serverOnlyCatalog = normalized.filter(
+          (t) =>
+            !t.id.startsWith("device-") &&
+            !t.id.startsWith("local-") &&
+            !t.id.startsWith("web-local-") &&
+            !t.id.startsWith("offline-") &&
+            !(t.id.startsWith("ext-") && (!t.audioUrl || !t.audioUrl.includes("/api/tracks/"))),
+        );
+        let filtered = filterSensitiveTracks(serverOnlyCatalog);
         if (params?.liked) {
           filtered = filtered.filter((t) => Boolean(t.likedByMe));
         }
@@ -2609,22 +2634,42 @@ export const api = {
     targetLang: "fa" | "en";
     sourceLang?: string;
   }): Promise<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }> {
+    const cleanLines = (lines: string[]): string[] =>
+      lines.map((line) =>
+        (typeof line === "string" ? line : "")
+          .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+          .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+          .replace(/&quot;/g, '"')
+          .replace(/&#039;|&apos;/g, "'")
+          .replace(/&amp;/g, "&")
+          .replace(/\[\[\s*(?:L|S)?\d+\s*\]\]/gi, "")
+          .replace(/§§§+/g, "")
+          .trim(),
+      );
     try {
-      return await apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
+      const res = await apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
         "/api/mobile/v1/lyrics/translate",
         {
           method: "POST",
           body: JSON.stringify(payload),
         },
       );
+      return {
+        ...res,
+        translatedLines: Array.isArray(res?.translatedLines) ? cleanLines(res.translatedLines) : [],
+      };
     } catch {
-      return apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
+      const res = await apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
         "/api/lyrics/translate",
         {
           method: "POST",
           body: JSON.stringify(payload),
         },
       );
+      return {
+        ...res,
+        translatedLines: Array.isArray(res?.translatedLines) ? cleanLines(res.translatedLines) : [],
+      };
     }
   },
 };

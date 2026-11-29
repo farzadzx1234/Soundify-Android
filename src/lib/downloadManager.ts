@@ -30,6 +30,14 @@ import {
 import { extractCleanTitleAndArtist, normalizePersianChars } from "./lyricsCleaner";
 import { cacheCoverImage } from "./coverCacheManager";
 import {
+  isCorruptedTrackTitle,
+  isGenericArtistName,
+  needsSmartMetadataRepair,
+  resolveSmartTrackMetadata,
+  sanitizeTrackTitleAndArtist,
+  toLatinDigits,
+} from "./smartMetadataResolver";
+import {
   clearAllDownloadedTracks,
   clearOfflineCache,
   estimateStorageUsage,
@@ -43,6 +51,7 @@ import {
   removeDownloadedTrack,
   saveDownloadedTrack,
   savePersistedOfflineLyrics,
+  updateDownloadedTrackMetadata,
   type DownloadedLyrics,
   type DownloadedTrackRecord,
   type StorageBudgetInfo,
@@ -285,20 +294,27 @@ function parseDeviceFileMeta(file: DeviceSoundifyAudioFile): {
   const stem = (file.fileName || "")
     .replace(/\.(?:mp3|m4a|aac|ogg|opus|wav|flac)$/i, "")
     .trim();
-  let parsedArtist = file.artist || "";
-  let parsedTitle = file.title || stem;
+  let parsedArtist = (file.artist || "").trim();
+  let parsedTitle = (file.title || stem).trim();
   const dashIdx = stem.indexOf(" - ");
-  if (dashIdx > 0) {
+  if (dashIdx > 0 && (!parsedArtist || isGenericArtistName(parsedArtist) || isCorruptedTrackTitle(parsedTitle))) {
     parsedArtist = stem.slice(0, dashIdx).trim();
     parsedTitle = stem.slice(dashIdx + 3).trim();
   }
+  const cleanTitle = parsedTitle
+    .replace(/(?:-|~|\|)\s*(?:upmusic|nex1music|rozmusic|tabamusic|musics-?fa|golsarmusic|[\w.-]+\.ir)\s*$/i, "")
+    .trim();
+  const latinStem = toLatinDigits(stem);
+  const rawTrackId = file.trackId?.trim() || "";
   const canonicalId =
-    file.trackId && file.trackId.trim()
-      ? file.trackId.trim()
-      : `device-${foldDownloadKeyPart(stem || file.fileName).replace(/\s+/g, "-") || "track"}`;
+    rawTrackId && !/^\d{6,}$/.test(toLatinDigits(rawTrackId))
+      ? rawTrackId
+      : /^\d{6,}$/.test(latinStem)
+        ? `ext-soundcloud-${latinStem}`
+        : `device-${foldDownloadKeyPart(stem || file.fileName).replace(/\s+/g, "-") || "track"}`;
   return {
     canonicalId,
-    title: parsedTitle || stem || "Audio Track",
+    title: cleanTitle || parsedTitle || stem || "Audio Track",
     artist: parsedArtist || "Soundify",
   };
 }
@@ -1087,10 +1103,31 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       ).catch(() => {});
     }
 
+    let trackToSave = sanitizeTrackTitleAndArtist(track);
+    if (needsSmartMetadataRepair(trackToSave)) {
+      try {
+        trackToSave = await Promise.race([
+          resolveSmartTrackMetadata(trackToSave),
+          new Promise<Track>((resolve) => setTimeout(() => resolve(trackToSave), 3500)),
+        ]);
+      } catch {}
+    }
+    if (!coverBlob && trackToSave.coverUrl && trackToSave.coverUrl !== track.coverUrl && trackToSave.coverUrl.startsWith("http")) {
+      try {
+        const fetchedCover = await fetch(trackToSave.coverUrl);
+        if (fetchedCover.ok) {
+          const b = await fetchedCover.blob();
+          if (b.size > 0 && (!b.type || b.type.startsWith("image/"))) {
+            coverBlob = b;
+          }
+        }
+      } catch {}
+    }
+
     // Save record to IndexedDB (commits on tx.oncomplete)
-    await saveDownloadedTrack(track, audioBlob, lyricsData, coverBlob, license);
+    await saveDownloadedTrack(trackToSave, audioBlob, lyricsData, coverBlob, license);
     activeDownloads.delete(trackId);
-    registerDownloadedTrackIndex(track);
+    registerDownloadedTrackIndex(trackToSave);
     persistDownloadedIndexToLocalStorage();
     notifyStoreChangeListeners();
     void triggerHapticFeedback("downloadComplete");
@@ -1103,16 +1140,16 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
             .filter(Boolean)
             .join("\n")
         : "";
-      const expRes = await exportTrackToDeviceStorage(track, audioBlob, coverBlob, plainLyricsText);
+      const expRes = await exportTrackToDeviceStorage(trackToSave, audioBlob, coverBlob, plainLyricsText);
       const localUri = expRes.privateUri || expRes.uri;
       if (expRes.success && localUri) {
         registerDeviceLocalAudioFile({
           uri: localUri,
-          fileName: `${track.artistName || "Soundify"} - ${track.title || track.id}.mp3`,
-          title: track.title || "",
-          artist: track.artistName || "",
-          trackId: track.id,
-          durationSec: track.durationSec,
+          fileName: `${trackToSave.artistName || "Soundify"} - ${trackToSave.title || trackToSave.id}.mp3`,
+          title: trackToSave.title || "",
+          artist: trackToSave.artistName || "",
+          trackId: trackToSave.id,
+          durationSec: trackToSave.durationSec,
           sizeBytes: audioBlob.size,
         });
       }
@@ -1788,6 +1825,62 @@ export function useDownloadedTracks() {
       ]);
       setStorageEstimate(estimate);
       setStorageBudgetInfo(budget);
+
+      // Non-blocking background auto-repair for downloaded tracks with numeric/broken titles, generic "Artist", or missing covers
+      const brokenRecs = enriched.filter((rec) => needsSmartMetadataRepair(rec.track)).slice(0, 12);
+      if (brokenRecs.length > 0) {
+        void (async () => {
+          let changedAny = false;
+          const patchedById = new Map<string, Track>();
+          for (const rec of brokenRecs) {
+            try {
+              const repaired = await resolveSmartTrackMetadata(rec.track);
+              const changed =
+                repaired.title !== rec.track.title ||
+                repaired.artistName !== rec.track.artistName ||
+                repaired.coverUrl !== rec.track.coverUrl;
+              if (changed) {
+                changedAny = true;
+                patchedById.set(rec.trackId, repaired);
+                registerDownloadedTrackIndex(repaired);
+                let newCoverBlob: Blob | undefined;
+                if (!rec.coverBlob && repaired.coverUrl && repaired.coverUrl.startsWith("http")) {
+                  try {
+                    const covRes = await fetch(repaired.coverUrl);
+                    if (covRes.ok) {
+                      const b = await covRes.blob();
+                      if (b.size > 0 && (!b.type || b.type.startsWith("image/"))) {
+                        newCoverBlob = b;
+                      }
+                    }
+                  } catch {}
+                }
+                await updateDownloadedTrackMetadata(
+                  rec.trackId,
+                  {
+                    title: repaired.title,
+                    titleFa: repaired.titleFa || repaired.title,
+                    artistName: repaired.artistName,
+                    artistNameFa: repaired.artistNameFa || repaired.artistName,
+                    coverUrl: repaired.coverUrl,
+                    pageUrl: repaired.pageUrl,
+                  },
+                  newCoverBlob,
+                );
+              }
+            } catch {}
+          }
+          if (changedAny) {
+            persistDownloadedIndexToLocalStorage();
+            setTracks((prev) =>
+              prev.map((item) => {
+                const updated = patchedById.get(item.trackId);
+                return updated ? { ...item, track: { ...item.track, ...updated } } : item;
+              }),
+            );
+          }
+        })();
+      }
     } catch {
       // ignore
     } finally {

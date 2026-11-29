@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { computeBestPartSeconds } from "@/bitchord/bestPart";
 import {
+  computeYouTubePreviewClipWindow,
   extractYouTubeVideoIdForPreview,
   getYouTubeVideoPreviewEnabled,
 } from "@/lib/youtubeDirectPreview";
@@ -85,6 +86,10 @@ describe("BitChord v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Android 
         coverUrl: "",
       }),
     ).toBeNull();
+
+    const clip = computeYouTubePreviewClipWindow(180, 0.5);
+    expect(clip.endSec - clip.startSec).toBe(10);
+    expect(clip.startSec).toBeGreaterThanOrEqual(24);
   });
 
   it("exposes Android Auto via Media3 MediaLibraryService + mediaPlayback foregroundServiceType + queries", () => {

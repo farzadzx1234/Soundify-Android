@@ -78,6 +78,7 @@ import {
 } from "./sleepTimer";
 import { computeBestPartSeconds } from "./bestPart";
 import {
+  computeYouTubePreviewClipWindow,
   extractYouTubeVideoIdForPreview,
   probeDirectYouTubeAccess,
   useYouTubeVideoPreviewEnabled,
@@ -557,6 +558,17 @@ export function BitChordNowPlaying() {
   const autoMixEnabled = useAutoMixEnabled();
   const ytPreviewEnabled = useYouTubeVideoPreviewEnabled();
   const [ytDirectReachable, setYtDirectReachable] = useState(false);
+  const [docVisible, setDocVisible] = useState(() =>
+    typeof document === "undefined" ? true : document.visibilityState !== "hidden",
+  );
+  const [clipLoopTick, setClipLoopTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setDocVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   useEffect(() => {
     if (!ytPreviewEnabled || !expanded) return;
@@ -571,6 +583,13 @@ export function BitChordNowPlaying() {
 
   const previewYtId =
     ytPreviewEnabled && ytDirectReachable ? extractYouTubeVideoIdForPreview(currentTrack) : null;
+  const previewClip = useMemo(
+    () =>
+      previewYtId
+        ? computeYouTubePreviewClipWindow(currentTrack?.durationSec, (currentTrack?.id?.charCodeAt(0) || 17) / 97)
+        : null,
+    [previewYtId, currentTrack?.durationSec, currentTrack?.id],
+  );
   const { status: downloadStatus, progress: downloadProgress } = useTrackDownload(currentTrack);
   const { outputDevice, requestBluetoothNamesIfNeeded } = useAudioOutputDevice();
   const sleepTimer = useSleepTimer();
@@ -579,6 +598,21 @@ export function BitChordNowPlaying() {
   const [prevQueueOpen, setPrevQueueOpen] = useState(queueOpen);
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [mobileTab, setMobileTab] = useState<"hero" | "lyrics" | "queue">(queueOpen ? "queue" : "hero");
+  const shouldPlayVideoPreview =
+    Boolean(previewYtId && previewClip) &&
+    expanded &&
+    isPlaying &&
+    !isCrossfading &&
+    docVisible &&
+    (isDesktop || mobileTab === "hero");
+
+  useEffect(() => {
+    if (!shouldPlayVideoPreview) return;
+    const timer = window.setInterval(() => {
+      setClipLoopTick((t) => t + 1);
+    }, 10_500);
+    return () => window.clearInterval(timer);
+  }, [shouldPlayVideoPreview]);
   const [desktopTab, setDesktopTab] = useState<"lyrics" | "queue">(queueOpen ? "queue" : "lyrics");
   const [isLyricsFullscreen, setIsLyricsFullscreen] = useState(false);
   const [lyricsSearchOpen, setLyricsSearchOpen] = useState(false);
@@ -1369,11 +1403,11 @@ export function BitChordNowPlaying() {
                           className="h-full w-full object-cover"
                         />
                       </div>
-                      {previewYtId && isPlaying && !isCrossfading && (
+                      {shouldPlayVideoPreview && previewYtId && previewClip && (
                         <iframe
-                          key={`yt-prev-d-${previewYtId}`}
-                          src={`https://www.youtube-nocookie.com/embed/${previewYtId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
-                          title="YouTube video preview"
+                          key={`yt-prev-d-${previewYtId}-${clipLoopTick}`}
+                          src={`https://www.youtube-nocookie.com/embed/${previewYtId}?start=${previewClip.startSec}&end=${previewClip.endSec}&autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
+                          title="Music video preview"
                           allow="autoplay; encrypted-media"
                           className="pointer-events-none absolute inset-0 z-[5] h-full w-full scale-[1.35] border-0"
                         />
@@ -1395,10 +1429,6 @@ export function BitChordNowPlaying() {
                         </div>
                       )}
                     </div>
-                  </div>
-
-                  <div className="flex justify-center -mt-3 mb-1">
-                    <BitChordBestPartButton />
                   </div>
 
                   <div className="w-full max-w-[390px] space-y-4">
@@ -1440,6 +1470,10 @@ export function BitChordNowPlaying() {
                           <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
                         </button>
                       </div>
+                    </div>
+
+                    <div className="flex items-center justify-end">
+                      <BitChordBestPartButton className="!min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
                     </div>
 
                     {sleepTimer.mode !== "off" && (
@@ -1696,15 +1730,23 @@ export function BitChordNowPlaying() {
                         className="h-full w-full object-cover"
                       />
                     </div>
-                    {previewYtId && isPlaying && !isCrossfading && (
+                    {shouldPlayVideoPreview && previewYtId && previewClip && (
                       <iframe
-                        key={`yt-prev-m-${previewYtId}`}
-                        src={`https://www.youtube-nocookie.com/embed/${previewYtId}?autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
-                        title="YouTube video preview"
+                        key={`yt-prev-m-${previewYtId}-${clipLoopTick}`}
+                        src={`https://www.youtube-nocookie.com/embed/${previewYtId}?start=${previewClip.startSec}&end=${previewClip.endSec}&autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
+                        title="Music video preview"
                         allow="autoplay; encrypted-media"
                         className="pointer-events-none absolute inset-0 z-[5] h-full w-full scale-[1.35] border-0"
                       />
                     )}
+                    {/* Soft top/bottom ambient color wash so small or 4:3 covers melt cleanly into the frame */}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-[2]"
+                      style={{
+                        background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 18%, transparent 76%, ${coverPalette.ambientRight}55 100%)`,
+                      }}
+                    />
                     {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
                       <div
                         aria-hidden="true"
@@ -1721,11 +1763,6 @@ export function BitChordNowPlaying() {
                         />
                       </div>
                     )}
-                  </div>
-                  <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 flex justify-center px-4">
-                    <div className="pointer-events-auto">
-                      <BitChordBestPartButton />
-                    </div>
                   </div>
                 </div>
 
@@ -1782,8 +1819,13 @@ export function BitChordNowPlaying() {
                     </div>
                   </div>
 
-                  {/* Live Lyric Preview Row (photo_1 ♪ >) */}
-                  <BitChordLyricPreviewBar onOpenLyrics={() => setMobileTab("lyrics")} />
+                  {/* Live Lyric Preview Row + Compact Best Part Jump Pill */}
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <BitChordLyricPreviewBar onOpenLyrics={() => setMobileTab("lyrics")} />
+                    </div>
+                    <BitChordBestPartButton className="shrink-0 !min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
+                  </div>
 
                   {/* BitChord Tactile Pill Scrubber */}
                   <BitChordPillScrubber

@@ -81,6 +81,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   const [currentSrc, setCurrentSrc] = useState<string>(initialSrc);
   const [isLoaded, setIsLoaded] = useState<boolean>(() => Boolean(cachedOfflineSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(resolvedTarget))));
   const [hasError, setHasError] = useState(false);
+  const [coverShapeMode, setCoverShapeMode] = useState<"normal" | "small" | "wide">("normal");
   const imgRef = useRef<HTMLImageElement>(null);
   const coverBlobRecoveryAttemptedRef = useRef<string>("");
 
@@ -219,6 +220,17 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   }, [src, trackId, pageUrl, alt, trackTitle, artistName, downloadIndexVersion]);
 
   const handleLoad = () => {
+    const el = imgRef.current;
+    if (el && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      const ratio = el.naturalWidth / el.naturalHeight;
+      if (el.naturalWidth < 260 || el.naturalHeight < 260) {
+        setCoverShapeMode("small");
+      } else if (Math.abs(ratio - 1) > 0.14) {
+        setCoverShapeMode("wide");
+      } else {
+        setCoverShapeMode("normal");
+      }
+    }
     rememberDecodedCover(currentSrc);
     setIsLoaded(true);
     setHasError(false);
@@ -295,7 +307,12 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   };
 
   return (
-    <div className="relative aspect-square w-full h-full overflow-hidden bg-slate-800/40 select-none">
+    <div
+      className="relative aspect-square w-full h-full overflow-hidden select-none"
+      style={{
+        background: `linear-gradient(155deg, ${accentColor}38 0%, rgba(15, 23, 42, 0.58) 55%, ${accentColor}28 100%)`,
+      }}
+    >
       {/* Static radial placeholder (zero idle GPU pulse/shimmer across scroll grids) */}
       {!isLoaded && !hasError && (
         <div
@@ -305,6 +322,24 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
             background: `radial-gradient(circle at 50% 50%, ${accentColor}38 0%, rgba(15, 23, 42, 0.55) 100%)`,
           }}
         />
+      )}
+
+      {/* Ambient blurred color fill for small or non-square/letterboxed covers */}
+      {isLoaded && !hasError && coverShapeMode !== "normal" && currentSrc && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+          style={{
+            background: `linear-gradient(180deg, ${accentColor}66 0%, rgba(12, 14, 22, 0.45) 50%, ${accentColor}55 100%)`,
+          }}
+        >
+          <img
+            src={currentSrc}
+            alt=""
+            aria-hidden="true"
+            className="h-full w-full object-cover scale-125 blur-xl opacity-70"
+          />
+        </div>
       )}
 
       {/* Fallback Glass Music Disc Container on Error */}
@@ -332,9 +367,13 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         fetchPriority={priority ? "high" : "auto"}
         onLoad={handleLoad}
         onError={handleError}
-        className={`relative z-[1] h-full w-full object-cover transition-opacity duration-300 ${
-          isLoaded && !hasError ? "opacity-100" : "opacity-0"
-        } ${className}`}
+        className={`relative z-[1] h-full w-full transition-opacity duration-200 ${
+          coverShapeMode === "small"
+            ? "object-contain p-1.5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+            : coverShapeMode === "wide"
+              ? "object-cover scale-[1.16]"
+              : "object-cover"
+        } ${isLoaded && !hasError ? "opacity-100" : "opacity-0"} ${className}`}
       />
     </div>
   );

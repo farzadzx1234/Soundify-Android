@@ -86,3 +86,12 @@ export function extractYouTubeVideoIdForPreview(track: Pick<Track, "id" | "pageU
   }
   return null;
 }
+
+export function computeYouTubePreviewClipWindow(durationSec?: number, seed?: number): { startSec: number; endSec: number } {
+  const safeDuration = Number.isFinite(durationSec) && (durationSec || 0) > 40 ? Number(durationSec) : 180;
+  const minStart = 24;
+  const maxStart = Math.max(minStart + 10, Math.min(120, Math.floor(safeDuration - 22)));
+  const r = typeof seed === "number" && Number.isFinite(seed) ? Math.abs(seed % 1) : Math.random();
+  const startSec = Math.floor(minStart + r * (maxStart - minStart));
+  return { startSec, endSec: startSec + 10 };
+}

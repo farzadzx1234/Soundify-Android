@@ -699,13 +699,13 @@ export default function SettingsPage() {
               <div className="min-w-0">
                 <span className="block font-semibold text-sm text-[var(--sf-text)]">
                   {lang === "fa"
-                    ? "پیش‌نمایش ویدیویی یوتیوب به جای کاور"
-                    : "YouTube Video Preview Artwork"}
+                    ? "پیش‌نمایش ویدیویی کاور"
+                    : "Animated Video Cover"}
                 </span>
                 <span className="block text-xs text-[var(--sf-muted)]">
                   {lang === "fa"
-                    ? "تنها در صورت دسترسی مستقیم گوشی به یوتیوب (بدون پروکسی سرور) جای کاور پخش می‌شود"
-                    : "Shows muted video preview instead of cover art when your phone reaches YouTube directly (no proxy)"}
+                    ? "پخش کلیپ کوتاه ۱۰ ثانیه‌ای از موزیک‌ویدیوی آهنگ به جای کاور ثابت (در صورت دسترسی آزاد به اینترنت)"
+                    : "Play a short 10-second music video loop instead of static cover art when directly available"}
                 </span>
                 {ytVideoPreview && ytDirectStatus !== "idle" && (
                   <span
@@ -719,15 +719,15 @@ export default function SettingsPage() {
                   >
                     {ytDirectStatus === "checking"
                       ? lang === "fa"
-                        ? "در حال بررسی دسترسی مستقیم به یوتیوب..."
-                        : "Checking direct YouTube access..."
+                        ? "در حال بررسی دسترسی..."
+                        : "Checking availability..."
                       : ytDirectStatus === "ok"
                         ? lang === "fa"
-                          ? "دسترسی مستقیم به یوتیوب برقرار است"
-                          : "Direct YouTube access confirmed"
+                          ? "فعال و آماده پخش"
+                          : "Ready"
                         : lang === "fa"
-                          ? "دسترسی مستقیم به یوتیوب مسدود است — کاور عادی نمایش داده می‌شود"
-                          : "Direct YouTube blocked — falling back to cover art"}
+                          ? "در شبکه فعلی در دسترس نیست — کاور آهنگ نمایش داده می‌شود"
+                          : "Unavailable on current network — showing cover art"}
                   </span>
                 )}
               </div>

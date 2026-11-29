@@ -37,11 +37,6 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { BitChordSettingsCard } from "@/bitchord/BitChordSettingsCard";
-import {
-  probeDirectYouTubeAccess,
-  setYouTubeVideoPreviewEnabled,
-  useYouTubeVideoPreviewEnabled,
-} from "@/lib/youtubeDirectPreview";
 
 const LOCAL_PREF_EVENT = "soundify-local-pref-change";
 
@@ -105,8 +100,6 @@ export default function SettingsPage() {
   const [offlineCache, handleToggleOfflineCache] = useLocalStorageBool("soundify_offline_cache", true);
   const [carLiveLyrics, handleToggleCarLiveLyrics] = useLocalStorageBool("soundify_car_live_lyrics", true);
   const autoMixEnabled = useAutoMixEnabled();
-  const ytVideoPreview = useYouTubeVideoPreviewEnabled();
-  const [ytDirectStatus, setYtDirectStatus] = useState<"idle" | "checking" | "ok" | "blocked">("idle");
 
   // Storage management controls
   const {
@@ -688,69 +681,6 @@ export default function SettingsPage() {
               aria-label={t("offlineCacheTitle")}
               checked={offlineCache}
               onCheckedChange={handleToggleOfflineCache}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/15 shrink-0">
-                <SparkleIcon size={18} weight="bold" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-[var(--sf-text)]">
-                  {lang === "fa"
-                    ? "پیش‌نمایش ویدیویی کاور"
-                    : "Animated Video Cover"}
-                </span>
-                <span className="block text-xs text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? "پخش کلیپ کوتاه ۱۰ ثانیه‌ای از موزیک‌ویدیوی آهنگ به جای کاور ثابت (در صورت دسترسی آزاد به اینترنت)"
-                    : "Play a short 10-second music video loop instead of static cover art when directly available"}
-                </span>
-                {ytVideoPreview && ytDirectStatus !== "idle" && (
-                  <span
-                    className={`mt-1 inline-block text-[11px] font-semibold ${
-                      ytDirectStatus === "ok"
-                        ? "text-emerald-500"
-                        : ytDirectStatus === "blocked"
-                          ? "text-amber-500"
-                          : "text-[var(--sf-muted)]"
-                    }`}
-                  >
-                    {ytDirectStatus === "checking"
-                      ? lang === "fa"
-                        ? "در حال بررسی دسترسی..."
-                        : "Checking availability..."
-                      : ytDirectStatus === "ok"
-                        ? lang === "fa"
-                          ? "فعال و آماده پخش"
-                          : "Ready"
-                        : lang === "fa"
-                          ? "در شبکه فعلی در دسترس نیست — کاور آهنگ نمایش داده می‌شود"
-                          : "Unavailable on current network — showing cover art"}
-                  </span>
-                )}
-              </div>
-            </div>
-            <Switch
-              aria-label={
-                lang === "fa"
-                  ? "پیش‌نمایش ویدیویی یوتیوب به جای کاور"
-                  : "YouTube Video Preview Artwork"
-              }
-              checked={ytVideoPreview}
-              onCheckedChange={(checked) => {
-                void triggerHapticFeedback("selection");
-                setYouTubeVideoPreviewEnabled(checked);
-                if (checked) {
-                  setYtDirectStatus("checking");
-                  void probeDirectYouTubeAccess(true).then((ok) => {
-                    setYtDirectStatus(ok ? "ok" : "blocked");
-                  });
-                } else {
-                  setYtDirectStatus("idle");
-                }
-              }}
             />
           </div>
 

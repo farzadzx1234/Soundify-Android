@@ -77,12 +77,6 @@ import {
   useSleepTimer,
 } from "./sleepTimer";
 import { computeBestPartSeconds } from "./bestPart";
-import {
-  computeYouTubePreviewClipWindow,
-  extractYouTubeVideoIdForPreview,
-  probeDirectYouTubeAccess,
-  useYouTubeVideoPreviewEnabled,
-} from "@/lib/youtubeDirectPreview";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 900px)";
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
@@ -556,40 +550,6 @@ export function BitChordNowPlaying() {
     transferToThisDevice,
   } = useDeviceSync();
   const autoMixEnabled = useAutoMixEnabled();
-  const ytPreviewEnabled = useYouTubeVideoPreviewEnabled();
-  const [ytDirectReachable, setYtDirectReachable] = useState(false);
-  const [docVisible, setDocVisible] = useState(() =>
-    typeof document === "undefined" ? true : document.visibilityState !== "hidden",
-  );
-  const [clipLoopTick, setClipLoopTick] = useState(0);
-
-  useEffect(() => {
-    if (typeof document === "undefined") return;
-    const onVis = () => setDocVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", onVis);
-    return () => document.removeEventListener("visibilitychange", onVis);
-  }, []);
-
-  useEffect(() => {
-    if (!ytPreviewEnabled || !expanded) return;
-    let active = true;
-    void probeDirectYouTubeAccess().then((ok) => {
-      if (active) setYtDirectReachable(ok);
-    });
-    return () => {
-      active = false;
-    };
-  }, [ytPreviewEnabled, expanded]);
-
-  const previewYtId =
-    ytPreviewEnabled && ytDirectReachable ? extractYouTubeVideoIdForPreview(currentTrack) : null;
-  const previewClip = useMemo(
-    () =>
-      previewYtId
-        ? computeYouTubePreviewClipWindow(currentTrack?.durationSec, (currentTrack?.id?.charCodeAt(0) || 17) / 97)
-        : null,
-    [previewYtId, currentTrack?.durationSec, currentTrack?.id],
-  );
   const { status: downloadStatus, progress: downloadProgress } = useTrackDownload(currentTrack);
   const { outputDevice, requestBluetoothNamesIfNeeded } = useAudioOutputDevice();
   const sleepTimer = useSleepTimer();
@@ -598,21 +558,6 @@ export function BitChordNowPlaying() {
   const [prevQueueOpen, setPrevQueueOpen] = useState(queueOpen);
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [mobileTab, setMobileTab] = useState<"hero" | "lyrics" | "queue">(queueOpen ? "queue" : "hero");
-  const shouldPlayVideoPreview =
-    Boolean(previewYtId && previewClip) &&
-    expanded &&
-    isPlaying &&
-    !isCrossfading &&
-    docVisible &&
-    (isDesktop || mobileTab === "hero");
-
-  useEffect(() => {
-    if (!shouldPlayVideoPreview) return;
-    const timer = window.setInterval(() => {
-      setClipLoopTick((t) => t + 1);
-    }, 10_500);
-    return () => window.clearInterval(timer);
-  }, [shouldPlayVideoPreview]);
   const [desktopTab, setDesktopTab] = useState<"lyrics" | "queue">(queueOpen ? "queue" : "lyrics");
   const [isLyricsFullscreen, setIsLyricsFullscreen] = useState(false);
   const [lyricsSearchOpen, setLyricsSearchOpen] = useState(false);
@@ -1403,15 +1348,6 @@ export function BitChordNowPlaying() {
                           className="h-full w-full object-cover"
                         />
                       </div>
-                      {shouldPlayVideoPreview && previewYtId && previewClip && (
-                        <iframe
-                          key={`yt-prev-d-${previewYtId}-${clipLoopTick}`}
-                          src={`https://www.youtube-nocookie.com/embed/${previewYtId}?start=${previewClip.startSec}&end=${previewClip.endSec}&autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
-                          title="Music video preview"
-                          allow="autoplay; encrypted-media"
-                          className="pointer-events-none absolute inset-0 z-[5] h-full w-full scale-[1.35] border-0"
-                        />
-                      )}
                       {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
                         <div
                           aria-hidden="true"
@@ -1698,14 +1634,8 @@ export function BitChordNowPlaying() {
                 >
                   <div
                     style={{
-                      transform: isScrubbing
-                        ? "scale3d(0.96, 0.96, 1)"
-                        : !isPlaying
-                          ? "scale3d(0.92, 0.92, 1)"
-                          : "scale3d(1, 1, 1)",
-                      borderRadius: !isPlaying ? "24px" : "0px",
-                      transition:
-                        "transform 0.52s cubic-bezier(0.22, 1.35, 0.36, 1), border-radius 0.42s cubic-bezier(0.22, 1, 0.36, 1)",
+                      transform: isScrubbing ? "scale3d(0.97, 0.97, 1)" : "scale3d(1, 1, 1)",
+                      transition: "transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
                     className="bc-hero-art-mask relative h-full w-full overflow-hidden [&>div]:!aspect-auto [&>div]:!bg-transparent"
                   >
@@ -1730,15 +1660,6 @@ export function BitChordNowPlaying() {
                         className="h-full w-full object-cover"
                       />
                     </div>
-                    {shouldPlayVideoPreview && previewYtId && previewClip && (
-                      <iframe
-                        key={`yt-prev-m-${previewYtId}-${clipLoopTick}`}
-                        src={`https://www.youtube-nocookie.com/embed/${previewYtId}?start=${previewClip.startSec}&end=${previewClip.endSec}&autoplay=1&mute=1&controls=0&loop=1&playlist=${previewYtId}&playsinline=1&modestbranding=1&rel=0&iv_load_policy=3`}
-                        title="Music video preview"
-                        allow="autoplay; encrypted-media"
-                        className="pointer-events-none absolute inset-0 z-[5] h-full w-full scale-[1.35] border-0"
-                      />
-                    )}
                     {/* Soft top/bottom ambient color wash so small or 4:3 covers melt cleanly into the frame */}
                     <div
                       aria-hidden="true"

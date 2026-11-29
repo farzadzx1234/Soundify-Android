@@ -80,6 +80,27 @@
   border-color: rgba(255, 255, 255, 0.45) !important;
 }
 
+/* Frosted Liquid Glass styling for secondary/glass buttons & action pills across Home, Library, Search & Settings */
+:root[data-ui-skin="bitchord"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white) {
+  background: rgba(24, 24, 30, 0.54) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 18px rgba(0, 0, 0, 0.28) !important;
+  backdrop-filter: blur(14px) saturate(1.8);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8);
+}
+
+:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-zinc-950) {
+  background: rgba(255, 255, 255, 0.72) !important;
+  border: 0.5px solid rgba(15, 23, 42, 0.09) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 14px rgba(15, 23, 42, 0.08) !important;
+  backdrop-filter: blur(14px) saturate(1.8);
+  -webkit-backdrop-filter: blur(14px) saturate(1.8);
+}
+
 /* Scoped surface & card polish without expensive full-card backdrop blur (HIG: glass for floating chrome only) */
 :root[data-ui-skin="bitchord"] .sf-content-surface,
 :root[data-ui-skin="bitchord"] .sf-glass {

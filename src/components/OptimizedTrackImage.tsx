@@ -342,15 +342,17 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         </div>
       )}
 
-      {/* Fallback Glass Music Disc Container on Error */}
+      {/* Sleek Liquid-Glass Fallback Music Disc Container on Missing/Broken Cover */}
       {hasError && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-indigo-950/70 via-slate-900/80 to-purple-950/60 text-white/50 border border-white/10"
+          className="absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-zinc-800/95 via-zinc-900 to-black text-white/75 ring-1 ring-inset ring-white/15"
+          style={{
+            backgroundImage: `radial-gradient(circle at 30% 25%, ${accentColor}36 0%, transparent 65%), linear-gradient(155deg, rgba(39,39,42,0.96), rgba(9,9,11,0.98))`,
+          }}
         >
-          <svg className="w-1/2 h-1/2 opacity-75" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="1.5" />
-            <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.5" />
+          <svg className="w-[46%] h-[46%] drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z" />
           </svg>
         </div>
       )}

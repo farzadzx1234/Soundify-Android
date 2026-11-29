@@ -2,11 +2,6 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { computeBestPartSeconds } from "@/bitchord/bestPart";
-import {
-  computeYouTubePreviewClipWindow,
-  extractYouTubeVideoIdForPreview,
-  getYouTubeVideoPreviewEnabled,
-} from "@/lib/youtubeDirectPreview";
 
 describe("BitChord v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Android Auto Media3", () => {
   it("picks the strongest waveform drop window in [20%, 78%] for Best Part", () => {
@@ -36,7 +31,7 @@ describe("BitChord v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Android 
     expect(res).toEqual({ seconds: 56, source: "fallback" });
   });
 
-  it("wires Best Part, valid-duration scrubber guard, and flicker-free AutoMix artwork", () => {
+  it("wires Best Part, valid-duration scrubber guard, no pause cover shrink, and no YouTube embed", () => {
     const nowPlaying = fs.readFileSync(path.resolve("src/bitchord/BitChordNowPlaying.tsx"), "utf8");
     const miniPlayer = fs.readFileSync(path.resolve("src/bitchord/BitChordMiniPlayer.tsx"), "utf8");
     const globalsCss = fs.readFileSync(path.resolve("src/app/globals.css"), "utf8");
@@ -45,6 +40,8 @@ describe("BitChord v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Android 
     expect(nowPlaying).toContain("hasValidDuration");
     expect(nowPlaying).toContain("showTotalDuration");
     expect(nowPlaying).toContain("sf-automix-artwork-in");
+    expect(nowPlaying).not.toContain('scale3d(0.92, 0.92, 1)');
+    expect(nowPlaying).not.toContain("youtube-nocookie.com/embed");
     expect(miniPlayer).toContain("sf-automix-artwork-in");
     expect(miniPlayer).toContain("sf-automix-dissolve-out");
     expect(globalsCss).not.toContain("clip-path: circle(");
@@ -64,32 +61,9 @@ describe("BitChord v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Android 
     expect(bcCss).not.toContain(".sf-content-card:active");
     expect(bcCss).not.toContain(".track-list-row:active");
     expect(bcCss).toContain("backdrop-filter: blur(14px) saturate(1.8)");
+    expect(bcCss).toContain(".sf-btn:not(");
     expect(library).toContain("localVisibleCount");
     expect(library).toContain("bc-pill-glass");
-  });
-
-  it("defaults YouTube direct video preview to OFF and extracts valid YouTube IDs", () => {
-    expect(getYouTubeVideoPreviewEnabled()).toBe(false);
-    expect(
-      extractYouTubeVideoIdForPreview({
-        id: "yt_dQw4w9WgXcQ",
-        pageUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        audioUrl: "",
-        coverUrl: "",
-      }),
-    ).toBe("dQw4w9WgXcQ");
-    expect(
-      extractYouTubeVideoIdForPreview({
-        id: "local-123",
-        pageUrl: "",
-        audioUrl: "",
-        coverUrl: "",
-      }),
-    ).toBeNull();
-
-    const clip = computeYouTubePreviewClipWindow(180, 0.5);
-    expect(clip.endSec - clip.startSec).toBe(10);
-    expect(clip.startSec).toBeGreaterThanOrEqual(24);
   });
 
   it("exposes Android Auto via Media3 MediaLibraryService + mediaPlayback foregroundServiceType + queries", () => {

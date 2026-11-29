@@ -68,6 +68,7 @@ describe("BitChord v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Android 
     const homePage = fs.readFileSync(path.resolve("src/app/page.tsx"), "utf8");
     expect(homePage).toContain("HOME_TRACKS_PER_TAB = 16");
     expect(homePage).toContain("homePageTab");
+    expect(homePage).toContain("threshold={24}");
   });
 
   it("exposes Android Auto via Media3 MediaLibraryService + mediaPlayback foregroundServiceType + queries", () => {

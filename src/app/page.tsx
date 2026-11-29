@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  CaretLeftIcon,
+  CaretRightIcon,
   FireIcon,
   PauseIcon,
   PlayIcon,
@@ -80,6 +82,7 @@ export default function HomePage() {
   const [genre, setGenre] = useState("all");
   const [homePageTab, setHomePageTab] = useState(0);
   const HOME_TRACKS_PER_TAB = 16;
+  const trendingSectionRef = useRef<HTMLElement | null>(null);
 
   const safeTracks = useMemo(
     () =>
@@ -379,7 +382,7 @@ export default function HomePage() {
 
         {/* Genre Filter + Trending Tracks */}
         <HomeSectionErrorBoundary>
-          <section className="space-y-4">
+          <section ref={trendingSectionRef} className="space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
                 <FireIcon size={22} weight="duotone" className="text-pink-600 dark:text-pink-400" aria-hidden="true" />
@@ -408,42 +411,86 @@ export default function HomePage() {
                 (activeTab + 1) * HOME_TRACKS_PER_TAB,
               );
 
+              const selectPageTab = (nextIdx: number) => {
+                void triggerHapticFeedback("selection");
+                setHomePageTab(nextIdx);
+                trendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              };
+              const maxButtons = 5;
+              let startPage = Math.max(0, activeTab - Math.floor(maxButtons / 2));
+              const endPage = Math.min(totalTabs, startPage + maxButtons);
+              if (endPage - startPage < maxButtons) {
+                startPage = Math.max(0, endPage - maxButtons);
+              }
+              const visiblePages = Array.from({ length: endPage - startPage }, (_, i) => startPage + i);
+
               return (
                 <>
                   <VirtualizedTrackGrid
                     tracks={pagedTracks}
                     queue={filteredTracks}
                     playlists={playlists}
+                    threshold={24}
                     onTrackUpdated={(updated) =>
                       setTracks((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
                     }
                   />
 
                   {totalTabs > 1 && (
-                    <div
-                      role="tablist"
-                      aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
-                      className="flex items-center justify-center flex-wrap gap-2 pt-2"
-                    >
-                      {Array.from({ length: totalTabs }, (_, idx) => {
-                        const isActive = idx === activeTab;
-                        return (
-                          <button
-                            key={idx}
-                            type="button"
-                            role="tab"
-                            aria-selected={isActive}
-                            data-active={isActive ? "true" : "false"}
-                            onClick={() => {
-                              void triggerHapticFeedback("selection");
-                              setHomePageTab(idx);
-                            }}
-                            className="sf-tab-pill min-h-[38px] min-w-[44px] px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer select-none tabular-nums"
-                          >
-                            {pickText(`Page ${formatNum(idx + 1)}`, `صفحه ${formatNum(idx + 1)}`)}
-                          </button>
-                        );
-                      })}
+                    <div className="flex justify-center pt-1">
+                      <div
+                        role="tablist"
+                        aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
+                        className="bc-pill-glass inline-flex items-center gap-1 rounded-full p-1"
+                      >
+                        <button
+                          type="button"
+                          disabled={activeTab === 0}
+                          onClick={() => selectPageTab(Math.max(0, activeTab - 1))}
+                          aria-label={pickText("Previous page", "صفحه قبلی")}
+                          className="bc-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                        >
+                          {lang === "fa" ? (
+                            <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
+                          ) : (
+                            <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />
+                          )}
+                        </button>
+
+                        {visiblePages.map((idx) => {
+                          const isActive = idx === activeTab;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              role="tab"
+                              aria-selected={isActive}
+                              onClick={() => selectPageTab(idx)}
+                              className={`bc-control-btn h-8 min-w-[32px] px-2.5 rounded-full text-xs font-bold tabular-nums transition-all cursor-pointer select-none ${
+                                isActive
+                                  ? "bc-tab-lens-pill text-slate-950 dark:text-white shadow-sm"
+                                  : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
+                              }`}
+                            >
+                              {formatNum(idx + 1)}
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          disabled={activeTab >= totalTabs - 1}
+                          onClick={() => selectPageTab(Math.min(totalTabs - 1, activeTab + 1))}
+                          aria-label={pickText("Next page", "صفحه بعدی")}
+                          className="bc-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                        >
+                          {lang === "fa" ? (
+                            <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />
+                          ) : (
+                            <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </>

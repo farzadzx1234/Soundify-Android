@@ -72,7 +72,7 @@ export function Button({
       <button
         type={type}
         style={{ backgroundColor: fillBg, ...style }}
-        className={`sf-btn inline-flex items-center justify-center gap-2 rounded-full font-semibold text-white select-none cursor-pointer border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_rgba(0,0,0,0.25)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_6px_22px_rgba(0,0,0,0.35)] hover:brightness-105 active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed ${
+        className={`sf-btn sf-btn-filled inline-flex items-center justify-center gap-2 rounded-full font-semibold text-white select-none cursor-pointer border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_16px_rgba(0,0,0,0.25)] hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_6px_22px_rgba(0,0,0,0.35)] hover:brightness-105 active:scale-[0.96] disabled:opacity-40 disabled:cursor-not-allowed ${
           iconOnly ? "h-11 w-11 min-h-[44px] min-w-[44px] p-0" : "min-h-[44px] px-5 py-2 text-sm"
         } ${className}`}
         {...rest}

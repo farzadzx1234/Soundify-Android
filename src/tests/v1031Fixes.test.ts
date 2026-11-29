@@ -47,7 +47,7 @@ describe("Soundify v1.0.31 Smart AutoMix Intro/Outro DSP, Lyrics Guard, Loop All
   });
 
   it("synchronizes v1.0.31+ / versionCode >= 32 across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.[3-9]\d$/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.[3-9]\d|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(32);
 
     const pkg = JSON.parse(

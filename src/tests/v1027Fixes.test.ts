@@ -36,7 +36,7 @@ function makeTrack(overrides: Partial<Track> = {}): Track {
 
 describe("Soundify v1.0.27 Apple Music AutoMix Smoothness & Badge Cleanup", () => {
   it("synchronizes v1.0.27+ / versionCode >= 28 across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.(2[7-9]|[3-9]\d)/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.(?:2[7-9]|[3-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(28);
 
     const pkg = JSON.parse(

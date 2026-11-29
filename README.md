@@ -1,11 +1,15 @@
+<p align="center">
+  <img src="Banner.png" alt="Soundify — Liquid Glass Music Player" width="100%" />
+</p>
+
 # Soundify Android 🎵
 
 > A modern, elegant, and fast music streaming & offline media player designed for Android.  
-> Enjoy seamless online music playback, background listening, real-time download progress, synchronized lyrics, and a fluid glass interface.
+> Enjoy seamless online music playback, background listening, real-time download progress, synchronized lyrics, full-bleed Artist & Playlist views, and a fluid Liquid Glass interface.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Android Version](https://img.shields.io/badge/Android-10.0%2B%20(API%2029%2B)-green.svg)](android)
-[![Version](https://img.shields.io/badge/version-1.0.15-indigo.svg)](https://github.com/farzadzx1234/Soundify-Android/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/farzadzx1234/Soundify-Android?label=version&color=indigo)](https://github.com/farzadzx1234/Soundify-Android/releases/latest)
 
 ---
 

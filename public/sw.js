@@ -1,4 +1,4 @@
-const CACHE_VERSION = "soundify-v1.0.56-b57";
+const CACHE_VERSION = "soundify-v1.1.8-b59";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
 const PRESERVED_COVER_CACHE = "soundify-covers-v1";
@@ -21,6 +21,8 @@ const PRECACHE_URLS = [
   "/icons/icon.svg",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
+  "/fonts/gsans/GoogleSans-Latin.woff2",
+  "/fonts/gsans/GoogleSans-LatinExt.woff2",
   "/fonts/iranyekanx/IRANYekanXVF.woff2",
   "/fonts/iranyekanx/IRANYekanXVFaNumVF.woff2",
   "/fonts/sf-arabic/SFArabic-Bold.woff",

@@ -22,7 +22,7 @@ describe("Soundify v1.0.38 Home Crash, Downloads Tab, Screen-Off AutoMix/Loop & 
   });
 
   it("synchronizes v1.0.38+ / versionCode >= 39 across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.(3[89]|[4-9]\d)$/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.(?:3[89]|[4-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(39);
 
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"));

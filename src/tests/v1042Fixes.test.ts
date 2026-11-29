@@ -113,7 +113,7 @@ describe("v1.0.42 Fixes: Playlist Play/Pause State Isolation vs External Playbac
 
   it("3. Synchronizes v1.0.42+ / versionCode >= 43 across TS, package.json, sw.js, Gradle, and Java", () => {
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(43);
-    expect(APP_VERSION).toMatch(/^1\.0\.(4[2-9]|[5-9]\d|\d{3,})$/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.(?:4[2-9]|[5-9]\d|\d{3,})|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"));
     expect(pkg.version).toBe(APP_VERSION);
     const swJs = fs.readFileSync(path.resolve(__dirname, "../../public/sw.js"), "utf8");

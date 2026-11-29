@@ -56,15 +56,15 @@ export function LiquidGlassSettingsCard() {
         </span>
       </div>
 
-      <div className="rounded-[24px] bg-white/90 dark:bg-white/[0.04] border border-black/[0.07] dark:border-white/[0.08] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.28)] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
-        <div className="flex items-center justify-between gap-3 px-4 py-4 min-h-[68px]">
+      <div className="rounded-[24px] bg-white/92 dark:bg-white/[0.045] border border-black/[0.07] dark:border-white/[0.08] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.3)] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[58px]">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500/18 via-rose-500/15 to-sky-500/18 text-amber-600 dark:text-amber-300 border border-amber-500/20 shrink-0">
-              <PaletteIcon size={20} weight="duotone" aria-hidden="true" />
+            <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-gradient-to-br from-amber-500 to-rose-500 text-white shadow-sm shrink-0">
+              <PaletteIcon size={17} weight="bold" aria-hidden="true" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-sm text-[var(--sf-text)]">
+                <span className="font-semibold text-sm text-[var(--sf-text)]">
                   {lang === "fa" ? "طراحی جدید (شیشه مایع)" : "New Design (Liquid Glass)"}
                 </span>
                 {bootActive && (
@@ -73,10 +73,10 @@ export function LiquidGlassSettingsCard() {
                   </span>
                 )}
               </div>
-              <p className="text-xs text-[var(--sf-muted)] mt-0.5 leading-relaxed">
+              <p className="text-xs text-[var(--sf-muted)] truncate">
                 {lang === "fa"
-                  ? "رابط کاربری مدرن با کپسول‌های شیشه مایع، صفحه اختصاصی خواننده، انیمیشن‌های روان و پلیر تمام‌صفحه (نیازمند راه‌اندازی مجدد)"
-                  : "Modern liquid-glass capsules, dedicated artist pages, fluid animations & full-bleed player (requires restart)"}
+                  ? "ظاهر مدرن تمام‌صفحه و کپسول‌های شیشه‌ای"
+                  : "Modern full-bleed player & translucent glass capsules"}
               </p>
             </div>
           </div>
@@ -89,7 +89,7 @@ export function LiquidGlassSettingsCard() {
         </div>
 
         {needsRestart && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 bg-amber-500/[0.08] dark:bg-amber-400/[0.08]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-amber-500/[0.08] dark:bg-amber-400/[0.08]">
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-amber-700 dark:text-amber-300">
                 {designEnabled
@@ -109,13 +109,19 @@ export function LiquidGlassSettingsCard() {
                 restartAppForDesignChange();
               }}
               icon={<ArrowClockwiseIcon size={15} weight="bold" aria-hidden="true" />}
-              className="!min-h-[38px] !px-4 !text-xs font-bold shrink-0"
+              className="!min-h-[36px] !px-4 !text-xs font-bold shrink-0"
             >
               {lang === "fa" ? "راه‌اندازی مجدد" : "Restart App"}
             </Button>
           </div>
         )}
       </div>
+
+      <p className="text-[11.5px] text-[var(--sf-muted)] px-3.5 leading-relaxed">
+        {lang === "fa"
+          ? "با فعال‌سازی این گزینه، صفحات هنرمند، پلیر تمام‌صفحه و نوارهای ناوبری شیشه‌ای جایگزین نمای کلاسیک می‌شوند."
+          : "Replaces classic chrome with dedicated artist sheets, full-bleed playback artwork, and frosted glass capsules."}
+      </p>
 
       {typeof document !== "undefined" &&
         restartPromptOpen &&

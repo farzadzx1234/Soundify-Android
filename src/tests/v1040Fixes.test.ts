@@ -143,7 +143,7 @@ describe("v1.0.40 Crash Fixes: ExoPlayer Thread Safety, FGS Hardening, AutoMix O
   });
 
   it("4. Preserves v1.0.40+ / versionCode >= 41 forward synchronization across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.(?:[4-9]\d+|\d{3,})$/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.(?:[4-9]\d+|\d{3,})|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(41);
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"));
     expect(pkg.version).toBe(APP_VERSION);

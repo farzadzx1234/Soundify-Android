@@ -15,6 +15,7 @@ import {
   HardDriveIcon,
   InfoIcon,
   KeyIcon,
+  MagnifyingGlassIcon,
   PaintBrushIcon,
   PencilSimpleIcon,
   SignOutIcon,
@@ -22,6 +23,7 @@ import {
   TrashIcon,
   UserCircleIcon,
   WaveformIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
 import type { AdminUser } from "@/lib/types";
@@ -179,6 +181,16 @@ export default function SettingsPage() {
   const [adminUsersLoading, setAdminUsersLoading] = useState(false);
   const [adminSearchQuery, setAdminSearchQuery] = useState("");
   const [adminActionFeedback, setAdminActionFeedback] = useState<string | null>(null);
+  const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
+
+  const matchesSettingsSearch = useCallback(
+    (...keywords: string[]) => {
+      const q = settingsSearchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return keywords.some((kw) => kw.toLowerCase().includes(q));
+    },
+    [settingsSearchQuery],
+  );
 
   const fetchAdminUsers = useCallback(async () => {
     if (!user || (user.role !== "admin" && !user.isAdmin)) return;
@@ -279,24 +291,123 @@ export default function SettingsPage() {
   };
 
   const cardGroupClass =
-    "rounded-[24px] bg-white/90 dark:bg-white/[0.04] border border-black/[0.07] dark:border-white/[0.08] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_4px_24px_rgba(0,0,0,0.28)] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden";
+    "rounded-[24px] bg-white/92 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.3)] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden";
+
+  const showAccount = matchesSettingsSearch(
+    t("settingsAccountGroup"),
+    "account",
+    "profile",
+    "password",
+    "حساب",
+    "پروفایل",
+    "رمز",
+    user?.username || "",
+  );
+  const showGeneral = matchesSettingsSearch(
+    t("settingsGeneralGroup"),
+    t("languageLabel"),
+    t("themeLabel"),
+    "language",
+    "theme",
+    "زبان",
+    "تم",
+    "دارک",
+    "لایت",
+  );
+  const showLiquidCard = matchesSettingsSearch(
+    "شیشه مایع",
+    "liquid glass",
+    "new design",
+    "طراحی جدید",
+    "appearance",
+  );
+  const showPlayback = matchesSettingsSearch(
+    t("settingsPlaybackGroup"),
+    t("highQualityAudio"),
+    t("visualizerLabel"),
+    t("offlineCacheTitle"),
+    "ساندیفای میکس",
+    "soundify mix",
+    "automix",
+    "audio",
+    "playback",
+    "کیفیت",
+    "پخش",
+    "خودرو",
+    "car",
+  );
+  const showStorage = matchesSettingsSearch(
+    t("storageMeter"),
+    t("storageUsed"),
+    t("deleteAllDownloadsTitle"),
+    "storage",
+    "download",
+    "cache",
+    "حافظه",
+    "دانلود",
+    "کش",
+  );
+  const showAdmin = matchesSettingsSearch(
+    "admin",
+    "global search",
+    "permissions",
+    "مدیریت",
+    "دسترسی",
+  );
+  const showAbout = matchesSettingsSearch(
+    "about",
+    "version",
+    "playback engine",
+    "درباره",
+    "نسخه",
+    APP_VERSION,
+  );
 
   return (
     <div className="mx-auto max-w-2xl space-y-6 pb-24 sm:pb-16">
-      {/* Apple HIG Large Display Title */}
-      <header className="px-1 pt-1 space-y-1">
-        <h1 className="text-[28px] sm:text-4xl font-black tracking-tight text-[var(--sf-text)] leading-tight">
-          {t("settingsTitle")}
-        </h1>
-        <p className="text-xs sm:text-sm text-[var(--sf-muted)]">
-          {lang === "fa"
-            ? "ظاهر برنامه، کیفیت صدا، حافظه آفلاین و حساب کاربری"
-            : "Appearance, audio playback, offline files, and your account"}
-        </p>
+      {/* Apple HIG Large Display Title + Pill Search Field (SettingsSheet.kt) */}
+      <header className="px-1 pt-1 space-y-3.5">
+        <div className="space-y-1">
+          <h1 className="text-[30px] sm:text-4xl font-black tracking-tight text-[var(--sf-text)] leading-tight">
+            {t("settingsTitle")}
+          </h1>
+          <p className="text-xs sm:text-sm text-[var(--sf-muted)]">
+            {lang === "fa"
+              ? "ظاهر برنامه، کیفیت صدا، حافظه آفلاین و حساب کاربری"
+              : "Appearance, audio playback, offline files, and your account"}
+          </p>
+        </div>
+
+        <div className="relative flex items-center">
+          <MagnifyingGlassIcon
+            size={17}
+            weight="bold"
+            className="pointer-events-none absolute start-4 text-[var(--sf-muted)]"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={settingsSearchQuery}
+            onChange={(e) => setSettingsSearchQuery(e.target.value)}
+            placeholder={lang === "fa" ? "جستجو در تنظیمات..." : "Search settings..."}
+            aria-label={lang === "fa" ? "جستجو در تنظیمات" : "Search settings"}
+            className="w-full rounded-full bg-black/[0.045] dark:bg-white/[0.065] border border-black/[0.06] dark:border-white/[0.09] ps-11 pe-10 py-2.5 text-sm text-[var(--sf-text)] placeholder:text-[var(--sf-muted)]/75 focus:outline-none focus:border-indigo-500/60 transition-colors"
+          />
+          {settingsSearchQuery && (
+            <button
+              type="button"
+              onClick={() => setSettingsSearchQuery("")}
+              aria-label={lang === "fa" ? "پاک کردن جستجو" : "Clear search"}
+              className="absolute end-3 h-6 w-6 rounded-full bg-black/10 dark:bg-white/15 flex items-center justify-center text-[var(--sf-muted)] hover:text-[var(--sf-text)] cursor-pointer"
+            >
+              <XIcon size={12} weight="bold" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Group 0: Account Card */}
-      <section aria-label={t("settingsAccountGroup")} className="space-y-2">
+      {showAccount && <section aria-label={t("settingsAccountGroup")} className="space-y-2">
         <div className={cardGroupClass}>
           {user ? (
             <>
@@ -343,11 +454,11 @@ export default function SettingsPage() {
                   type="button"
                   onClick={() => setEditProfileOpen((prev) => !prev)}
                   aria-expanded={editProfileOpen}
-                  className="sf-row-press w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[54px] text-start hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
+                  className="sf-row-press w-full flex items-center justify-between gap-3 px-4 py-3 min-h-[54px] text-start hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 shrink-0">
-                      <PencilSimpleIcon size={17} weight="bold" aria-hidden="true" />
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+                      <PencilSimpleIcon size={16} weight="bold" aria-hidden="true" />
                     </span>
                     <span className="text-sm font-semibold text-[var(--sf-text)]">
                       {lang === "fa" ? "ویرایش مشخصات و رنگ پروفایل" : "Edit Profile & Avatar Color"}
@@ -367,7 +478,7 @@ export default function SettingsPage() {
                   <div className="sf-collapse-inner">
                     <form
                       onSubmit={(e) => void handleSaveProfile(e)}
-                      className="px-4 pb-4 pt-2 space-y-3 bg-black/[0.015] dark:bg-white/[0.02] border-t border-black/[0.04] dark:border-white/[0.05]"
+                      className="px-4 pb-4 pt-2.5 space-y-3 bg-black/[0.015] dark:bg-white/[0.02] border-t border-black/[0.04] dark:border-white/[0.05]"
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <input
@@ -443,11 +554,11 @@ export default function SettingsPage() {
                   type="button"
                   onClick={() => setChangePwdOpen((prev) => !prev)}
                   aria-expanded={changePwdOpen}
-                  className="sf-row-press w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[54px] text-start hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
+                  className="sf-row-press w-full flex items-center justify-between gap-3 px-4 py-3 min-h-[54px] text-start hover:bg-black/[0.02] dark:hover:bg-white/[0.03] cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/15 shrink-0">
-                      <KeyIcon size={17} weight="bold" aria-hidden="true" />
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-amber-500 text-white shadow-sm shrink-0">
+                      <KeyIcon size={16} weight="bold" aria-hidden="true" />
                     </span>
                     <span className="text-sm font-semibold text-[var(--sf-text)]">
                       {lang === "fa" ? "تغییر رمز عبور" : "Change Password"}
@@ -467,7 +578,7 @@ export default function SettingsPage() {
                   <div className="sf-collapse-inner">
                     <form
                       onSubmit={(e) => void handleChangePassword(e)}
-                      className="px-4 pb-4 pt-2 space-y-2.5 bg-black/[0.015] dark:bg-white/[0.02] border-t border-black/[0.04] dark:border-white/[0.05]"
+                      className="px-4 pb-4 pt-2.5 space-y-2.5 bg-black/[0.015] dark:bg-white/[0.02] border-t border-black/[0.04] dark:border-white/[0.05]"
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <input
@@ -537,28 +648,25 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       {/* Group 1: Appearance & Language */}
-      <section aria-label={t("settingsGeneralGroup")} className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3">
+      {showGeneral && <section aria-label={t("settingsGeneralGroup")} className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
           {t("settingsGeneralGroup")}
         </h2>
         <div className={cardGroupClass}>
-          <div className="p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/15 shrink-0">
-                <GlobeIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-500 text-white shadow-sm shrink-0">
+                <GlobeIcon size={17} weight="bold" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-[var(--sf-text)]">{t("languageLabel")}</span>
-                <span className="block text-xs text-[var(--sf-muted)]">{t("languageDesc")}</span>
-              </div>
+              <span className="font-semibold text-sm text-[var(--sf-text)] truncate">{t("languageLabel")}</span>
             </div>
             <GlassSegmented
               aria-label={t("languageLabel")}
               size="sm"
-              fullWidth
+              className="shrink-0"
               value={lang}
               onValueChange={(v) => setLang(v as Lang)}
               items={[
@@ -568,15 +676,12 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="p-4 space-y-3">
+          <div className="p-4 space-y-2.5">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:text-violet-400 border border-violet-500/15 shrink-0">
-                <PaintBrushIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-violet-500 text-white shadow-sm shrink-0">
+                <PaintBrushIcon size={17} weight="bold" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-[var(--sf-text)]">{t("themeLabel")}</span>
-                <span className="block text-xs text-[var(--sf-muted)]">{t("themeDesc")}</span>
-              </div>
+              <span className="font-semibold text-sm text-[var(--sf-text)] truncate">{t("themeLabel")}</span>
             </div>
             <GlassSegmented
               aria-label={t("themeLabel")}
@@ -592,25 +697,25 @@ export default function SettingsPage() {
             />
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* Group 1.5: New Interface Experience (Liquid Glass Skin Toggle) */}
-      <LiquidGlassSettingsCard />
+      {showLiquidCard && <LiquidGlassSettingsCard />}
 
       {/* Group 2: Audio & Playback */}
-      <section aria-label={t("settingsPlaybackGroup")} className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3">
+      {showPlayback && <section aria-label={t("settingsPlaybackGroup")} className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
           {t("settingsPlaybackGroup")}
         </h2>
         <div className={cardGroupClass}>
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/15 shrink-0">
-                <SparkleIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-500 text-white shadow-sm shrink-0">
+                <SparkleIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <span className="block font-semibold text-sm text-[var(--sf-text)]">{t("highQualityAudio")}</span>
-                <span className="block text-xs text-[var(--sf-muted)]">{t("highQualityDesc")}</span>
+                <span className="block text-xs text-[var(--sf-muted)] truncate">{t("highQualityDesc")}</span>
               </div>
             </div>
             <Switch
@@ -620,14 +725,14 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/15 shrink-0">
-                <WaveformIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-rose-500 text-white shadow-sm shrink-0">
+                <WaveformIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <span className="block font-semibold text-sm text-[var(--sf-text)]">{t("visualizerLabel")}</span>
-                <span className="block text-xs text-[var(--sf-muted)]">{t("visualizerDesc")}</span>
+                <span className="block text-xs text-[var(--sf-muted)] truncate">{t("visualizerDesc")}</span>
               </div>
             </div>
             <Switch
@@ -637,19 +742,17 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 shrink-0">
-                <FadersIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+                <FadersIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <span className="block font-semibold text-sm text-[var(--sf-text)]">
                   {lang === "fa" ? "ساندیفای میکس" : "Soundify Mix"}
                 </span>
-                <span className="block text-xs text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? "تطبیق هوشمند فرکانس و ریتم ثانیه‌های پایانی آهنگ با شروع آهنگ بعدی برای انتقال نامحسوس و یکپارچه"
-                    : "Matches ending and opening frequency profiles and rhythm for a seamless, imperceptible transition"}
+                <span className="block text-xs text-[var(--sf-muted)] truncate">
+                  {lang === "fa" ? "انتقال یکپارچه و هوشمند بین آهنگ‌ها" : "Seamless adaptive song transitions"}
                 </span>
               </div>
             </div>
@@ -663,19 +766,12 @@ export default function SettingsPage() {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 border border-cyan-500/15 shrink-0">
-                <CloudCheckIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-cyan-500 text-white shadow-sm shrink-0">
+                <CloudCheckIcon size={17} weight="bold" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-[var(--sf-text)]">{t("offlineCacheTitle")}</span>
-                <span className="block text-xs text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? "نگهداری موقت آهنگ‌ها برای پخش فوری در دفعات بعدی"
-                    : "Keep recent tracks cached locally for instant replay"}
-                </span>
-              </div>
+              <span className="font-semibold text-sm text-[var(--sf-text)] truncate">{t("offlineCacheTitle")}</span>
             </div>
             <Switch
               aria-label={t("offlineCacheTitle")}
@@ -685,21 +781,14 @@ export default function SettingsPage() {
           </div>
 
           {isAndroidNative() && (
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
               <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400 border border-sky-500/15 shrink-0">
-                  <WaveformIcon size={18} weight="bold" aria-hidden="true" />
+                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-600 text-white shadow-sm shrink-0">
+                  <WaveformIcon size={17} weight="bold" aria-hidden="true" />
                 </span>
-                <div className="min-w-0">
-                  <span className="block font-semibold text-sm text-[var(--sf-text)]">
-                    {lang === "fa" ? "نمایش زنده متن در بلوتوث خودرو" : "Car Bluetooth Live Lyrics"}
-                  </span>
-                  <span className="block text-xs text-[var(--sf-muted)]">
-                    {lang === "fa"
-                      ? "ارسال خط‌به‌خط متن آهنگ و کاور روی مانیتور خودرو و Android Auto"
-                      : "Send live lyrics & cover art to car Bluetooth / Android Auto display"}
-                  </span>
-                </div>
+                <span className="font-semibold text-sm text-[var(--sf-text)] truncate">
+                  {lang === "fa" ? "نمایش زنده متن در بلوتوث خودرو" : "Car Bluetooth Live Lyrics"}
+                </span>
               </div>
               <Switch
                 aria-label={lang === "fa" ? "نمایش زنده متن در بلوتوث خودرو" : "Car Bluetooth Live Lyrics"}
@@ -709,94 +798,77 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
-      </section>
+        <p className="text-[11.5px] text-[var(--sf-muted)] px-3.5 leading-relaxed">
+          {lang === "fa"
+            ? "ساندیفای میکس فرکانس و ریتم ثانیه‌های پایانی را با آهنگ بعدی تطبیق می‌دهد؛ کش آفلاین نیز آخرین آهنگ‌ها را برای پخش فوری نگه می‌دارد."
+            : "Soundify Mix matches rhythm and frequency across track endings, while offline cache keeps recent songs ready for instant replay."}
+        </p>
+      </section>}
 
       {/* Group 3: Downloads & Device Storage */}
-      <section aria-label={t("storageMeter")} className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3">
+      {showStorage && <section aria-label={t("storageMeter")} className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
           {t("storageMeter")}
         </h2>
         <div className={cardGroupClass}>
-          <div className="flex items-center justify-between gap-3 px-4 py-4">
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/15 shrink-0">
-                <HardDriveIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-500 text-white shadow-sm shrink-0">
+                <HardDriveIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-sm text-[var(--sf-text)]">{t("storageUsed")}</span>
-                  <span className="tabular-nums font-extrabold text-sm text-[var(--sf-text)]" dir="ltr">
-                    {formatSize(storageBudgetInfo.usageBytes)}
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--sf-muted)] mt-0.5 tabular-nums">
-                  {formatNum(downloadedTracks.length)} {t("tracksCount")} • {formatSize(storageBudgetInfo.songsBytes)}
-                </p>
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">{t("storageUsed")}</span>
+                <span className="block text-xs text-[var(--sf-muted)] tabular-nums">
+                  {formatNum(downloadedTracks.length)} {t("tracksCount")} · {formatSize(storageBudgetInfo.songsBytes)}
+                </span>
               </div>
             </div>
-            <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 shrink-0">
-              {lang === "fa" ? "نامحدود" : "Unlimited"}
+            <span className="tabular-nums font-bold text-xs px-2.5 py-1 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[var(--sf-text)] shrink-0" dir="ltr">
+              {formatSize(storageBudgetInfo.usageBytes)}
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 shrink-0">
-                <FolderSimpleIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+                <FolderSimpleIcon size={17} weight="bold" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-[var(--sf-text)]">
-                  {lang === "fa" ? "ذخیره خودکار در پوشه دائمی گوشی" : "Persistent Device Music Folder"}
-                </span>
-                <span className="block text-xs text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? "فایل‌ها در Music/Soundify می‌مانند و با حذف برنامه هم پاک نمی‌شوند"
-                    : "Saved in Music/Soundify so tracks survive app uninstalls"}
-                </span>
-              </div>
+              <span className="font-semibold text-sm text-[var(--sf-text)] truncate">
+                {lang === "fa" ? "پوشه ذخیره دائمی گوشی" : "Device Music Folder"}
+              </span>
             </div>
-            <span dir="ltr" className="text-[11px] font-mono font-semibold text-[var(--sf-muted)] shrink-0">
+            <span dir="ltr" className="text-xs font-mono font-medium text-[var(--sf-muted)] shrink-0">
               Music/Soundify
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 border border-amber-500/15 shrink-0">
-                <BroomIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-amber-500 text-white shadow-sm shrink-0">
+                <BroomIcon size={17} weight="bold" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-[var(--sf-text)]">
-                  {lang === "fa" ? "پاک‌سازی کش و حافظه موقت" : "Clear Cache & Temporary Memory"}
-                </span>
-                <span className="block text-xs text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? "آزادسازی حافظه موقت بدون حذف آهنگ‌های دانلودشده"
-                    : "Frees temporary buffers without touching downloaded songs"}
-                </span>
-              </div>
+              <span className="font-semibold text-sm text-[var(--sf-text)] truncate">
+                {lang === "fa" ? "پاک‌سازی حافظه موقت" : "Clear Temporary Cache"}
+              </span>
             </div>
             <Button
               type="button"
               variant="glass"
               onClick={() => setConfirmClearAllCache(true)}
-              className="!min-h-[36px] !px-3.5 text-xs font-semibold shrink-0"
+              className="!min-h-[34px] !px-3.5 text-xs font-semibold shrink-0"
             >
               {allCacheCleared ? t("clearCacheDone") : (lang === "fa" ? "پاک‌سازی" : "Clear")}
             </Button>
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 border border-rose-500/15 shrink-0">
-                <TrashIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-rose-500 text-white shadow-sm shrink-0">
+                <TrashIcon size={17} weight="bold" aria-hidden="true" />
               </span>
-              <div className="min-w-0">
-                <span className="block font-semibold text-sm text-rose-600 dark:text-rose-400">
-                  {t("deleteAllDownloadsTitle")}
-                </span>
-                <span className="block text-xs text-[var(--sf-muted)]">{t("deleteAllDownloadsDesc")}</span>
-              </div>
+              <span className="font-semibold text-sm text-rose-600 dark:text-rose-400 truncate">
+                {t("deleteAllDownloadsTitle")}
+              </span>
             </div>
             <Button
               type="button"
@@ -804,18 +876,23 @@ export default function SettingsPage() {
               destructive
               onClick={() => setConfirmDeleteAllDownloads(true)}
               disabled={downloadedTracks.length === 0}
-              className="!min-h-[36px] !px-3 text-xs font-semibold shrink-0"
+              className="!min-h-[34px] !px-3 text-xs font-semibold shrink-0"
             >
               {lang === "fa" ? "حذف همه" : "Delete All"}
             </Button>
           </div>
         </div>
-      </section>
+        <p className="text-[11.5px] text-[var(--sf-muted)] px-3.5 leading-relaxed">
+          {lang === "fa"
+            ? "آهنگ‌های دانلودشده در Music/Soundify ذخیره می‌شوند و حتی با حذف برنامه باقی می‌مانند."
+            : "Downloaded songs live in Music/Soundify so your offline library survives app uninstalls."}
+        </p>
+      </section>}
 
       {/* Group 4: Admin Permissions Management (Visible to Admins only) */}
-      {Boolean(user && (user.role === "admin" || user.isAdmin)) && (
+      {showAdmin && Boolean(user && (user.role === "admin" || user.isAdmin)) && (
         <section aria-label="Global Search Permissions" className="space-y-2">
-          <div className="flex items-center justify-between px-3">
+          <div className="flex items-center justify-between px-3.5">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)]">
               {lang === "fa" ? "مدیریت دسترسی‌های جستجوی جهانی" : "Global Search Permissions"}
             </h2>
@@ -833,8 +910,8 @@ export default function SettingsPage() {
 
           <div className={`${cardGroupClass} p-4 space-y-3.5 !divide-y-0`}>
             <div className="flex items-start gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 border border-indigo-500/15 shrink-0">
-                <GlobeHemisphereWestIcon size={20} weight="duotone" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+                <GlobeHemisphereWestIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <p className="font-bold text-sm text-[var(--sf-text)]">
@@ -925,15 +1002,15 @@ export default function SettingsPage() {
       )}
 
       {/* Group 5: About & App Version */}
-      <section aria-label={lang === "fa" ? "درباره برنامه" : "About"} className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3">
+      {showAbout && <section aria-label={lang === "fa" ? "درباره برنامه" : "About"} className="space-y-2">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
           {lang === "fa" ? "درباره برنامه" : "About"}
         </h2>
         <div className={cardGroupClass}>
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[54px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-500/12 text-slate-600 dark:text-slate-300 border border-slate-500/15 shrink-0">
-                <InfoIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-600 text-white shadow-sm shrink-0">
+                <InfoIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <span className="font-semibold text-sm truncate text-[var(--sf-text)]">
                 {lang === "fa" ? "نسخه برنامه" : "Version"}
@@ -944,10 +1021,10 @@ export default function SettingsPage() {
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3.5 min-h-[54px]">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
             <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/15 shrink-0">
-                <DeviceMobileIcon size={18} weight="bold" aria-hidden="true" />
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-600 text-white shadow-sm shrink-0">
+                <DeviceMobileIcon size={17} weight="bold" aria-hidden="true" />
               </span>
               <span className="font-semibold text-sm truncate text-[var(--sf-text)]">
                 {lang === "fa" ? "موتور پخش" : "Playback Engine"}
@@ -968,7 +1045,18 @@ export default function SettingsPage() {
         <p dir="ltr" className="text-center text-[11px] font-medium text-[var(--sf-muted)]/75 pt-2 pb-1 tabular-nums">
           Soundify • v{APP_VERSION} (Build {APP_BUILD_NUMBER})
         </p>
-      </section>
+      </section>}
+
+      {!showAccount && !showGeneral && !showLiquidCard && !showPlayback && !showStorage && !showAdmin && !showAbout && (
+        <div className="rounded-[24px] bg-white/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] p-8 text-center space-y-2">
+          <p className="text-sm font-bold text-[var(--sf-text)]">
+            {lang === "fa" ? "تنظیمی با این عنوان پیدا نشد" : "No matching settings"}
+          </p>
+          <p className="text-xs text-[var(--sf-muted)]">
+            {lang === "fa" ? "عبارت دیگری را جستجو کنید." : "Try searching for language, theme, or cache."}
+          </p>
+        </div>
+      )}
 
       {/* Confirmation Modal: Clear All Cache */}
       {typeof document !== "undefined" && confirmClearAllCache && createPortal(

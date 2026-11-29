@@ -14,6 +14,7 @@ import {
   HouseIcon,
   MagnifyingGlassIcon,
   SignOutIcon,
+  SlidersHorizontalIcon,
   UserCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -712,6 +713,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/profile") ||
     pathname.startsWith("/history") ||
     pathname.startsWith("/studio") ||
+    pathname.startsWith("/admin") ||
     pathname.startsWith("/settings");
 
   const handleQuickSearch = (e: React.FormEvent) => {
@@ -779,6 +781,36 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                     </li>
                   );
                 })}
+                {(user?.role === "admin" || user?.role === "creator") && (
+                  <li className="pt-2 mt-2 border-t border-black/[0.07] dark:border-white/[0.08]">
+                    <Link
+                      href="/admin"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigatePrimaryOrFallback("/admin", (h) => router.push(h));
+                      }}
+                      aria-current={pathname.startsWith("/admin") ? "page" : undefined}
+                      className={`sf-lg-control-btn group flex items-center gap-3 rounded-full px-4 py-2.5 text-[13.5px] ${
+                        pathname.startsWith("/admin")
+                          ? "bg-slate-900 text-white dark:bg-white dark:text-zinc-950 font-bold shadow-sm"
+                          : "font-medium text-indigo-600 dark:text-indigo-300 hover:text-indigo-700 dark:hover:text-white hover:bg-indigo-500/10"
+                      }`}
+                    >
+                      <SlidersHorizontalIcon
+                        size={19}
+                        weight={pathname.startsWith("/admin") ? "fill" : "bold"}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {user?.role === "admin"
+                          ? t("navAdmin")
+                          : lang === "fa"
+                            ? "استودیو سازندگان"
+                            : "Creator Studio"}
+                      </span>
+                    </Link>
+                  </li>
+                )}
               </ul>
             </nav>
           </div>
@@ -997,6 +1029,20 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               </Link>
             )}
 
+            {(user?.role === "admin" || user?.role === "creator") && (
+              <Link
+                href="/admin"
+                aria-label={t("navAdmin")}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                  pathname.startsWith("/admin")
+                    ? "bg-indigo-500 text-white"
+                    : "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
+                }`}
+              >
+                <SlidersHorizontalIcon size={15} weight="bold" aria-hidden="true" />
+              </Link>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -1031,15 +1077,15 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Global Server / VPN Connectivity Alert Banner */}
+        {/* Global Server / VPN Connectivity Alert Banner (in-flow so it never obscures page headings) */}
         {connectivityStatus === "vpn_or_server_down" && !bannerDismissed && (
           <aside
             role="alert"
             aria-live="assertive"
-            style={{ top: "calc(env(safe-area-inset-top, 0px) + 64px)" }}
-            className="fixed inset-x-3.5 sm:inset-x-auto sm:left-1/2 sm:right-auto sm:-translate-x-1/2 max-w-xl w-[calc(100%-28px)] sm:w-auto z-[9999] pointer-events-auto"
+            className="px-3 sm:px-6 pt-1 pb-2 z-20"
           >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[22px] bg-[#160d10]/95 border border-rose-500/35 shadow-2xl backdrop-blur-2xl text-white">
+            <div className="mx-auto w-full max-w-[1600px]">
+              <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-[22px] bg-[#160d10]/95 border border-rose-500/35 shadow-lg backdrop-blur-2xl text-white">
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <span className="h-2.5 w-2.5 rounded-full bg-rose-500 shrink-0" />
                 <p className="text-xs sm:text-[13px] font-medium text-rose-100 leading-snug">
@@ -1076,6 +1122,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                   <XIcon size={14} aria-hidden="true" />
                 </button>
               </div>
+            </div>
             </div>
           </aside>
         )}

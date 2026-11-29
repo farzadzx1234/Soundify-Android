@@ -6,7 +6,7 @@ import { isMatchingExternalFallback } from "@/lib/externalFallbackMatcher";
 
 describe("Soundify v1.0.23 Playback, Seek, Repeat-1, Notification & Failover Fixes", () => {
   it("synchronizes v1.0.23+ / versionCode >= 24 across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.(2[3-9]|[3-9]\d)/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.(?:2[3-9]|[3-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(24);
 
     const gradle = fs.readFileSync(
@@ -14,7 +14,7 @@ describe("Soundify v1.0.23 Playback, Seek, Repeat-1, Notification & Failover Fix
       "utf8",
     );
     expect(gradle).toMatch(/versionCode\s+(2[4-9]|[3-9]\d)/);
-    expect(gradle).toMatch(/versionName\s+"1\.0\.(2[3-9]|[3-9]\d)"/);
+    expect(gradle).toMatch(/versionName\s+"(?:1\.(?:0\.(?:2[3-9]|[3-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)"/);
   });
 
   it("folds Turkish and Latin diacritics when verifying cross-platform mirrors without false positives", () => {

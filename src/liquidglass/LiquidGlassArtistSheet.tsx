@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   CaretLeftIcon,
   CaretRightIcon,
@@ -9,6 +9,7 @@ import {
   PauseIcon,
   PlayIcon,
   ShuffleIcon,
+  StarIcon,
   UserIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -70,6 +71,29 @@ function matchesArtist(track: Track, targetName: string): boolean {
   return false;
 }
 
+const FOLLOWED_ARTISTS_KEY = "soundify:followed_artists";
+const FOLLOWED_ARTISTS_EVENT = "soundify:followed-artists-change";
+const EMPTY_FOLLOWED_SNAPSHOT = "[]";
+
+function subscribeFollowedArtists(onChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const handler = () => onChange();
+  window.addEventListener("storage", handler);
+  window.addEventListener(FOLLOWED_ARTISTS_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(FOLLOWED_ARTISTS_EVENT, handler);
+  };
+}
+
+function getFollowedArtistsSnapshot(): string {
+  try {
+    return window.localStorage.getItem(FOLLOWED_ARTISTS_KEY) || EMPTY_FOLLOWED_SNAPSHOT;
+  } catch {
+    return EMPTY_FOLLOWED_SNAPSHOT;
+  }
+}
+
 export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: LiquidGlassArtistSheetProps) {
   const { lang, pickText, t, formatNum } = useI18n();
   const { currentTrack, isPlaying, queue, playTrack, togglePlay, setExpanded } = usePlayer();
@@ -86,6 +110,34 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [overscrollY, setOverscrollY] = useState(0);
   const [isOverscrolling, setIsOverscrolling] = useState(false);
+  const followedRaw = useSyncExternalStore(
+    subscribeFollowedArtists,
+    getFollowedArtistsSnapshot,
+    () => EMPTY_FOLLOWED_SNAPSHOT,
+  );
+  const followedArtists = useMemo(() => {
+    try {
+      const parsed = JSON.parse(followedRaw);
+      return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    } catch {
+      return [] as string[];
+    }
+  }, [followedRaw]);
+
+  const normalizedArtistKey = artistName ? canonicalizeArtistString(artistName) : "";
+  const isFollowed = Boolean(normalizedArtistKey && followedArtists.includes(normalizedArtistKey));
+
+  const handleToggleFollow = () => {
+    if (!normalizedArtistKey) return;
+    void triggerHapticFeedback("selection");
+    const next = followedArtists.includes(normalizedArtistKey)
+      ? followedArtists.filter((item) => item !== normalizedArtistKey)
+      : [...followedArtists, normalizedArtistKey];
+    try {
+      window.localStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event(FOLLOWED_ARTISTS_EVENT));
+    } catch {}
+  };
 
   if (artistName !== prevArtist) {
     setPrevArtist(artistName);
@@ -261,6 +313,13 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     if (overscrollY !== 0) setOverscrollY(0);
   };
 
+  const formatTrackLabel = (count: number) =>
+    lang === "fa"
+      ? `${formatNum(count)} ${t("tracksCount")}`
+      : `${formatNum(count)} ${count === 1 ? "track" : "tracks"}`;
+
+  const topRelease = albums[0] ?? null;
+
   return (
     <dialog
       ref={dialogRef}
@@ -273,13 +332,13 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       }}
       className="fixed inset-0 z-[80] m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#f4f4f6] dark:bg-[#09090b] text-slate-950 dark:text-white overflow-hidden flex flex-col sf-lg-sheet-in outline-none focus:outline-none"
     >
-      {/* Seamless Atmospheric Hero Backdrop (DetailScreen.kt PageBackground eased fade to solid wash) */}
-      {heroTrack && (
-        <div
-          ref={backdropParallaxRef}
-          className="sf-lg-artist-hero-mask pointer-events-none absolute inset-x-0 -top-16 h-[74vh] will-change-transform [&>div]:!aspect-auto [&>div]:!bg-transparent"
-          aria-hidden="true"
-        >
+      {/* Full-Bleed Edge-to-Edge Artist Hero Artwork Dissolving Smoothly into Stage Wash (DetailScreen.kt PageBackground) */}
+      <div
+        ref={backdropParallaxRef}
+        className="sf-lg-artist-hero-mask pointer-events-none absolute inset-x-0 top-0 h-[56vh] min-h-[340px] max-h-[520px] will-change-transform [&>div]:!aspect-auto [&>div]:!bg-transparent"
+        aria-hidden="true"
+      >
+        {heroTrack ? (
           <OptimizedTrackImage
             src={heroTrack.coverUrl}
             trackId={heroTrack.id}
@@ -287,26 +346,30 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             artistName={heroTrack.artistName}
             pageUrl={heroTrack.pageUrl}
             alt=""
-            className="h-full w-full object-cover scale-125 blur-3xl opacity-38 dark:opacity-55 saturate-150"
+            priority
+            className="h-full w-full object-cover object-top scale-[1.03] saturate-125"
           />
-          <div
-            className="hidden dark:block absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(to bottom, rgba(0,0,0,0.28) 0%, rgba(9,9,11,0.16) 40%, rgba(9,9,11,0.48) 62%, rgba(9,9,11,0.82) 78%, rgba(9,9,11,0.97) 90%, #09090b 100%)",
-            }}
-          />
-          <div
-            className="block dark:hidden absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(to bottom, rgba(0,0,0,0.08) 0%, rgba(244,244,246,0.22) 40%, rgba(244,244,246,0.55) 62%, rgba(244,244,246,0.86) 78%, rgba(244,244,246,0.98) 90%, #f4f4f6 100%)",
-            }}
-          />
-        </div>
-      )}
+        ) : (
+          <div className="h-full w-full bg-gradient-to-b from-slate-300/60 via-slate-200/30 to-transparent dark:from-white/10 dark:via-white/5 dark:to-transparent" />
+        )}
+        {/* Multi-stop smootherstep dissolve */}
+        <div
+          className="hidden dark:block absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(to bottom, rgba(9,9,11,0.34) 0%, rgba(9,9,11,0.06) 28%, rgba(9,9,11,0.38) 60%, rgba(9,9,11,0.84) 82%, #09090b 100%)",
+          }}
+        />
+        <div
+          className="block dark:hidden absolute inset-0"
+          style={{
+            background:
+              "linear-gradient(to bottom, rgba(244,244,246,0.28) 0%, rgba(244,244,246,0.08) 28%, rgba(244,244,246,0.52) 60%, rgba(244,244,246,0.90) 82%, #f4f4f6 100%)",
+          }}
+        />
+      </div>
 
-      {/* Floating Frosted Top Controls */}
+      {/* Floating Frosted Top Controls Over Edge-to-Edge Artwork */}
       <header className="relative z-20 flex items-center justify-between px-4 pt-[max(0.85rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.45rem))] pb-2">
         <button
           type="button"
@@ -354,7 +417,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         onTouchMove={handleScrollTouchMove}
         onTouchEnd={handleScrollTouchEnd}
         onTouchCancel={handleScrollTouchEnd}
-        className="relative z-10 flex-1 overflow-y-auto px-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))]"
+        className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 pb-[max(2.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.75rem))]"
       >
         <div
           style={{
@@ -362,204 +425,272 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             transition: isOverscrolling ? "none" : "transform 0.42s cubic-bezier(0.22, 1.35, 0.36, 1)",
           }}
         >
-        {/* Centered Liquid Glass DetailScreen Hero */}
-        <section className="mx-auto max-w-2xl flex flex-col items-center text-center pt-2 pb-6 space-y-4">
-          <div className="h-44 w-44 sm:h-52 sm:w-52 rounded-[28px] overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.45)] ring-1 ring-black/10 dark:ring-white/15 bg-black/10 dark:bg-white/5 flex items-center justify-center">
-            {heroTrack ? (
-              <OptimizedTrackImage
-                src={heroTrack.coverUrl}
-                trackId={heroTrack.id}
-                trackTitle={heroTrack.title}
-                artistName={heroTrack.artistName}
-                pageUrl={heroTrack.pageUrl}
-                alt={artistName}
-                priority
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <UserIcon size={56} className="text-slate-400 dark:text-white/40" aria-hidden="true" />
+          {/* Spacer letting the full-bleed artwork breathe cleanly above the artist title */}
+          <div className="h-[22vh] min-h-[155px] sm:h-[26vh]" aria-hidden="true" />
+
+          {/* Centered Display Artist Title + 3-Button Action Row (52px Shuffle · 70px Play · 52px Star) */}
+          <section className="mx-auto max-w-2xl flex flex-col items-center text-center pb-6 space-y-5">
+            {!heroTrack && (
+              <div className="h-24 w-24 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center ring-1 ring-black/10 dark:ring-white/15">
+                <UserIcon size={44} className="text-slate-500 dark:text-white/50" aria-hidden="true" />
+              </div>
             )}
-          </div>
 
-          <div className="space-y-1.5 max-w-lg">
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight">{artistName}</h1>
-            <p className="text-xs font-semibold text-slate-500 dark:text-white/60 tabular-nums">
-              {lang === "fa" ? "صفحه خواننده" : "Artist"} · {formatNum(artistTracks.length)} {t("tracksCount")}
-              {totalMin > 0 ? ` · ${formatNum(totalMin)} ${lang === "fa" ? "دقیقه" : "min"}` : ""}
-            </p>
-          </div>
-
-          {/* Action Bar: Shuffle Circle + White Play Pill */}
-          <div className="flex items-center justify-center gap-3 w-full max-w-sm pt-1">
-            <button
-              type="button"
-              onClick={() => handlePlayAll(true)}
-              disabled={displayedTracks.length === 0}
-              aria-label={t("shuffle")}
-              className="sf-lg-pill-glass sf-lg-control-btn h-12 w-12 rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white disabled:opacity-40 cursor-pointer shrink-0"
-            >
-              <ShuffleIcon size={20} weight="bold" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handlePlayAll(false)}
-              disabled={displayedTracks.length === 0}
-              className="sf-lg-control-btn flex-1 h-12 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-bold text-sm inline-flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
-            >
-              <LiquidGlassPlayPauseGlyph isPlaying={isPlayingArtist} variant="mini" size={18} />
-              <span>{isPlayingArtist ? t("pause") : t("play")}</span>
-            </button>
-          </div>
-        </section>
-
-        {/* Albums / Releases Horizontal Shelf */}
-        {albums.length > 0 && (
-          <section className="mx-auto max-w-2xl pb-6 space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="text-sm font-extrabold tracking-tight">
-                {lang === "fa" ? "آلبوم‌ها و مجموعه‌ها" : "Albums & Releases"}
-              </h2>
-              {selectedAlbum && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedAlbum(null)}
-                  className="text-xs font-bold text-indigo-500 dark:text-indigo-400 cursor-pointer"
-                >
-                  {lang === "fa" ? "نمایش همه" : "Show all"}
-                </button>
-              )}
+            <div className="space-y-1.5 max-w-xl px-2">
+              <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight text-slate-950 dark:text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.22)]">
+                {artistName}
+              </h1>
+              <p className="text-xs font-bold uppercase tracking-[0.12em] text-slate-600 dark:text-white/65 tabular-nums">
+                {lang === "fa" ? "هنرمند" : "Artist"} · {formatTrackLabel(artistTracks.length)}
+                {totalMin > 0 ? ` · ${formatNum(totalMin)} ${lang === "fa" ? "دقیقه" : "min"}` : ""}
+              </p>
             </div>
-            <div className="flex gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {albums.map((alb) => {
-                const activeAlb = selectedAlbum === alb.name;
-                return (
-                  <button
-                    key={alb.name}
-                    type="button"
-                    onClick={() => setSelectedAlbum(activeAlb ? null : alb.name)}
-                    className={`sf-lg-control-btn shrink-0 w-32 text-start rounded-2xl p-2 border transition-colors cursor-pointer ${
-                      activeAlb
-                        ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950 border-transparent"
-                        : "bg-white/75 dark:bg-white/[0.06] border-black/[0.06] dark:border-white/[0.08]"
-                    }`}
-                  >
-                    <div className="aspect-square w-full rounded-xl overflow-hidden mb-2">
-                      <OptimizedTrackImage
-                        src={alb.coverTrack.coverUrl}
-                        trackId={alb.coverTrack.id}
-                        trackTitle={alb.coverTrack.title}
-                        artistName={alb.coverTrack.artistName}
-                        pageUrl={alb.coverTrack.pageUrl}
-                        alt={alb.name}
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <p className="truncate text-xs font-bold">{alb.name}</p>
-                    <p className="text-[10.5px] opacity-65">
-                      {formatNum(alb.tracks.length)} {t("tracksCount")}
-                    </p>
-                  </button>
-                );
-              })}
+
+            {/* 3-Button Action Row: 52px Shuffle · 70px Primary Play Circle · 52px Favorite Star */}
+            <div className="flex items-center justify-center gap-6">
+              <button
+                type="button"
+                onClick={() => handlePlayAll(true)}
+                disabled={displayedTracks.length === 0}
+                aria-label={t("shuffle")}
+                className="sf-lg-pill-glass sf-lg-control-btn h-[52px] w-[52px] rounded-full inline-flex items-center justify-center text-slate-900 dark:text-white disabled:opacity-40 cursor-pointer"
+              >
+                <ShuffleIcon size={21} weight="bold" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handlePlayAll(false)}
+                disabled={displayedTracks.length === 0}
+                aria-label={isPlayingArtist ? t("pause") : t("play")}
+                className="sf-lg-control-btn sf-press h-[70px] w-[70px] rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 inline-flex items-center justify-center shadow-[0_14px_38px_rgba(0,0,0,0.34)] dark:shadow-[0_14px_40px_rgba(255,255,255,0.22)] disabled:opacity-40 cursor-pointer"
+              >
+                <LiquidGlassPlayPauseGlyph isPlaying={isPlayingArtist} variant="expanded" size={28} />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleFollow}
+                aria-pressed={isFollowed}
+                aria-label={
+                  isFollowed
+                    ? lang === "fa"
+                      ? "حذف از علاقه‌مندی‌ها"
+                      : "Unfollow artist"
+                    : lang === "fa"
+                      ? "دنبال کردن هنرمند"
+                      : "Follow artist"
+                }
+                className={`sf-lg-control-btn h-[52px] w-[52px] rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                  isFollowed
+                    ? "bg-amber-500 text-slate-950 shadow-[0_8px_24px_rgba(245,158,11,0.35)]"
+                    : "sf-lg-pill-glass text-slate-900 dark:text-white"
+                }`}
+              >
+                <StarIcon size={21} weight={isFollowed ? "fill" : "bold"} aria-hidden="true" />
+              </button>
             </div>
           </section>
-        )}
 
-        {/* Artist Songs List */}
-        <section className="mx-auto max-w-2xl space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-extrabold tracking-tight">
-              {selectedAlbum
-                ? selectedAlbum
-                : lang === "fa"
-                  ? "آهنگ‌های برتر"
-                  : "Songs"}
-            </h2>
-            {loadingRemote && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-white/55">
-                <CircleNotchIcon size={13} className="animate-spin" aria-hidden="true" />
-                <span>{lang === "fa" ? "جستجوی بیشتر..." : "Loading more..."}</span>
-              </span>
-            )}
-          </div>
+          {/* Top / Latest Release Spotlight Card (DetailScreen.kt TopReleaseCard) */}
+          {topRelease && (
+            <section className="mx-auto max-w-2xl pb-6">
+              <div
+                onClick={() => playTrack(topRelease.tracks[0], topRelease.tracks, 0, true, `artist:${artistName}`)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    playTrack(topRelease.tracks[0], topRelease.tracks, 0, true, `artist:${artistName}`);
+                  }
+                }}
+                className="flex items-center gap-3.5 rounded-[22px] p-2.5 pe-4 bg-white/85 dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.11] shadow-[0_10px_28px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.34)] backdrop-blur-xl hover:bg-white dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
+              >
+                <div className="h-[84px] w-[84px] rounded-[16px] overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black/10 dark:bg-white/5">
+                  <OptimizedTrackImage
+                    src={topRelease.coverTrack.coverUrl}
+                    trackId={topRelease.coverTrack.id}
+                    trackTitle={topRelease.coverTrack.title}
+                    artistName={topRelease.coverTrack.artistName}
+                    pageUrl={topRelease.coverTrack.pageUrl}
+                    alt={topRelease.name}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="flex-1 min-w-0 space-y-1 text-start">
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-white/55">
+                    {lang === "fa" ? "جدیدترین و برترین انتشار" : "Latest Release"}
+                  </p>
+                  <p className="text-base font-extrabold tracking-tight leading-snug line-clamp-2 text-slate-950 dark:text-white">
+                    {topRelease.name}
+                  </p>
+                  <p className="text-xs font-medium text-slate-500 dark:text-white/60 tabular-nums">
+                    {formatTrackLabel(topRelease.tracks.length)} · {artistName}
+                  </p>
+                </div>
+                <span className="h-9 w-9 rounded-full sf-lg-pill-glass inline-flex items-center justify-center text-slate-900 dark:text-white shrink-0">
+                  <PlayIcon size={15} weight="fill" aria-hidden="true" />
+                </span>
+              </div>
+            </section>
+          )}
 
-          <div className="rounded-[24px] bg-white/85 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
-            {displayedTracks.length === 0 && !loadingRemote ? (
-              <p className="px-4 py-8 text-center text-xs text-slate-500 dark:text-white/60">
-                {lang === "fa" ? "آهنگی برای این خواننده پیدا نشد." : "No tracks found for this artist."}
-              </p>
-            ) : (
-              displayedTracks.map((tr) => {
-                const isCurr = Boolean(currentTrack && areTracksSameIdentity(currentTrack, tr));
-                const isCurrPlaying = isCurr && isPlaying;
-                const trTitle = pickText(tr.title, tr.titleFa);
-                return (
-                  <div
-                    key={tr.id}
-                    className={`track-list-row flex items-center gap-3 px-3.5 py-2.5 transition-colors ${
-                      isCurr ? "bg-black/[0.05] dark:bg-white/[0.08]" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
-                    }`}
+          {/* Albums / Releases Horizontal Shelf */}
+          {albums.length > 0 && (
+            <section className="mx-auto max-w-2xl pb-6 space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
+                  {lang === "fa" ? "آلبوم‌ها و مجموعه‌ها" : "Albums & Releases"}
+                </h2>
+                {selectedAlbum && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAlbum(null)}
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
                   >
+                    {lang === "fa" ? "نمایش همه" : "Show all"}
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-3.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {albums.map((alb) => {
+                  const activeAlb = selectedAlbum === alb.name;
+                  return (
                     <button
+                      key={alb.name}
                       type="button"
-                      onClick={() => {
-                        void triggerHapticFeedback("selection");
-                        if (isCurrPlaying) {
-                          togglePlay();
-                        } else {
-                          playTrack(tr, displayedTracks, 0, true, `artist:${artistName}`);
-                        }
-                      }}
-                      className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
+                      onClick={() => setSelectedAlbum(activeAlb ? null : alb.name)}
+                      className={`sf-lg-control-btn shrink-0 w-36 text-start rounded-[20px] p-2 border transition-all cursor-pointer ${
+                        activeAlb
+                          ? "bg-slate-950 text-white dark:bg-white dark:text-slate-950 border-transparent shadow-md"
+                          : "bg-white/80 dark:bg-white/[0.05] border-black/[0.06] dark:border-white/[0.09] hover:bg-white dark:hover:bg-white/[0.08]"
+                      }`}
                     >
-                      <div className="relative h-12 w-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15">
+                      <div className="aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10">
                         <OptimizedTrackImage
-                          src={tr.coverUrl}
-                          trackId={tr.id}
-                          trackTitle={tr.title}
-                          artistName={tr.artistName}
-                          pageUrl={tr.pageUrl}
-                          alt={trTitle}
+                          src={alb.coverTrack.coverUrl}
+                          trackId={alb.coverTrack.id}
+                          trackTitle={alb.coverTrack.title}
+                          artistName={alb.coverTrack.artistName}
+                          pageUrl={alb.coverTrack.pageUrl}
+                          alt={alb.name}
                           className="h-full w-full object-cover"
                         />
-                        {isCurr && (
-                          <span className="absolute inset-0 bg-black/45 flex items-center justify-center text-white">
-                            {isCurrPlaying ? (
-                              <PauseIcon size={17} weight="fill" aria-hidden="true" />
-                            ) : (
-                              <PlayIcon size={17} weight="fill" aria-hidden="true" />
-                            )}
-                          </span>
-                        )}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className={`truncate text-sm ${isCurr ? "font-extrabold" : "font-semibold"}`}>
-                          {trTitle}
-                        </p>
-                        <p className="truncate text-xs text-slate-500 dark:text-white/60">
-                          {pickText(tr.artistName, tr.artistNameFa)} · {formatDuration(tr.durationSec || 0)}
-                        </p>
-                      </div>
+                      <p className="truncate text-xs font-bold">{alb.name}</p>
+                      <p className="text-[11px] opacity-65 tabular-nums">
+                        {formatTrackLabel(alb.tracks.length)}
+                      </p>
                     </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <DownloadButton track={tr} size="sm" variant="ghost" />
+          {/* Crisp Numbered Top Songs Section */}
+          <section className="mx-auto max-w-2xl space-y-2.5">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
+                {selectedAlbum
+                  ? selectedAlbum
+                  : lang === "fa"
+                    ? "آهنگ‌های برتر"
+                    : "Top Songs"}
+              </h2>
+              {loadingRemote && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-white/55">
+                  <CircleNotchIcon size={13} className="animate-spin" aria-hidden="true" />
+                  <span>{lang === "fa" ? "جستجوی بیشتر..." : "Loading more..."}</span>
+                </span>
+              )}
+            </div>
+
+            <div className="rounded-[24px] bg-white/85 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_8px_28px_rgba(15,23,42,0.04)] dark:shadow-[0_10px_32px_rgba(0,0,0,0.3)] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
+              {displayedTracks.length === 0 && !loadingRemote ? (
+                <p className="px-4 py-8 text-center text-xs text-slate-500 dark:text-white/60">
+                  {lang === "fa" ? "آهنگی برای این خواننده پیدا نشد." : "No tracks found for this artist."}
+                </p>
+              ) : (
+                displayedTracks.map((tr, index) => {
+                  const isCurr = Boolean(currentTrack && areTracksSameIdentity(currentTrack, tr));
+                  const isCurrPlaying = isCurr && isPlaying;
+                  const trTitle = pickText(tr.title, tr.titleFa);
+                  return (
+                    <div
+                      key={tr.id}
+                      className={`track-list-row flex items-center gap-3 px-3.5 py-2.5 transition-colors ${
+                        isCurr ? "bg-black/[0.05] dark:bg-white/[0.08]" : "hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
+                      }`}
+                    >
                       <button
                         type="button"
-                        onClick={() => openPlaylistPicker(tr)}
-                        aria-label={t("addToPlaylist")}
-                        className="h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-500 dark:text-white/65 hover:bg-black/[0.06] dark:hover:bg-white/10 cursor-pointer"
+                        onClick={() => {
+                          void triggerHapticFeedback("selection");
+                          if (isCurrPlaying) {
+                            togglePlay();
+                          } else {
+                            playTrack(tr, displayedTracks, 0, true, `artist:${artistName}`);
+                          }
+                        }}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
                       >
-                        <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
+                        <span
+                          className={`w-5 text-center text-xs font-bold tabular-nums shrink-0 ${
+                            isCurr ? "text-indigo-600 dark:text-white" : "text-slate-400 dark:text-white/40"
+                          }`}
+                        >
+                          {formatNum(index + 1)}
+                        </span>
+                        <div className="relative h-12 w-12 rounded-[13px] overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15">
+                          <OptimizedTrackImage
+                            src={tr.coverUrl}
+                            trackId={tr.id}
+                            trackTitle={tr.title}
+                            artistName={tr.artistName}
+                            pageUrl={tr.pageUrl}
+                            alt={trTitle}
+                            className="h-full w-full object-cover"
+                          />
+                          {isCurr && (
+                            <span className="absolute inset-0 bg-black/45 flex items-center justify-center text-white">
+                              {isCurrPlaying ? (
+                                <PauseIcon size={17} weight="fill" aria-hidden="true" />
+                              ) : (
+                                <PlayIcon size={17} weight="fill" aria-hidden="true" />
+                              )}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className={`truncate text-sm ${isCurr ? "font-extrabold" : "font-semibold"}`}>
+                            {trTitle}
+                          </p>
+                          <p className="truncate text-xs text-slate-500 dark:text-white/60 tabular-nums">
+                            {pickText(tr.album || tr.artistName, tr.albumFa || tr.artistNameFa)} ·{" "}
+                            {formatDuration(tr.durationSec || 0)}
+                          </p>
+                        </div>
                       </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <DownloadButton track={tr} size="sm" variant="ghost" />
+                        <button
+                          type="button"
+                          onClick={() => openPlaylistPicker(tr)}
+                          aria-label={t("addToPlaylist")}
+                          className="h-9 w-9 rounded-full inline-flex items-center justify-center text-slate-500 dark:text-white/65 hover:bg-black/[0.06] dark:hover:bg-white/10 cursor-pointer"
+                        >
+                          <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
+                  );
+                })
+              )}
+            </div>
+          </section>
         </div>
       </div>
 
@@ -592,6 +723,22 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
               className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-white/10 cursor-pointer"
             >
               {t("shuffle")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionMenuOpen(false);
+                handleToggleFollow();
+              }}
+              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-white/10 cursor-pointer"
+            >
+              {isFollowed
+                ? lang === "fa"
+                  ? "حذف از علاقه‌مندی‌ها"
+                  : "Unfollow Artist"
+                : lang === "fa"
+                  ? "دنبال کردن هنرمند"
+                  : "Follow Artist"}
             </button>
           </div>
         </div>

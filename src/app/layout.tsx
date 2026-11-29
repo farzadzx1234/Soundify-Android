@@ -60,6 +60,13 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         />
         <link
           rel="preload"
+          href="/fonts/gsans/GoogleSans-Latin.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preload"
           href="/fonts/iranyekanx/IRANYekanXVFaNumVF.woff2"
           as="font"
           type="font/woff2"

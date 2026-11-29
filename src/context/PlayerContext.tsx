@@ -3982,7 +3982,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           playbackRateRef.current = msg.playbackRate;
           setPlaybackRateState(msg.playbackRate);
 
-          if (msg.lyrics) {
+          if (
+            Array.isArray(msg.lyrics) &&
+            msg.lyrics.length > 0 &&
+            (!msg.track || msg.track.id === currentTrackRef.current?.id)
+          ) {
             lyricsRef.current = msg.lyrics;
             setLyrics(msg.lyrics);
             lyricsSourceRef.current = msg.lyricsSource;
@@ -4885,6 +4889,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     audio.addEventListener("pause", onPause);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
+    audio.addEventListener("durationchange", onLoadedMetadata);
     audio.addEventListener("error", onError);
 
     const unsubApp = subscribeToAppState((inFg) => {
@@ -4945,6 +4950,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+      audio.removeEventListener("durationchange", onLoadedMetadata);
       audio.removeEventListener("error", onError);
     };
   }, [audioDeckVersion, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, getTabId, lang, loadLyricsForTrack, notifyServerConnectivityIssue, resetLyricsForTrackSwitch, savePlayerState, t, triggerExternalFallback, updateTrackInQueue]);

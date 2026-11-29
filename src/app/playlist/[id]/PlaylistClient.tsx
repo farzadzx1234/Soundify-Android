@@ -295,44 +295,82 @@ export default function PlaylistClient() {
     }, 650);
   };
 
+  const leadArtwork = resolveMediaUrl(
+    tracks.find((tr) => tr.coverUrl)?.coverUrl || playlist.coverUrls?.[0] || "",
+  );
+  const totalSec =
+    tracks.reduce(
+      (acc, tr) => acc + (Number.isFinite(tr?.durationSec) && tr.durationSec > 0 ? tr.durationSec : 0),
+      0,
+    ) ||
+    playlist.totalDurationSec ||
+    0;
+  const formattedTotalDuration = formatPlaylistTotalDuration(totalSec, lang);
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-6 pb-10">
       {actionErr && (
         <p role="alert" className="rounded-2xl bg-rose-500/15 border border-rose-500/30 px-4 py-2.5 text-sm text-rose-600 dark:text-rose-300">
           {actionErr}
         </p>
       )}
 
-      {/* Apple Music / Spotify Playlist Curated Header */}
-      <div className="relative overflow-hidden rounded-3xl sf-content-surface p-6 sm:p-8 border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.15),0_20px_50px_rgba(0,0,0,0.35)]">
+      {/* DetailScreen-inspired Full-Bleed Atmospheric Playlist Hero (No Clunky Box Border) */}
+      <section className="relative overflow-hidden -mx-3 sm:-mx-4 md:mx-0 md:rounded-[34px] px-5 pt-6 pb-7 sm:px-9 sm:pt-9 sm:pb-8">
+        {/* Soft Dynamic Artwork Backdrop Dissolving Into Stage */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-25 blur-3xl scale-125"
-          style={{ backgroundColor: playlist.accentColor }}
-        />
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          {leadArtwork ? (
+            <img
+              src={leadArtwork}
+              alt=""
+              className="h-full w-full object-cover scale-125 blur-3xl opacity-35 dark:opacity-50 saturate-150"
+            />
+          ) : (
+            <div
+              className="h-full w-full opacity-30 blur-3xl scale-125"
+              style={{ backgroundColor: playlist.accentColor }}
+            />
+          )}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 opacity-20 mix-blend-soft-light"
+            style={{ backgroundColor: playlist.accentColor }}
+          />
+          <div
+            className="hidden dark:block absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(to bottom, rgba(9,9,11,0.18) 0%, rgba(9,9,11,0.62) 60%, #09090b 100%)",
+            }}
+          />
+          <div
+            className="block dark:hidden absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(to bottom, rgba(244,244,246,0.20) 0%, rgba(244,244,246,0.72) 65%, #f4f4f6 100%)",
+            }}
+          />
+        </div>
 
-        <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-start gap-6 sm:gap-8 text-center sm:text-start">
+        <div className="relative z-10 flex flex-col sm:flex-row items-center sm:items-end gap-6 sm:gap-8 text-center sm:text-start">
+          {/* Elevated Continuous-Corner Sleeve */}
           <PlaylistMosaic
             coverUrls={playlist.coverUrls}
             tracks={tracks}
-            className="h-44 w-44 sm:h-52 sm:w-52 rounded-3xl shadow-[0_16px_40px_rgba(0,0,0,0.4)] border border-white/15"
+            className="h-52 w-52 sm:h-56 sm:w-56 shrink-0 rounded-[26px] shadow-[0_24px_60px_rgba(0,0,0,0.38)] dark:shadow-[0_28px_64px_rgba(0,0,0,0.65)] ring-1 ring-black/[0.08] dark:ring-white/20"
           />
 
-          <div className="flex-1 min-w-0 space-y-3">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-black/10 dark:bg-white/10 backdrop-blur-md border border-black/10 dark:border-white/10 px-3.5 py-1 text-xs font-semibold text-[var(--sf-text)]">
+          <div className="flex-1 min-w-0 space-y-3 w-full">
+            <div className="inline-flex items-center justify-center sm:justify-start gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-600 dark:text-white/65">
               <PlaylistIcon size={14} weight="bold" aria-hidden="true" />
               <span className="tabular-nums">
-                {formatNum(tracks.length)} {t("tracksCount")}
-                {(() => {
-                  const sumSec = tracks.reduce(
-                    (acc, tr) => acc + (Number.isFinite(tr?.durationSec) && tr.durationSec > 0 ? tr.durationSec : 0),
-                    0,
-                  ) || playlist.totalDurationSec || 0;
-                  const formatted = formatPlaylistTotalDuration(sumSec, lang);
-                  return formatted ? ` • ${formatted}` : "";
-                })()}
+                {pickText("Playlist", "پلی‌لیست")} • {formatNum(tracks.length)} {t("tracksCount")}
+                {formattedTotalDuration ? ` • ${formattedTotalDuration}` : ""}
               </span>
-            </span>
+            </div>
 
             {editingTitle ? (
               <form onSubmit={handleSaveRename} className="flex items-center gap-2 max-w-md mx-auto sm:mx-0">
@@ -341,16 +379,16 @@ export default function PlaylistClient() {
                   autoFocus
                   value={titleDraft}
                   onChange={(e) => setTitleDraft(e.target.value)}
-                  className="flex-1 rounded-xl bg-black/15 dark:bg-white/10 border border-white/25 px-3 py-2 text-lg font-bold text-[var(--sf-text)] focus:outline-none"
+                  className="flex-1 rounded-2xl bg-white/85 dark:bg-white/10 border border-black/15 dark:border-white/20 px-4 py-2.5 text-lg font-bold text-[var(--sf-text)] focus:outline-none"
                   required
                 />
-                <Button type="submit" variant="filled" className="!min-h-[40px] !px-4 text-xs">
+                <Button type="submit" variant="filled" className="!min-h-[44px] !px-4 text-xs">
                   <CheckIcon size={16} weight="bold" />
                 </Button>
               </form>
             ) : (
               <div className="flex items-center justify-center sm:justify-start gap-2.5">
-                <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight">
+                <h1 className="text-[28px] sm:text-5xl font-black tracking-tight leading-[1.12] text-slate-950 dark:text-white">
                   {pickText(playlist.title, playlist.titleFa)}
                 </h1>
                 {isCustomPlaylist && (
@@ -361,7 +399,7 @@ export default function PlaylistClient() {
                       setEditingTitle(true);
                     }}
                     aria-label={pickText("Rename playlist", "تغییر نام پلی‌لیست")}
-                    className="sf-press h-9 w-9 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center text-[var(--sf-muted)] hover:text-[var(--sf-text)] cursor-pointer shrink-0"
+                    className="sf-lg-pill-glass sf-press h-10 w-10 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-white/85 cursor-pointer shrink-0"
                   >
                     <PencilSimpleIcon size={16} weight="bold" aria-hidden="true" />
                   </button>
@@ -370,71 +408,76 @@ export default function PlaylistClient() {
             )}
 
             {(playlist.description || playlist.descriptionFa) && (
-              <p className="text-sm opacity-80 leading-relaxed max-w-xl">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-white/70 leading-relaxed max-w-xl mx-auto sm:mx-0">
                 {pickText(playlist.description, playlist.descriptionFa)}
               </p>
             )}
 
+            {/* Signature Stark Action Row (Filled High-Contrast Play Pill + Glass Action Circles) */}
             <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3">
               {tracks.length > 0 && (
                 <>
-                  <Button
+                  <button
                     type="button"
-                    variant="filled"
-                    tint={playlist.accentColor}
                     onClick={handlePlayAll}
-                    icon={isPlaylistPlaying ? <PauseIcon size={18} weight="fill" aria-hidden="true" /> : <PlayIcon size={18} weight="fill" aria-hidden="true" />}
+                    className="sf-press h-12 sm:h-[50px] min-w-[158px] px-7 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2.5 shadow-[0_12px_30px_rgba(0,0,0,0.22)] dark:shadow-[0_12px_30px_rgba(255,255,255,0.16)] cursor-pointer"
                   >
-                    {isPlaylistPlaying ? t("pause") : t("playNow")}
-                  </Button>
-                  <Button
+                    {isPlaylistPlaying ? (
+                      <PauseIcon size={18} weight="fill" aria-hidden="true" />
+                    ) : (
+                      <PlayIcon size={18} weight="fill" aria-hidden="true" />
+                    )}
+                    <span>{isPlaylistPlaying ? t("pause") : t("playNow")}</span>
+                  </button>
+
+                  <button
                     type="button"
-                    variant="glass"
                     onClick={handleShuffle}
-                    icon={<ShuffleIcon size={18} weight="bold" aria-hidden="true" />}
+                    className="sf-lg-pill-glass sf-press h-12 sm:h-[50px] px-5 rounded-full font-bold text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {t("shuffle")}
-                  </Button>
+                    <ShuffleIcon size={18} weight="bold" aria-hidden="true" />
+                    <span>{t("shuffle")}</span>
+                  </button>
                 </>
               )}
 
               {isMixPlaylist && resolvedMix && (
-                <Button
+                <button
                   type="button"
-                  variant="glass"
                   onClick={handleSaveMixToCustom}
-                  icon={
-                    savedNotice ? (
-                      <CheckIcon size={18} weight="bold" className="text-emerald-500" aria-hidden="true" />
-                    ) : (
-                      <BookmarkSimpleIcon size={18} weight="bold" aria-hidden="true" />
-                    )
-                  }
+                  className="sf-lg-pill-glass sf-press h-12 sm:h-[50px] px-5 rounded-full font-bold text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {savedNotice
-                    ? pickText("Saved!", "ذخیره شد!")
-                    : pickText("Save to My Playlists", "ذخیره در پلی‌لیست‌های من")}
-                </Button>
+                  {savedNotice ? (
+                    <CheckIcon size={18} weight="bold" className="text-emerald-500" aria-hidden="true" />
+                  ) : (
+                    <BookmarkSimpleIcon size={18} weight="bold" aria-hidden="true" />
+                  )}
+                  <span>
+                    {savedNotice
+                      ? pickText("Saved!", "ذخیره شد!")
+                      : pickText("Save to My Playlists", "ذخیره در پلی‌لیست‌ها")}
+                  </span>
+                </button>
               )}
 
               {isCustomPlaylist && (
-                <Button
+                <button
                   type="button"
-                  variant="ghost"
-                  destructive
                   onClick={handleDeleteCustom}
-                  icon={<TrashIcon size={17} aria-hidden="true" />}
+                  aria-label={t("deletePlaylist")}
+                  title={t("deletePlaylist")}
+                  className="sf-press h-12 w-12 sm:h-[50px] sm:w-[50px] rounded-full bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center cursor-pointer"
                 >
-                  {t("deletePlaylist")}
-                </Button>
+                  <TrashIcon size={18} weight="bold" aria-hidden="true" />
+                </button>
               )}
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Apple Music Tracklist Table */}
-      <Glass className="rounded-3xl p-3 sm:p-5">
+      {/* Borderless Grouped Tracklist Surface */}
+      <section className="rounded-[26px] bg-white/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] p-2.5 sm:p-4 backdrop-blur-xl shadow-[0_8px_30px_rgba(15,23,42,0.04)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.3)]">
         {tracks.length === 0 ? (
           <div className="py-12 text-center space-y-2 opacity-80 text-sm">
             <p className="font-bold">{t("emptyPlaylist")}</p>
@@ -447,7 +490,7 @@ export default function PlaylistClient() {
           </div>
         ) : (
           <div className="space-y-1">
-            <div className="hidden sm:flex items-center justify-between px-4 py-2 text-xs font-semibold text-[var(--sf-muted)] uppercase tracking-wider border-b border-black/[0.04] dark:border-white/[0.06]">
+            <div className="hidden sm:flex items-center justify-between px-4 py-2 text-[11px] font-bold text-[var(--sf-muted)] uppercase tracking-wider border-b border-black/[0.05] dark:border-white/[0.07]">
               <div className="flex items-center gap-3.5 flex-1 min-w-0">
                 <span className="w-6 text-center shrink-0">#</span>
                 <span className="w-11 shrink-0" aria-hidden="true" />
@@ -475,7 +518,7 @@ export default function PlaylistClient() {
             />
           </div>
         )}
-      </Glass>
+      </section>
     </div>
   );
 }

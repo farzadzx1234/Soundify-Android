@@ -2000,7 +2000,7 @@ export function LiquidGlassNowPlaying() {
                 </div>
 
                 {/* Large Bold Apple-Music / Liquid Glass Synced Lyrics */}
-                <div className="flex-1 min-h-0">
+                <div className="flex-1 min-h-0 flex flex-col">
                   <LyricsPanel
                     key={currentTrack.id}
                     fullScreen

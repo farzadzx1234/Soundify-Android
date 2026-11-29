@@ -6,7 +6,7 @@ import { analyzeTrackSegment, findBestFrequencyMatchPair, solveAutoMixPlan } fro
 
 describe("Soundify v1.0.37 Missed Fade-Out Detection Fix", () => {
   it("synchronizes v1.0.37+ / versionCode >= 38 across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.(?:3[7-9]|[4-9]\d)$/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.(?:3[7-9]|[4-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(38);
 
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../package.json"), "utf8"));

@@ -81,7 +81,7 @@
 }
 
 /* Clean translucent iOS Liquid Glass styling for buttons, icon triggers & action pills (even frost, subtle hairline, no diagonal sheen bands) */
-:root[data-ui-skin="liquid-glass"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white) {
+:root[data-ui-skin="liquid-glass"] .sf-btn:not(.sf-btn-filled):not([style*="var(--sf-accent)"]):not([style*="background"]):not(.bg-emerald-500):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white) {
   background: rgba(255, 255, 255, 0.065) !important;
   border: 0.5px solid rgba(255, 255, 255, 0.1) !important;
   box-shadow:
@@ -96,7 +96,7 @@
     box-shadow 0.18s ease;
 }
 
-:root[data-ui-skin="liquid-glass"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white):hover {
+:root[data-ui-skin="liquid-glass"] .sf-btn:not(.sf-btn-filled):not([style*="var(--sf-accent)"]):not([style*="background"]):not(.bg-emerald-500):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white):hover {
   background: rgba(255, 255, 255, 0.12) !important;
   border-color: rgba(255, 255, 255, 0.18) !important;
   box-shadow:
@@ -126,7 +126,7 @@
     0 2px 10px rgba(16, 185, 129, 0.14) !important;
 }
 
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-zinc-950) {
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-btn:not(.sf-btn-filled):not([style*="var(--sf-accent)"]):not([style*="background"]):not(.bg-emerald-500):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-zinc-950) {
   background: rgba(255, 255, 255, 0.72) !important;
   border: 0.5px solid rgba(15, 23, 42, 0.09) !important;
   box-shadow:
@@ -620,8 +620,8 @@
   -webkit-backdrop-filter: blur(22px) saturate(1.85) !important;
 }
 
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog,
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div {
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark) {
   background: rgba(252, 252, 255, 0.84) !important;
   border-color: rgba(15, 23, 42, 0.1) !important;
   box-shadow:

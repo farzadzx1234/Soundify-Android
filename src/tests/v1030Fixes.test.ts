@@ -36,7 +36,7 @@ function makeTrack(overrides: Partial<Track> = {}): Track {
 
 describe("Soundify v1.0.30 Apple Music 7.5s DJ Bass-Swap DSP, Live RMS Outro & Seek-Safe Prebuffer", () => {
   it("synchronizes v1.0.30+ / versionCode >= 31 across TS, package.json, sw.js, Gradle, and Java", () => {
-    expect(APP_VERSION).toMatch(/^1\.0\.[3-9]\d$/);
+    expect(APP_VERSION).toMatch(/^(?:1\.(?:0\.[3-9]\d|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)$/);
     expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(31);
 
     const pkg = JSON.parse(

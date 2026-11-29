@@ -8,7 +8,9 @@ import {
   clearExportedTrackMemory,
   deleteAllNativeOfflineFiles,
   deleteNativeOfflineFiles,
+  downloadTrackAudioDirectNative,
   exportTrackToDeviceStorage,
+  getExportFileName,
   getLocalDeviceCoverDataUrl,
   listDeviceSoundifyAudioFiles,
   unmarkTrackAsExported,
@@ -26,6 +28,7 @@ import {
   getApiToken,
   isExternalTrack,
   resolveMediaUrl,
+  resolveSpotifyTrackStream,
 } from "./api";
 import { extractCleanTitleAndArtist, normalizePersianChars } from "./lyricsCleaner";
 import { cacheCoverImage } from "./coverCacheManager";
@@ -42,7 +45,7 @@ import {
   clearOfflineCache,
   estimateStorageUsage,
   getAllDownloadedTrackMeta,
-  getAllDownloadedTracks,
+  getAllDownloadedTrackSummaries,
   getDownloadedTrack,
   getDownloadedCoverBlobUrl,
   getStorageBudgetInfo,
@@ -837,7 +840,19 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       return false;
     }
 
-    let rawAudioUrl = track.audioUrl;
+    let workingTrack = track;
+    if (
+      workingTrack.source === "spotify" &&
+      (!workingTrack.audioUrl ||
+        workingTrack.audioUrl.includes("open.spotify.com") ||
+        workingTrack.audioUrl.includes("fallback-preview.mp3"))
+    ) {
+      try {
+        workingTrack = await resolveSpotifyTrackStream(workingTrack);
+      } catch {}
+    }
+
+    let rawAudioUrl = workingTrack.audioUrl;
     if (!rawAudioUrl) {
       throw new Error("Track has no valid audio URL");
     }
@@ -849,6 +864,170 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
 
     const resolvedAudioUrl = resolveMediaUrl(rawAudioUrl);
     const token = getApiToken();
+
+    // Native Android direct-to-disk download path: streams audio via Java HttpURLConnection
+    // without allocating 15-40MB audio chunks/Blobs/Base64 strings inside WebView RAM.
+    const canTryNativeDirect =
+      isAndroidNative() &&
+      (resolvedAudioUrl.startsWith("http://") || resolvedAudioUrl.startsWith("https://"));
+
+    if (canTryNativeDirect) {
+      let trackToSave = sanitizeTrackTitleAndArtist(workingTrack);
+      if (needsSmartMetadataRepair(trackToSave)) {
+        try {
+          trackToSave = await Promise.race([
+            resolveSmartTrackMetadata(trackToSave),
+            new Promise<Track>((resolve) => setTimeout(() => resolve(trackToSave), 3000)),
+          ]);
+        } catch {}
+      }
+
+      let lyricsData: DownloadedLyrics | undefined;
+      let license: OfflineLicense | undefined;
+      let coverBlob: Blob | undefined;
+      const auxController = new AbortController();
+      const auxTimer = setTimeout(() => auxController.abort(), 5000);
+      await Promise.allSettled([
+        (async () => {
+          try {
+            const lyricsRes = await api.getLyrics(trackId);
+            if (lyricsRes && Array.isArray(lyricsRes.lines) && lyricsRes.lines.length > 0) {
+              lyricsData = {
+                lines: lyricsRes.lines,
+                source: lyricsRes.source || "lrclib",
+                lyricsOffsetMs: lyricsRes.lyricsOffsetMs || 0,
+              };
+            }
+          } catch {}
+        })(),
+        (async () => {
+          if (!token) return;
+          try {
+            const licRes = await api.getOfflineLicense(trackId);
+            if (licRes && licRes.ok && licRes.license) {
+              license = licRes.license;
+            }
+          } catch {}
+        })(),
+      ]);
+      clearTimeout(auxTimer);
+
+      const plainLyricsText = lyricsData?.lines
+        ? lyricsData.lines.map((l) => (l?.text || "").trim()).filter(Boolean).join("\n")
+        : "";
+      const coverHttpUrl =
+        trackToSave.coverUrl && !trackToSave.coverUrl.startsWith("blob:") && !trackToSave.coverUrl.startsWith("data:")
+          ? resolveMediaUrl(trackToSave.coverUrl)
+          : "";
+
+      let nativeUrl = resolvedAudioUrl;
+      let nativeRes = await downloadTrackAudioDirectNative({
+        url: nativeUrl,
+        track: trackToSave,
+        coverUrl: coverHttpUrl,
+        authToken: token,
+        appVersion: APP_VERSION,
+        lyricsText: plainLyricsText,
+        onProgress: (ev) => {
+          const cur = activeDownloads.get(trackId);
+          if (cur) {
+            cur.progress = ev.progress;
+            cur.bytesDownloaded = ev.bytesDownloaded;
+            cur.totalBytes = ev.totalBytes;
+            notifyListeners();
+          }
+        },
+      }).catch(() => null);
+
+      if (!nativeRes && (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))) {
+        try {
+          const refreshRes = await api.refreshStreamUrl(trackToSave.id, trackToSave.pageUrl || rawAudioUrl);
+          if (refreshRes?.ok && refreshRes.audioUrl) {
+            nativeUrl = resolveMediaUrl(refreshRes.audioUrl);
+            nativeRes = await downloadTrackAudioDirectNative({
+              url: nativeUrl,
+              track: trackToSave,
+              coverUrl: coverHttpUrl,
+              authToken: token,
+              appVersion: APP_VERSION,
+              lyricsText: plainLyricsText,
+              onProgress: (ev) => {
+                const cur = activeDownloads.get(trackId);
+                if (cur) {
+                  cur.progress = ev.progress;
+                  cur.bytesDownloaded = ev.bytesDownloaded;
+                  cur.totalBytes = ev.totalBytes;
+                  notifyListeners();
+                }
+              },
+            }).catch(() => null);
+          }
+        } catch {}
+      }
+
+      if (nativeRes && nativeRes.success) {
+        const localUri = nativeRes.privateUri || nativeRes.uri || "";
+        if (nativeRes.coverPath) {
+          try {
+            const covRes = await fetch(nativeRes.coverPath);
+            if (covRes.ok) {
+              const b = await covRes.blob();
+              if (b.size > 0 && b.size <= 1_500_000) coverBlob = b;
+            }
+          } catch {}
+        }
+        const finalDuration =
+          nativeRes.durationSec && nativeRes.durationSec > 0
+            ? nativeRes.durationSec
+            : trackToSave.durationSec || 0;
+        const finalizedTrack: Track = {
+          ...trackToSave,
+          durationSec: finalDuration,
+          audioUrl: localUri || trackToSave.audioUrl,
+        };
+        if (lyricsData && lyricsData.lines.length > 0) {
+          void savePersistedOfflineLyrics(
+            { trackId, fingerprint: computeTrackDownloadFingerprint(finalizedTrack) },
+            lyricsData,
+          ).catch(() => {});
+        }
+        await saveDownloadedTrack(
+          finalizedTrack,
+          new Blob([], { type: "audio/mpeg" }),
+          lyricsData,
+          coverBlob,
+          license,
+          nativeRes.sizeBytes,
+        );
+        // Keep accurate byte size for storage metrics
+        await updateDownloadedTrackMetadata(trackId, { durationSec: finalDuration });
+        if (localUri) {
+          registerDeviceLocalAudioFile({
+            uri: localUri,
+            fileName: getExportFileName(finalizedTrack),
+            title: finalizedTrack.title || "",
+            artist: finalizedTrack.artistName || "",
+            trackId: finalizedTrack.id,
+            durationSec: finalDuration,
+            sizeBytes: nativeRes.sizeBytes,
+            coverUri: nativeRes.coverPath,
+          });
+        }
+        activeDownloads.delete(trackId);
+        registerDownloadedTrackIndex(finalizedTrack);
+        persistDownloadedIndexToLocalStorage();
+        notifyStoreChangeListeners();
+        void triggerHapticFeedback("downloadComplete");
+        const def = pendingDeferreds.get(trackId);
+        if (def) {
+          pendingDeferreds.delete(trackId);
+          def.resolve(true);
+        }
+        processDownloadQueue();
+        return true;
+      }
+    }
+
     const headers: Record<string, string> = {
       Accept: "audio/*, */*",
       "X-App-Version": APP_VERSION,
@@ -945,6 +1124,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
 
       const contentType = audioRes.headers.get("content-type") || "audio/mpeg";
       audioBlob = new Blob(chunks as BlobPart[], { type: contentType });
+      chunks.length = 0;
     } else {
       const currentSession = activeDownloads.get(trackId);
       if (currentSession) {
@@ -1688,7 +1868,7 @@ export function useDownloadedTracks() {
     if (isInitial) setLoading(true);
     try {
       const [all, liveDeviceFiles] = await Promise.all([
-        getAllDownloadedTracks(),
+        getAllDownloadedTrackSummaries(),
         listDeviceSoundifyAudioFiles().catch(() => [] as DeviceSoundifyAudioFile[]),
       ]);
 

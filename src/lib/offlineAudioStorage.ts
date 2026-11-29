@@ -226,9 +226,9 @@ export function getStorageBudget(): StorageBudgetConfig {
 }
 
 export async function getStorageBudgetInfo(): Promise<StorageBudgetInfo> {
-  const allTracks = await getAllDownloadedTracks();
+  const allTracks = await getAllDownloadedTrackSummaries();
   const trackCount = allTracks.length;
-  const songsBytes = allTracks.reduce((sum, tr) => sum + (tr.sizeBytes || tr.audioBlob?.size || 0), 0);
+  const songsBytes = allTracks.reduce((sum, tr) => sum + (tr.sizeBytes || 0), 0);
   let cacheBytes = 0;
   try {
     const coverStats = await getCoverCacheStats();
@@ -251,13 +251,14 @@ export async function getStorageBudgetInfo(): Promise<StorageBudgetInfo> {
 
 /**
  * Enforces storage budget via LRU (Least Recently Used) eviction policy.
- * Frees tracks whose last access timestamp is oldest until both size and count fit.
+ * Uses cursor-based lightweight metadata scanning so multi-megabyte audio blobs
+ * are never loaded into WebView memory simultaneously.
  */
 export async function enforceStorageBudget(
   incomingSizeBytes = 0,
   incomingTrackId?: string,
 ): Promise<{ evictedTrackIds: string[]; freedBytes: number }> {
-  const allTracks = await getAllDownloadedTracks();
+  const allTracks = await getAllDownloadedTrackSummaries();
   const evictedTrackIds: string[] = [];
   let freedBytes = 0;
 
@@ -270,9 +271,9 @@ export async function enforceStorageBudget(
   }
 
   const existingTrack = incomingTrackId ? allTracks.find((t) => t.trackId === incomingTrackId) : undefined;
-  const existingSize = existingTrack ? (existingTrack.sizeBytes || existingTrack.audioBlob?.size || 0) : 0;
+  const existingSize = existingTrack ? (existingTrack.sizeBytes || 0) : 0;
 
-  let totalSize = allTracks.reduce((sum, tr) => sum + (tr.sizeBytes || tr.audioBlob?.size || 0), 0) + incomingSizeBytes - existingSize;
+  let totalSize = allTracks.reduce((sum, tr) => sum + (tr.sizeBytes || 0), 0) + incomingSizeBytes - existingSize;
   let trackCount = allTracks.length + (existingTrack ? 0 : (incomingSizeBytes > 0 ? 1 : 0));
 
   if (totalSize <= currentBudget.maxStorageBytes && trackCount <= currentBudget.maxTracks) {
@@ -372,6 +373,7 @@ export async function saveDownloadedTrack(
   lyrics?: DownloadedLyrics | string,
   coverBlob?: Blob,
   license?: OfflineLicense,
+  sizeBytesOverride?: number,
 ): Promise<DownloadedTrackRecord> {
   if (!track || !track.id) {
     throw new Error("Invalid track provided to saveDownloadedTrack");
@@ -382,7 +384,10 @@ export async function saveDownloadedTrack(
 
   const audioBytes = audioBlob.size || 0;
   const coverBytes = coverBlob instanceof Blob ? coverBlob.size : 0;
-  const sizeBytes = audioBytes + coverBytes;
+  const sizeBytes =
+    typeof sizeBytesOverride === "number" && sizeBytesOverride > 0
+      ? sizeBytesOverride
+      : audioBytes + coverBytes;
 
   // Enforce storage budget before writing
   await enforceStorageBudget(sizeBytes, track.id);
@@ -626,6 +631,65 @@ export interface DownloadedTrackMeta {
   title: string;
   artistName: string;
   pageUrl?: string;
+}
+
+/**
+ * Retrieves lightweight downloaded track records via cursor without retaining
+ * multi-megabyte audioBlob payloads in RAM across the entire library (prevents
+ * WebView OOM crashes when downloading or refreshing 50+ tracks).
+ */
+export async function getAllDownloadedTrackSummaries(): Promise<DownloadedTrackRecord[]> {
+  try {
+    const db = await openOfflineDatabase();
+    return await new Promise<DownloadedTrackRecord[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const store = tx.objectStore(STORE_NAME);
+      const summaries: DownloadedTrackRecord[] = [];
+      const req = store.openCursor();
+
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          summaries.sort((a, b) => (b.downloadedAt || 0) - (a.downloadedAt || 0));
+          resolve(summaries);
+          return;
+        }
+        const rec = cursor.value as DownloadedTrackRecord | undefined;
+        if (rec?.trackId && rec.track) {
+          const actualBytes = rec.sizeBytes || (rec.audioBlob instanceof Blob ? rec.audioBlob.size : 0);
+          summaries.push({
+            trackId: rec.trackId,
+            track: rec.track,
+            audioBlob: new Blob([], { type: rec.audioBlob?.type || "audio/mpeg" }),
+            lyrics: rec.lyrics,
+            coverBlob: rec.coverBlob instanceof Blob && rec.coverBlob.size > 0 && rec.coverBlob.size <= 1_500_000 ? rec.coverBlob : undefined,
+            license: rec.license,
+            downloadedAt: rec.downloadedAt || 0,
+            lastAccessedAt: rec.lastAccessedAt,
+            accessCount: rec.accessCount,
+            sizeBytes: actualBytes,
+          });
+        }
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error || new Error("Error scanning downloaded track summaries"));
+    });
+  } catch {
+    const list = Array.from(memoryFallbackStore.values()).map((rec) => ({
+      trackId: rec.trackId,
+      track: rec.track,
+      audioBlob: new Blob([], { type: "audio/mpeg" }),
+      lyrics: rec.lyrics,
+      coverBlob: rec.coverBlob,
+      license: rec.license,
+      downloadedAt: rec.downloadedAt || 0,
+      lastAccessedAt: rec.lastAccessedAt,
+      accessCount: rec.accessCount,
+      sizeBytes: rec.sizeBytes || (rec.audioBlob instanceof Blob ? rec.audioBlob.size : 0),
+    }));
+    list.sort((a, b) => (b.downloadedAt || 0) - (a.downloadedAt || 0));
+    return list;
+  }
 }
 
 /**
@@ -1139,9 +1203,9 @@ export async function clearAllDownloadedTracks(): Promise<void> {
  * Estimates storage usage by querying navigator.storage, summing offline track sizes, and cover cache.
  */
 export async function estimateStorageUsage(): Promise<StorageEstimateResult> {
-  const allTracks = await getAllDownloadedTracks();
+  const allTracks = await getAllDownloadedTrackSummaries();
   const trackCount = allTracks.length;
-  const songsBytes = allTracks.reduce((sum, tr) => sum + (tr.sizeBytes || tr.audioBlob?.size || 0), 0);
+  const songsBytes = allTracks.reduce((sum, tr) => sum + (tr.sizeBytes || 0), 0);
   let cacheBytes = 0;
   try {
     const coverStats = await getCoverCacheStats();

@@ -41,6 +41,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -72,7 +74,8 @@ public class MediaStorePlugin extends Plugin {
 
     private ActivityResultLauncher<IntentSenderRequest> deleteRequestLauncher;
     private PluginCall pendingDeleteCall;
-    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService ioExecutor = Executors.newFixedThreadPool(2);
+    private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
     private final Map<String, File> pendingChunkUploads = new ConcurrentHashMap<>();
 
     @Override
@@ -204,6 +207,7 @@ public class MediaStorePlugin extends Plugin {
         String artist = call.getString("artist", "Unknown Artist");
         String album = call.getString("album", "Soundify");
         String mimeType = call.getString("mimeType", "audio/mpeg");
+        int passedDuration = call.getInt("durationSec", 0);
 
         ioExecutor.execute(() -> {
             try {
@@ -212,11 +216,13 @@ public class MediaStorePlugin extends Plugin {
                     fileName,
                     trackId,
                     coverBase64,
+                    null,
                     lyricsText,
                     title,
                     artist,
                     album,
-                    mimeType
+                    mimeType,
+                    passedDuration
                 );
                 call.resolve(result);
             } catch (Throwable e) {
@@ -226,6 +232,205 @@ public class MediaStorePlugin extends Plugin {
                 tempFile.delete();
             }
         });
+    }
+
+    @PluginMethod
+    public void downloadAudioDirect(PluginCall call) {
+        String urlStr = call.getString("url", "");
+        String trackId = call.getString("trackId", "");
+        String fileName = call.getString("fileName", "");
+        String coverUrl = call.getString("coverUrl", "");
+        String authToken = call.getString("authToken", "");
+        String appVersion = call.getString("appVersion", "1.0.56");
+        String lyricsText = call.getString("lyricsText", "");
+        String title = call.getString("title", "Track");
+        String artist = call.getString("artist", "");
+        String album = call.getString("album", "Soundify");
+        int passedDuration = call.getInt("durationSec", 0);
+
+        if (urlStr == null || urlStr.trim().isEmpty()) {
+            call.reject("Audio URL is required");
+            return;
+        }
+
+        downloadExecutor.execute(() -> {
+            File tempRaw = null;
+            try {
+                File cacheDir = new File(getContext().getCacheDir(), "soundify_chunks");
+                if (!cacheDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cacheDir.mkdirs();
+                }
+                tempRaw = File.createTempFile("dl_direct_", ".tmp", cacheDir);
+
+                long totalBytes = -1L;
+                long receivedBytes = 0L;
+                String contentType = "audio/mpeg";
+                String currentUrl = urlStr.trim();
+                HttpURLConnection conn = null;
+
+                for (int hop = 0; hop < 6; hop++) {
+                    URL u = new URL(currentUrl);
+                    conn = (HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(60000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("Accept", "audio/*, */*");
+                    conn.setRequestProperty("User-Agent", "SoundifyAndroid/" + appVersion);
+                    if (appVersion != null && !appVersion.isEmpty()) {
+                        conn.setRequestProperty("X-App-Version", appVersion);
+                    }
+                    if (authToken != null && !authToken.isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                    }
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) break;
+                        currentUrl = new URL(u, loc).toString();
+                        continue;
+                    }
+                    break;
+                }
+
+                if (conn == null) {
+                    call.reject("HTTP_0: Connection failed");
+                    return;
+                }
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    String statusMsg = conn.getResponseMessage();
+                    conn.disconnect();
+                    call.reject("HTTP_" + status + ": " + (statusMsg != null ? statusMsg : "Download error"));
+                    return;
+                }
+
+                String hdrType = conn.getContentType();
+                if (hdrType != null && !hdrType.trim().isEmpty()) {
+                    contentType = hdrType;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    totalBytes = conn.getContentLengthLong();
+                } else {
+                    totalBytes = conn.getContentLength();
+                }
+
+                long lastNotifyAt = 0L;
+                try (InputStream is = new BufferedInputStream(conn.getInputStream(), 32 * 1024);
+                     BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 32 * 1024)) {
+                    byte[] buf = new byte[32 * 1024];
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                        receivedBytes += n;
+                        long now = System.currentTimeMillis();
+                        if (now - lastNotifyAt >= 250L) {
+                            lastNotifyAt = now;
+                            JSObject ev = new JSObject();
+                            ev.put("trackId", trackId);
+                            ev.put("bytesDownloaded", receivedBytes);
+                            ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
+                            int pct = totalBytes > 0L
+                                ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
+                                : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
+                            ev.put("progress", pct);
+                            notifyListeners("downloadProgress", ev);
+                        }
+                    }
+                    bos.flush();
+                } finally {
+                    conn.disconnect();
+                }
+
+                if (receivedBytes <= 1024L || !tempRaw.exists()) {
+                    call.reject("Downloaded audio file is empty");
+                    return;
+                }
+
+                int probedDuration = probeFileDurationSec(tempRaw);
+                int effectiveDuration = probedDuration > 0 ? probedDuration : passedDuration;
+
+                byte[] downloadedCoverBytes = null;
+                if (coverUrl != null && (coverUrl.startsWith("http://") || coverUrl.startsWith("https://"))) {
+                    downloadedCoverBytes = fetchSmallImageBytes(coverUrl, authToken, 1_500_000);
+                }
+
+                JSObject result = persistAudioFileFromSource(
+                    tempRaw,
+                    fileName,
+                    trackId,
+                    "",
+                    downloadedCoverBytes,
+                    lyricsText,
+                    title,
+                    artist,
+                    album,
+                    contentType,
+                    effectiveDuration
+                );
+                result.put("sizeBytes", tempRaw.length());
+                result.put("durationSec", effectiveDuration);
+                call.resolve(result);
+            } catch (Throwable e) {
+                call.reject("Failed to download audio natively: " + e.getMessage());
+            } finally {
+                if (tempRaw != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tempRaw.delete();
+                }
+            }
+        });
+    }
+
+    private int probeFileDurationSec(File audioFile) {
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        try {
+            mmr.setDataSource(audioFile.getAbsolutePath());
+            String durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (durStr != null && !durStr.isEmpty()) {
+                long ms = Long.parseLong(durStr.trim());
+                if (ms > 0L) {
+                    return (int) Math.max(1L, Math.round(ms / 1000.0));
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            try { mmr.release(); } catch (Throwable ignored) {}
+        }
+        return 0;
+    }
+
+    private byte[] fetchSmallImageBytes(String urlStr, String authToken, int maxBytes) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(urlStr);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setInstanceFollowRedirects(true);
+            if (authToken != null && !authToken.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + authToken);
+            }
+            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                try (InputStream is = new BufferedInputStream(conn.getInputStream(), 16 * 1024);
+                     ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    int total = 0;
+                    while ((n = is.read(buf)) > 0) {
+                        total += n;
+                        if (total > maxBytes) return null;
+                        bos.write(buf, 0, n);
+                    }
+                    return bos.toByteArray();
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
     }
 
     @PluginMethod
@@ -269,11 +474,13 @@ public class MediaStorePlugin extends Plugin {
                     fileName,
                     trackId,
                     coverBase64,
+                    null,
                     lyricsText,
                     title,
                     artist,
                     album,
-                    mimeType
+                    mimeType,
+                    0
                 );
                 call.resolve(ret);
             } catch (Throwable e) {
@@ -292,11 +499,13 @@ public class MediaStorePlugin extends Plugin {
         String fileName,
         String trackId,
         String coverBase64,
+        byte[] directCoverBytes,
         String lyricsText,
         String title,
         String artist,
         String album,
-        String mimeType
+        String mimeType,
+        int passedDurationSec
     ) throws Exception {
         if (fileName == null || fileName.isEmpty()) {
             fileName = "Soundify_" + System.currentTimeMillis() + ".mp3";
@@ -309,8 +518,8 @@ public class MediaStorePlugin extends Plugin {
         Context context = getContext();
         ContentResolver resolver = context.getContentResolver();
 
-        byte[] coverBytes = null;
-        if (coverBase64 != null && !coverBase64.trim().isEmpty() && coverBase64.length() <= 2_800_000) {
+        byte[] coverBytes = directCoverBytes;
+        if ((coverBytes == null || coverBytes.length == 0) && coverBase64 != null && !coverBase64.trim().isEmpty() && coverBase64.length() <= 2_800_000) {
             try {
                 String cleanCoverB64 = coverBase64.contains(",")
                     ? coverBase64.substring(coverBase64.indexOf(",") + 1)
@@ -319,6 +528,11 @@ public class MediaStorePlugin extends Plugin {
             } catch (Throwable ignored) {
                 coverBytes = null;
             }
+        }
+        int effectiveDurationSec = passedDurationSec;
+        if (effectiveDurationSec <= 0 || effectiveDurationSec == 210) {
+            int probed = probeFileDurationSec(rawSourceFile);
+            if (probed > 0) effectiveDurationSec = probed;
         }
 
         // Write ID3v2.3 tags (TIT2, TPE1, TALB, APIC cover art, USLT lyrics) into tagged temp file
@@ -382,6 +596,9 @@ public class MediaStorePlugin extends Plugin {
                     metaJson.put("title", title != null ? title : "");
                     metaJson.put("artist", artist != null ? artist : "");
                     metaJson.put("sizeBytes", readyFile.length());
+                    if (effectiveDurationSec > 0) {
+                        metaJson.put("durationSec", effectiveDurationSec);
+                    }
                     try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
                         mfos.write(metaJson.toString().getBytes(StandardCharsets.UTF_8));
                         mfos.flush();
@@ -560,6 +777,7 @@ public class MediaStorePlugin extends Plugin {
                     String fileName = f.getName();
                     String title = baseName;
                     String artist = "";
+                    int durationSec = 0;
 
                     byte[] metaBytes = readAllBytesLimited(metaFile, 64 * 1024);
                     if (metaBytes != null) {
@@ -577,6 +795,9 @@ public class MediaStorePlugin extends Plugin {
                             if (meta.has("artist") && !meta.optString("artist").isEmpty()) {
                                 artist = meta.optString("artist");
                             }
+                            if (meta.has("durationSec") && meta.optInt("durationSec", 0) > 0) {
+                                durationSec = meta.optInt("durationSec", 0);
+                            }
                         } catch (Exception ignored) {}
                     }
 
@@ -586,6 +807,9 @@ public class MediaStorePlugin extends Plugin {
                     item.put("fileName", fileName);
                     item.put("title", title);
                     item.put("artist", artist);
+                    if (durationSec > 0) {
+                        item.put("durationSec", durationSec);
+                    }
                     item.put("sizeBytes", f.length());
                     item.put("source", "private");
                     if (coverFile.exists() && coverFile.length() > 0L) {

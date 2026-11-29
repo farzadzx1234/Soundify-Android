@@ -1001,10 +1001,14 @@ export default function LibraryPage() {
 
                         <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--sf-muted)] truncate">
                           <span className="truncate">{artistTitle}</span>
-                          <span className="shrink-0 opacity-60">•</span>
-                          <span className="shrink-0 font-semibold tabular-nums">
-                            {formatDuration(record.track.durationSec || 0)}
-                          </span>
+                          {record.track.durationSec > 0 && (
+                            <>
+                              <span className="shrink-0 opacity-60">•</span>
+                              <span className="shrink-0 font-semibold tabular-nums">
+                                {formatDuration(record.track.durationSec)}
+                              </span>
+                            </>
+                          )}
                           <span className="shrink-0 opacity-60">•</span>
                           <span className="shrink-0 font-semibold tabular-nums">
                             {formatStorageSize(record.sizeBytes || 0, t, formatNum)}

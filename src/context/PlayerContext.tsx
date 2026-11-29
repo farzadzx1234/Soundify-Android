@@ -2506,7 +2506,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (!directRec) {
               directRec = await getDownloadedTrack(offlineStorageId).catch(() => null);
             }
-            if (directRec?.audioBlob && directRec.audioBlob.size > 0) {
+            if (
+              directRec?.track?.audioUrl &&
+              (directRec.track.audioUrl.startsWith("file://") || directRec.track.audioUrl.startsWith("content://"))
+            ) {
+              nativeFileUri = directRec.track.audioUrl;
+            }
+            if (!nativeFileUri && directRec?.audioBlob && directRec.audioBlob.size > 0) {
               const exported = await exportTrackToDeviceStorage(
                 trackToPlay,
                 directRec.audioBlob,
@@ -4555,8 +4561,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onLoadedMetadata = () => {
       if (audio !== getSingletonAudio() || nativeAudioActiveRef.current) return;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        const roundedDur = Math.round(audio.duration);
         durationRef.current = audio.duration;
         setDuration(audio.duration);
+        const curr = currentTrackRef.current;
+        if (curr && (curr.durationSec <= 0 || Math.abs(curr.durationSec - roundedDur) > 2)) {
+          const updatedCurr = { ...curr, durationSec: roundedDur };
+          currentTrackRef.current = updatedCurr;
+          setCurrentTrack(updatedCurr);
+          updateTrackInQueue(updatedCurr);
+          void updateDownloadedTrackMetadata(curr.id, { durationSec: roundedDur }).catch(() => false);
+        }
         broadcastLeaderState();
       }
     };
@@ -5311,6 +5326,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           durationRef.current = state.duration;
           setDuration(state.duration);
         }
+        const roundedDur = Math.round(state.duration);
+        if (curr && (curr.durationSec <= 0 || Math.abs(curr.durationSec - roundedDur) > 2)) {
+          const updatedCurr = { ...curr, durationSec: roundedDur };
+          currentTrackRef.current = updatedCurr;
+          setCurrentTrack(updatedCurr);
+          updateTrackInQueue(updatedCurr);
+          void updateDownloadedTrackMetadata(curr.id, { durationSec: roundedDur }).catch(() => false);
+        }
       }
       if (typeof state.position === "number" && Number.isFinite(state.position) && state.position >= 0) {
         const inCrossfadeGuard =
@@ -5432,7 +5455,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsub;
-  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, triggerExternalFallback]);
+  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, triggerExternalFallback, updateTrackInQueue]);
 
   // Synchronize Metadata whenever currentTrack changes
   useEffect(() => {

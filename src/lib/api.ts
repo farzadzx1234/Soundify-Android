@@ -378,7 +378,7 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
     albumFa: partial?.albumFa || (source === "youtube" ? "صوتی یوتیوب" : source === "soundcloud" ? "ساندکلود" : "اسپاتیفای"),
     genre: partial?.genre || (source === "youtube" ? "YouTube Stream" : source === "soundcloud" ? "SoundCloud Stream" : "Spotify Stream"),
     mood: partial?.mood || "Energetic",
-    durationSec: partial?.durationSec || 210,
+    durationSec: partial?.durationSec && partial.durationSec > 0 ? Math.round(partial.durationSec) : 0,
     audioUrl: resolveMediaUrl(audioUrl),
     coverUrl: resolveMediaUrl(coverUrl),
     accentColor,

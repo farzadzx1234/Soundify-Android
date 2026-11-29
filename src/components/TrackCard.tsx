@@ -153,12 +153,14 @@ export const TrackCard = memo(function TrackCard({
         />
 
         {/* Duration badge */}
-        <span
-          className="absolute top-2.5 start-2.5 z-20 pointer-events-none select-none rounded-full px-2 py-0.5 text-[11px] font-medium text-white/95 bg-black/72 shadow-sm border border-white/12"
-          dir="ltr"
-        >
-          {formatDuration(activeTrack.durationSec)}
-        </span>
+        {activeTrack.durationSec > 0 && (
+          <span
+            className="absolute top-2.5 start-2.5 z-20 pointer-events-none select-none rounded-full px-2 py-0.5 text-[11px] font-medium text-white/95 bg-black/72 shadow-sm border border-white/12"
+            dir="ltr"
+          >
+            {formatDuration(activeTrack.durationSec)}
+          </span>
+        )}
 
         {/* Clickable cover area to open player or play */}
         <button

@@ -81,6 +81,32 @@ function getMediaStorePluginNative(): {
       fileName?: string;
     }>;
   }>;
+  downloadAudioDirect?: (options: {
+    url: string;
+    trackId: string;
+    fileName: string;
+    coverUrl?: string;
+    authToken?: string;
+    appVersion?: string;
+    lyricsText?: string;
+    title: string;
+    artist: string;
+    album: string;
+    durationSec?: number;
+  }) => Promise<{
+    success: boolean;
+    alreadyExists?: boolean;
+    path?: string;
+    uri?: string;
+    privateUri?: string;
+    coverPath?: string;
+    sizeBytes?: number;
+    durationSec?: number;
+  }>;
+  addListener?: (
+    eventName: string,
+    listenerFunc: (data: { trackId?: string; progress?: number; bytesDownloaded?: number; totalBytes?: number }) => void,
+  ) => Promise<{ remove: () => Promise<void> }> | { remove: () => void };
 } | null {
   if (!isAndroidNative()) return null;
   const win =
@@ -97,6 +123,76 @@ const MAX_LOCAL_COVER_DATA_URLS = 180;
 export function getCachedLocalDeviceCoverDataUrl(trackId?: string): string | null {
   if (!trackId) return null;
   return localCoverDataUrlCache.get(trackId) || null;
+}
+
+export async function downloadTrackAudioDirectNative(options: {
+  url: string;
+  track: Track;
+  coverUrl?: string;
+  authToken?: string | null;
+  appVersion: string;
+  lyricsText?: string;
+  onProgress?: (ev: { progress: number; bytesDownloaded: number; totalBytes: number }) => void;
+}): Promise<{
+  success: boolean;
+  uri?: string;
+  privateUri?: string;
+  coverPath?: string;
+  path?: string;
+  sizeBytes: number;
+  durationSec: number;
+} | null> {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.downloadAudioDirect) return null;
+
+  let handle: { remove: () => Promise<void> | void } | null = null;
+  if (options.onProgress && typeof plugin.addListener === "function") {
+    try {
+      const sub = await plugin.addListener("downloadProgress", (ev) => {
+        if (!ev || ev.trackId !== options.track.id) return;
+        options.onProgress?.({
+          progress: typeof ev.progress === "number" ? ev.progress : 0,
+          bytesDownloaded: typeof ev.bytesDownloaded === "number" ? ev.bytesDownloaded : 0,
+          totalBytes: typeof ev.totalBytes === "number" ? ev.totalBytes : 0,
+        });
+      });
+      if (sub && typeof sub.remove === "function") {
+        handle = sub;
+      }
+    } catch {}
+  }
+
+  try {
+    const fileName = getExportFileName(options.track);
+    const res = await plugin.downloadAudioDirect({
+      url: options.url,
+      trackId: options.track.id,
+      fileName,
+      coverUrl: options.coverUrl || "",
+      authToken: options.authToken || "",
+      appVersion: options.appVersion,
+      lyricsText: options.lyricsText || "",
+      title: options.track.title || "",
+      artist: options.track.artistName || "",
+      album: options.track.album || "Soundify",
+      durationSec: options.track.durationSec || 0,
+    });
+    if (!res || !res.success) return null;
+    markTrackAsExported(options.track.id);
+    return {
+      success: true,
+      uri: res.uri,
+      privateUri: res.privateUri,
+      coverPath: res.coverPath,
+      path: res.path,
+      sizeBytes: typeof res.sizeBytes === "number" ? res.sizeBytes : 0,
+      durationSec: typeof res.durationSec === "number" ? res.durationSec : 0,
+    };
+  } finally {
+    try {
+      await handle?.remove();
+    } catch {}
+  }
 }
 
 export async function listDeviceSoundifyAudioFiles(): Promise<DeviceSoundifyAudioFile[]> {

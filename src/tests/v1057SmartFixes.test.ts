@@ -8,6 +8,8 @@ import {
   sanitizeTrackTitleAndArtist,
 } from "@/lib/smartMetadataResolver";
 import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
+import { normalizeTrack, synthesizeExternalTrack } from "@/lib/api";
+import { getAllDownloadedTrackSummaries, saveDownloadedTrack, clearAllDownloadedTracks } from "@/lib/offlineAudioStorage";
 import type { Track } from "@/lib/types";
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -137,5 +139,25 @@ describe("Home Server-Only Catalog Filter & Smart Metadata Repair", () => {
     expect(repaired.coverUrl).toBe("https://i1.sndcdn.com/artworks-jysQlrabahfl7ZRp-OH5ocg-t500x500.jpg");
 
     vi.unstubAllGlobals();
+  });
+
+  it("preserves long track durations (e.g. 12 minutes = 720s) and avoids fake 210s fallback when duration is unknown", () => {
+    const longTrack = normalizeTrack(makeTrack({ id: "t-long", title: "12 Min Track", durationSec: 720 }));
+    expect(longTrack.durationSec).toBe(720);
+
+    const unknownDurationTrack = synthesizeExternalTrack("ext-soundcloud-99", { title: "Unknown Duration" });
+    expect(unknownDurationTrack.durationSec).toBe(0);
+  });
+
+  it("summarizes downloaded tracks without holding large audioBlob buffers and preserves sizeBytesOverride", async () => {
+    await clearAllDownloadedTracks();
+    const tr = makeTrack({ id: "native-dl-1", durationSec: 720, audioUrl: "file:///data/user/0/com.soundify.app/files/soundify_offline/native-dl-1.mp3" });
+    await saveDownloadedTrack(tr, new Blob([], { type: "audio/mpeg" }), undefined, undefined, undefined, 18_500_000);
+    const summaries = await getAllDownloadedTrackSummaries();
+    const found = summaries.find((s) => s.trackId === "native-dl-1");
+    expect(found).toBeDefined();
+    expect(found?.sizeBytes).toBe(18_500_000);
+    expect(found?.track.durationSec).toBe(720);
+    await clearAllDownloadedTracks();
   });
 });

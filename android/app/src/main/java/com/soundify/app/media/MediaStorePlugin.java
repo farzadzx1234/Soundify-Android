@@ -159,8 +159,8 @@ public class MediaStorePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("uploadId", uploadId);
             call.resolve(ret);
-        } catch (Exception e) {
-            call.reject("Failed to initialize chunk upload: " + e.getMessage(), e);
+        } catch (Throwable e) {
+            call.reject("Failed to initialize chunk upload: " + e.getMessage());
         }
     }
 
@@ -183,8 +183,8 @@ public class MediaStorePlugin extends Plugin {
                 bos.flush();
             }
             call.resolve();
-        } catch (Exception e) {
-            call.reject("Failed to append chunk: " + e.getMessage(), e);
+        } catch (Throwable e) {
+            call.reject("Failed to append chunk: " + e.getMessage());
         }
     }
 
@@ -219,8 +219,8 @@ public class MediaStorePlugin extends Plugin {
                     mimeType
                 );
                 call.resolve(result);
-            } catch (Exception e) {
-                call.reject("Failed to save audio to device storage: " + e.getMessage(), e);
+            } catch (Throwable e) {
+                call.reject("Failed to save audio to device storage: " + e.getMessage());
             } finally {
                 //noinspection ResultOfMethodCallIgnored
                 tempFile.delete();
@@ -276,8 +276,8 @@ public class MediaStorePlugin extends Plugin {
                     mimeType
                 );
                 call.resolve(ret);
-            } catch (Exception e) {
-                call.reject("Failed to save audio to device storage: " + e.getMessage(), e);
+            } catch (Throwable e) {
+                call.reject("Failed to save audio to device storage: " + e.getMessage());
             } finally {
                 if (tempRaw != null) {
                     //noinspection ResultOfMethodCallIgnored
@@ -310,13 +310,13 @@ public class MediaStorePlugin extends Plugin {
         ContentResolver resolver = context.getContentResolver();
 
         byte[] coverBytes = null;
-        if (coverBase64 != null && !coverBase64.trim().isEmpty()) {
+        if (coverBase64 != null && !coverBase64.trim().isEmpty() && coverBase64.length() <= 2_800_000) {
             try {
                 String cleanCoverB64 = coverBase64.contains(",")
                     ? coverBase64.substring(coverBase64.indexOf(",") + 1)
                     : coverBase64;
                 coverBytes = Base64.decode(cleanCoverB64, Base64.DEFAULT);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 coverBytes = null;
             }
         }
@@ -329,15 +329,20 @@ public class MediaStorePlugin extends Plugin {
         }
         File taggedSource = File.createTempFile("tagged_", ".mp3", cacheDir);
         try {
-            boolean tagged = Mp3Id3Tagger.writeId3v23ToFile(
-                rawSourceFile,
-                taggedSource,
-                title != null && !title.trim().isEmpty() ? title : fileName.replaceFirst("\\.[^.]+$", ""),
-                artist != null ? artist : "",
-                album != null && !album.trim().isEmpty() ? album : "Soundify",
-                coverBytes,
-                lyricsText != null ? lyricsText : ""
-            );
+            boolean tagged = false;
+            try {
+                tagged = Mp3Id3Tagger.writeId3v23ToFile(
+                    rawSourceFile,
+                    taggedSource,
+                    title != null && !title.trim().isEmpty() ? title : fileName.replaceFirst("\\.[^.]+$", ""),
+                    artist != null ? artist : "",
+                    album != null && !album.trim().isEmpty() ? album : "Soundify",
+                    coverBytes,
+                    lyricsText != null ? lyricsText : ""
+                );
+            } catch (Throwable ignored) {
+                tagged = false;
+            }
             File readyFile = (tagged && taggedSource.exists() && taggedSource.length() > 0L) ? taggedSource : rawSourceFile;
 
             // Always persist a permanent app-private copy + cover + lyrics + metadata

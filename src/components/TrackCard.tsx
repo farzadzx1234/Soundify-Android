@@ -257,21 +257,21 @@ export const TrackCard = memo(function TrackCard({
         )}
       </div>
 
-      <div className="flex items-center justify-between gap-0.5 sm:gap-1 pt-0.5">
-        <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+      <div className="flex items-center justify-between gap-1 pt-1 min-w-0">
+        <div className="flex items-center gap-1 min-w-0 shrink">
           <button
             type="button"
             onClick={handleLike}
             aria-label={activeTrack.likedByMe ? t("liked") : t("like")}
             aria-pressed={activeTrack.likedByMe}
-            className={`sf-btn inline-flex items-center gap-1 rounded-full px-2 sm:px-3 py-1 text-[11px] sm:text-xs cursor-pointer min-h-[34px] sm:min-h-[36px] ${
+            className={`sf-btn inline-flex items-center gap-1 rounded-full px-2.5 h-8 min-h-[32px] text-[11px] cursor-pointer shrink-0 ${
               activeTrack.likedByMe
                 ? "sf-spring-pop text-rose-600 dark:text-rose-400 bg-rose-500/12 font-semibold"
                 : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
             }`}
           >
-            <HeartIcon size={14} weight={activeTrack.likedByMe ? "fill" : "regular"} aria-hidden="true" />
-            <span className="tabular-nums">{formatNum(activeTrack.likesCount)}</span>
+            <HeartIcon size={13} weight={activeTrack.likedByMe ? "fill" : "regular"} className="shrink-0" aria-hidden="true" />
+            <span className="tabular-nums truncate max-w-[52px]">{formatNum(activeTrack.likesCount)}</span>
           </button>
 
           <button
@@ -279,26 +279,26 @@ export const TrackCard = memo(function TrackCard({
             onClick={handleRepost}
             aria-label={activeTrack.repostedByMe ? t("reposted") : t("repost")}
             aria-pressed={activeTrack.repostedByMe}
-            className={`sf-btn hidden sm:inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs cursor-pointer min-h-[36px] ${
+            className={`sf-btn hidden sm:inline-flex items-center gap-1 rounded-full px-3 h-8 text-xs cursor-pointer min-h-[32px] ${
               activeTrack.repostedByMe
                 ? "sf-spring-pop text-emerald-700 dark:text-emerald-400 bg-emerald-500/12 font-semibold"
                 : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
             }`}
           >
-            <ArrowsClockwiseIcon size={15} weight={activeTrack.repostedByMe ? "bold" : "regular"} aria-hidden="true" />
+            <ArrowsClockwiseIcon size={14} weight={activeTrack.repostedByMe ? "bold" : "regular"} aria-hidden="true" />
             <span>{formatNum(activeTrack.repostsCount)}</span>
           </button>
 
           <Link
             href={getTrackDetailHref(activeTrack.id)}
             aria-label={`${t("openTrackPage")}: ${title}`}
-            className="sf-btn hidden sm:inline-flex items-center justify-center rounded-full p-2 text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] min-h-[36px] min-w-[36px]"
+            className="sf-btn hidden sm:inline-flex items-center justify-center rounded-full h-8 w-8 text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] min-h-[32px] min-w-[32px]"
           >
-            <ChatCircleTextIcon size={15} aria-hidden="true" />
+            <ChatCircleTextIcon size={14} aria-hidden="true" />
           </Link>
         </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 [&_.sf-btn]:h-8 [&_.sf-btn]:w-8 [&_.sf-btn]:min-h-[32px] [&_.sf-btn]:min-w-[32px]">
           <DownloadButton track={activeTrack} size="sm" />
           <Menu aria-label={`${title} options`} align="end" items={menuItems} />
         </div>

@@ -305,7 +305,7 @@ const BitChordBestPartButton = React.memo(function BitChordBestPartButton({
         seek(targetSec);
       }}
       aria-label={t("jumpToBestPart")}
-      className={`bc-control-btn bc-menu-glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 min-h-[36px] text-[12px] font-bold text-white border border-white/25 bg-white/14 hover:bg-white/22 shadow-[0_8px_24px_rgba(0,0,0,0.38)] cursor-pointer ${className}`}
+      className={`bc-control-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 min-h-[36px] text-[12px] font-bold !text-white border !border-white/25 !bg-white/14 hover:!bg-white/22 backdrop-blur-md shadow-[0_8px_24px_rgba(0,0,0,0.38)] cursor-pointer ${className}`}
     >
       <MusicNoteSimpleIcon size={14} weight="fill" className="text-emerald-300 shrink-0" aria-hidden="true" />
       <span>{t("bestPart")}</span>

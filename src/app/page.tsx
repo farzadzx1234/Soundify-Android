@@ -262,7 +262,6 @@ export default function HomePage() {
                     <Button
                       type="button"
                       variant="filled"
-                      tint={featured.accentColor}
                       onClick={() => {
                         void triggerHapticFeedback("playPause");
                         playTrack(featured, safeTracks);
@@ -274,7 +273,7 @@ export default function HomePage() {
                           <PlayIcon size={20} weight="fill" aria-hidden="true" />
                         )
                       }
-                      className="min-h-[44px] px-6 text-sm font-bold shadow-lg"
+                      className="min-h-[44px] px-6 text-sm font-bold shadow-[0_10px_28px_rgba(16,185,129,0.36)] !bg-emerald-500 hover:!bg-emerald-400 !text-white !border-emerald-400/50"
                     >
                       {featuredPlaying ? t("pause") : t("playNow")}
                     </Button>

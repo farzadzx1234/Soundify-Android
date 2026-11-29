@@ -368,7 +368,7 @@ export async function blobToBase64(blob: Blob): Promise<string> {
       return Buffer.from(arrayBuffer).toString("base64");
     }
     const bytes = new Uint8Array(arrayBuffer);
-    const chunkSize = 0x8000;
+    const chunkSize = 0x2000;
     const chunks: string[] = [];
     for (let i = 0; i < bytes.byteLength; i += chunkSize) {
       chunks.push(String.fromCharCode(...bytes.subarray(i, Math.min(bytes.byteLength, i + chunkSize))));
@@ -454,7 +454,7 @@ function uint8ToBase64(bytes: Uint8Array): string {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
   }
-  const subChunkSize = 0x8000;
+  const subChunkSize = 0x2000;
   const parts: string[] = [];
   for (let i = 0; i < bytes.byteLength; i += subChunkSize) {
     parts.push(String.fromCharCode(...bytes.subarray(i, Math.min(bytes.byteLength, i + subChunkSize))));

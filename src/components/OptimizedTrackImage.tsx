@@ -306,6 +306,12 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     onError?.();
   };
 
+  const showFallbackDisc =
+    hasError ||
+    !currentSrc ||
+    currentSrc === FALLBACK_PLACEHOLDER ||
+    currentSrc === FALLBACK_SVG;
+
   return (
     <div
       className="relative aspect-square w-full h-full overflow-hidden select-none"
@@ -314,7 +320,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       }}
     >
       {/* Static radial placeholder (zero idle GPU pulse/shimmer across scroll grids) */}
-      {!isLoaded && !hasError && (
+      {!isLoaded && !showFallbackDisc && (
         <div
           aria-hidden="true"
           className="absolute inset-0 z-0"
@@ -325,7 +331,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       )}
 
       {/* Ambient blurred color fill for small or non-square/letterboxed covers */}
-      {isLoaded && !hasError && coverShapeMode !== "normal" && currentSrc && (
+      {isLoaded && !showFallbackDisc && coverShapeMode !== "normal" && currentSrc && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
@@ -343,7 +349,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       )}
 
       {/* Sleek Liquid-Glass Fallback Music Disc Container on Missing/Broken Cover */}
-      {hasError && (
+      {showFallbackDisc && (
         <div
           aria-hidden="true"
           className="absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-zinc-800/95 via-zinc-900 to-black text-white/75 ring-1 ring-inset ring-white/15"
@@ -358,25 +364,27 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       )}
 
       {/* Actual Responsive Lazy-Loaded Image */}
-      <img
-        ref={imgRef}
-        src={currentSrc || undefined}
-        alt={alt}
-        width={320}
-        height={320}
-        loading={priority ? "eager" : "lazy"}
-        decoding="async"
-        fetchPriority={priority ? "high" : "auto"}
-        onLoad={handleLoad}
-        onError={handleError}
-        className={`relative z-[1] h-full w-full transition-opacity duration-200 ${
-          coverShapeMode === "small"
-            ? "object-contain p-1.5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
-            : coverShapeMode === "wide"
-              ? "object-cover scale-[1.16]"
-              : "object-cover"
-        } ${isLoaded && !hasError ? "opacity-100" : "opacity-0"} ${className}`}
-      />
+      {!showFallbackDisc && (
+        <img
+          ref={imgRef}
+          src={currentSrc || undefined}
+          alt={alt}
+          width={320}
+          height={320}
+          loading={priority ? "eager" : "lazy"}
+          decoding="async"
+          fetchPriority={priority ? "high" : "auto"}
+          onLoad={handleLoad}
+          onError={handleError}
+          className={`relative z-[1] h-full w-full transition-opacity duration-200 ${
+            coverShapeMode === "small"
+              ? "object-contain p-1.5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+              : coverShapeMode === "wide"
+                ? "object-cover scale-[1.16]"
+                : "object-cover"
+          } ${isLoaded ? "opacity-100" : "opacity-0"} ${className}`}
+        />
+      )}
     </div>
   );
 });

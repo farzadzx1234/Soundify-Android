@@ -81,7 +81,7 @@
 }
 
 /* Frosted Liquid Glass styling for secondary/glass buttons & action pills across Home, Library, Search & Settings */
-:root[data-ui-skin="bitchord"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white) {
+:root[data-ui-skin="bitchord"] .sf-btn:not([style*="var(--sf-accent)"]):not([class*="bg-emerald"]):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-white) {
   background: rgba(24, 24, 30, 0.54) !important;
   border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
   box-shadow:
@@ -91,7 +91,7 @@
   -webkit-backdrop-filter: blur(14px) saturate(1.8);
 }
 
-:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-btn:not([style*="var(--sf-accent)"]):not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-zinc-950) {
+:root[data-ui-skin="bitchord"][data-resolved-theme="light"] .sf-btn:not([style*="var(--sf-accent)"]):not([class*="bg-emerald"]):not(.bg-indigo-600):not(.bg-rose-500):not(.bg-rose-600):not(.bg-zinc-950) {
   background: rgba(255, 255, 255, 0.72) !important;
   border: 0.5px solid rgba(15, 23, 42, 0.09) !important;
   box-shadow:

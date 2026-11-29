@@ -19,7 +19,7 @@ import {
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
 import { api, ApiError, getPlaylistDetailHref } from "@/lib/api";
-import { detectPlaylistLink } from "@/lib/externalPlaylist";
+import { detectExternalMediaLink } from "@/lib/externalPlaylist";
 import { createCustomPlaylist, linkCloudPlaylistToCustom } from "@/lib/customPlaylists";
 import {
   batchDownloadTracks,
@@ -78,11 +78,11 @@ export function ExternalPlaylistImporter({
   const loadPlaylistUrl = async (rawUrl: string, forceRefresh = false) => {
     const clean = rawUrl.trim();
     if (!clean) return;
-    if (!detectPlaylistLink(clean)) {
+    if (!detectExternalMediaLink(clean)) {
       setErrorMsg(
         pickText(
-          "Please paste a valid YouTube, Spotify, or SoundCloud playlist URL.",
-          "لطفاً لینک معتبر پلی‌لیست یوتیوب، اسپاتیفای یا ساندکلود را وارد کنید.",
+          "Please paste a valid YouTube, Spotify, or SoundCloud playlist or track URL.",
+          "لطفاً لینک معتبر پلی‌لیست یا ترک یوتیوب، اسپاتیفای یا ساندکلود را وارد کنید.",
         ),
       );
       return;
@@ -138,7 +138,7 @@ export function ExternalPlaylistImporter({
 
   useEffect(() => {
     const clean = (externalUrl || "").trim();
-    if (!clean || clean === lastAutoLoadedRef.current || !detectPlaylistLink(clean)) return;
+    if (!clean || clean === lastAutoLoadedRef.current || !detectExternalMediaLink(clean)) return;
     lastAutoLoadedRef.current = clean;
     const timer = setTimeout(() => {
       setUrlInput(clean);
@@ -159,7 +159,7 @@ export function ExternalPlaylistImporter({
       const text = await navigator.clipboard.readText();
       if (text && text.trim()) {
         setUrlInput(text.trim());
-        if (detectPlaylistLink(text.trim())) {
+        if (detectExternalMediaLink(text.trim())) {
           lastAutoLoadedRef.current = text.trim();
           void loadPlaylistUrl(text.trim());
         }
@@ -321,12 +321,12 @@ export function ExternalPlaylistImporter({
               </span>
               <div>
                 <h3 className="text-sm sm:text-base font-extrabold text-[var(--sf-text)]">
-                  {pickText("Load Playlist by Link", "بارگذاری پلی‌لیست با لینک")}
+                  {pickText("Load Playlist or Track Link", "بارگذاری پلی‌لیست یا ترک با لینک")}
                 </h3>
                 <p className="text-[11px] text-[var(--sf-muted)]">
                   {pickText(
-                    "Paste a YouTube, Spotify, or SoundCloud playlist URL to play, download, or save",
-                    "لینک پلی‌لیست یوتیوب، اسپاتیفای یا ساندکلود را وارد کنید تا دقیقاً با تمام ترک‌ها باز شود",
+                    "Paste a YouTube, Spotify, or SoundCloud playlist or single track URL to play, download, or save",
+                    "لینک پلی‌لیست یا آهنگ تکی یوتیوب، اسپاتیفای یا ساندکلود را وارد کنید تا دقیقاً باز و پخش شود",
                   )}
                 </p>
               </div>
@@ -350,8 +350,8 @@ export function ExternalPlaylistImporter({
               <Input
                 type="url"
                 dir="ltr"
-                aria-label={pickText("Playlist URL", "لینک پلی‌لیست")}
-                placeholder="https://open.spotify.com/playlist/... | youtube.com/playlist?list=... | soundcloud.com/.../sets/..."
+                aria-label={pickText("Playlist or Track URL", "لینک پلی‌لیست یا ترک")}
+                placeholder="https://open.spotify.com/playlist/... | track/... | youtube.com/watch?v=... | soundcloud.com/..."
                 value={urlInput}
                 onValueChange={setUrlInput}
               />
@@ -380,7 +380,7 @@ export function ExternalPlaylistImporter({
               >
                 {loading
                   ? pickText("Loading...", "در حال دریافت...")
-                  : pickText("Load Playlist", "بارگذاری پلی‌لیست")}
+                  : pickText("Load Link", "بارگذاری لینک")}
               </Button>
             </div>
           </form>

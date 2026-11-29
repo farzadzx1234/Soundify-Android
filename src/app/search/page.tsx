@@ -32,7 +32,7 @@ import { ExternalTrackCard } from "@/components/ExternalTrackCard";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { filterSensitiveTracks, isSearchQuerySensitive } from "@/lib/contentFilter";
-import { detectPlaylistLink } from "@/lib/externalPlaylist";
+import { detectExternalMediaLink } from "@/lib/externalPlaylist";
 import { sortExternalTracksByReleaseDate } from "@/lib/externalSort";
 import type { Playlist, Track } from "@/lib/types";
 
@@ -320,7 +320,7 @@ function SearchPageInner() {
   const [playlistImporterOpen, setPlaylistImporterOpen] = useState(false);
 
   const detectedPlaylistLink = useMemo(
-    () => (canAccessGlobal && searchSource === "external" ? detectPlaylistLink(debouncedQuery) : null),
+    () => (canAccessGlobal && searchSource === "external" ? detectExternalMediaLink(debouncedQuery) : null),
     [canAccessGlobal, searchSource, debouncedQuery],
   );
   const [externalError, setExternalError] = useState<string | null>(null);
@@ -387,7 +387,7 @@ function SearchPageInner() {
   // Input change handler
   const handleInputChange = (val: string) => {
     setInputValue(val);
-    if (canAccessGlobal && searchSource !== "external" && detectPlaylistLink(val)) {
+    if (canAccessGlobal && searchSource !== "external" && detectExternalMediaLink(val)) {
       setSearchSource("external");
       setDebouncedQuery(val);
       syncUrl(val, "external", extSubSource);
@@ -460,7 +460,7 @@ function SearchPageInner() {
         return;
       }
 
-      if (!cleanQ || cleanQ.length < 2 || detectPlaylistLink(cleanQ)) {
+      if (!cleanQ || cleanQ.length < 2 || detectExternalMediaLink(cleanQ)) {
         setExternalTracks([]);
         setExternalLoading(false);
         setExternalError(null);
@@ -1078,8 +1078,8 @@ function SearchPageInner() {
               <LinkIcon size={14} weight="bold" className="text-emerald-500 shrink-0" aria-hidden="true" />
               <span>
                 {playlistImporterOpen
-                  ? pickText("Hide Playlist Link Importer", "بستن بارگذار لینک پلی‌لیست")
-                  : pickText("Load YouTube / Spotify / SoundCloud Playlist Link", "بارگذاری با لینک پلی‌لیست (یوتیوب / اسپاتیفای / ساندکلود)")}
+                  ? pickText("Hide Link Importer", "بستن بارگذار لینک")
+                  : pickText("Load YouTube / Spotify / SoundCloud Link", "بارگذاری با لینک پلی‌لیست یا ترک (یوتیوب / اسپاتیفای / ساندکلود)")}
               </span>
             </button>
           </div>

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { detectPlaylistLink } from "@/lib/externalPlaylist";
+import { detectExternalMediaLink, detectPlaylistLink } from "@/lib/externalPlaylist";
 
 describe("Android External Playlist Importer", () => {
   it("detects YouTube, YouTube Music, Spotify, and SoundCloud playlist URLs and rejects invalid URLs", () => {
@@ -25,6 +25,28 @@ describe("Android External Playlist Importer", () => {
 
     expect(detectPlaylistLink("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")).toBeNull();
     expect(detectPlaylistLink("mohsen yeganeh")).toBeNull();
+
+    // detectExternalMediaLink accepts BOTH playlists AND single track URLs
+    const spTrack = detectExternalMediaLink("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=1");
+    expect(spTrack).toEqual({
+      source: "spotify",
+      kind: "track",
+      normalizedUrl: "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+    });
+
+    const ytTrack = detectExternalMediaLink("https://youtu.be/dQw4w9WgXcQ?si=test");
+    expect(ytTrack).toEqual({
+      source: "youtube",
+      kind: "track",
+      normalizedUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    });
+
+    const scTrack = detectExternalMediaLink("https://soundcloud.com/godpoori/be-zendegi-etebar-ni");
+    expect(scTrack).toEqual({
+      source: "soundcloud",
+      kind: "track",
+      normalizedUrl: "https://soundcloud.com/godpoori/be-zendegi-etebar-ni",
+    });
   });
 
   it("wires ExternalPlaylistImporter cleanly in Search, Library, and API client", () => {
@@ -36,12 +58,13 @@ describe("Android External Playlist Importer", () => {
       path.resolve(__dirname, "../components/ExternalPlaylistImporter.tsx"),
       "utf8",
     );
+    expect(importerSrc).toContain("detectExternalMediaLink");
     expect(importerSrc).toContain("batchDownloadTracks");
     expect(importerSrc).toContain("createCustomPlaylist");
     expect(importerSrc).toContain("importExternalPlaylist");
 
     const searchSrc = fs.readFileSync(path.resolve(__dirname, "../app/search/page.tsx"), "utf8");
-    expect(searchSrc).toContain("detectPlaylistLink");
+    expect(searchSrc).toContain("detectExternalMediaLink");
     expect(searchSrc).toContain("ExternalPlaylistImporter");
 
     const librarySrc = fs.readFileSync(path.resolve(__dirname, "../app/library/page.tsx"), "utf8");

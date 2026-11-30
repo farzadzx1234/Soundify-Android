@@ -251,7 +251,13 @@ export async function searchYouTubeDirect(query: string, limit = 24): Promise<Tr
   if (cleanQ.length < 2) return [];
 
   try {
-    const res = await plugin.search({ query: cleanQ, limit });
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 4500);
+    });
+    const res = await Promise.race([
+      plugin.search({ query: cleanQ, limit }),
+      timeoutPromise,
+    ]);
     if (!res?.ok || !Array.isArray(res.results)) return null;
     return res.results
       .filter((item) => Boolean(item?.videoId && item?.title))
@@ -272,7 +278,7 @@ export async function resolveYouTubeStreamDirect(
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 7500);
+      setTimeout(() => resolve(null), forceRefresh ? 5500 : 4800);
     });
     const res = await Promise.race([
       plugin.resolveStream({ videoId: cleanId, forceRefresh }),

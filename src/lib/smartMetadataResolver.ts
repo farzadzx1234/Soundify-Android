@@ -80,7 +80,7 @@ export function isCorruptedTrackTitle(title?: string | null): boolean {
   if (/^[0-9a-f]{8,}$/i.test(raw)) return true;
   if (/^(?:ext|sc|yt|sp)[-_:\s]+\d{4,}$/i.test(raw)) return true;
   if (/^ext-(?:youtube|soundcloud|spotify)-.+$/i.test(raw)) return true;
-  if (/^(?:track|external track|audio track|song|soundify)\s*#?\d*$/i.test(raw)) return true;
+  if (/^(?:track|external track|audio track|song|soundify|spotify stream|spotify track|youtube music|youtube stream|youtube audio|soundcloud track|soundcloud stream)\s*#?\d*$/i.test(raw)) return true;
   if (/^(?:https?:\/\/|www\.)/i.test(raw)) return true;
   return false;
 }

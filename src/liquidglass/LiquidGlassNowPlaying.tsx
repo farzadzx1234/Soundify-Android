@@ -86,10 +86,16 @@ const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
 
 const GENERIC_PROVIDER_ALBUMS = new Set([
   "soundcloud",
+  "soundcloud stream",
+  "soundcloud track",
   "youtube",
   "youtube audio",
   "youtube music",
+  "youtube stream",
   "spotify",
+  "spotify stream",
+  "spotify track",
+  "external track",
   "soundify",
   "soundify offline",
   "offline",

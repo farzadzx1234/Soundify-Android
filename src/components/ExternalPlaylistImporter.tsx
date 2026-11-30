@@ -113,6 +113,9 @@ export function ExternalPlaylistImporter({
       const res = await api.fetchExternalPlaylist(clean, { limit: 80, forceRefresh });
       if (coverEnrichGenRef.current !== gen) return;
       const safeTracks = filterSensitiveTracks(res.tracks || []);
+      for (const tr of safeTracks) {
+        if (tr?.id) externalTracksCache.set(tr.id, tr);
+      }
       setLoadedPlaylist(res.playlist);
       setLoadedTracks(safeTracks);
       if (safeTracks.length === 0) {
@@ -137,18 +140,32 @@ export function ExternalPlaylistImporter({
 
         if (needCoverTracks.length > 0) {
           void (async () => {
-            for (let start = 0; start < needCoverTracks.length; start += 12) {
+            // Chunk by 24 (matches native plugin limit) with up to 2 concurrent batches
+            // so 80+ track playlists populate individual artwork in ~1-2 seconds.
+            const chunks: Track[][] = [];
+            for (let start = 0; start < needCoverTracks.length; start += 24) {
+              chunks.push(needCoverTracks.slice(start, start + 24));
+            }
+            for (let idx = 0; idx < chunks.length; idx += 2) {
               if (coverEnrichGenRef.current !== gen) return;
-              const batch = needCoverTracks.slice(start, start + 12);
-              const resolvedMap = await resolveTrackCoversBatch(
-                batch.map((t) => ({ id: t.id, title: t.title, artistName: t.artistName })),
+              const pair = chunks.slice(idx, idx + 2);
+              const maps = await Promise.all(
+                pair.map((batch) =>
+                  resolveTrackCoversBatch(
+                    batch.map((t) => ({ id: t.id, title: t.title, artistName: t.artistName })),
+                  ),
+                ),
               );
               if (coverEnrichGenRef.current !== gen) return;
-              if (Object.keys(resolvedMap).length === 0) continue;
+              const mergedCovers: Record<string, string> = {};
+              for (const m of maps) {
+                Object.assign(mergedCovers, m);
+              }
+              if (Object.keys(mergedCovers).length === 0) continue;
 
               setLoadedTracks((prev) =>
                 prev.map((tr) => {
-                  const newCover = resolvedMap[tr.id];
+                  const newCover = mergedCovers[tr.id];
                   if (!newCover) return tr;
                   const updated = { ...tr, coverUrl: newCover };
                   externalTracksCache.set(tr.id, updated);

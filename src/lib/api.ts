@@ -376,40 +376,93 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
       ? partial.audioUrl
       : `/api/stream/external?url=${encodeURIComponent(canonical || cleanId)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(rawTitle)}&artist=${encodeURIComponent(rawArtist)}&fastStart=true&appVersion=${APP_VERSION}`;
 
+  const existingCached = externalTracksCache.get(cleanId);
+  const genericProviderTitles = new Set([
+    "spotify stream",
+    "spotify track",
+    "youtube music",
+    "youtube stream",
+    "youtube audio",
+    "soundcloud track",
+    "soundcloud stream",
+    "external track",
+  ]);
+  const isGenericTitleVal = (val?: string | null) => {
+    const s = (val || "").trim().toLowerCase();
+    return !s || genericProviderTitles.has(s);
+  };
+  const existingHasRealTitle = Boolean(existingCached?.title && !isGenericTitleVal(existingCached.title));
+  const partialHasRealTitle = Boolean(partial?.title && !isGenericTitleVal(partial.title));
+  const resolvedTitle = partialHasRealTitle
+    ? partial!.title!.trim()
+    : existingHasRealTitle
+      ? existingCached!.title
+      : defaultTitle;
+  const resolvedTitleFa =
+    partial?.titleFa && !isGenericTitleVal(partial.titleFa)
+      ? partial.titleFa.trim()
+      : existingCached?.titleFa && !isGenericTitleVal(existingCached.titleFa)
+        ? existingCached.titleFa
+        : resolvedTitle;
+  const resolvedArtist =
+    partial?.artistName && partial.artistName !== "Spotify" && partial.artistName !== "YouTube"
+      ? partial.artistName
+      : existingCached?.artistName || defaultArtist;
+  const resolvedArtistFa =
+    partial?.artistNameFa && partial.artistNameFa !== "اسپاتیفای"
+      ? partial.artistNameFa
+      : existingCached?.artistNameFa || resolvedArtist;
+  const resolvedCover =
+    partial?.coverUrl && !partial.coverUrl.includes("unsplash")
+      ? partial.coverUrl
+      : existingCached?.coverUrl || coverUrl;
+
+  const restPartial: Partial<Track> = partial ? { ...partial } : {};
+  delete restPartial.title;
+  delete restPartial.titleFa;
+  delete restPartial.artistName;
+  delete restPartial.artistNameFa;
+  delete restPartial.coverUrl;
+  delete restPartial.audioUrl;
+  delete restPartial.genre;
+  delete restPartial.qualityLabel;
+
   const track: Track = {
     id: cleanId,
-    title: partial?.title || defaultTitle,
-    titleFa: partial?.titleFa || partial?.title || defaultTitle,
-    artistId: partial?.artistId || `ext-artist-${source}`,
-    artistName: partial?.artistName || defaultArtist,
-    artistNameFa: partial?.artistNameFa || partial?.artistName || defaultArtist,
+    artistId: existingCached?.artistId || `ext-artist-${source}`,
     artistAvatarColor: accentColor,
-    album: partial?.album || (source === "youtube" ? "YouTube Audio" : source === "soundcloud" ? "SoundCloud" : "Spotify"),
-    albumFa: partial?.albumFa || (source === "youtube" ? "صوتی یوتیوب" : source === "soundcloud" ? "ساندکلود" : "اسپاتیفای"),
-    genre: partial?.genre || (source === "youtube" ? "YouTube Stream" : source === "soundcloud" ? "SoundCloud Stream" : "Spotify Stream"),
-    mood: partial?.mood || "Energetic",
-    durationSec: partial?.durationSec && partial.durationSec > 0 ? Math.round(partial.durationSec) : 0,
-    audioUrl: resolveMediaUrl(audioUrl),
-    coverUrl: resolveMediaUrl(coverUrl),
+    album: existingCached?.album || (source === "youtube" ? "YouTube Audio" : source === "soundcloud" ? "SoundCloud" : "Spotify"),
+    albumFa: existingCached?.albumFa || (source === "youtube" ? "صوتی یوتیوب" : source === "soundcloud" ? "ساندکلود" : "اسپاتیفای"),
+    mood: existingCached?.mood || "Energetic",
+    durationSec: partial?.durationSec && partial.durationSec > 0 ? Math.round(partial.durationSec) : (existingCached?.durationSec || 0),
     accentColor,
-    waveform: generateExternalWaveform(cleanId + (partial?.title || defaultTitle)),
-    hasLyrics: false,
-    lyricsSource: "none",
-    lyricsOffsetMs: 0,
-    playsCount: 0,
-    likesCount: 0,
-    repostsCount: 0,
-    likedByMe: false,
-    repostedByMe: false,
-    uploadedBy: null,
-    createdAt: new Date().toISOString(),
+    waveform: generateExternalWaveform(cleanId + resolvedTitle),
+    hasLyrics: existingCached?.hasLyrics ?? false,
+    lyricsSource: existingCached?.lyricsSource ?? "none",
+    lyricsOffsetMs: existingCached?.lyricsOffsetMs ?? 0,
+    playsCount: existingCached?.playsCount ?? 0,
+    likesCount: existingCached?.likesCount ?? 0,
+    repostsCount: existingCached?.repostsCount ?? 0,
+    likedByMe: existingCached?.likedByMe ?? false,
+    repostedByMe: existingCached?.repostedByMe ?? false,
+    uploadedBy: existingCached?.uploadedBy ?? null,
+    createdAt: existingCached?.createdAt ?? new Date().toISOString(),
     source,
-    pageUrl: canonical || undefined,
-    qualityLabel: source === "youtube" ? "YouTube High" : source === "soundcloud" ? "SoundCloud HQ" : "Spotify Stream",
-    ...partial,
+    pageUrl: partial?.pageUrl || existingCached?.pageUrl || canonical || undefined,
+    ...restPartial,
+    title: resolvedTitle,
+    titleFa: resolvedTitleFa,
+    artistName: resolvedArtist,
+    artistNameFa: resolvedArtistFa,
+    audioUrl: resolveMediaUrl(audioUrl),
+    coverUrl: resolveMediaUrl(resolvedCover),
+    genre: partial?.genre || existingCached?.genre || (source === "youtube" ? "YouTube Stream" : source === "soundcloud" ? "SoundCloud Stream" : "Spotify"),
+    qualityLabel: source === "youtube" ? "YouTube High" : source === "soundcloud" ? "SoundCloud HQ" : "Spotify High",
   };
 
-  externalTracksCache.set(cleanId, track);
+  if (partialHasRealTitle || !existingHasRealTitle) {
+    externalTracksCache.set(cleanId, track);
+  }
   return track;
 }
 
@@ -582,40 +635,50 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
       }
       const finalTitle = foundOembedTitle || !isInitiallyGenericTitle ? effectiveTitle : bestMatch.title;
       const finalArtist = effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : bestMatch.artistName;
-      let finalCover =
+      // Do NOT await remote cover search on the critical playback path; use existing artwork
+      // or YouTube match thumbnail immediately so audio starts without network cover stalls.
+      const cleanExistingCover =
         effectiveCover && !effectiveCover.includes("unsplash") && !effectiveCover.includes("/api/stream/external-cover")
           ? effectiveCover
           : "";
-      if (!finalCover) {
-        try {
-          const enrichedMap = await resolveTrackCoversBatch([
-            { id: track.id, title: finalTitle, artistName: finalArtist },
-          ]);
-          if (enrichedMap[track.id]) {
-            finalCover = enrichedMap[track.id];
-          }
-        } catch {}
-      }
-      if (!finalCover) {
-        finalCover =
-          effectiveCover && !effectiveCover.includes("unsplash")
-            ? effectiveCover
-            : bestMatch.coverUrl;
-      }
+      const finalCover = cleanExistingCover || bestMatch.coverUrl || effectiveCover || "";
+      const resolvedTitleFa =
+        track.titleFa && track.titleFa.trim().toLowerCase() !== "spotify stream" && track.titleFa.trim().toLowerCase() !== "spotify track"
+          ? track.titleFa
+          : finalTitle;
 
       const resolved: Track = {
         ...track,
         title: finalTitle,
+        titleFa: resolvedTitleFa,
         artistName: finalArtist,
+        artistNameFa:
+          track.artistNameFa && track.artistNameFa !== "اسپاتیفای"
+            ? track.artistNameFa
+            : finalArtist,
         coverUrl: finalCover,
         audioUrl: bestMatch.audioUrl,
         pageUrl: bestMatch.pageUrl || track.pageUrl,
+        genre: track.genre && track.genre !== "Spotify Stream" ? track.genre : "Spotify",
         qualityLabel: "Spotify High",
         durationSec: bestMatch.durationSec || track.durationSec,
         waveform: bestMatch.waveform || track.waveform,
       };
       externalTracksCache.set(track.id, resolved);
       streamResolutionCache.set(track.id, { track: resolved, resolvedAt: Date.now() });
+      if (!cleanExistingCover) {
+        // Hydrate crisp square cover asynchronously without blocking audio startup.
+        void resolveTrackCoversBatch([{ id: track.id, title: finalTitle, artistName: finalArtist }])
+          .then((enrichedMap) => {
+            const crispCover = enrichedMap[track.id];
+            if (crispCover) {
+              const updated = { ...resolved, coverUrl: crispCover };
+              externalTracksCache.set(track.id, updated);
+              streamResolutionCache.set(track.id, { track: updated, resolvedAt: Date.now() });
+            }
+          })
+          .catch(() => {});
+      }
       return resolved;
     }
   } catch {}
@@ -1017,9 +1080,22 @@ export function normalizeTrack(track: Track): Track {
       : typeof track.explicit === "boolean"
         ? track.explicit
         : undefined;
+  const cleanTitle = typeof track.title === "string" ? track.title : String(track.title ?? "");
+  const rawTitleFa = typeof track.titleFa === "string" ? track.titleFa.trim() : "";
+  const lowerTitleFa = rawTitleFa.toLowerCase();
+  const isGenericTitleFa =
+    !rawTitleFa ||
+    lowerTitleFa === "spotify stream" ||
+    lowerTitleFa === "spotify track" ||
+    lowerTitleFa === "youtube music" ||
+    lowerTitleFa === "youtube stream" ||
+    lowerTitleFa === "soundcloud track" ||
+    lowerTitleFa === "external track";
+  const resolvedTitleFa = isGenericTitleFa && cleanTitle ? cleanTitle : (track.titleFa || cleanTitle);
   return {
     ...track,
-    title: typeof track.title === "string" ? track.title : String(track.title ?? ""),
+    title: cleanTitle,
+    titleFa: resolvedTitleFa,
     artistName: typeof track.artistName === "string" ? track.artistName : String(track.artistName ?? ""),
     audioUrl: resolveMediaUrl(typeof track.audioUrl === "string" ? track.audioUrl : ""),
     coverUrl: resolveMediaUrl(typeof track.coverUrl === "string" ? track.coverUrl : ""),

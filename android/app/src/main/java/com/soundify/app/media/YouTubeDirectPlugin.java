@@ -62,7 +62,9 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final String WEB_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(4);
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(6);
+    private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(8);
+    private static final ExecutorService PREFETCH_EXECUTOR = Executors.newFixedThreadPool(2);
 
     private static final Pattern SC_ASSET_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"'\\s]+\\.js");
     private static final Pattern SC_CLIENT_ID_QUOTE = Pattern.compile("client_id\\s*[:=]\\s*\"([a-zA-Z0-9]{20,40})\"");
@@ -836,9 +838,15 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
 
-        final String visitorData = getYouTubeVisitorData(ctx, false);
+        // Probe all profiles in parallel on PROBE_EXECUTOR (never IO_EXECUTOR, which outer callers occupy).
+        // Do not block resolveYouTubeInternal on a cold visitorData fetch; IOS works without it and
+        // warm cache populates asynchronously.
+        final String visitorData = cachedVisitorData;
+        if (visitorData == null || visitorData.isEmpty()) {
+            PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(ctx, false));
+        }
         CachedStream resolved = null;
-        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(IO_EXECUTOR);
+        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
         List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
 
         for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
@@ -846,9 +854,14 @@ public class YouTubeDirectPlugin extends Plugin {
         }
 
         try {
+            long deadlineMs = System.currentTimeMillis() + 5000L;
             for (int i = 0; i < PLAYER_PROFILES.length; i++) {
+                long remainingMs = Math.max(250L, deadlineMs - System.currentTimeMillis());
                 try {
-                    Future<CachedStream> finished = ecs.take();
+                    Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (finished == null) {
+                        break;
+                    }
                     CachedStream attempt = finished.get();
                     if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
                         resolved = attempt;
@@ -1156,7 +1169,7 @@ public class YouTubeDirectPlugin extends Plugin {
             CachedStream cached = STREAM_CACHE.get(videoId);
             if ((cached == null || System.currentTimeMillis() >= cached.expiresAtMs)
                 && INFLIGHT_PREFETCH.add("yt:" + videoId)) {
-                IO_EXECUTOR.execute(() -> {
+                PREFETCH_EXECUTOR.execute(() -> {
                     try {
                         resolveYouTubeInternal(appCtx, videoId, false);
                     } finally {
@@ -1170,7 +1183,7 @@ public class YouTubeDirectPlugin extends Plugin {
             CachedSoundCloudStream cached = SC_STREAM_CACHE.get(soundcloudUrl);
             if ((cached == null || System.currentTimeMillis() >= cached.expiresAtMs)
                 && INFLIGHT_PREFETCH.add("sc:" + soundcloudUrl)) {
-                IO_EXECUTOR.execute(() -> {
+                PREFETCH_EXECUTOR.execute(() -> {
                     try {
                         resolveSoundCloudInternal(appCtx, soundcloudUrl, false);
                     } finally {

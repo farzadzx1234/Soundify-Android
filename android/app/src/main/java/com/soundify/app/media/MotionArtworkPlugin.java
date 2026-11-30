@@ -87,7 +87,8 @@ public class MotionArtworkPlugin extends Plugin {
     private static final String APPLE_JWT_PREFS = "soundify_apple_motion";
     private static final String APPLE_PREF_JWT = "apple_jwt";
     private static final String APPLE_PREF_EXP = "apple_jwt_exp";
-    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(3);
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(6);
+    private static final ExecutorService COVER_BATCH_EXECUTOR = Executors.newFixedThreadPool(8);
 
     private static final Pattern APPLE_ALBUM_ID_PATTERN = Pattern.compile("/album/(?:[^/]+/)?(\\d+)");
     private static final Pattern ARTIST_SUFFIX_PATTERN = Pattern.compile(
@@ -483,6 +484,9 @@ public class MotionArtworkPlugin extends Plugin {
         }
 
         if (wanted.size() == 1) return true;
+        // Catalog APIs (Deezer / Apple Music) often credit only the primary lead artist on tracks
+        // whose Spotify credits list multiple featured collaborators ("CAPE, JXNDRO, Sayfalse").
+        if (primaryMatched && gotArtists.size() <= 1) return true;
 
         String hitTitleNorm = hitTitleRaw != null ? normalizeForMatch(hitTitleRaw) : "";
         for (int i = 0; i < wanted.size(); i++) {
@@ -2073,51 +2077,65 @@ public class MotionArtworkPlugin extends Plugin {
 
         String resolvedCover = "";
         boolean responded = false;
+        List<String> wantedArtists = splitArtists(artist);
+        String primaryArtist = (!genericArtist && !wantedArtists.isEmpty()) ? wantedArtists.get(0) : "";
         String q = (genericArtist ? title : (artist + " " + title)).trim();
+        String primaryQuery = (!genericArtist && !primaryArtist.isEmpty() && wantedArtists.size() > 1)
+            ? (primaryArtist + " " + title).trim()
+            : q;
 
-        // 1. Primary: Deezer Search API (fast 500px/1000px square artwork, zero auth)
-        try {
-            String dzUrl = DEEZER_API_URL + "/search?q=" + URLEncoder.encode(q, "UTF-8") + "&limit=5";
-            String dzBody = httpGet(dzUrl, headers, 4000, 6000);
-            if (dzBody != null && !dzBody.isEmpty()) {
-                responded = true;
-                JSONArray data = new JSONObject(dzBody).optJSONArray("data");
-                if (data != null && data.length() > 0) {
-                    String exactCover = "";
-                    String artistCover = "";
-                    for (int i = 0; i < data.length(); i++) {
-                        JSONObject item = data.optJSONObject(i);
-                        if (item == null) continue;
-                        JSONObject alb = item.optJSONObject("album");
-                        if (alb == null) continue;
-                        String candCover = alb.optString("cover_big", "");
-                        if (candCover.isEmpty()) candCover = alb.optString("cover_xl", "");
-                        if (!candCover.startsWith("http")) continue;
+        // 1. Primary: Deezer Search API (fast 500px/1000px square artwork, zero auth).
+        // Start directly with primaryArtist query on multi-artist collab tracks because Deezer often
+        // indexes under the lead artist alone and full comma-separated queries can miss or stall.
+        String[] deezerQueries = primaryQuery.equals(q) ? new String[]{q} : new String[]{primaryQuery, q};
+        for (String dzQuery : deezerQueries) {
+            if (!resolvedCover.isEmpty()) break;
+            try {
+                String dzUrl = DEEZER_API_URL + "/search?q=" + URLEncoder.encode(dzQuery, "UTF-8") + "&limit=5";
+                String dzBody = httpGet(dzUrl, headers, 3500, 5000);
+                if (dzBody != null && !dzBody.isEmpty()) {
+                    responded = true;
+                    JSONArray data = new JSONObject(dzBody).optJSONArray("data");
+                    if (data != null && data.length() > 0) {
+                        String exactCover = "";
+                        String artistCover = "";
+                        for (int i = 0; i < data.length(); i++) {
+                            JSONObject item = data.optJSONObject(i);
+                            if (item == null) continue;
+                            JSONObject alb = item.optJSONObject("album");
+                            if (alb == null) continue;
+                            String candCover = alb.optString("cover_big", "");
+                            if (candCover.isEmpty()) candCover = alb.optString("cover_xl", "");
+                            if (!candCover.startsWith("http")) continue;
 
-                        String gotTitle = normalizeForMatch(item.optString("title", ""));
-                        JSONObject artObj = item.optJSONObject("artist");
-                        String gotArtist = artObj != null ? artObj.optString("name", "") : "";
-                        boolean artistOk = genericArtist || isArtistMatch(artist, splitArtists(gotArtist));
-                        boolean titleOk = hasSharedNormalizedWord(titleNorm, gotTitle);
+                            String gotTitle = normalizeForMatch(item.optString("title", ""));
+                            JSONObject artObj = item.optJSONObject("artist");
+                            String gotArtist = artObj != null ? artObj.optString("name", "") : "";
+                            List<String> gotSplit = splitArtists(gotArtist);
+                            boolean titleOk = hasSharedNormalizedWord(titleNorm, gotTitle);
+                            boolean artistOk = genericArtist
+                                || isArtistMatch(artist, gotSplit)
+                                || (titleOk && !primaryArtist.isEmpty() && isArtistMatch(primaryArtist, gotSplit));
 
-                        if (artistOk && titleOk) {
-                            exactCover = candCover;
-                            break;
+                            if (artistOk && titleOk) {
+                                exactCover = candCover;
+                                break;
+                            }
+                            if (artistOk && artistCover.isEmpty()) {
+                                artistCover = candCover;
+                            }
                         }
-                        if (artistOk && artistCover.isEmpty()) {
-                            artistCover = candCover;
-                        }
+                        resolvedCover = !exactCover.isEmpty() ? exactCover : artistCover;
                     }
-                    resolvedCover = !exactCover.isEmpty() ? exactCover : artistCover;
                 }
-            }
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
+        }
 
         // 2. Fallback: Apple Music / iTunes Search API
         if (resolvedCover.isEmpty()) {
             try {
-                String itUrl = ITUNES_SEARCH_URL + "?term=" + URLEncoder.encode(q, "UTF-8") + "&entity=song&limit=3";
-                String itBody = httpGet(itUrl, headers, 4000, 6000);
+                String itUrl = ITUNES_SEARCH_URL + "?term=" + URLEncoder.encode(primaryQuery, "UTF-8") + "&entity=song&limit=5";
+                String itBody = httpGet(itUrl, headers, 3500, 5000);
                 if (itBody != null && !itBody.isEmpty()) {
                     responded = true;
                     JSONArray res = new JSONObject(itBody).optJSONArray("results");
@@ -2129,8 +2147,12 @@ public class MotionArtworkPlugin extends Plugin {
                             if (!art.startsWith("http")) continue;
                             String gotArtist = item.optString("artistName", "");
                             String gotTitle = normalizeForMatch(item.optString("trackName", ""));
-                            boolean artistOk = genericArtist || isArtistMatch(artist, splitArtists(gotArtist));
-                            if (artistOk || hasSharedNormalizedWord(titleNorm, gotTitle)) {
+                            List<String> gotSplit = splitArtists(gotArtist);
+                            boolean titleOk = hasSharedNormalizedWord(titleNorm, gotTitle);
+                            boolean artistOk = genericArtist
+                                || isArtistMatch(artist, gotSplit)
+                                || (titleOk && !primaryArtist.isEmpty() && isArtistMatch(primaryArtist, gotSplit));
+                            if (artistOk && titleOk) {
                                 resolvedCover = art.replaceAll("\\d+x\\d+bb", "600x600bb");
                                 break;
                             }
@@ -2184,7 +2206,9 @@ public class MotionArtworkPlugin extends Plugin {
             final Map<String, String> headers = new HashMap<>();
             headers.put("User-Agent", CANVAS_UA);
             final Map<String, String> resolvedMap = new ConcurrentHashMap<>();
-            CompletionService<Void> ecs = new ExecutorCompletionService<>(IO_EXECUTOR);
+            // Isolate inner cover resolution tasks on COVER_BATCH_EXECUTOR so outer IO_EXECUTOR
+            // threads never deadlock when waiting on concurrent track/artist lookups.
+            CompletionService<Void> ecs = new ExecutorCompletionService<>(COVER_BATCH_EXECUTOR);
             List<Future<Void>> futures = new ArrayList<>(items.size());
 
             for (final String[] entry : items) {
@@ -2197,10 +2221,19 @@ public class MotionArtworkPlugin extends Plugin {
                 }));
             }
 
+            long deadlineMs = System.currentTimeMillis() + 6500L;
             for (int i = 0; i < futures.size(); i++) {
+                long remainingMs = Math.max(200L, deadlineMs - System.currentTimeMillis());
                 try {
-                    ecs.take().get();
+                    Future<Void> done = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    if (done == null) break;
+                    done.get();
                 } catch (Throwable ignored) {}
+            }
+            for (Future<Void> f : futures) {
+                if (!f.isDone()) {
+                    f.cancel(true);
+                }
             }
 
             JSObject covers = new JSObject();

@@ -512,7 +512,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                     playTrack(topRelease.tracks[0], topRelease.tracks, 0, true, `artist:${artistName}`);
                   }
                 }}
-                className="flex items-center gap-3.5 rounded-[22px] p-2.5 pe-4 bg-white/85 dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.11] shadow-[0_10px_28px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.34)] backdrop-blur-xl hover:bg-white dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
+                className="flex items-center gap-3.5 rounded-[22px] p-2.5 pe-4 bg-white/85 dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.11] shadow-[0_10px_28px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.34)] hover:bg-white dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
               >
                 <div className="h-[84px] w-[84px] rounded-[16px] overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black/10 dark:bg-white/5">
                   <OptimizedTrackImage

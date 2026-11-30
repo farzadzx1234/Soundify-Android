@@ -59,7 +59,7 @@ export function LiquidGlassBackdrop() {
 
       {/* Light Mode Subtle Atmospheric Tint */}
       <div
-        className="sf-lg-ambient-breathe block dark:hidden absolute -top-[15%] inset-x-[-10%] h-[55vh] opacity-20 transition-opacity duration-700"
+        className="md:sf-lg-ambient-breathe block dark:hidden absolute -top-[15%] inset-x-[-10%] h-[55vh] opacity-20 transition-opacity duration-700"
         style={{
           backgroundImage: `radial-gradient(ellipse 75% 65% at 25% 20%, ${palette.primaryHex}33, transparent 70%), radial-gradient(ellipse 70% 60% at 78% 18%, ${palette.secondaryHex}28, transparent 72%)`,
         }}

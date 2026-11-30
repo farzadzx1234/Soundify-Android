@@ -1180,7 +1180,7 @@ export function LiquidGlassNowPlaying() {
           className="hidden md:block h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
         />
         <div
-          className="sf-lg-ambient-breathe absolute inset-0 transition-opacity duration-500"
+          className="md:sf-lg-ambient-breathe absolute inset-0 transition-opacity duration-500"
           style={{
             backgroundImage: `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`,
           }}

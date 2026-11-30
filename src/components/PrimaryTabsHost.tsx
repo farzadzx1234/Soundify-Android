@@ -84,6 +84,31 @@ function renderTabComponent(tab: PrimaryTabRoute): React.ReactNode {
   }
 }
 
+const TabPane = React.memo(
+  function TabPane({
+    tab,
+    active,
+    enterClassName,
+  }: {
+    tab: PrimaryTabRoute;
+    active: boolean;
+    enterClassName: string;
+  }) {
+    return (
+      <div
+        style={{
+          display: active ? "block" : "none",
+          contain: active ? "layout style" : "strict",
+        }}
+        className={active ? enterClassName : undefined}
+      >
+        {renderTabComponent(tab)}
+      </div>
+    );
+  },
+  (prev, next) => prev.active === next.active && !next.active,
+);
+
 export function PrimaryTabsHost({
   effectivePathname,
   children,
@@ -121,18 +146,14 @@ export function PrimaryTabsHost({
 
   return (
     <>
-      {visitedTabs.map((tab) => {
-        const isCurrent = tab === activeTab;
-        return (
-          <div
-            key={tab}
-            style={{ display: isCurrent ? "block" : "none", contain: "layout style" }}
-            className={isCurrent ? enterClassName : undefined}
-          >
-            {renderTabComponent(tab)}
-          </div>
-        );
-      })}
+      {visitedTabs.map((tab) => (
+        <TabPane
+          key={tab}
+          tab={tab}
+          active={tab === activeTab}
+          enterClassName={enterClassName}
+        />
+      ))}
       {activeTab === null && (
         <div key={effectivePathname} className={enterClassName}>
           {children}

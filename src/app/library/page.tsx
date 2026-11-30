@@ -7,6 +7,8 @@ import {
   ArrowCircleDownIcon,
   ArrowLineDownIcon,
   BookmarkSimpleIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
   CheckCircleIcon,
   CheckSquareIcon,
   CircleNotchIcon,
@@ -38,6 +40,7 @@ import { usePlayer } from "@/context/PlayerContext";
 import { useDownloadedTracks, useActiveDownloads } from "@/lib/downloadManager";
 import { exportTrackToDeviceStorage, getExportedTrackIds, listAllDeviceMusicTracks } from "@/lib/mediaExport";
 import { isAndroidNative } from "@/lib/androidBridge";
+import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
 import {
   createCustomPlaylist,
@@ -57,6 +60,8 @@ import { ExternalPlaylistImporter } from "@/components/ExternalPlaylistImporter"
 import type { Playlist, Track } from "@/lib/types";
 
 type LibraryTab = "downloaded" | "local" | "liked" | "reposts" | "playlists" | "history";
+
+const LIBRARY_GRID_PER_PAGE = 16;
 
 function formatStorageSize(
   bytes: number,
@@ -105,6 +110,8 @@ export default function LibraryPage() {
   // Downloaded tab local search, view mode, device export & batch selection
   const [downloadSearchQuery, setDownloadSearchQuery] = useState("");
   const [downloadViewMode, setDownloadViewMode] = useState<"list" | "grid">("list");
+  const [downloadGridPage, setDownloadGridPage] = useState(0);
+  const [activeGridPage, setActiveGridPage] = useState(0);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
   const [exportedTrackIds, setExportedTrackIds] = useState<Set<string>>(() => getExportedTrackIds());
@@ -413,6 +420,90 @@ export default function LibraryPage() {
 
   const filteredDownloadedTrackObjects = filteredDownloadedTracks.map((r) => r.track);
 
+  const renderGridPagination = (
+    totalItems: number,
+    page: number,
+    onSelectPage: (next: number) => void,
+    scrollElementId: string,
+    ariaLabel: string,
+  ) => {
+    const totalPages = Math.max(1, Math.ceil(totalItems / LIBRARY_GRID_PER_PAGE));
+    if (totalPages <= 1) return null;
+    const activePage = Math.min(page, totalPages - 1);
+    const maxButtons = 5;
+    let startPage = Math.max(0, activePage - Math.floor(maxButtons / 2));
+    const endPage = Math.min(totalPages, startPage + maxButtons);
+    if (endPage - startPage < maxButtons) {
+      startPage = Math.max(0, endPage - maxButtons);
+    }
+    const visiblePages = Array.from({ length: endPage - startPage }, (_, i) => startPage + i);
+    const selectTab = (nextIdx: number) => {
+      void triggerHapticFeedback("selection");
+      onSelectPage(nextIdx);
+      if (typeof document !== "undefined") {
+        document.getElementById(scrollElementId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+
+    return (
+      <div className="flex justify-center pt-2">
+        <div
+          role="tablist"
+          aria-label={ariaLabel}
+          className="sf-lg-pill-glass inline-flex items-center gap-1 rounded-full p-1"
+        >
+          <button
+            type="button"
+            disabled={activePage === 0}
+            onClick={() => selectTab(Math.max(0, activePage - 1))}
+            aria-label={pickText("Previous page", "صفحه قبلی")}
+            className="sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+          >
+            {lang === "fa" ? (
+              <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
+            ) : (
+              <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />
+            )}
+          </button>
+
+          {visiblePages.map((idx) => {
+            const isActive = idx === activePage;
+            return (
+              <button
+                key={idx}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => selectTab(idx)}
+                className={`sf-lg-control-btn h-8 min-w-[32px] px-2.5 rounded-full text-xs font-bold tabular-nums transition-all cursor-pointer select-none ${
+                  isActive
+                    ? "sf-lg-tab-lens-pill text-slate-950 dark:text-white shadow-sm"
+                    : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
+                }`}
+              >
+                {formatNum(idx + 1)}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            disabled={activePage >= totalPages - 1}
+            onClick={() => selectTab(Math.min(totalPages - 1, activePage + 1))}
+            aria-label={pickText("Next page", "صفحه بعدی")}
+            className="sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+          >
+            {lang === "fa" ? (
+              <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />
+            ) : (
+              <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const personalizedMixes = React.useMemo(
     () =>
       buildPersonalizedMixes(
@@ -432,6 +523,20 @@ export default function LibraryPage() {
         : tab === "reposts"
           ? repostedTracks
           : historyTracks;
+
+  const downloadTotalPages = Math.max(1, Math.ceil(filteredDownloadedTrackObjects.length / LIBRARY_GRID_PER_PAGE));
+  const activeDownloadGridPage = Math.min(downloadGridPage, downloadTotalPages - 1);
+  const pagedDownloadTracks = filteredDownloadedTrackObjects.slice(
+    activeDownloadGridPage * LIBRARY_GRID_PER_PAGE,
+    (activeDownloadGridPage + 1) * LIBRARY_GRID_PER_PAGE,
+  );
+
+  const activeTracksTotalPages = Math.max(1, Math.ceil(activeTracks.length / LIBRARY_GRID_PER_PAGE));
+  const activeLibraryGridPage = Math.min(activeGridPage, activeTracksTotalPages - 1);
+  const pagedActiveTracks = activeTracks.slice(
+    activeLibraryGridPage * LIBRARY_GRID_PER_PAGE,
+    (activeLibraryGridPage + 1) * LIBRARY_GRID_PER_PAGE,
+  );
 
   const handlePlayAll = () => {
     if (activeTracks.length > 0) {
@@ -638,7 +743,7 @@ export default function LibraryPage() {
           </Glass>
         ) : tab === "downloaded" ? (
           /* Downloaded Tracks Section with Minimal Unified Sub-bar */
-          <div className="space-y-4">
+          <div id="sf-library-downloads-top" className="space-y-4">
             {activeDownloads.length > 0 && (
               <div className="sf-content-card rounded-[24px] p-4 space-y-2.5 border border-emerald-500/25">
                 <div className="flex items-center justify-between">
@@ -787,7 +892,7 @@ export default function LibraryPage() {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
                   {selectedTrackIds.size > 0 && (
                     <>
                       <Button
@@ -802,7 +907,7 @@ export default function LibraryPage() {
                             <ArrowLineDownIcon size={14} weight="bold" />
                           )
                         }
-                        className="!min-h-[34px] !px-3 text-xs font-semibold"
+                        className="!min-h-[34px] !px-3 text-xs font-semibold shrink-0"
                         title={t("saveToDevice")}
                       >
                         {exportAllRunning
@@ -816,10 +921,13 @@ export default function LibraryPage() {
                         destructive
                         onClick={() => void handleDeleteSelected()}
                         icon={<TrashIcon size={14} aria-hidden="true" />}
-                        className="!min-h-[34px] !px-3 text-xs font-semibold"
+                        className="!min-h-[34px] !px-3 text-xs font-semibold shrink-0"
                       >
                         {confirmDeleteSelected
-                          ? t("deleteSelectedConfirm")
+                          ? pickText(
+                              `Confirm Delete (${formatNum(selectedTrackIds.size)})`,
+                              `تایید حذف (${formatNum(selectedTrackIds.size)})`,
+                            )
                           : `${t("deleteSelected")} (${formatNum(selectedTrackIds.size)})`}
                       </Button>
                     </>
@@ -842,7 +950,7 @@ export default function LibraryPage() {
                 <div className="pt-1 flex justify-center">
                   <Link
                     href="/search"
-                    className="sf-btn inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-[var(--sf-accent)] px-5 py-2 text-xs font-bold text-white dark:text-zinc-950 shadow-sm active:scale-[0.97] transition-all"
+                    className="sf-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 px-5 py-2 text-xs font-bold shadow-sm active:scale-[0.97] transition-all"
                   >
                     <MagnifyingGlassIcon size={15} weight="bold" aria-hidden="true" />
                     <span>{pickText("Discover & Download Music", "جستجو و دانلود آهنگ")}</span>
@@ -1069,13 +1177,22 @@ export default function LibraryPage() {
                 })}
               </div>
             ) : (
-              <VirtualizedTrackGrid
-                tracks={filteredDownloadedTrackObjects}
-                queue={filteredDownloadedTrackObjects}
-                playlists={playlists}
-                onTrackUpdated={handleTrackUpdated}
-                className="pb-4"
-              />
+              <div className="space-y-4">
+                <VirtualizedTrackGrid
+                  tracks={pagedDownloadTracks}
+                  queue={filteredDownloadedTrackObjects}
+                  playlists={playlists}
+                  threshold={24}
+                  onTrackUpdated={handleTrackUpdated}
+                />
+                {renderGridPagination(
+                  filteredDownloadedTrackObjects.length,
+                  activeDownloadGridPage,
+                  setDownloadGridPage,
+                  "sf-library-downloads-top",
+                  pickText("Downloaded track pages", "صفحات آهنگ‌های دانلودشده"),
+                )}
+              </div>
             )}
           </div>
         ) : tab === "local" ? (
@@ -1553,12 +1670,22 @@ export default function LibraryPage() {
           <p className="text-base font-bold">{t("emptyLibrary")}</p>
         </Glass>
       ) : (
-        <VirtualizedTrackGrid
-          tracks={activeTracks}
-          queue={activeTracks}
-          playlists={playlists}
-          onTrackUpdated={handleTrackUpdated}
-        />
+        <div id="sf-library-active-top" className="space-y-4">
+          <VirtualizedTrackGrid
+            tracks={pagedActiveTracks}
+            queue={activeTracks}
+            playlists={playlists}
+            threshold={24}
+            onTrackUpdated={handleTrackUpdated}
+          />
+          {renderGridPagination(
+            activeTracks.length,
+            activeLibraryGridPage,
+            setActiveGridPage,
+            "sf-library-active-top",
+            pickText("Library track pages", "صفحات لیست آهنگ‌ها"),
+          )}
+        </div>
       )}
 
       {/* Apple-style floating toast alert for device storage export (portaled outside transformed #main-content) */}

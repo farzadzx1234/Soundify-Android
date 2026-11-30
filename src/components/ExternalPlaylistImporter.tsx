@@ -416,6 +416,35 @@ export function ExternalPlaylistImporter({
       )}
 
       {loadedPlaylist && loadedTracks.length > 0 && !loading && (
+        loadedTracks.length === 1 ? (
+          <div className="space-y-2.5 max-w-2xl">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${sourceBadge.cls}`}
+              >
+                {sourceBadge.icon}
+                <span>
+                  {sourceBadge.label} • {pickText("Single Track", "تک‌ترک")}
+                </span>
+              </span>
+              {onClear && (
+                <button
+                  type="button"
+                  onClick={onClear}
+                  aria-label={t("close")}
+                  className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-[var(--sf-muted)] hover:text-[var(--sf-text)] cursor-pointer"
+                >
+                  <XIcon size={15} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <ExternalTrackCard
+              track={loadedTracks[0]}
+              queue={loadedTracks}
+              autoExpand={true}
+            />
+          </div>
+        ) : (
         <div className="space-y-4">
           {/* Curated External Playlist Header */}
           <Glass className="rounded-3xl p-5 sm:p-6 space-y-4">
@@ -554,6 +583,7 @@ export function ExternalPlaylistImporter({
             ))}
           </div>
         </div>
+        )
       )}
     </div>
   );

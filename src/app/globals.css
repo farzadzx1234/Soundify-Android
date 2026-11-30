@@ -286,13 +286,29 @@ html[lang="en"] {
 
 @layer base {
   :is(h1, h2, h3) {
-    font-family: "Google Sans", "SF Arabic Pro", "IRANYekanXVFaNumVF", "IRANYekanXVF", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-family: "Google Sans", "IRANYekanXVFaNumVF", "IRANYekanXVF", "SF Arabic Pro", "SF Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     text-wrap: balance;
   }
 
   html[lang="en"] :is(h1, h2, h3) {
-    font-family: "Google Sans", "IRANYekanXVF", "SF Arabic Pro", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-family: "Google Sans", "IRANYekanXVF", "SF Arabic Pro", "SF Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   }
+}
+
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+.sf-selectable {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 body {

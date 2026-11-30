@@ -1029,20 +1029,6 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               </Link>
             )}
 
-            {(user?.role === "admin" || user?.role === "creator") && (
-              <Link
-                href="/admin"
-                aria-label={t("navAdmin")}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
-                  pathname.startsWith("/admin")
-                    ? "bg-indigo-500 text-white"
-                    : "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
-                }`}
-              >
-                <SlidersHorizontalIcon size={15} weight="bold" aria-hidden="true" />
-              </Link>
-            )}
-
             <button
               type="button"
               onClick={() => {

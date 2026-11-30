@@ -774,9 +774,7 @@ export function GlassSegmented({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`sf-lg-segmented-glass relative max-w-full select-none rounded-full ${
-        fullWidth ? "overflow-hidden" : "overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      } ${
+      className={`sf-lg-segmented-glass relative max-w-full overflow-hidden select-none rounded-full ${
         darkSurface
           ? "bg-white/[0.09] border border-white/[0.16] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_16px_rgba(0,0,0,0.32)]"
           : "bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.04] dark:border-white/[0.04] backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]"
@@ -785,9 +783,14 @@ export function GlassSegmented({
       } ${className}`}
     >
       <div
-        ref={trackRef}
-        className={`relative flex items-center ${isExtraSmall ? "gap-0.5" : isSmall ? "gap-0.5" : "gap-1"} ${fullWidth ? "w-full flex-1" : "min-w-max shrink-0"}`}
+        className={`relative z-[1] flex w-full items-center ${
+          fullWidth ? "overflow-hidden" : "overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        }`}
       >
+        <div
+          ref={trackRef}
+          className={`relative flex items-center ${isExtraSmall ? "gap-0.5" : isSmall ? "gap-0.5" : "gap-1"} ${fullWidth ? "w-full flex-1" : "min-w-max shrink-0"}`}
+        >
         {indicator.ready && (
           <div
             aria-hidden="true"
@@ -844,6 +847,7 @@ export function GlassSegmented({
             </button>
           );
         })}
+        </div>
       </div>
     </div>
   );

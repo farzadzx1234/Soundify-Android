@@ -40,6 +40,7 @@ import {
 } from "@phosphor-icons/react";
 import { GlassSegmented } from "@/components/GlassControls";
 import { LyricsPanel } from "@/components/LyricsPanel";
+import { MotionCoverOverlay } from "@/components/MotionCoverOverlay";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
 import { useAuth } from "@/context/AuthContext";
@@ -1329,7 +1330,7 @@ export function LiquidGlassNowPlaying() {
                     >
                       <div
                         key={currentTrack.id}
-                        className={`h-full w-full ${
+                        className={`relative h-full w-full ${
                           isCrossfading && crossfadeFromTrack
                             ? "sf-automix-artwork-in"
                             : trackAnimDir === "prev"
@@ -1346,6 +1347,10 @@ export function LiquidGlassNowPlaying() {
                           alt={title}
                           priority
                           className="h-full w-full object-cover"
+                        />
+                        <MotionCoverOverlay
+                          track={currentTrack}
+                          active={expanded && isPlaying}
                         />
                       </div>
                       {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
@@ -1641,7 +1646,7 @@ export function LiquidGlassNowPlaying() {
                   >
                     <div
                       key={currentTrack.id}
-                      className={`h-full w-full [&>div]:!aspect-auto [&>div]:!bg-transparent ${
+                      className={`relative h-full w-full [&>div]:!aspect-auto [&>div]:!bg-transparent ${
                         isCrossfading && crossfadeFromTrack
                           ? "sf-automix-artwork-in"
                           : trackAnimDir === "prev"
@@ -1658,6 +1663,10 @@ export function LiquidGlassNowPlaying() {
                         alt={title}
                         priority
                         className="h-full w-full object-cover"
+                      />
+                      <MotionCoverOverlay
+                        track={currentTrack}
+                        active={expanded && isPlaying && mobileTab === "hero"}
                       />
                     </div>
                     {/* Soft top/bottom ambient color wash so small or 4:3 covers melt cleanly into the frame */}

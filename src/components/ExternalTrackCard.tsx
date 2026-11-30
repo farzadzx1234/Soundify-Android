@@ -125,7 +125,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
 
   return (
     <article
-      className={`group relative flex items-center gap-3 rounded-2xl p-2.5 sm:p-3 transition-[background-color,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      className={`sf-scroll-row group relative flex items-center gap-3 rounded-2xl p-2.5 sm:p-3 transition-[background-color,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isCurrent
           ? "bg-indigo-500/[0.08] dark:bg-white/[0.08] border border-indigo-500/35 dark:border-white/20 shadow-sm"
           : "bg-white/70 dark:bg-white/[0.04] hover:bg-white/90 dark:hover:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.07]"
@@ -146,7 +146,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           trackId={track.id}
           trackTitle={track.title}
           artistName={track.artistName}
-          className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/art:scale-105"
+          className="h-full w-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover/art:scale-105"
         />
 
         {/* Active Playing Overlay or Subtle Hover Indicator */}

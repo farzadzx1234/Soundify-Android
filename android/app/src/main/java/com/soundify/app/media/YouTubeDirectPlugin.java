@@ -490,7 +490,7 @@ public class YouTubeDirectPlugin extends Plugin {
         }
 
         String streamUrl = bestFmt.optString("url", "").trim();
-        if (streamUrl.isEmpty()) {
+        if (streamUrl.isEmpty() || !probeStreamUrl(streamUrl, profile.userAgent)) {
             return null;
         }
         String rawMime = bestFmt.optString("mimeType", "audio/mp4");
@@ -523,6 +523,31 @@ public class YouTubeDirectPlugin extends Plugin {
             artist,
             coverUrl
         );
+    }
+
+    private static boolean probeStreamUrl(String streamUrl, String userAgent) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(streamUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(2500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("Range", "bytes=0-64");
+            conn.setRequestProperty("Accept", "*/*");
+            if (userAgent != null && !userAgent.isEmpty()) {
+                conn.setRequestProperty("User-Agent", userAgent);
+            }
+            int status = conn.getResponseCode();
+            return status == 200 || status == 206;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
     }
 
     @PluginMethod

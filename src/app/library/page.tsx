@@ -1058,7 +1058,7 @@ export default function LibraryPage() {
                     <div
                       key={record.trackId}
                       onClick={() => handlePlayDownloadedTrack(record.track)}
-                      className={`sf-row-press group flex items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 sm:py-3 cursor-pointer select-none ${
+                      className={`sf-scroll-row sf-row-press group flex items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 sm:py-3 cursor-pointer select-none ${
                         isCurrent
                           ? "bg-emerald-500/[0.09] dark:bg-emerald-500/[0.12]"
                           : "hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
@@ -1521,7 +1521,7 @@ export default function LibraryPage() {
                 return (
                   <div
                     key={pl.id}
-                    className="group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
+                    className="sf-scroll-card group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
                   >
                     <Link href={getPlaylistDetailHref(pl.id)} className="flex items-center gap-3.5 min-w-0 flex-1">
                       <PlaylistMosaic coverUrls={pl.coverUrls} tracks={rec.tracks} className="h-18 w-18 rounded-2xl shadow-md shrink-0" lazy />
@@ -1555,7 +1555,7 @@ export default function LibraryPage() {
                 .map((pl) => (
                 <div
                   key={pl.id}
-                  className="group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
+                  className="sf-scroll-card group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
                 >
                   <Link href={getPlaylistDetailHref(pl.id)} className="flex items-center gap-3.5 min-w-0 flex-1">
                     <PlaylistMosaic coverUrls={pl.coverUrls} className="h-18 w-18 rounded-2xl shadow-md shrink-0" lazy />

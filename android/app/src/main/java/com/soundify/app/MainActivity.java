@@ -17,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.soundify.app.media.MediaSessionPlugin;
 import com.soundify.app.media.MediaStorePlugin;
+import com.soundify.app.media.MotionArtworkPlugin;
 import com.soundify.app.media.NativeAudioPlugin;
 import com.soundify.app.media.YouTubeDirectPlugin;
 import com.soundify.app.security.SecurityIntegrityPlugin;
@@ -204,6 +205,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(NativeAudioPlugin.class);
         registerPlugin(YouTubeDirectPlugin.class);
+        registerPlugin(MotionArtworkPlugin.class);
 
         super.onCreate(savedInstanceState);
 

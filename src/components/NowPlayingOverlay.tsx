@@ -43,6 +43,7 @@ import { LyricsPanel } from "./LyricsPanel";
 import { SpectrumVisualizer } from "./SpectrumVisualizer";
 import { WaveformScrubber } from "./WaveformScrubber";
 import { DownloadButton } from "./DownloadButton";
+import { MotionCoverOverlay } from "./MotionCoverOverlay";
 import { OptimizedTrackImage } from "./OptimizedTrackImage";
 import { openPlaylistPicker } from "./PlaylistPickerSheet";
 import { isTrackInCustomPlaylist, useCustomPlaylists } from "@/lib/customPlaylists";
@@ -1813,6 +1814,10 @@ export function NowPlayingOverlay() {
                       alt={title}
                       priority
                       className="h-full w-full object-cover pointer-events-none"
+                    />
+                    <MotionCoverOverlay
+                      track={currentTrack}
+                      active={expanded && isPlaying}
                     />
                     {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
                       <div

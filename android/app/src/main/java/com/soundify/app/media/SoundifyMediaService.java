@@ -91,8 +91,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.11";
-    private static final String APP_VERSION_HEADER = "1.1.11";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.12";
+    private static final String APP_VERSION_HEADER = "1.1.12";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -2454,7 +2454,10 @@ public class SoundifyMediaService extends Service {
         };
         return new ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(buildLoadControl())
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, nativeHttpFactory), buildExtractorsFactory()))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(
+                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2L * 1024L * 1024L),
+                buildExtractorsFactory()
+            ))
             .build();
     }
 

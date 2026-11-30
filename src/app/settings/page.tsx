@@ -38,6 +38,7 @@ import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
+import { setMotionArtworkEnabled, useMotionArtworkEnabled } from "@/lib/motionArtwork";
 import { LiquidGlassSettingsCard } from "@/liquidglass/LiquidGlassSettingsCard";
 
 const LOCAL_PREF_EVENT = "soundify-local-pref-change";
@@ -102,6 +103,7 @@ export default function SettingsPage() {
   const [offlineCache, handleToggleOfflineCache] = useLocalStorageBool("soundify_offline_cache", true);
   const [carLiveLyrics, handleToggleCarLiveLyrics] = useLocalStorageBool("soundify_car_live_lyrics", true);
   const autoMixEnabled = useAutoMixEnabled();
+  const motionArtworkEnabled = useMotionArtworkEnabled();
 
   // Storage management controls
   const {
@@ -309,6 +311,10 @@ export default function SettingsPage() {
     t("themeLabel"),
     "language",
     "theme",
+    "motion",
+    "canvas",
+    "animated cover",
+    "کاور متحرک",
     "زبان",
     "تم",
     "دارک",
@@ -694,6 +700,32 @@ export default function SettingsPage() {
                 { value: "light", label: t("themeLight") },
                 { value: "dark", label: t("themeDark") },
               ]}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-pink-500 text-white shadow-sm shrink-0">
+                <SparkleIcon size={17} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa" ? "کاور متحرک آهنگ (Canvas)" : "Animated Cover Artwork"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)] truncate">
+                  {lang === "fa"
+                    ? "نمایش انیمیشن لوپ کاور در پلیر تمام‌صفحه هنگام پخش"
+                    : "Looping motion artwork behind cover in fullscreen player"}
+                </span>
+              </div>
+            </div>
+            <Switch
+              aria-label={lang === "fa" ? "کاور متحرک آهنگ (Canvas)" : "Animated Cover Artwork"}
+              checked={motionArtworkEnabled}
+              onCheckedChange={(checked) => {
+                void triggerHapticFeedback("selection");
+                setMotionArtworkEnabled(checked);
+              }}
             />
           </div>
         </div>

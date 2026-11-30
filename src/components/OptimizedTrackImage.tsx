@@ -343,6 +343,8 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
             src={currentSrc}
             alt=""
             aria-hidden="true"
+            loading="lazy"
+            decoding="async"
             className="h-full w-full object-cover scale-125 blur-xl opacity-70"
           />
         </div>

@@ -1812,5 +1812,10 @@ dialog.sf-picker-dialog::backdrop {
     content-visibility: auto;
     contain-intrinsic-size: auto 248px;
   }
+  .sf-scroll-row {
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 68px;
+  }
 }
 

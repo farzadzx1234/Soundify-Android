@@ -15,7 +15,7 @@ import java.io.IOException;
 import java.util.Map;
 
 /**
- * Bounded HTTP Range DataSource modeled on BitChord's ChunkedDataSource.
+ * Bounded HTTP Range DataSource for progressive media streams.
  *
  * Google CDN throttles continuous single-GET reads on progressive googlevideo.com URLs down to ~15 KB/s.
  * Splitting progressive reads into sequential 2 MB HTTP Range slices unlocks full line bandwidth (~5+ MB/s)
@@ -40,7 +40,7 @@ public class ChunkedDataSource implements DataSource {
         }
     }
 
-    private static final long INITIAL_SLICE_BYTES = 512L * 1024L;
+    private static final long INITIAL_SLICE_BYTES = 192L * 1024L;
 
     private final DataSource upstream;
     private final long chunkBytes;

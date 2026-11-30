@@ -18,6 +18,7 @@ import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Binder;
 import android.os.Build;
@@ -34,8 +35,13 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -52,6 +58,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -94,8 +101,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.17";
-    private static final String APP_VERSION_HEADER = "1.1.17";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.19";
+    private static final String APP_VERSION_HEADER = "1.1.19";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -2606,9 +2613,34 @@ public class SoundifyMediaService extends Service {
             );
     }
 
+    private static final long AUDIO_CACHE_MAX_BYTES = 128L * 1024L * 1024L;
+    private static SimpleCache sharedAudioCache = null;
+
+    private static synchronized SimpleCache getAudioCache(Context ctx) {
+        if (sharedAudioCache != null) {
+            return sharedAudioCache;
+        }
+        if (ctx == null) return null;
+        try {
+            File cacheDir = new File(ctx.getApplicationContext().getCacheDir(), "audio_cache");
+            if (!cacheDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                cacheDir.mkdirs();
+            }
+            sharedAudioCache = new SimpleCache(
+                cacheDir,
+                new LeastRecentlyUsedCacheEvictor(AUDIO_CACHE_MAX_BYTES),
+                new StandaloneDatabaseProvider(ctx.getApplicationContext())
+            );
+            return sharedAudioCache;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private DefaultLoadControl buildLoadControl() {
         return new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 180_000, 500, 1_200)
+            .setBufferDurationsMs(20_000, 180_000, 350, 1_000)
             .setBackBuffer(180_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
@@ -2629,10 +2661,34 @@ public class SoundifyMediaService extends Service {
                     .build();
             }
         };
+        DataSource.Factory upstreamFactory = new ChunkedDataSource.Factory(
+            new DefaultDataSource.Factory(this, nativeHttpFactory),
+            2L * 1024L * 1024L
+        );
+        SimpleCache audioCache = getAudioCache(this);
+        DataSource.Factory mediaDataSourceFactory = audioCache != null
+            ? new CacheDataSource.Factory()
+                .setCache(audioCache)
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .setCacheKeyFactory(dataSpec -> {
+                    if (dataSpec.key != null) return dataSpec.key;
+                    Uri uri = dataSpec.uri;
+                    String host = uri != null ? uri.getHost() : null;
+                    if (host != null && host.contains("googlevideo.com")) {
+                        String id = uri.getQueryParameter("id");
+                        String itag = uri.getQueryParameter("itag");
+                        if (id != null && !id.isEmpty() && itag != null && !itag.isEmpty()) {
+                            return "yt:" + id + ":" + itag;
+                        }
+                    }
+                    return uri != null ? uri.toString() : "";
+                })
+            : upstreamFactory;
         return new ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(buildLoadControl())
             .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2L * 1024L * 1024L),
+                mediaDataSourceFactory,
                 buildExtractorsFactory()
             ))
             .build();
@@ -2643,7 +2699,7 @@ public class SoundifyMediaService extends Service {
     }
 
     private void ensureNativePlayerOnMainThread(String authToken, String targetStreamUrl) {
-        boolean isExternalCdn = targetStreamUrl != null && targetStreamUrl.contains("googlevideo.com");
+        boolean isExternalCdn = YouTubeDirectPlugin.isExternalCdnUrl(targetStreamUrl);
         Map<String, String> headers = new HashMap<>();
         if (!isExternalCdn) {
             headers.put("X-App-Version", APP_VERSION_HEADER);
@@ -2656,7 +2712,7 @@ public class SoundifyMediaService extends Service {
             nativeHttpFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent(APP_USER_AGENT)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(20_000)
+                .setConnectTimeoutMs(8_000)
                 .setReadTimeoutMs(60_000);
         }
         nativeHttpFactory.setUserAgent(

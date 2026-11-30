@@ -34,12 +34,23 @@ export interface YouTubeDirectStreamResult {
   coverUrl: string;
 }
 
+export interface SoundCloudDirectStreamResult {
+  ok: boolean;
+  url: string;
+  mimeType: string;
+  protocol: string;
+  durationSec: number;
+  userAgent: string;
+}
+
 interface YouTubeDirectNativePlugin {
   search?: (options: { query: string; limit?: number }) => Promise<{
     ok?: boolean;
     results?: YouTubeDirectSearchItem[];
   }>;
   resolveStream?: (options: { videoId: string; forceRefresh?: boolean }) => Promise<YouTubeDirectStreamResult>;
+  resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
+  prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -51,9 +62,11 @@ interface CachedGlobalAccess {
 }
 
 let cachedGlobalAccess: CachedGlobalAccess | null = null;
+let backgroundAccessRefreshInFlight = false;
 
 export function clearGlobalAccessCache(): void {
   cachedGlobalAccess = null;
+  backgroundAccessRefreshInFlight = false;
 }
 
 function getYouTubeDirectNativePlugin(): YouTubeDirectNativePlugin | null {
@@ -78,15 +91,36 @@ export function hasGlobalSearchPrivilege(user: User | null | undefined): boolean
 
 /**
  * Verifies against the Soundify server whether the current authenticated user
- * has permission to use Global Search (cached for 5 minutes to keep UI snappy).
+ * has permission to use Global Search (cached for 5 minutes; once granted,
+ * subsequent checks return immediately and revalidate silently in background).
  */
 export async function verifyGlobalSearchAccessFromServer(
   fetchMe: () => Promise<{ user: User | null }>,
   forceRefresh = false,
 ): Promise<boolean> {
   const now = Date.now();
-  if (!forceRefresh && cachedGlobalAccess && now - cachedGlobalAccess.checkedAt < GLOBAL_ACCESS_CACHE_TTL_MS) {
-    return cachedGlobalAccess.allowed;
+  if (!forceRefresh && cachedGlobalAccess) {
+    if (now - cachedGlobalAccess.checkedAt < GLOBAL_ACCESS_CACHE_TTL_MS) {
+      return cachedGlobalAccess.allowed;
+    }
+    if (cachedGlobalAccess.allowed) {
+      if (!backgroundAccessRefreshInFlight) {
+        backgroundAccessRefreshInFlight = true;
+        void fetchMe()
+          .then((res) => {
+            cachedGlobalAccess = {
+              allowed: hasGlobalSearchPrivilege(res?.user),
+              checkedAt: Date.now(),
+              userId: res?.user?.id,
+            };
+          })
+          .catch(() => {})
+          .finally(() => {
+            backgroundAccessRefreshInFlight = false;
+          });
+      }
+      return true;
+    }
   }
 
   const res = await fetchMe();
@@ -169,7 +203,7 @@ export async function resolveYouTubeStreamDirect(
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 6500);
+      setTimeout(() => resolve(null), 7500);
     });
     const res = await Promise.race([
       plugin.resolveStream({ videoId: cleanId, forceRefresh }),
@@ -182,4 +216,43 @@ export async function resolveYouTubeStreamDirect(
   } catch {
     return null;
   }
+}
+
+export async function resolveSoundCloudStreamDirect(
+  url: string,
+  forceRefresh = false,
+): Promise<SoundCloudDirectStreamResult | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.resolveSoundCloudStream) return null;
+  const cleanUrl = url.trim();
+  if (!cleanUrl || (!cleanUrl.includes("soundcloud.com/") && !cleanUrl.includes("soundcloud.cloud/"))) {
+    return null;
+  }
+
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 4500);
+    });
+    const res = await Promise.race([
+      plugin.resolveSoundCloudStream({ url: cleanUrl, forceRefresh }),
+      timeoutPromise,
+    ]);
+    if (res && res.ok && res.url && res.url.startsWith("http")) {
+      return res;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function prefetchExternalStreamDirect(options: {
+  videoId?: string;
+  soundcloudUrl?: string;
+}): Promise<void> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.prefetchStream) return;
+  try {
+    await plugin.prefetchStream(options);
+  } catch {}
 }

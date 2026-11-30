@@ -91,6 +91,8 @@ import {
 } from "@/lib/nativeAudioBridge";
 import {
   isYouTubeDirectAvailable,
+  prefetchExternalStreamDirect,
+  resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
   verifyGlobalSearchAccessFromServer,
 } from "@/lib/youtubeDirect";
@@ -2493,6 +2495,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } catch {}
+          } else if (
+            canonical &&
+            (canonical.includes("soundcloud.com/") || canonical.includes("api.soundcloud.com/tracks/"))
+          ) {
+            try {
+              const [allowed, directSc] = await Promise.all([
+                verifyGlobalSearchAccessFromServer(() => api.me()),
+                resolveSoundCloudStreamDirect(canonical),
+              ]);
+              if (allowed && directSc?.url) {
+                directAudioSource = directSc.url;
+                if (directSc.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
+                  trackToPlay = { ...trackToPlay, durationSec: directSc.durationSec };
+                }
+              }
+            } catch {}
           }
         }
 
@@ -2508,6 +2526,36 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           queueRef.current = nextQ;
           return nextQ;
         });
+
+        // Fire-and-forget prefetch of the next external track in the queue for instant skip/gapless transition
+        if (isNativePlayer && isYouTubeDirectAvailable()) {
+          const currQ = queueRef.current;
+          const idx = currQ.findIndex((t) => t.id === trackToPlay.id);
+          const nextTrack = idx >= 0 && idx + 1 < currQ.length ? currQ[idx + 1] : null;
+          if (nextTrack && isExternalTrack(nextTrack)) {
+            const nextCanonical = extractCanonicalExternalUrl(nextTrack.pageUrl || nextTrack.audioUrl, nextTrack.id);
+            const nextYtId = extractYouTubeIdClient(nextCanonical || nextTrack.audioUrl || nextTrack.id);
+            if (nextYtId) {
+              void prefetchExternalStreamDirect({ videoId: nextYtId });
+            } else if (
+              nextCanonical &&
+              (nextCanonical.includes("soundcloud.com/") || nextCanonical.includes("api.soundcloud.com/tracks/"))
+            ) {
+              void prefetchExternalStreamDirect({ soundcloudUrl: nextCanonical });
+            } else if (nextTrack.source === "spotify") {
+              void resolveSpotifyTrackStream(nextTrack)
+                .then((resolvedNext) => {
+                  const resolvedYt = extractYouTubeIdClient(
+                    resolvedNext.pageUrl || resolvedNext.audioUrl || resolvedNext.id,
+                  );
+                  if (resolvedYt) {
+                    void prefetchExternalStreamDirect({ videoId: resolvedYt });
+                  }
+                })
+                .catch(() => {});
+            }
+          }
+        }
       }
 
       if (normalizedTrack.coverUrl && !normalizedTrack.coverUrl.startsWith("blob:")) {
@@ -5438,7 +5486,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isBufferingRef.current = false;
         if (curr && isExternalTrack(curr)) {
           const retryCount = nativeErrorRetryCountRef.current[curr.id] || 0;
-          if (retryCount === 0 && lastNativeStreamUrlRef.current.includes("googlevideo.com")) {
+          if (
+            retryCount === 0 &&
+            (lastNativeStreamUrlRef.current.includes("googlevideo.com") ||
+              lastNativeStreamUrlRef.current.includes("sndcdn.com") ||
+              lastNativeStreamUrlRef.current.includes("soundcloud.cloud"))
+          ) {
             const proxyUrl = resolveMediaUrl(curr.audioUrl);
             if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
               nativeErrorRetryCountRef.current[curr.id] = 1;

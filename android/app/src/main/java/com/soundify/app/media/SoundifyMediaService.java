@@ -65,6 +65,7 @@ import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -95,8 +96,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.24";
-    private static final String APP_VERSION_HEADER = "1.1.24";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.25";
+    private static final String APP_VERSION_HEADER = "1.1.25";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -153,6 +154,7 @@ public class SoundifyMediaService extends Service {
     private double currentPlaybackRate = 1.0;
     private Bitmap cachedArtworkBitmap = null;
     private final AtomicInteger artworkRequestSeq = new AtomicInteger(0);
+    private final AtomicLong nativeStreamEpoch = new AtomicLong(0L);
 
     private ExoPlayer nativePlayer = null;
     private ExoPlayer nextDeckPlayer = null;
@@ -2798,7 +2800,11 @@ public class SoundifyMediaService extends Service {
         final double durationSec,
         final String trackId
     ) {
+        final long myEpoch = nativeStreamEpoch.incrementAndGet();
         mainHandler.post(() -> {
+            if (nativeStreamEpoch.get() != myEpoch) {
+                return;
+            }
             if (url == null || url.trim().isEmpty()) {
                 return;
             }
@@ -3305,11 +3311,21 @@ public class SoundifyMediaService extends Service {
             }
             releaseWakeLock();
             updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
-            emitNativeState("state", null);
+            if (nativeAudioActive) {
+                emitNativeState("state", null);
+            }
         });
     }
 
     public void nativeStop() {
+        nativeStreamEpoch.incrementAndGet();
+        nativeAudioActive = false;
+        wasPlayingBeforeTransientLoss = false;
+        isPlaying = false;
+        nativeSnapshotPlaying = false;
+        nativeSnapshotBuffering = false;
+        currentTrackId = "";
+        lastNativeStreamUrl = "";
         mainHandler.post(() -> {
             mainHandler.removeCallbacks(nativeProgressTicker);
             cancelCrossfadeOnMainThread();

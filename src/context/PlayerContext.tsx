@@ -525,6 +525,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const inFlightPlayTrackIdRef = useRef<string | null>(null);
   const inFlightPlayStartedAtRef = useRef<number>(0);
   const nativeLoadedTrackIdRef = useRef<string | null>(null);
+  const nativeStopIssuedAtRef = useRef<number>(0);
   const lyricsRequestSeqRef = useRef(0);
   const lyricsTrackIdRef = useRef<string | null>(null);
   const remotePlayStateLockUntilRef = useRef(0);
@@ -2109,6 +2110,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } else if (nativeAudioActiveRef.current) {
         nativeAudioActiveRef.current = false;
         nativeLoadedTrackIdRef.current = null;
+        nativeStopIssuedAtRef.current = Date.now();
+        lastNativeStreamUrlRef.current = "";
         void nativeAudioStop();
       }
 
@@ -2496,6 +2499,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (nativeAudioActiveRef.current) {
           nativeAudioActiveRef.current = false;
           nativeLoadedTrackIdRef.current = null;
+          nativeStopIssuedAtRef.current = Date.now();
+          lastNativeStreamUrlRef.current = "";
           void nativeAudioStop();
         }
         const existingAudio = getSingletonAudio();
@@ -2975,6 +2980,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (
             nativeAudioActiveRef.current &&
             nativeLoadedTrackIdRef.current === trackToPlay.id &&
+            Boolean(lastNativeStreamUrlRef.current) &&
             (!isDownloaded || isLocalNativeStream) &&
             (typeof startTime !== "number" || startTime === 0) &&
             !isPlayingRef.current
@@ -3033,10 +3039,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       currentTrackRef.current = trackToPlay;
       currentTimeRef.current = startSec;
       lastAdvancingPlaybackPosRef.current = startSec;
-      durationRef.current = track.durationSec || 0;
+      durationRef.current = trackToPlay.durationSec || track.durationSec || 0;
       setCurrentTrack(trackToPlay);
       setCurrentTime(startSec);
-      setDuration(track.durationSec || 0);
+      setDuration(trackToPlay.durationSec || track.durationSec || 0);
 
       const targetAbsSrc = getResolvedSourceUrl(audioSource);
       if (!willUseNativeStream) {
@@ -3411,6 +3417,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (
         nativeAudioActiveRef.current &&
         nativeLoadedTrackIdRef.current === curr.id &&
+        Boolean(lastNativeStreamUrlRef.current) &&
         (!isDownloadedSync || Boolean(localDeviceUri))
       ) {
         userPausedIntentRef.current = false;
@@ -3868,6 +3875,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!st || !st.active) return;
 
       const targetId = typeof st.trackId === "string" ? st.trackId.trim() : "";
+      // Never let a trailing native event hijack while paused, switching tracks, or right after nativeAudioStop
+      if (userPausedIntentRef.current && currentTrackRef.current) {
+        return;
+      }
+      if (inFlightPlayTrackIdRef.current && targetId !== inFlightPlayTrackIdRef.current) {
+        return;
+      }
+      if (
+        Date.now() - nativeStopIssuedAtRef.current < 3_500 &&
+        currentTrackRef.current &&
+        targetId !== currentTrackRef.current.id
+      ) {
+        return;
+      }
       // Never let a paused/idle old track in native background service hijack a newer selected track
       if (
         currentTrackRef.current &&
@@ -5687,6 +5708,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (nativeAudioActiveRef.current) {
           nativeAudioActiveRef.current = false;
           nativeLoadedTrackIdRef.current = null;
+          nativeStopIssuedAtRef.current = Date.now();
+          lastNativeStreamUrlRef.current = "";
           void nativeAudioStop();
         }
         if (audio && !audio.paused) {

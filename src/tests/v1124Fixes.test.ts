@@ -73,7 +73,7 @@ describe("v1.1.24 Fixes: Instant Single-Tap Imported Playlist Playback & Zero Ol
     expect(pauseBlock).toContain("nativePlayer.setPlayWhenReady(false);");
     expect(pauseBlock).toContain("nativePlayer.pause();");
 
-    const stopBlock = mediaSvc.slice(stopStart, stopStart + 700);
+    const stopBlock = mediaSvc.slice(stopStart, stopStart + 1100);
     expect(stopBlock).toContain("wasPlayingBeforeTransientLoss = false;");
     expect(stopBlock).toContain('currentTrackId = "";');
     expect(stopBlock).toContain('lastNativeStreamUrl = "";');

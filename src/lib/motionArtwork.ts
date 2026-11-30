@@ -16,7 +16,7 @@ export const MOTION_ARTWORK_CHANGED_EVENT = "soundify-motion-artwork-changed";
 export interface MotionArtworkResult {
   found: boolean;
   url?: string;
-  source?: "tidal" | "apple";
+  source?: "tidal" | "apple" | "community";
   isHls?: boolean;
 }
 
@@ -30,7 +30,7 @@ interface MotionArtworkNativePlugin {
     ok?: boolean;
     found?: boolean;
     url?: string;
-    source?: "tidal" | "apple";
+    source?: "tidal" | "apple" | "community";
     isHls?: boolean;
   }>;
   lookupArtist?: (options: {
@@ -39,7 +39,7 @@ interface MotionArtworkNativePlugin {
     ok?: boolean;
     found?: boolean;
     url?: string;
-    source?: "tidal" | "apple";
+    source?: "tidal" | "apple" | "community";
   }>;
 }
 
@@ -145,7 +145,7 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
         ? {
             found: true,
             url: res.url,
-            source: res.source === "apple" ? "apple" : "tidal",
+            source: res.source === "apple" ? "apple" : res.source === "community" ? "community" : "tidal",
             isHls: Boolean(res.isHls),
           }
         : { found: false };

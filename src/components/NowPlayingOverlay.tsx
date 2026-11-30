@@ -1824,7 +1824,8 @@ export function NowPlayingOverlay() {
                     />
                     <MotionCoverOverlay
                       track={currentTrack}
-                      active={expanded && isPlaying}
+                      active={expanded}
+                      playing={isPlaying}
                     />
                     {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
                       <div

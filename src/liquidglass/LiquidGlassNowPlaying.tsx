@@ -1389,7 +1389,8 @@ export function LiquidGlassNowPlaying() {
                         />
                         <MotionCoverOverlay
                           track={currentTrack}
-                          active={expanded && isPlaying}
+                          active={expanded}
+                          playing={isPlaying}
                         />
                       </div>
                       {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
@@ -1735,7 +1736,8 @@ export function LiquidGlassNowPlaying() {
                             />
                             <MotionCoverOverlay
                               track={currentTrack}
-                              active={expanded && isPlaying && mobileTab === "hero"}
+                              active={expanded && mobileTab === "hero"}
+                              playing={isPlaying}
                             />
                           </div>
                         </div>
@@ -1755,7 +1757,8 @@ export function LiquidGlassNowPlaying() {
                           />
                           <MotionCoverOverlay
                             track={currentTrack}
-                            active={expanded && isPlaying && mobileTab === "hero"}
+                            active={expanded && mobileTab === "hero"}
+                            playing={isPlaying}
                           />
                         </>
                       )}
@@ -1763,7 +1766,7 @@ export function LiquidGlassNowPlaying() {
                     {/* Deep top/bottom ambient dissolve so covers melt seamlessly into controls */}
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 z-[2]"
+                      className="pointer-events-none absolute inset-0 z-[3]"
                       style={{
                         background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 16%, transparent 62%, ${coverPalette.ambientRight}77 86%, ${coverPalette.ambientRight}cc 100%)`,
                       }}

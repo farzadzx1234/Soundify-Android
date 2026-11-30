@@ -359,14 +359,14 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         />
         {/* Multi-stop smootherstep dissolve */}
         <div
-          className="hidden dark:block absolute inset-0"
+          className="hidden dark:block absolute inset-0 z-[3]"
           style={{
             background:
               "linear-gradient(to bottom, rgba(9,9,11,0.34) 0%, rgba(9,9,11,0.06) 28%, rgba(9,9,11,0.38) 60%, rgba(9,9,11,0.84) 82%, #09090b 100%)",
           }}
         />
         <div
-          className="block dark:hidden absolute inset-0"
+          className="block dark:hidden absolute inset-0 z-[3]"
           style={{
             background:
               "linear-gradient(to bottom, rgba(244,244,246,0.28) 0%, rgba(244,244,246,0.08) 28%, rgba(244,244,246,0.52) 60%, rgba(244,244,246,0.90) 82%, #f4f4f6 100%)",

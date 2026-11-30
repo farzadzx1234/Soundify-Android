@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { isAppInForeground, subscribeToAppState } from "@/lib/androidBridge";
 import {
   lookupArtistMotionArtwork,
@@ -12,18 +12,34 @@ import type { Track } from "@/lib/types";
 interface MotionCoverOverlayProps {
   track: Track | null;
   active: boolean;
+  playing?: boolean;
   className?: string;
+}
+
+function ensureMutedAndPlay(el: HTMLVideoElement | null, shouldPlay: boolean): void {
+  if (!el) return;
+  try {
+    el.muted = true;
+    el.defaultMuted = true;
+    el.playsInline = true;
+    if (shouldPlay) {
+      void el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  } catch {}
 }
 
 /**
  * Renders looping animated album/track cover video over the static cover artwork
  * strictly inside the expanded player while active & in foreground.
- * Starts transparent and fades in only once frames begin rendering (`onPlaying`),
- * pausing/unloading immediately when closed, paused, hidden, or errored.
+ * Separates loading (`active`) from playback (`playing ?? active`) so motion artwork
+ * starts buffering immediately while audio buffers and pauses cleanly without unloading.
  */
 export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   track,
   active,
+  playing,
   className = "",
 }: MotionCoverOverlayProps) {
   const enabled = useMotionArtworkEnabled();
@@ -46,10 +62,11 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   }, []);
 
   const trackId = track?.id || "";
-  const shouldShow = Boolean(track && trackId && active && enabled && inForeground && failedTrackId !== trackId);
+  const shouldLoad = Boolean(track && trackId && active && enabled && inForeground && failedTrackId !== trackId);
+  const shouldPlay = Boolean(shouldLoad && (playing ?? active));
 
   useEffect(() => {
-    if (!shouldShow || !track) return;
+    if (!shouldLoad || !track) return;
     let alive = true;
     const timer = setTimeout(() => {
       void lookupMotionArtwork(track).then((res) => {
@@ -58,29 +75,30 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
           setResolved({ trackId: track.id, url: res.url });
         }
       });
-    }, 180);
+    }, 120);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [shouldShow, track]);
+  }, [shouldLoad, track]);
 
-  const videoUrl = shouldShow && resolved?.trackId === trackId ? resolved.url : "";
+  const videoUrl = shouldLoad && resolved?.trackId === trackId ? resolved.url : "";
   const isVideoReady = Boolean(videoUrl && playingTrackId === trackId);
 
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    if (!shouldShow || !videoUrl) {
-      try {
-        el.pause();
-      } catch {}
-    } else {
-      void el.play().catch(() => {});
-    }
-  }, [shouldShow, videoUrl]);
+    ensureMutedAndPlay(videoRef.current, Boolean(videoUrl && shouldPlay));
+  }, [shouldPlay, videoUrl]);
 
-  if (!shouldShow || !videoUrl) {
+  const markReadyIfRendering = useCallback(
+    (el: HTMLVideoElement) => {
+      if (playingTrackId !== trackId && el.videoWidth > 0 && el.currentTime > 0) {
+        setPlayingTrackId(trackId);
+      }
+    },
+    [playingTrackId, trackId],
+  );
+
+  if (!shouldLoad || !videoUrl) {
     return null;
   }
 
@@ -89,18 +107,21 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       ref={videoRef}
       key={`${trackId}:${videoUrl}`}
       src={videoUrl}
-      autoPlay
+      autoPlay={shouldPlay}
       muted
       loop
       playsInline
-      preload="metadata"
+      preload="auto"
       aria-hidden="true"
+      onLoadedData={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
+      onCanPlay={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
       onPlaying={() => setPlayingTrackId(trackId)}
+      onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget)}
       onError={() => {
         setFailedTrackId(trackId);
         setPlayingTrackId("");
       }}
-      className={`pointer-events-none absolute inset-0 z-[1] h-full w-full object-cover transition-opacity duration-500 ${
+      className={`pointer-events-none absolute inset-0 z-[2] h-full w-full object-cover transition-opacity duration-500 ${
         isVideoReady ? "opacity-100" : "opacity-0"
       } ${className}`}
     />
@@ -154,7 +175,7 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
           setResolved({ artistKey, url: res.url });
         }
       });
-    }, 150);
+    }, 120);
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -165,16 +186,17 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
   const isVideoReady = Boolean(videoUrl && playingArtistKey === artistKey);
 
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    if (!shouldShow || !videoUrl) {
-      try {
-        el.pause();
-      } catch {}
-    } else {
-      void el.play().catch(() => {});
-    }
+    ensureMutedAndPlay(videoRef.current, Boolean(videoUrl && shouldShow));
   }, [shouldShow, videoUrl]);
+
+  const markReadyIfRendering = useCallback(
+    (el: HTMLVideoElement) => {
+      if (playingArtistKey !== artistKey && el.videoWidth > 0 && el.currentTime > 0) {
+        setPlayingArtistKey(artistKey);
+      }
+    },
+    [playingArtistKey, artistKey],
+  );
 
   if (!shouldShow || !videoUrl) {
     return null;
@@ -191,12 +213,15 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
       playsInline
       preload="auto"
       aria-hidden="true"
+      onLoadedData={(e) => ensureMutedAndPlay(e.currentTarget, shouldShow)}
+      onCanPlay={(e) => ensureMutedAndPlay(e.currentTarget, shouldShow)}
       onPlaying={() => setPlayingArtistKey(artistKey)}
+      onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget)}
       onError={() => {
         setFailedArtistKey(artistKey);
         setPlayingArtistKey("");
       }}
-      className={`pointer-events-none absolute inset-0 z-[1] h-full w-full object-cover object-top transition-opacity duration-700 ${
+      className={`pointer-events-none absolute inset-0 z-[2] h-full w-full object-cover object-top transition-opacity duration-700 ${
         isVideoReady ? "opacity-100" : "opacity-0"
       } ${className}`}
     />

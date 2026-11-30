@@ -33,23 +33,39 @@ interface MotionArtworkNativePlugin {
     source?: "tidal" | "apple";
     isHls?: boolean;
   }>;
+  lookupArtist?: (options: {
+    artist: string;
+  }) => Promise<{
+    ok?: boolean;
+    found?: boolean;
+    url?: string;
+    source?: "tidal" | "apple";
+  }>;
 }
 
 const LRU_LIMIT = 64;
+const ARTIST_LRU_LIMIT = 32;
 const motionLruCache = new Map<string, MotionArtworkResult>();
+const artistMotionLruCache = new Map<string, MotionArtworkResult>();
 
 export function clearMotionArtworkCache(): void {
   motionLruCache.clear();
+  artistMotionLruCache.clear();
 }
 
-function setLruEntry(key: string, val: MotionArtworkResult): void {
-  if (motionLruCache.has(key)) {
-    motionLruCache.delete(key);
-  } else if (motionLruCache.size >= LRU_LIMIT) {
-    const oldest = motionLruCache.keys().next().value;
-    if (oldest !== undefined) motionLruCache.delete(oldest);
+function setBoundedLruEntry(
+  cache: Map<string, MotionArtworkResult>,
+  limit: number,
+  key: string,
+  val: MotionArtworkResult,
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
-  motionLruCache.set(key, val);
+  cache.set(key, val);
 }
 
 function getMotionArtworkNativePlugin(): MotionArtworkNativePlugin | null {
@@ -105,7 +121,7 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
   const key = track.id || `${track.title.trim().toLowerCase()}|${track.artistName.trim().toLowerCase()}`;
   const cached = motionLruCache.get(key);
   if (cached) {
-    setLruEntry(key, cached);
+    setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, cached);
     return cached;
   }
 
@@ -121,8 +137,11 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
       album: track.album || "",
       trackId: track.id,
     });
+    if (!res?.ok) {
+      return { found: false };
+    }
     const normalized: MotionArtworkResult =
-      res?.ok && res?.found && res?.url
+      res.found && res.url
         ? {
             found: true,
             url: res.url,
@@ -130,11 +149,49 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
             isHls: Boolean(res.isHls),
           }
         : { found: false };
-    setLruEntry(key, normalized);
+    setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, normalized);
     return normalized;
   } catch {
-    const miss: MotionArtworkResult = { found: false };
-    setLruEntry(key, miss);
-    return miss;
+    return { found: false };
+  }
+}
+
+export async function lookupArtistMotionArtwork(
+  artistName: string | null | undefined,
+): Promise<MotionArtworkResult> {
+  const cleanArtist = (artistName || "").trim();
+  if (!cleanArtist) {
+    return { found: false };
+  }
+
+  const key = cleanArtist.toLowerCase();
+  const cached = artistMotionLruCache.get(key);
+  if (cached) {
+    setBoundedLruEntry(artistMotionLruCache, ARTIST_LRU_LIMIT, key, cached);
+    return cached;
+  }
+
+  const plugin = getMotionArtworkNativePlugin();
+  if (!plugin?.lookupArtist) {
+    return { found: false };
+  }
+
+  try {
+    const res = await plugin.lookupArtist({ artist: cleanArtist });
+    if (!res?.ok) {
+      return { found: false };
+    }
+    const normalized: MotionArtworkResult =
+      res.found && res.url
+        ? {
+            found: true,
+            url: res.url,
+            source: res.source === "tidal" ? "tidal" : "apple",
+          }
+        : { found: false };
+    setBoundedLruEntry(artistMotionLruCache, ARTIST_LRU_LIMIT, key, normalized);
+    return normalized;
+  } catch {
+    return { found: false };
   }
 }

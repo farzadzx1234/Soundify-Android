@@ -13,6 +13,7 @@ import {
   UserIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { ArtistMotionHeaderOverlay } from "@/components/MotionCoverOverlay";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { DownloadButton } from "@/components/DownloadButton";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
@@ -339,16 +340,22 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         aria-hidden="true"
       >
         {heroTrack ? (
-          <OptimizedTrackImage
-            src={heroTrack.coverUrl}
-            trackId={heroTrack.id}
-            trackTitle={heroTrack.title}
-            artistName={heroTrack.artistName}
-            pageUrl={heroTrack.pageUrl}
-            alt=""
-            priority
-            className="h-full w-full object-cover object-top scale-[1.03] saturate-125"
-          />
+          <>
+            <OptimizedTrackImage
+              src={heroTrack.coverUrl}
+              trackId={heroTrack.id}
+              trackTitle={heroTrack.title}
+              artistName={heroTrack.artistName}
+              pageUrl={heroTrack.pageUrl}
+              alt=""
+              priority
+              className="h-full w-full object-cover object-top scale-[1.03] saturate-125"
+            />
+            <ArtistMotionHeaderOverlay
+              artistName={artistName}
+              active={isOpen}
+            />
+          </>
         ) : (
           <div className="h-full w-full bg-gradient-to-b from-slate-300/60 via-slate-200/30 to-transparent dark:from-white/10 dark:via-white/5 dark:to-transparent" />
         )}

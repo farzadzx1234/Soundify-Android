@@ -100,7 +100,17 @@ public class ChunkedDataSource implements DataSource {
             return 0L;
         }
 
-        openNextChunk();
+        try {
+            openNextChunk();
+        } catch (IOException firstErr) {
+            close();
+            baseSpec = dataSpec;
+            position = dataSpec.position;
+            passthrough = true;
+            long res = upstream.open(dataSpec);
+            chunkOpen = true;
+            return res;
+        }
         return bytesRemaining;
     }
 

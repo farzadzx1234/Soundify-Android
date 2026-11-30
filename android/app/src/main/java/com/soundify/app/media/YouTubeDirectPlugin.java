@@ -148,14 +148,14 @@ public class YouTubeDirectPlugin extends Plugin {
             null
         ),
         new InnerTubeClientProfile(
-            "ANDROID",
-            "19.29.37",
-            "com.google.android.youtube/19.29.37 (Linux; U; Android 13) gzip",
-            "Android",
-            "13",
-            "Google",
-            "Pixel 7",
-            "33"
+            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            "2.0",
+            WEB_USER_AGENT,
+            "Windows",
+            "10.0",
+            "Microsoft",
+            "Edge",
+            null
         ),
     };
 
@@ -517,8 +517,11 @@ public class YouTubeDirectPlugin extends Plugin {
         headers.put("Origin", "https://www.youtube.com");
         if ("IOS".equals(profile.clientName)) {
             headers.put("X-YouTube-Client-Name", "5");
-        } else if ("ANDROID".equals(profile.clientName)) {
-            headers.put("X-YouTube-Client-Name", "3");
+        } else if ("TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(profile.clientName)) {
+            headers.put("X-YouTube-Client-Name", "85");
+            JSONObject tp = new JSONObject();
+            tp.put("embedUrl", "https://www.youtube.com/");
+            body.put("thirdParty", tp);
         } else {
             headers.put("X-YouTube-Client-Name", "28");
         }
@@ -584,13 +587,20 @@ public class YouTubeDirectPlugin extends Plugin {
             conn.setConnectTimeout(1200);
             conn.setReadTimeout(1500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("Range", "bytes=0-1");
+            conn.setRequestProperty("Range", "bytes=0-4095");
             conn.setRequestProperty("Accept", "*/*");
             if (userAgent != null && !userAgent.isEmpty()) {
                 conn.setRequestProperty("User-Agent", userAgent);
             }
             int status = conn.getResponseCode();
-            return status == 200 || status == 206;
+            if (status != 200 && status != 206) {
+                return false;
+            }
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[64];
+                int n = is.read(buf);
+                return n > 0;
+            }
         } catch (Throwable ignored) {
             return false;
         } finally {

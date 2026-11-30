@@ -450,6 +450,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const stallProbeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bufferingDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAdvancingPlaybackPosRef = useRef(0);
+  const lastNativeStreamUrlRef = useRef<string>("");
   const originalCoverUrlsRef = useRef<Record<string, string>>({});
 
   const lastSavedStateTimeRef = useRef<number>(0);
@@ -1916,6 +1917,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       nativeAudioActiveRef.current = true;
       const sanitizedStreamSource = stripFastStartParam(streamSource);
+      lastNativeStreamUrlRef.current = sanitizedStreamSource;
 
       const resolvedCover =
         targetTrack.coverUrl && !targetTrack.coverUrl.startsWith("blob:")
@@ -5435,6 +5437,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isBufferingRef.current = false;
         if (curr && isExternalTrack(curr)) {
           const retryCount = nativeErrorRetryCountRef.current[curr.id] || 0;
+          if (retryCount === 0 && lastNativeStreamUrlRef.current.includes("googlevideo.com")) {
+            const proxyUrl = resolveMediaUrl(curr.audioUrl);
+            if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
+              nativeErrorRetryCountRef.current[curr.id] = 1;
+              const resumePos = currentTimeRef.current > 3 ? currentTimeRef.current : 0;
+              void startNativeStreamForTrack(curr, proxyUrl, resumePos);
+              return;
+            }
+          }
           if (retryCount === 3) {
             const rawHttp = resolveMediaUrl(curr.audioUrl);
             const webAudio = getSingletonAudio();
@@ -5485,7 +5496,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsub;
-  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, triggerExternalFallback, updateTrackInQueue]);
+  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, startNativeStreamForTrack, triggerExternalFallback, updateTrackInQueue]);
 
   // Synchronize Metadata whenever currentTrack changes
   useEffect(() => {

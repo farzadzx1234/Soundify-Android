@@ -1697,15 +1697,20 @@ export function LiquidGlassNowPlaying() {
                       }`}
                     >
                       {(isYtLetterboxCover || isSmallHeroCover || isLandscapeHeroCover) && (
-                        <OptimizedTrackImage
-                          src={currentTrack.coverUrl}
-                          trackId={currentTrack.id}
-                          trackTitle={currentTrack.title}
-                          artistName={currentTrack.artistName}
-                          pageUrl={currentTrack.pageUrl}
-                          alt=""
-                          className="pointer-events-none absolute inset-0 h-full w-full object-cover scale-115 blur-2xl opacity-75 saturate-125"
-                        />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 z-0 overflow-hidden [&>div]:!aspect-auto [&>div]:!bg-transparent"
+                        >
+                          <OptimizedTrackImage
+                            src={currentTrack.coverUrl}
+                            trackId={currentTrack.id}
+                            trackTitle={currentTrack.title}
+                            artistName={currentTrack.artistName}
+                            pageUrl={currentTrack.pageUrl}
+                            alt=""
+                            className="h-full w-full object-cover scale-115 blur-2xl opacity-75 saturate-125"
+                          />
+                        </div>
                       )}
                       {isSmallHeroCover || isLandscapeHeroCover ? (
                         <div className="relative z-[1] flex h-full w-full items-center justify-center px-6 pt-11 pb-10">

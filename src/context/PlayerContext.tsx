@@ -2479,14 +2479,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const ytId = extractYouTubeIdClient(canonical || trackToPlay.audioUrl || trackToPlay.id);
           if (ytId) {
             try {
-              const allowed = await verifyGlobalSearchAccessFromServer(() => api.me());
-              if (allowed) {
-                const directYt = await resolveYouTubeStreamDirect(ytId);
-                if (directYt?.url) {
-                  directAudioSource = directYt.url;
-                  if (directYt.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
-                    trackToPlay = { ...trackToPlay, durationSec: directYt.durationSec };
-                  }
+              const [allowed, directYt] = await Promise.all([
+                verifyGlobalSearchAccessFromServer(() => api.me()),
+                resolveYouTubeStreamDirect(ytId),
+              ]);
+              if (allowed && directYt?.url) {
+                directAudioSource = directYt.url;
+                if (directYt.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
+                  trackToPlay = { ...trackToPlay, durationSec: directYt.durationSec };
                 }
               }
             } catch {}

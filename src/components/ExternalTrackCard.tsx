@@ -12,8 +12,10 @@ import {
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
 import { DownloadButton } from "@/components/DownloadButton";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
+import { detectTrackExplicit } from "@/lib/explicitContent";
 import { formatDuration } from "@/lib/lrc";
 import { api } from "@/lib/api";
 import { extractTrackReleaseInfo } from "@/lib/externalSort";
@@ -122,6 +124,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
   const title = pickText(track.title, track.titleFa);
   const artist = pickText(track.artistName, track.artistNameFa);
   const releaseInfo = extractTrackReleaseInfo(track);
+  const isExplicit = detectTrackExplicit(track);
 
   return (
     <article
@@ -178,14 +181,17 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
         onClick={handleCardClick}
         className="min-w-0 flex-1 text-start cursor-pointer py-0.5 space-y-1 focus:outline-none"
       >
-        <h3
-          title={title}
-          className={`truncate text-sm sm:text-[15px] font-bold leading-snug ${
-            isCurrent ? "text-indigo-600 dark:text-indigo-400" : "text-slate-900 dark:text-white"
-          }`}
-        >
-          {title}
-        </h3>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <h3
+            title={title}
+            className={`truncate text-sm sm:text-[15px] font-bold leading-snug ${
+              isCurrent ? "text-indigo-600 dark:text-indigo-400" : "text-slate-900 dark:text-white"
+            }`}
+          >
+            {title}
+          </h3>
+          {isExplicit && <ExplicitBadge size="sm" />}
+        </div>
 
         <p title={artist} className="truncate text-xs text-slate-500 dark:text-slate-400 font-medium">
           {artist}

@@ -19,9 +19,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Direct on-device YouTube search & stream resolver via YouTube InnerTube API.
@@ -74,6 +78,22 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static final ConcurrentHashMap<String, CachedStream> STREAM_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, String> STREAM_UA_BY_URL = new ConcurrentHashMap<>();
+    private static final String DEFAULT_VR_USER_AGENT =
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+
+    public static String getUserAgentForStreamUrl(String url) {
+        if (url == null || url.isEmpty()) return DEFAULT_VR_USER_AGENT;
+        String ua = STREAM_UA_BY_URL.get(url);
+        if (ua != null && !ua.isEmpty()) return ua;
+        int q = url.indexOf('?');
+        if (q > 0) {
+            for (Map.Entry<String, String> e : STREAM_UA_BY_URL.entrySet()) {
+                if (url.equals(e.getKey())) return e.getValue();
+            }
+        }
+        return DEFAULT_VR_USER_AGENT;
+    }
 
     private static final class InnerTubeClientProfile {
         final String clientName;
@@ -361,6 +381,35 @@ public class YouTubeDirectPlugin extends Plugin {
                         }
                     }
 
+                    boolean isExplicit = false;
+                    JSONArray badges = vr.optJSONArray("badges");
+                    if (badges != null) {
+                        for (int b = 0; b < badges.length(); b++) {
+                            JSONObject badgeObj = badges.optJSONObject(b);
+                            if (badgeObj == null) continue;
+                            JSONObject mbr = badgeObj.optJSONObject("metadataBadgeRenderer");
+                            if (mbr == null) continue;
+                            String style = mbr.optString("style", "");
+                            String label = mbr.optString("label", "");
+                            String tooltip = mbr.optString("tooltip", "");
+                            JSONObject iconObj = mbr.optJSONObject("icon");
+                            String iconType = iconObj != null ? iconObj.optString("iconType", "") : "";
+                            if (style.contains("EXPLICIT")
+                                || iconType.contains("EXPLICIT")
+                                || "Explicit".equalsIgnoreCase(label)
+                                || tooltip.toLowerCase(java.util.Locale.ROOT).contains("explicit")) {
+                                isExplicit = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!isExplicit) {
+                        String lowerTitle = title.toLowerCase(java.util.Locale.ROOT);
+                        if (lowerTitle.contains("[explicit]") || lowerTitle.contains("(explicit)") || lowerTitle.contains("[e]")) {
+                            isExplicit = true;
+                        }
+                    }
+
                     JSObject item = new JSObject();
                     item.put("id", "ext-youtube-" + videoId);
                     item.put("videoId", videoId);
@@ -370,6 +419,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     item.put("coverUrl", coverUrl);
                     item.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
                     item.put("source", "youtube");
+                    item.put("isExplicit", isExplicit);
                     results.put(item);
                 }
 
@@ -531,10 +581,10 @@ public class YouTubeDirectPlugin extends Plugin {
             URL url = new URL(streamUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(2000);
-            conn.setReadTimeout(2500);
+            conn.setConnectTimeout(1200);
+            conn.setReadTimeout(1500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("Range", "bytes=0-64");
+            conn.setRequestProperty("Range", "bytes=0-1");
             conn.setRequestProperty("Accept", "*/*");
             if (userAgent != null && !userAgent.isEmpty()) {
                 conn.setRequestProperty("User-Agent", userAgent);
@@ -562,6 +612,9 @@ public class YouTubeDirectPlugin extends Plugin {
         if (!forceRefresh) {
             CachedStream cached = STREAM_CACHE.get(videoId);
             if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+                if (cached.userAgent != null && !cached.userAgent.isEmpty()) {
+                    STREAM_UA_BY_URL.put(cached.url, cached.userAgent);
+                }
                 JSObject hit = new JSObject();
                 hit.put("ok", true);
                 hit.put("url", cached.url);
@@ -581,15 +634,31 @@ public class YouTubeDirectPlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             CachedStream resolved = null;
             String lastErr = "No playable audio format";
-            for (InnerTubeClientProfile profile : PLAYER_PROFILES) {
-                try {
-                    CachedStream attempt = resolveWithProfile(videoId, profile);
-                    if (attempt != null && !attempt.url.isEmpty()) {
-                        resolved = attempt;
-                        break;
+            CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(IO_EXECUTOR);
+            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
+
+            for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
+                futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(videoId, profile)));
+            }
+
+            try {
+                for (int i = 0; i < PLAYER_PROFILES.length; i++) {
+                    try {
+                        Future<CachedStream> finished = ecs.take();
+                        CachedStream attempt = finished.get();
+                        if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
+                            resolved = attempt;
+                            break;
+                        }
+                    } catch (Throwable err) {
+                        lastErr = err.getMessage() != null ? err.getMessage() : "profile_error";
                     }
-                } catch (Throwable err) {
-                    lastErr = err.getMessage() != null ? err.getMessage() : "profile_error";
+                }
+            } finally {
+                for (Future<CachedStream> f : futures) {
+                    if (!f.isDone()) {
+                        f.cancel(true);
+                    }
                 }
             }
 
@@ -599,6 +668,9 @@ public class YouTubeDirectPlugin extends Plugin {
             }
 
             STREAM_CACHE.put(videoId, resolved);
+            if (resolved.userAgent != null && !resolved.userAgent.isEmpty()) {
+                STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
+            }
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("url", resolved.url);

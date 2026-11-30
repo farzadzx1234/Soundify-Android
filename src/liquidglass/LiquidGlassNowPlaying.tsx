@@ -38,6 +38,7 @@ import {
   UserIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { GlassSegmented } from "@/components/GlassControls";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { MotionCoverOverlay } from "@/components/MotionCoverOverlay";
@@ -51,6 +52,7 @@ import { api, getTrackDetailHref, getTrackShareUrl, isExternalTrack } from "@/li
 import { buildPaletteFromHex, extractCoverPalette, type CoverPalette } from "@/lib/coverPalette";
 import { getCustomPlaylists } from "@/lib/customPlaylists";
 import { startTrackDownload, useTrackDownload } from "@/lib/downloadManager";
+import { detectTrackExplicit } from "@/lib/explicitContent";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
 import { isTrackDownloaded } from "@/lib/offlineAudioStorage";
@@ -587,6 +589,11 @@ export function LiquidGlassNowPlaying() {
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
+  const [heroCoverMetrics, setHeroCoverMetrics] = useState<{
+    url: string;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const containerRef = useRef<HTMLDialogElement>(null);
   const isClosingRef = useRef(false);
@@ -961,6 +968,27 @@ export function LiquidGlassNowPlaying() {
     prev();
   }, [prev]);
 
+  useEffect(() => {
+    const coverUrl = currentTrack?.coverUrl;
+    if (!coverUrl || !expanded) return;
+    let alive = true;
+    const probeImg = new window.Image();
+    probeImg.onload = () => {
+      if (!alive) return;
+      if (probeImg.naturalWidth > 0 && probeImg.naturalHeight > 0) {
+        setHeroCoverMetrics({
+          url: coverUrl,
+          width: probeImg.naturalWidth,
+          height: probeImg.naturalHeight,
+        });
+      }
+    };
+    probeImg.src = coverUrl;
+    return () => {
+      alive = false;
+    };
+  }, [currentTrack?.coverUrl, expanded]);
+
   if (!expanded || !currentTrack) return null;
 
   const title = pickText(currentTrack.title, currentTrack.titleFa);
@@ -971,6 +999,17 @@ export function LiquidGlassNowPlaying() {
     sampledPalette && sampledPalette.url === currentTrack.coverUrl
       ? sampledPalette.palette
       : buildPaletteFromHex(currentTrack.accentColor);
+  const isExplicit = detectTrackExplicit(currentTrack, lyrics);
+  const isYtLetterboxCover = /\/vi\/[^/]+\/(?:hqdefault|sddefault)\.jpg/i.test(currentTrack.coverUrl || "");
+  const matchedHeroMetrics =
+    heroCoverMetrics && heroCoverMetrics.url === currentTrack.coverUrl ? heroCoverMetrics : null;
+  const heroAspectRatio = matchedHeroMetrics
+    ? matchedHeroMetrics.width / Math.max(1, matchedHeroMetrics.height)
+    : 1;
+  const isSmallHeroCover =
+    !isYtLetterboxCover && Boolean(matchedHeroMetrics && matchedHeroMetrics.width < 420 && heroAspectRatio <= 1.22);
+  const isLandscapeHeroCover =
+    !isYtLetterboxCover && Boolean(matchedHeroMetrics && heroAspectRatio > 1.22);
 
   const effectiveLiked =
     optimisticLike && optimisticLike.trackId === currentTrack.id
@@ -1375,7 +1414,10 @@ export function LiquidGlassNowPlaying() {
                   <div className="w-full max-w-[390px] space-y-4">
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <h2 className="truncate text-2xl font-black tracking-tight text-white">{title}</h2>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <h2 className="truncate text-2xl font-black tracking-tight text-white">{title}</h2>
+                          {isExplicit && <ExplicitBadge size="md" tone="light" />}
+                        </div>
                         <button
                           type="button"
                           onClick={() => openNewUiArtistProfile(artist, currentTrack)}
@@ -1654,27 +1696,71 @@ export function LiquidGlassNowPlaying() {
                             : "sf-lg-track-next"
                       }`}
                     >
-                      <OptimizedTrackImage
-                        src={currentTrack.coverUrl}
-                        trackId={currentTrack.id}
-                        trackTitle={currentTrack.title}
-                        artistName={currentTrack.artistName}
-                        pageUrl={currentTrack.pageUrl}
-                        alt={title}
-                        priority
-                        className="h-full w-full object-cover"
-                      />
-                      <MotionCoverOverlay
-                        track={currentTrack}
-                        active={expanded && isPlaying && mobileTab === "hero"}
-                      />
+                      {(isYtLetterboxCover || isSmallHeroCover || isLandscapeHeroCover) && (
+                        <OptimizedTrackImage
+                          src={currentTrack.coverUrl}
+                          trackId={currentTrack.id}
+                          trackTitle={currentTrack.title}
+                          artistName={currentTrack.artistName}
+                          pageUrl={currentTrack.pageUrl}
+                          alt=""
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover scale-115 blur-2xl opacity-75 saturate-125"
+                        />
+                      )}
+                      {isSmallHeroCover || isLandscapeHeroCover ? (
+                        <div className="relative z-[1] flex h-full w-full items-center justify-center px-6 pt-11 pb-10">
+                          <div
+                            className={`relative overflow-hidden rounded-2xl shadow-[0_20px_48px_rgba(0,0,0,0.45)] ring-1 ring-white/15 ${
+                              isLandscapeHeroCover
+                                ? "w-full max-h-[34dvh] aspect-video"
+                                : "w-full max-w-[290px] aspect-square"
+                            }`}
+                          >
+                            <OptimizedTrackImage
+                              src={currentTrack.coverUrl}
+                              trackId={currentTrack.id}
+                              trackTitle={currentTrack.title}
+                              artistName={currentTrack.artistName}
+                              pageUrl={currentTrack.pageUrl}
+                              alt={title}
+                              priority
+                              className={`h-full w-full ${
+                                isLandscapeHeroCover ? "object-contain" : "object-cover object-center"
+                              }`}
+                            />
+                            <MotionCoverOverlay
+                              track={currentTrack}
+                              active={expanded && isPlaying && mobileTab === "hero"}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <OptimizedTrackImage
+                            src={currentTrack.coverUrl}
+                            trackId={currentTrack.id}
+                            trackTitle={currentTrack.title}
+                            artistName={currentTrack.artistName}
+                            pageUrl={currentTrack.pageUrl}
+                            alt={title}
+                            priority
+                            className={`relative z-[1] h-full w-full object-cover object-center ${
+                              isYtLetterboxCover ? "scale-[1.24]" : ""
+                            }`}
+                          />
+                          <MotionCoverOverlay
+                            track={currentTrack}
+                            active={expanded && isPlaying && mobileTab === "hero"}
+                          />
+                        </>
+                      )}
                     </div>
-                    {/* Soft top/bottom ambient color wash so small or 4:3 covers melt cleanly into the frame */}
+                    {/* Deep top/bottom ambient dissolve so covers melt seamlessly into controls */}
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0 z-[2]"
                       style={{
-                        background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 18%, transparent 76%, ${coverPalette.ambientRight}55 100%)`,
+                        background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 16%, transparent 62%, ${coverPalette.ambientRight}77 86%, ${coverPalette.ambientRight}cc 100%)`,
                       }}
                     />
                     {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
@@ -1697,7 +1783,7 @@ export function LiquidGlassNowPlaying() {
                 </div>
 
                 {/* Controls Stage melting directly below artwork */}
-                <div className="shrink-0 px-6 pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))] -mt-6 relative z-20 space-y-3.5">
+                <div className="shrink-0 px-6 pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))] -mt-8 relative z-20 space-y-3.5">
                   {/* Track Title + Artist + [...] Context Button */}
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
@@ -1705,6 +1791,7 @@ export function LiquidGlassNowPlaying() {
                         <h2 className="truncate text-[21px] min-[380px]:text-[23px] font-black tracking-tight text-white leading-tight">
                           {title}
                         </h2>
+                        {isExplicit && <ExplicitBadge size="md" tone="light" />}
                       </div>
                       <button
                         type="button"
@@ -1931,7 +2018,10 @@ export function LiquidGlassNowPlaying() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-white">{title}</p>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="truncate text-sm font-bold text-white">{title}</p>
+                        {isExplicit && <ExplicitBadge size="sm" tone="light" />}
+                      </div>
                       <p className="truncate text-xs text-white/65">{artist}</p>
                     </div>
                   </button>
@@ -2153,7 +2243,10 @@ export function LiquidGlassNowPlaying() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-white">{title}</p>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="truncate text-sm font-bold text-white">{title}</p>
+                        {isExplicit && <ExplicitBadge size="sm" tone="light" />}
+                      </div>
                       <p className="truncate text-xs text-white/65">{artist}</p>
                     </div>
                   </button>

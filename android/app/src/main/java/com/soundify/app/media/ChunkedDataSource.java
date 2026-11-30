@@ -40,6 +40,8 @@ public class ChunkedDataSource implements DataSource {
         }
     }
 
+    private static final long INITIAL_SLICE_BYTES = 512L * 1024L;
+
     private final DataSource upstream;
     private final long chunkBytes;
 
@@ -114,7 +116,8 @@ public class ChunkedDataSource implements DataSource {
             chunkRemaining = 0L;
             return;
         }
-        long reqLen = Math.min(chunkBytes, bytesRemaining);
+        long targetChunk = (position == 0L) ? Math.min(INITIAL_SLICE_BYTES, chunkBytes) : chunkBytes;
+        long reqLen = Math.min(targetChunk, bytesRemaining);
         DataSpec chunkSpec = baseSpec.buildUpon()
             .setPosition(position)
             .setLength(reqLen)

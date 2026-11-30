@@ -285,3 +285,90 @@ export async function fetchLrclibDirectly(
 
   return { found: false, source: "none", lrcContent: "", lines: [] };
 }
+
+interface LyricsDirectNativePlugin {
+  fetchLyrics?: (options: {
+    title: string;
+    artist: string;
+    durationSec?: number;
+    videoId?: string;
+  }) => Promise<{
+    ok?: boolean;
+    found?: boolean;
+    source?: string;
+    isSynced?: boolean;
+    lrcContent?: string;
+    plainLyrics?: string;
+    providerTrackName?: string;
+    providerArtistName?: string;
+  }>;
+}
+
+function getLyricsDirectNativePlugin(): LyricsDirectNativePlugin | null {
+  if (typeof window === "undefined") return null;
+  const plugins = (window as unknown as { Capacitor?: { Plugins?: Record<string, unknown> } })
+    .Capacitor?.Plugins;
+  return (plugins?.LyricsDirect as LyricsDirectNativePlugin) || null;
+}
+
+/**
+ * Multi-source lyrics cascade:
+ * On Android native, invokes the 7-source parallel `LyricsDirectPlugin`
+ * (LRCLIB, LyricsPlus, BetterLyrics, KuGou, NetEase 163, YouTube Music, YouTube Captions),
+ * then falls back to direct LRCLIB fetch on web or when native misses.
+ */
+export async function fetchMultiSourceLyricsDirectly(
+  title: string,
+  artist?: string,
+  durationSec?: number,
+  videoId?: string,
+): Promise<DirectLyricsResult> {
+  const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(title, artist);
+  if (!cleanTitle || cleanTitle.length < 2) {
+    return { found: false, source: "none", lrcContent: "", lines: [] };
+  }
+
+  const nativePlugin = getLyricsDirectNativePlugin();
+  if (nativePlugin?.fetchLyrics) {
+    try {
+      const res = await nativePlugin.fetchLyrics({
+        title: cleanTitle,
+        artist: cleanArtist || "",
+        durationSec: typeof durationSec === "number" && durationSec > 0 ? Math.round(durationSec) : 0,
+        videoId: videoId || "",
+      });
+      if (res?.ok && res?.found) {
+        if (res.lrcContent && res.lrcContent.trim().length > 0) {
+          const lines = parseLrc(res.lrcContent);
+          if (lines.length > 0) {
+            return {
+              found: true,
+              source: res.source || "lyrics-direct",
+              lrcContent: res.lrcContent,
+              lines,
+              providerTrackName: res.providerTrackName,
+              providerArtistName: res.providerArtistName,
+            };
+          }
+        }
+        if (res.plainLyrics && res.plainLyrics.trim().length > 0) {
+          const { lrcContent: plainLrc, lines: plainLines } = convertPlainLyricsToLines(res.plainLyrics, durationSec);
+          if (plainLines.length > 0) {
+            return {
+              found: true,
+              source: res.source || "lyrics-plain",
+              lrcContent: plainLrc,
+              lines: plainLines,
+              providerTrackName: res.providerTrackName,
+              providerArtistName: res.providerArtistName,
+            };
+          }
+        }
+      }
+    } catch {
+      // fall through to direct LRCLIB
+    }
+  }
+
+  return fetchLrclibDirectly(cleanTitle, cleanArtist, durationSec);
+}

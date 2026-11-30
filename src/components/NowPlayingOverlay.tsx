@@ -43,9 +43,11 @@ import { LyricsPanel } from "./LyricsPanel";
 import { SpectrumVisualizer } from "./SpectrumVisualizer";
 import { WaveformScrubber } from "./WaveformScrubber";
 import { DownloadButton } from "./DownloadButton";
+import { ExplicitBadge } from "./ExplicitBadge";
 import { MotionCoverOverlay } from "./MotionCoverOverlay";
 import { OptimizedTrackImage } from "./OptimizedTrackImage";
 import { openPlaylistPicker } from "./PlaylistPickerSheet";
+import { detectTrackExplicit } from "@/lib/explicitContent";
 import { isTrackInCustomPlaylist, useCustomPlaylists } from "@/lib/customPlaylists";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
@@ -510,7 +512,10 @@ function DesktopBottomDock({
           className="h-11 w-11 rounded-xl object-cover shadow-md shrink-0 ring-1 ring-white/15"
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-bold text-white">{title}</p>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <p className="truncate text-sm font-bold text-white">{title}</p>
+            {detectTrackExplicit(currentTrack) && <ExplicitBadge size="sm" tone="light" />}
+          </div>
           <p className="truncate text-xs text-white/65">{artist}</p>
         </div>
         <DownloadButton track={currentTrack} size="sm" variant="ghost" className="text-white hover:bg-white/12" />
@@ -1040,6 +1045,7 @@ export function NowPlayingOverlay() {
 
   const title = pickText(currentTrack.title, currentTrack.titleFa);
   const artist = pickText(currentTrack.artistName, currentTrack.artistNameFa);
+  const isExplicit = detectTrackExplicit(currentTrack, lyrics);
   const safeDuration = Math.max(1, duration || currentTrack.durationSec || 1);
   const accent = currentTrack.accentColor || "#6366f1";
   const coverPalette =
@@ -1682,6 +1688,7 @@ export function NowPlayingOverlay() {
                   <h2 className="text-xl lg:text-2xl xl:text-[31px] leading-tight font-black tracking-tight text-white line-clamp-2">
                     {title}
                   </h2>
+                  {isExplicit && <ExplicitBadge size="md" tone="light" />}
                 </div>
                 <p className="mt-1 text-sm xl:text-base font-medium text-white/75 truncate max-w-sm">
                   {artist}
@@ -1860,6 +1867,7 @@ export function NowPlayingOverlay() {
                       <h2 className="truncate whitespace-nowrap text-[17px] min-[375px]:text-[20px] font-black tracking-tight text-white leading-snug">
                         {title}
                       </h2>
+                      {isExplicit && <ExplicitBadge size="md" tone="light" />}
                     </div>
                     <p className="truncate whitespace-nowrap text-xs min-[375px]:text-[13px] font-medium text-white/75 mt-0.5">
                       {artist}
@@ -1946,7 +1954,10 @@ export function NowPlayingOverlay() {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-black text-white">{title}</p>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="truncate text-sm font-black text-white">{title}</p>
+                        {isExplicit && <ExplicitBadge size="sm" tone="light" />}
+                      </div>
                       <p className="truncate text-[11px] text-white/65">
                         {artist}
                         {currentTrack.genre ? ` • ${currentTrack.genre}` : ""}

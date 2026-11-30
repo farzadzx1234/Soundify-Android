@@ -18,6 +18,7 @@ export interface YouTubeDirectSearchItem {
   coverUrl: string;
   pageUrl: string;
   source: "youtube";
+  isExplicit?: boolean;
 }
 
 export interface YouTubeDirectStreamResult {
@@ -136,6 +137,7 @@ export function normalizeYouTubeDirectItemToTrack(item: YouTubeDirectSearchItem)
     source: "youtube",
     pageUrl: canonicalUrl,
     qualityLabel: "YouTube High",
+    isExplicit: Boolean(item.isExplicit),
   };
 }
 
@@ -167,7 +169,7 @@ export async function resolveYouTubeStreamDirect(
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 4000);
+      setTimeout(() => resolve(null), 6500);
     });
     const res = await Promise.race([
       plugin.resolveStream({ videoId: cleanId, forceRefresh }),

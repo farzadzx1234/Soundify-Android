@@ -14,8 +14,10 @@ import {
   ShareNetworkIcon,
 } from "@phosphor-icons/react";
 import { DownloadButton } from "@/components/DownloadButton";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
+import { detectTrackExplicit } from "@/lib/explicitContent";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { api, getTrackDetailHref, getTrackShareUrl } from "@/lib/api";
 import { formatDuration } from "@/lib/lrc";
@@ -58,6 +60,7 @@ export const TrackCard = memo(function TrackCard({
 
   const title = pickText(activeTrack.title, activeTrack.titleFa);
   const artist = pickText(activeTrack.artistName, activeTrack.artistNameFa);
+  const isExplicit = detectTrackExplicit(activeTrack);
 
   const handleLike = async () => {
     if (!user) {
@@ -241,8 +244,11 @@ export const TrackCard = memo(function TrackCard({
             }}
             className="w-full text-start cursor-pointer focus:outline-none"
           >
-            <span className="block truncate font-bold text-[13px] sm:text-base leading-snug text-[var(--sf-text)] hover:underline">
-              {title}
+            <span className="flex items-center gap-1 min-w-0">
+              <span className="truncate font-bold text-[13px] sm:text-base leading-snug text-[var(--sf-text)] hover:underline">
+                {title}
+              </span>
+              {isExplicit && <ExplicitBadge size="sm" />}
             </span>
             <span className="block truncate text-[11px] sm:text-xs text-[var(--sf-muted)]">{artist}</span>
           </button>
@@ -250,9 +256,10 @@ export const TrackCard = memo(function TrackCard({
           <>
             <Link
               href={getTrackDetailHref(activeTrack.id)}
-              className="block truncate font-bold text-[13px] sm:text-base leading-snug text-[var(--sf-text)] hover:underline focus-visible:underline"
+              className="flex items-center gap-1 min-w-0 font-bold text-[13px] sm:text-base leading-snug text-[var(--sf-text)] hover:underline focus-visible:underline"
             >
-              {title}
+              <span className="truncate">{title}</span>
+              {isExplicit && <ExplicitBadge size="sm" />}
             </Link>
             <p className="truncate text-[11px] sm:text-xs text-[var(--sf-muted)]">{artist}</p>
           </>

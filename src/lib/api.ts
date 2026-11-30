@@ -68,7 +68,7 @@ import { filterSensitiveTracks, isSearchQuerySensitive } from "./contentFilter";
 import {
   calculateTitleSimilarity,
   extractCleanTitleAndArtist,
-  fetchLrclibDirectly,
+  fetchMultiSourceLyricsDirectly,
 } from "./lyricsCleaner";
 import {
   encryptPayload,
@@ -913,12 +913,19 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export function normalizeTrack(track: Track): Track {
   if (!track || typeof track !== "object") return track;
+  const explicitFlag =
+    typeof track.isExplicit === "boolean"
+      ? track.isExplicit
+      : typeof track.explicit === "boolean"
+        ? track.explicit
+        : undefined;
   return {
     ...track,
     title: typeof track.title === "string" ? track.title : String(track.title ?? ""),
     artistName: typeof track.artistName === "string" ? track.artistName : String(track.artistName ?? ""),
     audioUrl: resolveMediaUrl(typeof track.audioUrl === "string" ? track.audioUrl : ""),
     coverUrl: resolveMediaUrl(typeof track.coverUrl === "string" ? track.coverUrl : ""),
+    ...(explicitFlag !== undefined ? { isExplicit: explicitFlag } : {}),
   };
 }
 
@@ -1739,10 +1746,12 @@ export const api = {
       // Backend unavailable or error
     }
 
-    // Direct client-side LRCLIB cascade fallback
+    // Direct multi-source lyrics cascade fallback (7-source native on Android, LRCLIB on web)
     if (cleanTitle) {
       try {
-        const direct = await fetchLrclibDirectly(cleanTitle, cleanArtist, params?.durationSec);
+        const ytIdMatch = id.match(/^(?:ext-youtube-|yt-)([a-zA-Z0-9_-]{11})$/);
+        const videoId = ytIdMatch ? ytIdMatch[1] : undefined;
+        const direct = await fetchMultiSourceLyricsDirectly(cleanTitle, cleanArtist, params?.durationSec, videoId);
         if (direct && direct.found && direct.lines.length > 0) {
           return direct;
         }

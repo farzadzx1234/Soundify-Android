@@ -48,6 +48,8 @@ export interface Track {
   source?: "local" | "youtube" | "soundcloud" | "spotify" | string;
   pageUrl?: string;
   qualityLabel?: string;
+  isExplicit?: boolean;
+  explicit?: boolean;
 }
 
 export interface ExternalPlaylistMetadata {
@@ -171,6 +173,8 @@ export interface ExternalTrackCandidate {
   coverUrl: string | null;
   isPreview: boolean;
   qualityLabel: string;
+  isExplicit?: boolean;
+  explicit?: boolean;
 }
 
 export interface AdminStats {

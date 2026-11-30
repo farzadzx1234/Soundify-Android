@@ -406,20 +406,30 @@
   border-color: rgba(255, 255, 255, 0.34) !important;
 }
 
-/* Full-bleed edge-to-edge artwork fade into atmospheric backdrop */
+/* Full-bleed edge-to-edge artwork fade into atmospheric backdrop (reaches 0 before edge — zero seam) */
 .sf-lg-hero-art-mask {
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 0.98) 54%,
-    rgba(0, 0, 0, 0.72) 76%,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 1) 7%,
+    rgba(0, 0, 0, 0.98) 50%,
+    rgba(0, 0, 0, 0.78) 64%,
+    rgba(0, 0, 0, 0.42) 76%,
+    rgba(0, 0, 0, 0.14) 85%,
+    rgba(0, 0, 0, 0.02) 91%,
+    rgba(0, 0, 0, 0) 95%,
     rgba(0, 0, 0, 0) 100%
   );
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 0.98) 54%,
-    rgba(0, 0, 0, 0.72) 76%,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 1) 7%,
+    rgba(0, 0, 0, 0.98) 50%,
+    rgba(0, 0, 0, 0.78) 64%,
+    rgba(0, 0, 0, 0.42) 76%,
+    rgba(0, 0, 0, 0.14) 85%,
+    rgba(0, 0, 0, 0.02) 91%,
+    rgba(0, 0, 0, 0) 95%,
     rgba(0, 0, 0, 0) 100%
   );
 }

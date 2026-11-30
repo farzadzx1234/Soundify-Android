@@ -117,18 +117,27 @@ interface MotionArtworkNativePlugin {
       releaseDate?: string;
     }>;
   }>;
+  resolveTrackCovers?: (options: {
+    tracks: Array<{ id: string; title: string; artist: string }>;
+  }) => Promise<{
+    ok?: boolean;
+    covers?: Record<string, string>;
+  }>;
 }
 
 const LRU_LIMIT = 64;
 const ARTIST_LRU_LIMIT = 32;
+const TRACK_COVER_LRU_LIMIT = 256;
 const motionLruCache = new Map<string, MotionArtworkResult>();
 const artistMotionLruCache = new Map<string, MotionArtworkResult>();
 const artistProfileLruCache = new Map<string, ArtistProfileResult>();
+const trackCoverLruCache = new Map<string, string>();
 
 export function clearMotionArtworkCache(): void {
   motionLruCache.clear();
   artistMotionLruCache.clear();
   artistProfileLruCache.clear();
+  trackCoverLruCache.clear();
 }
 
 function setBoundedLruEntry<T>(
@@ -411,4 +420,50 @@ export async function fetchArtistCollectionTracks(opts: {
   } catch {
     return [];
   }
+}
+
+export async function resolveTrackCoversBatch(
+  tracks: Array<{ id: string; title: string; artistName: string }>,
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  if (!Array.isArray(tracks) || tracks.length === 0) return out;
+
+  const missing: Array<{ id: string; title: string; artist: string; cacheKey: string }> = [];
+  for (const t of tracks) {
+    if (!t?.id || !t?.title) continue;
+    const cacheKey = `${(t.artistName || "").trim().toLowerCase()}|${t.title.trim().toLowerCase()}`;
+    const cached = trackCoverLruCache.get(cacheKey);
+    if (cached) {
+      out[t.id] = cached;
+    } else {
+      missing.push({
+        id: t.id,
+        title: t.title.trim(),
+        artist: (t.artistName || "").trim(),
+        cacheKey,
+      });
+    }
+  }
+
+  if (missing.length === 0) return out;
+
+  const plugin = getMotionArtworkNativePlugin();
+  if (!plugin?.resolveTrackCovers) return out;
+
+  try {
+    const res = await plugin.resolveTrackCovers({
+      tracks: missing.slice(0, 24).map(({ id, title, artist }) => ({ id, title, artist })),
+    });
+    if (res?.ok && res.covers) {
+      for (const item of missing) {
+        const coverUrl = res.covers[item.id];
+        if (typeof coverUrl === "string" && coverUrl.startsWith("http")) {
+          out[item.id] = coverUrl;
+          setBoundedLruEntry(trackCoverLruCache, TRACK_COVER_LRU_LIMIT, item.cacheKey, coverUrl);
+        }
+      }
+    }
+  } catch {}
+
+  return out;
 }

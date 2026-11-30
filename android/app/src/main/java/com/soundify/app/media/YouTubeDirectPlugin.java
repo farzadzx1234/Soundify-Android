@@ -198,17 +198,6 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static final InnerTubeClientProfile[] PLAYER_PROFILES = new InnerTubeClientProfile[] {
         new InnerTubeClientProfile(
-            "ANDROID_VR",
-            "28",
-            "1.65.10",
-            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            "Android",
-            "12L",
-            "Oculus",
-            "Quest 3",
-            "32"
-        ),
-        new InnerTubeClientProfile(
             "IOS",
             "5",
             "20.10.4",
@@ -218,6 +207,17 @@ public class YouTubeDirectPlugin extends Plugin {
             "Apple",
             "iPhone16,2",
             null
+        ),
+        new InnerTubeClientProfile(
+            "ANDROID_VR",
+            "28",
+            "1.65.10",
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "Android",
+            "12L",
+            "Oculus",
+            "Quest 3",
+            "32"
         ),
         new InnerTubeClientProfile(
             "ANDROID_VR",
@@ -752,8 +752,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 profile.userAgent,
                 headers,
-                6000,
-                8000
+                4000,
+                5500
             );
             JSONObject json = new JSONObject(raw);
             JSONObject playability = json.optJSONObject("playabilityStatus");

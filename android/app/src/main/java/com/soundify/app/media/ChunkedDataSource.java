@@ -40,7 +40,7 @@ public class ChunkedDataSource implements DataSource {
         }
     }
 
-    private static final long INITIAL_SLICE_BYTES = 192L * 1024L;
+    private static final long INITIAL_SLICE_BYTES = 96L * 1024L;
 
     private final DataSource upstream;
     private final long chunkBytes;

@@ -18,9 +18,10 @@ import {
   XIcon,
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
-import { api, ApiError, getPlaylistDetailHref } from "@/lib/api";
+import { api, ApiError, externalTracksCache, getPlaylistDetailHref } from "@/lib/api";
 import { detectExternalMediaLink } from "@/lib/externalPlaylist";
 import { createCustomPlaylist, linkCloudPlaylistToCustom } from "@/lib/customPlaylists";
+import { resolveTrackCoversBatch } from "@/lib/motionArtwork";
 import {
   batchDownloadTracks,
   resolveDownloadedTrackId,
@@ -50,6 +51,19 @@ interface ExternalPlaylistImporterProps {
   onClear?: () => void;
 }
 
+function canonicalizeCoverUrlForCompare(raw: string | null | undefined): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("/api/stream/external-cover")) {
+    const qIdx = trimmed.indexOf("?");
+    if (qIdx >= 0) {
+      const inner = new URLSearchParams(trimmed.slice(qIdx + 1)).get("url")?.trim();
+      if (inner) return inner;
+    }
+  }
+  return trimmed;
+}
+
 export function ExternalPlaylistImporter({
   externalUrl,
   hideUrlInput = false,
@@ -74,6 +88,7 @@ export function ExternalPlaylistImporter({
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [batchDownloading, setBatchDownloading] = useState(false);
   const lastAutoLoadedRef = useRef("");
+  const coverEnrichGenRef = useRef(0);
 
   const loadPlaylistUrl = async (rawUrl: string, forceRefresh = false) => {
     const clean = rawUrl.trim();
@@ -88,6 +103,7 @@ export function ExternalPlaylistImporter({
       return;
     }
 
+    const gen = ++coverEnrichGenRef.current;
     setLoading(true);
     setErrorMsg(null);
     setSavedLocalId(null);
@@ -95,6 +111,7 @@ export function ExternalPlaylistImporter({
 
     try {
       const res = await api.fetchExternalPlaylist(clean, { limit: 80, forceRefresh });
+      if (coverEnrichGenRef.current !== gen) return;
       const safeTracks = filterSensitiveTracks(res.tracks || []);
       setLoadedPlaylist(res.playlist);
       setLoadedTracks(safeTracks);
@@ -105,6 +122,42 @@ export function ExternalPlaylistImporter({
             "آهنگ قابل پخشی در این پلی‌لیست پیدا نشد.",
           ),
         );
+      } else {
+        // Detect if the playlist stamped a single shared cover across multiple tracks
+        const playlistCoverKey = canonicalizeCoverUrlForCompare(res.playlist?.coverUrl);
+        const coverFreq = new Map<string, number>();
+        for (const tr of safeTracks) {
+          const ck = canonicalizeCoverUrlForCompare(tr.coverUrl);
+          if (ck) coverFreq.set(ck, (coverFreq.get(ck) ?? 0) + 1);
+        }
+        const needCoverTracks = safeTracks.filter((tr) => {
+          const ck = canonicalizeCoverUrlForCompare(tr.coverUrl);
+          return !ck || (playlistCoverKey && ck === playlistCoverKey) || (coverFreq.get(ck) ?? 0) >= 3;
+        });
+
+        if (needCoverTracks.length > 0) {
+          void (async () => {
+            for (let start = 0; start < needCoverTracks.length; start += 12) {
+              if (coverEnrichGenRef.current !== gen) return;
+              const batch = needCoverTracks.slice(start, start + 12);
+              const resolvedMap = await resolveTrackCoversBatch(
+                batch.map((t) => ({ id: t.id, title: t.title, artistName: t.artistName })),
+              );
+              if (coverEnrichGenRef.current !== gen) return;
+              if (Object.keys(resolvedMap).length === 0) continue;
+
+              setLoadedTracks((prev) =>
+                prev.map((tr) => {
+                  const newCover = resolvedMap[tr.id];
+                  if (!newCover) return tr;
+                  const updated = { ...tr, coverUrl: newCover };
+                  externalTracksCache.set(tr.id, updated);
+                  return updated;
+                }),
+              );
+            }
+          })();
+        }
       }
     } catch (err: unknown) {
       if (
@@ -483,87 +536,79 @@ export function ExternalPlaylistImporter({
             {/* Symmetrical 2-Row Action Grid */}
             <div className="space-y-2.5">
               <div className="grid grid-cols-2 gap-2.5 w-full">
-                <Button
+                <button
                   type="button"
-                  variant="filled"
                   onClick={handlePlayAll}
-                  icon={
-                    isPlaylistPlaying ? (
-                      <PauseIcon size={17} weight="fill" aria-hidden="true" />
-                    ) : (
-                      <PlayIcon size={17} weight="fill" aria-hidden="true" />
-                    )
-                  }
-                  className="w-full justify-center !min-h-[46px] !px-4 text-xs font-bold"
+                  className="sf-press w-full h-11 min-h-[44px] rounded-full px-4 bg-slate-950 text-white dark:bg-white dark:text-slate-950 inline-flex items-center justify-center gap-2 text-xs font-bold shadow-md cursor-pointer"
                 >
-                  {isPlaylistPlaying
-                    ? t("pause")
-                    : pickText("Play All", "پخش کامل")}
-                </Button>
+                  {isPlaylistPlaying ? (
+                    <PauseIcon size={16} weight="fill" className="shrink-0" aria-hidden="true" />
+                  ) : (
+                    <PlayIcon size={16} weight="fill" className="shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    {isPlaylistPlaying ? t("pause") : pickText("Play All", "پخش کامل")}
+                  </span>
+                </button>
 
-                <Button
+                <button
                   type="button"
-                  variant="glass"
                   onClick={handleShuffle}
-                  icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
-                  className="w-full justify-center !min-h-[46px] !px-4 text-xs font-bold"
+                  className="sf-press w-full h-11 min-h-[44px] rounded-full px-4 bg-black/[0.06] dark:bg-white/[0.1] border border-black/[0.08] dark:border-white/[0.14] text-[var(--sf-text)] inline-flex items-center justify-center gap-2 text-xs font-bold cursor-pointer"
                 >
-                  {t("shuffle")}
-                </Button>
+                  <ShuffleIcon size={15} weight="bold" className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{t("shuffle")}</span>
+                </button>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 w-full">
-                <Button
+                <button
                   type="button"
-                  variant="glass"
                   onClick={() => void handleDownloadAll()}
                   disabled={batchDownloading && activePlaylistDownloadCount > 0}
-                  icon={
-                    activePlaylistDownloadCount > 0 ? (
-                      <CircleNotchIcon size={15} className="animate-spin text-emerald-500 shrink-0" aria-hidden="true" />
-                    ) : downloadedCount === loadedTracks.length ? (
-                      <CheckIcon size={15} weight="bold" className="text-emerald-500 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ArrowDownIcon size={15} weight="bold" className="text-indigo-500 shrink-0" aria-hidden="true" />
-                    )
-                  }
-                  className="w-full justify-center !min-h-[42px] !rounded-2xl !px-3 text-[11px] font-bold"
+                  className="sf-press w-full h-10 min-h-[40px] rounded-2xl px-3 bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.1] text-[var(--sf-text)] inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold disabled:opacity-45 cursor-pointer"
                 >
-                  {downloadedCount === loadedTracks.length
-                    ? pickText("All Downloaded", "همه دانلود شدند")
-                    : activePlaylistDownloadCount > 0
-                      ? pickText(
-                          `Downloading (${downloadedCount}/${loadedTracks.length})`,
-                          `دانلود (${formatNum(downloadedCount)}/${formatNum(loadedTracks.length)})`,
-                        )
-                      : pickText("Download All", "دانلود همه")}
-                </Button>
+                  {activePlaylistDownloadCount > 0 ? (
+                    <CircleNotchIcon size={15} className="animate-spin text-emerald-500 shrink-0" aria-hidden="true" />
+                  ) : downloadedCount === loadedTracks.length ? (
+                    <CheckIcon size={15} weight="bold" className="text-emerald-500 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ArrowDownIcon size={15} weight="bold" className="text-indigo-500 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    {downloadedCount === loadedTracks.length
+                      ? pickText("All Downloaded", "همه دانلود شدند")
+                      : activePlaylistDownloadCount > 0
+                        ? pickText(
+                            `Downloading (${downloadedCount}/${loadedTracks.length})`,
+                            `دانلود (${formatNum(downloadedCount)}/${formatNum(loadedTracks.length)})`,
+                          )
+                        : pickText("Download All", "دانلود همه")}
+                  </span>
+                </button>
 
                 {savedLocalId ? (
                   <Link
                     href={getPlaylistDetailHref(savedLocalId)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[11px] font-bold transition-colors hover:bg-emerald-500/25 truncate"
+                    className="w-full h-10 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[11px] font-bold transition-colors hover:bg-emerald-500/25 truncate"
                   >
                     <CheckIcon size={15} weight="bold" className="shrink-0" aria-hidden="true" />
                     <span className="truncate">{pickText("Saved • Open", "ذخیره شد • باز کردن")}</span>
                   </Link>
                 ) : (
-                  <Button
+                  <button
                     type="button"
-                    variant="glass"
                     disabled={saving}
                     onClick={() => void handleSaveFullPlaylist()}
-                    icon={
-                      saving ? (
-                        <CircleNotchIcon size={15} className="animate-spin shrink-0" aria-hidden="true" />
-                      ) : (
-                        <BookmarkSimpleIcon size={15} weight="bold" className="text-amber-500 shrink-0" aria-hidden="true" />
-                      )
-                    }
-                    className="w-full justify-center !min-h-[42px] !rounded-2xl !px-3 text-[11px] font-bold"
+                    className="sf-press w-full h-10 min-h-[40px] rounded-2xl px-3 bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.1] text-[var(--sf-text)] inline-flex items-center justify-center gap-1.5 text-[11px] font-semibold disabled:opacity-45 cursor-pointer"
                   >
-                    {pickText("Save Playlist", "ذخیره پلی‌لیست")}
-                  </Button>
+                    {saving ? (
+                      <CircleNotchIcon size={15} className="animate-spin shrink-0" aria-hidden="true" />
+                    ) : (
+                      <BookmarkSimpleIcon size={15} weight="bold" className="text-amber-500 shrink-0" aria-hidden="true" />
+                    )}
+                    <span className="truncate">{pickText("Save Playlist", "ذخیره پلی‌لیست")}</span>
+                  </button>
                 )}
               </div>
             </div>

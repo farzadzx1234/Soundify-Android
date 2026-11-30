@@ -77,6 +77,7 @@ import {
 } from "./mobileCrypto";
 import { getCachedUserSync, queueOfflineLike } from "./mobileSync";
 import { isNativeAudioAvailable } from "./nativeAudioBridge";
+import { resolveTrackCoversBatch } from "./motionArtwork";
 import {
   clearGlobalAccessCache,
   isYouTubeDirectAvailable,
@@ -555,11 +556,34 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
       if (!bestMatch) {
         return track;
       }
+      const finalTitle = foundOembedTitle || !isInitiallyGenericTitle ? effectiveTitle : bestMatch.title;
+      const finalArtist = effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : bestMatch.artistName;
+      let finalCover =
+        effectiveCover && !effectiveCover.includes("unsplash") && !effectiveCover.includes("/api/stream/external-cover")
+          ? effectiveCover
+          : "";
+      if (!finalCover) {
+        try {
+          const enrichedMap = await resolveTrackCoversBatch([
+            { id: track.id, title: finalTitle, artistName: finalArtist },
+          ]);
+          if (enrichedMap[track.id]) {
+            finalCover = enrichedMap[track.id];
+          }
+        } catch {}
+      }
+      if (!finalCover) {
+        finalCover =
+          effectiveCover && !effectiveCover.includes("unsplash")
+            ? effectiveCover
+            : bestMatch.coverUrl;
+      }
+
       const resolved: Track = {
         ...track,
-        title: foundOembedTitle || !isInitiallyGenericTitle ? effectiveTitle : bestMatch.title,
-        artistName: effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : bestMatch.artistName,
-        coverUrl: effectiveCover && !effectiveCover.includes("unsplash") ? effectiveCover : bestMatch.coverUrl,
+        title: finalTitle,
+        artistName: finalArtist,
+        coverUrl: finalCover,
         audioUrl: bestMatch.audioUrl,
         pageUrl: bestMatch.pageUrl || track.pageUrl,
         qualityLabel: "Spotify High",

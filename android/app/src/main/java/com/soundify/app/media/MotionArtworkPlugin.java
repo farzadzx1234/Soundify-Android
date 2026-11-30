@@ -42,8 +42,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -203,6 +208,15 @@ public class MotionArtworkPlugin extends Plugin {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, ArtistProfileCacheEntry> eldest) {
                 return size() > ARTIST_PROFILE_CACHE_CAPACITY;
+            }
+        };
+
+    private static final int TRACK_COVER_CACHE_CAPACITY = 256;
+    private static final Map<String, String> TRACK_COVER_LRU_CACHE =
+        new LinkedHashMap<String, String>(TRACK_COVER_CACHE_CAPACITY, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                return size() > TRACK_COVER_CACHE_CAPACITY;
             }
         };
 
@@ -2023,6 +2037,179 @@ public class MotionArtworkPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", ok);
             ret.put("tracks", outTracks);
+            call.resolve(ret);
+        });
+    }
+
+    private static boolean hasSharedNormalizedWord(String normA, String normB) {
+        if (normA.isEmpty() || normB.isEmpty()) return false;
+        if (normA.contains(normB) || normB.contains(normA)) return true;
+        String[] toksA = normA.split("\\s+");
+        for (String t : toksA) {
+            if (t.length() >= 3 && normB.contains(t)) return true;
+        }
+        return false;
+    }
+
+    private static String resolveSingleTrackCover(String rawTitle, String rawArtist, Map<String, String> headers) {
+        String artist = cleanArtistName(rawArtist);
+        String title = cleanQueryNoise(stripLeadingArtist(rawTitle, artist));
+        if (title.isEmpty()) return "";
+
+        boolean genericArtist = artist.isEmpty()
+            || artist.equalsIgnoreCase("spotify")
+            || artist.equalsIgnoreCase("youtube")
+            || artist.equalsIgnoreCase("soundcloud")
+            || artist.equalsIgnoreCase("unknown artist");
+
+        String titleNorm = normalizeForMatch(title);
+        String artistNorm = genericArtist ? "" : normalizeForMatch(artist);
+        String cacheKey = artistNorm + "|" + titleNorm;
+
+        synchronized (TRACK_COVER_LRU_CACHE) {
+            String hit = TRACK_COVER_LRU_CACHE.get(cacheKey);
+            if (hit != null) return hit;
+        }
+
+        String resolvedCover = "";
+        boolean responded = false;
+        String q = (genericArtist ? title : (artist + " " + title)).trim();
+
+        // 1. Primary: Deezer Search API (fast 500px/1000px square artwork, zero auth)
+        try {
+            String dzUrl = DEEZER_API_URL + "/search?q=" + URLEncoder.encode(q, "UTF-8") + "&limit=5";
+            String dzBody = httpGet(dzUrl, headers, 4000, 6000);
+            if (dzBody != null && !dzBody.isEmpty()) {
+                responded = true;
+                JSONArray data = new JSONObject(dzBody).optJSONArray("data");
+                if (data != null && data.length() > 0) {
+                    String exactCover = "";
+                    String artistCover = "";
+                    for (int i = 0; i < data.length(); i++) {
+                        JSONObject item = data.optJSONObject(i);
+                        if (item == null) continue;
+                        JSONObject alb = item.optJSONObject("album");
+                        if (alb == null) continue;
+                        String candCover = alb.optString("cover_big", "");
+                        if (candCover.isEmpty()) candCover = alb.optString("cover_xl", "");
+                        if (!candCover.startsWith("http")) continue;
+
+                        String gotTitle = normalizeForMatch(item.optString("title", ""));
+                        JSONObject artObj = item.optJSONObject("artist");
+                        String gotArtist = artObj != null ? artObj.optString("name", "") : "";
+                        boolean artistOk = genericArtist || isArtistMatch(artist, splitArtists(gotArtist));
+                        boolean titleOk = hasSharedNormalizedWord(titleNorm, gotTitle);
+
+                        if (artistOk && titleOk) {
+                            exactCover = candCover;
+                            break;
+                        }
+                        if (artistOk && artistCover.isEmpty()) {
+                            artistCover = candCover;
+                        }
+                    }
+                    resolvedCover = !exactCover.isEmpty() ? exactCover : artistCover;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. Fallback: Apple Music / iTunes Search API
+        if (resolvedCover.isEmpty()) {
+            try {
+                String itUrl = ITUNES_SEARCH_URL + "?term=" + URLEncoder.encode(q, "UTF-8") + "&entity=song&limit=3";
+                String itBody = httpGet(itUrl, headers, 4000, 6000);
+                if (itBody != null && !itBody.isEmpty()) {
+                    responded = true;
+                    JSONArray res = new JSONObject(itBody).optJSONArray("results");
+                    if (res != null) {
+                        for (int i = 0; i < res.length(); i++) {
+                            JSONObject item = res.optJSONObject(i);
+                            if (item == null) continue;
+                            String art = item.optString("artworkUrl100", "").trim();
+                            if (!art.startsWith("http")) continue;
+                            String gotArtist = item.optString("artistName", "");
+                            String gotTitle = normalizeForMatch(item.optString("trackName", ""));
+                            boolean artistOk = genericArtist || isArtistMatch(artist, splitArtists(gotArtist));
+                            if (artistOk || hasSharedNormalizedWord(titleNorm, gotTitle)) {
+                                resolvedCover = art.replaceAll("\\d+x\\d+bb", "600x600bb");
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (responded && !resolvedCover.isEmpty()) {
+            synchronized (TRACK_COVER_LRU_CACHE) {
+                TRACK_COVER_LRU_CACHE.put(cacheKey, resolvedCover);
+            }
+        }
+        return resolvedCover;
+    }
+
+    @PluginMethod
+    public void resolveTrackCovers(PluginCall call) {
+        JSONArray rawTracks = call.getArray("tracks");
+        if (rawTracks == null || rawTracks.length() == 0) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("covers", new JSObject());
+            call.resolve(empty);
+            return;
+        }
+
+        final int cap = Math.min(24, rawTracks.length());
+        final List<String[]> items = new ArrayList<>(cap);
+        for (int i = 0; i < cap; i++) {
+            JSONObject obj = rawTracks.optJSONObject(i);
+            if (obj == null) continue;
+            String id = obj.optString("id", "").trim();
+            String title = obj.optString("title", "").trim();
+            String artist = obj.optString("artist", "").trim();
+            if (!id.isEmpty() && !title.isEmpty()) {
+                items.add(new String[] { id, title, artist });
+            }
+        }
+
+        if (items.isEmpty()) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("covers", new JSObject());
+            call.resolve(empty);
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            final Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", CANVAS_UA);
+            final Map<String, String> resolvedMap = new ConcurrentHashMap<>();
+            CompletionService<Void> ecs = new ExecutorCompletionService<>(IO_EXECUTOR);
+            List<Future<Void>> futures = new ArrayList<>(items.size());
+
+            for (final String[] entry : items) {
+                futures.add(ecs.submit((Callable<Void>) () -> {
+                    String cov = resolveSingleTrackCover(entry[1], entry[2], headers);
+                    if (cov != null && !cov.isEmpty()) {
+                        resolvedMap.put(entry[0], cov);
+                    }
+                    return null;
+                }));
+            }
+
+            for (int i = 0; i < futures.size(); i++) {
+                try {
+                    ecs.take().get();
+                } catch (Throwable ignored) {}
+            }
+
+            JSObject covers = new JSObject();
+            for (Map.Entry<String, String> e : resolvedMap.entrySet()) {
+                covers.put(e.getKey(), e.getValue());
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("covers", covers);
             call.resolve(ret);
         });
     }

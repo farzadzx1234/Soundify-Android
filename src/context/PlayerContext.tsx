@@ -806,7 +806,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const { user } = useAuth();
+  const userRef = useRef(user);
   useEffect(() => {
+    userRef.current = user;
     if (hasGlobalSearchPrivilege(user)) {
       seedGlobalSearchAccess(true, user?.id);
     }
@@ -2553,6 +2555,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             trackToPlay = await resolveSpotifyTrackStream(trackToPlay);
           } catch {}
           if (isStalePlay()) return;
+          if (trackToPlay.coverUrl && trackToPlay.coverUrl !== normalizedTrack.coverUrl) {
+            currentTrackRef.current = trackToPlay;
+            setCurrentTrack(trackToPlay);
+          }
         }
         const canonical = extractCanonicalExternalUrl(trackToPlay.pageUrl || trackToPlay.audioUrl, trackToPlay.id);
         const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(trackToPlay.title, trackToPlay.artistName);
@@ -2581,13 +2587,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         let directAudioSource: string | null = null;
         if (isNativePlayer && isYouTubeDirectAvailable()) {
           const ytId = extractYouTubeIdClient(canonical || trackToPlay.audioUrl || trackToPlay.id);
-          let directAllowed = false;
+          const fastAllowed = hasGlobalSearchPrivilege(userRef.current);
+          let directAllowed = fastAllowed;
+          if (fastAllowed) {
+            void verifyGlobalSearchAccessFromServer(() => api.me()).catch(() => {});
+          }
           if (ytId) {
             try {
-              const [allowed, directYt] = await Promise.all([
-                verifyGlobalSearchAccessFromServer(() => api.me()),
-                resolveYouTubeStreamDirect(ytId),
-              ]);
+              const [allowed, directYt] = fastAllowed
+                ? [true, await resolveYouTubeStreamDirect(ytId)]
+                : await Promise.all([
+                    verifyGlobalSearchAccessFromServer(() => api.me()),
+                    resolveYouTubeStreamDirect(ytId),
+                  ]);
               directAllowed = Boolean(allowed);
               if (isStalePlay()) return;
               if (allowed && directYt?.url) {
@@ -2603,10 +2615,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             (canonical.includes("soundcloud.com/") || canonical.includes("api.soundcloud.com/tracks/"))
           ) {
             try {
-              const [allowed, directSc] = await Promise.all([
-                verifyGlobalSearchAccessFromServer(() => api.me()),
-                resolveSoundCloudStreamDirect(canonical),
-              ]);
+              const [allowed, directSc] = fastAllowed
+                ? [true, await resolveSoundCloudStreamDirect(canonical)]
+                : await Promise.all([
+                    verifyGlobalSearchAccessFromServer(() => api.me()),
+                    resolveSoundCloudStreamDirect(canonical),
+                  ]);
               directAllowed = Boolean(allowed);
               if (isStalePlay()) return;
               if (allowed && directSc?.url) {
@@ -2650,6 +2664,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           pageUrl: canonical || trackToPlay.pageUrl,
           audioUrl: resolvedAudio,
         };
+        if (currentTrackRef.current?.id === trackToPlay.id) {
+          currentTrackRef.current = trackToPlay;
+          setCurrentTrack(trackToPlay);
+        }
         audioSource = directAudioSource || resolveMediaUrl(resolvedAudio);
         externalTracksCache.set(trackToPlay.id, trackToPlay);
         setQueue((prevQueue) => {
@@ -5806,25 +5824,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isBufferingRef.current = false;
         if (curr && isExternalTrack(curr)) {
           const retryCount = nativeErrorRetryCountRef.current[curr.id] || 0;
-          if (
-            retryCount === 0 &&
-            (lastNativeStreamUrlRef.current.includes("googlevideo.com") ||
-              lastNativeStreamUrlRef.current.includes("sndcdn.com") ||
-              lastNativeStreamUrlRef.current.includes("soundcloud.cloud"))
-          ) {
-            const proxyUrl = resolveMediaUrl(curr.audioUrl);
-            if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
-              nativeErrorRetryCountRef.current[curr.id] = 1;
-              const resumePos = currentTimeRef.current > 3 ? currentTimeRef.current : 0;
-              void startNativeStreamForTrack(curr, proxyUrl, resumePos);
-              return;
-            }
-          }
           if (retryCount < 2) {
             nativeErrorRetryCountRef.current[curr.id] = retryCount + 1;
             const resumePos = currentTimeRef.current > 3 ? currentTimeRef.current : 0;
             void triggerExternalFallback(curr, resumePos).then((recovered) => {
               if (!recovered && currentTrackRef.current?.id === curr.id) {
+                const proxyUrl = resolveMediaUrl(curr.audioUrl);
+                if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
+                  void startNativeStreamForTrack(curr, proxyUrl, resumePos);
+                  return;
+                }
                 setIsPlaying(false);
                 isPlayingRef.current = false;
                 noticeTypeRef.current = "stream";
@@ -5903,8 +5912,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentTrack, duration]);
 
-  // 10-second stuck-buffering watchdog for native external streams:
-  // If a track remains stalled at <0.4s for 10s, automatically fail over to an on-device mirror.
+  // 6-second stuck-buffering watchdog for native external streams:
+  // If a track remains stalled at <0.4s for 6s, automatically fail over to an on-device mirror.
   useEffect(() => {
     if (
       !isNativeAudioAvailable() ||
@@ -5927,7 +5936,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ) {
         void triggerExternalFallback(targetTrack, 0);
       }
-    }, 10_000);
+    }, 6_000);
     return () => clearTimeout(timer);
   }, [currentTrack, isBuffering, triggerExternalFallback]);
 

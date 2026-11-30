@@ -114,6 +114,9 @@ public class MainActivity extends BridgeActivity {
     private static final String[] STALE_WEBVIEW_CACHE_DIRS = new String[]{
         "Service Worker",
         "Cache",
+        "HTTP Cache",
+        "CacheStorage",
+        "Blob Storage",
         "Code Cache",
         "GPUCache",
         "DawnCache",
@@ -157,9 +160,12 @@ public class MainActivity extends BridgeActivity {
                 deleteRecursively(new File(base, "app_webview/Default/Service Worker"));
                 deleteRecursively(new File(base, "app_webview/Service Worker"));
                 deleteRecursively(new File(base, "app_webview/Default/Cache"));
+                deleteRecursively(new File(base, "app_webview/Default/HTTP Cache"));
+                deleteRecursively(new File(base, "app_webview/Default/CacheStorage"));
                 deleteRecursively(new File(base, "app_webview/Default/Code Cache"));
                 deleteRecursively(new File(base, "app_webview/Default/GPUCache"));
                 deleteRecursively(new File(base, "app_webview/Cache"));
+                deleteRecursively(new File(base, "app_webview/HTTP Cache"));
 
                 // Also scan any non-Default WebView profile directories (OEM/MIUI/HyperOS safety)
                 File appWebViewDir = new File(base, "app_webview");
@@ -184,6 +190,7 @@ public class MainActivity extends BridgeActivity {
 
             File cacheDir = getCacheDir();
             if (cacheDir != null) {
+                deleteRecursively(new File(cacheDir, "WebView/Default/HTTP Cache"));
                 deleteRecursively(new File(cacheDir, "WebView"));
                 deleteRecursively(new File(cacheDir, "org.chromium.android_webview"));
             }
@@ -303,6 +310,7 @@ public class MainActivity extends BridgeActivity {
                 if (purgedOnUpgrade) {
                     try {
                         webView.clearCache(true);
+                        webView.clearHistory();
                     } catch (Exception ignored) {
                         // Non-blocking cache invalidation
                     }

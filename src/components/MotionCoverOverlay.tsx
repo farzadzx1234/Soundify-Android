@@ -96,7 +96,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         setFailedTrackId(trackId);
         setPlayingTrackId("");
       }}
-      className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${
+      className={`pointer-events-none absolute inset-0 z-[1] h-full w-full object-cover transition-opacity duration-500 ${
         isVideoReady ? "opacity-100" : "opacity-0"
       } ${className}`}
     />

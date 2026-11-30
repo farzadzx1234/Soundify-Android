@@ -50,12 +50,14 @@ public class MotionArtworkPlugin extends Plugin {
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
 
     private static final Pattern NOISE_PATTERN = Pattern.compile(
-        "\\((?:from|official|lyrical?|video|audio|live|feat\\.?|ft\\.?)[^)]*\\)|\\[[^]]*\\]|\\b(?:official\\s+(?:video|audio|music\\s+video)|lyrical?|full\\s+song|4k\\s+video|hd\\s+video)\\b",
+        "\\((?:from|official|lyrical?|video|audio|live|explicit|clean|visualizer|music\\s+video|feat\\.?|ft\\.?)[^)]*\\)|\\[[^]]*\\]|\\b(?:official\\s+(?:video|audio|music\\s+video)|lyrical?|visualizer|explicit|clean|full\\s+song|4k\\s+video|hd\\s+video)\\b",
         Pattern.CASE_INSENSITIVE
     );
     private static final Pattern APPLE_SCRIPT_PATTERN = Pattern.compile("/assets/index(?:-legacy)?[~-][A-Za-z0-9_-]+\\.js");
     private static final Pattern JWT_PATTERN = Pattern.compile("ey[A-Za-z0-9_-]+\\.ey[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
     private static final Pattern JWT_EXP_PATTERN = Pattern.compile("\"exp\"\\s*:\\s*(\\d+)");
+    private static final Pattern HLS_RES_PATTERN = Pattern.compile("RESOLUTION=(\\d+)x(\\d+)");
+    private static final Pattern HLS_MAP_URI_PATTERN = Pattern.compile("#EXT-X-MAP:[^\\n]*URI=\"([^\"]+)\"");
 
     private static final class CacheEntry {
         final boolean found;
@@ -82,6 +84,29 @@ public class MotionArtworkPlugin extends Plugin {
     private static volatile long appleTokenExpiresAtMs = 0L;
     private static volatile long appleRetryAfterMs = 0L;
     private static final Set<String> rejectedAppleTokens = new HashSet<>();
+
+    private static String stripLeadingArtist(String title, String artist) {
+        if (title == null) return "";
+        String t = title.trim();
+        if (artist == null || artist.trim().isEmpty()) return t;
+        Matcher sep = Pattern.compile("^([^\\-–—]{2,60})\\s*[\\-–—]\\s+(.+)$").matcher(t);
+        if (sep.matches()) {
+            String prefix = sep.group(1).trim();
+            String rest = sep.group(2).trim();
+            List<String> wantArtists = splitArtists(artist);
+            List<String> prefixArtists = splitArtists(prefix);
+            if (!rest.isEmpty() && !prefixArtists.isEmpty()) {
+                for (String pa : prefixArtists) {
+                    for (String wa : wantArtists) {
+                        if (pa.equals(wa) || (wa.length() >= 4 && (pa.contains(wa) || wa.contains(pa)))) {
+                            return rest;
+                        }
+                    }
+                }
+            }
+        }
+        return t;
+    }
 
     private static String cleanQueryNoise(String raw) {
         if (raw == null) return "";
@@ -137,7 +162,8 @@ public class MotionArtworkPlugin extends Plugin {
         String w = normalizeForMatch(wantTitle);
         String g = normalizeForMatch(gotTitle);
         if (w.isEmpty() || g.isEmpty()) return false;
-        return w.equals(g);
+        if (w.equals(g)) return true;
+        return w.length() >= 4 && g.length() >= 4 && (g.startsWith(w + " ") || w.startsWith(g + " "));
     }
 
     private static String httpGet(String urlStr, Map<String, String> headers, int connectMs, int readMs) throws Exception {
@@ -176,16 +202,12 @@ public class MotionArtworkPlugin extends Plugin {
         }
     }
 
-    private static CacheEntry searchTidal(String title, String artist, String album) {
+    private static CacheEntry searchTidal(String title, String artist, boolean[] anyProviderResponded) {
         try {
-            String q = (album != null && !album.trim().isEmpty())
-                ? (album + " " + artist + " " + title)
-                : (artist + " " + title);
-            String country = Locale.getDefault().getCountry();
-            String countryCode = (country != null && country.length() == 2) ? country.toUpperCase(Locale.ROOT) : "US";
+            String q = (artist + " " + title).trim();
             String url = TIDAL_SEARCH_URL
-                + "?query=" + URLEncoder.encode(q.trim(), "UTF-8")
-                + "&limit=8&types=TRACKS&countryCode=" + URLEncoder.encode(countryCode, "UTF-8");
+                + "?query=" + URLEncoder.encode(q, "UTF-8")
+                + "&limit=8&types=TRACKS&countryCode=US";
 
             Map<String, String> headers = new HashMap<>();
             headers.put("X-Tidal-Token", TIDAL_EMBED_TOKEN);
@@ -193,6 +215,7 @@ public class MotionArtworkPlugin extends Plugin {
 
             String body = httpGet(url, headers, 3500, 4500);
             if (body == null || body.isEmpty()) return null;
+            anyProviderResponded[0] = true;
 
             JSONObject root = new JSONObject(body);
             JSONObject tracksObj = root.optJSONObject("tracks");
@@ -312,25 +335,114 @@ public class MotionArtworkPlugin extends Plugin {
         return null;
     }
 
-    private static CacheEntry searchAppleMusic(String title, String artist, String album) {
+    private static String extractMp4FromVariantM3u8(String variantBody, String variantUrl) {
+        if (variantBody == null || variantBody.isEmpty()) return null;
+        try {
+            Matcher mapM = HLS_MAP_URI_PATTERN.matcher(variantBody);
+            if (mapM.find()) {
+                String rawUri = mapM.group(1);
+                if (rawUri != null && !rawUri.trim().isEmpty()) {
+                    String resolved = new URL(new URL(variantUrl), rawUri.trim()).toString();
+                    if (resolved.toLowerCase(Locale.ROOT).contains(".mp4")) {
+                        return resolved;
+                    }
+                }
+            }
+            String[] lines = variantBody.split("\\r?\\n");
+            for (String rawLine : lines) {
+                String line = rawLine.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                if (line.toLowerCase(Locale.ROOT).contains(".mp4")) {
+                    String resolved = new URL(new URL(variantUrl), line).toString();
+                    if (resolved.toLowerCase(Locale.ROOT).contains(".mp4")) {
+                        return resolved;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String resolveAppleHlsToMp4(String m3u8Url) {
+        if (m3u8Url == null || m3u8Url.trim().isEmpty()) return null;
+        String cleanUrl = m3u8Url.trim();
+        if (!cleanUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+            return cleanUrl.toLowerCase(Locale.ROOT).contains(".mp4") ? cleanUrl : null;
+        }
+        try {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", CANVAS_UA);
+            String master = httpGet(cleanUrl, headers, 3500, 4500);
+            if (master == null || master.isEmpty()) return null;
+
+            String[] lines = master.split("\\r?\\n");
+            String bestAvcUnder1080 = null;
+            int bestAvcUnder1080Width = -1;
+            String bestAvcAny = null;
+            String firstNonHevc = null;
+            String firstAny = null;
+
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+                String uri = null;
+                for (int j = i + 1; j < lines.length; j++) {
+                    String cand = lines[j].trim();
+                    if (cand.isEmpty() || cand.startsWith("#")) continue;
+                    uri = cand;
+                    i = j;
+                    break;
+                }
+                if (uri == null) continue;
+
+                String lowerInf = line.toLowerCase(Locale.ROOT);
+                boolean isAvc = lowerInf.contains("avc1");
+                boolean isHevc = lowerInf.contains("hvc1") || lowerInf.contains("hev1");
+                int width = 0;
+                Matcher rm = HLS_RES_PATTERN.matcher(line);
+                if (rm.find()) {
+                    try {
+                        width = Integer.parseInt(rm.group(1));
+                    } catch (Throwable ignored) {}
+                }
+
+                if (firstAny == null) firstAny = uri;
+                if (!isHevc && firstNonHevc == null) firstNonHevc = uri;
+                if (isAvc) {
+                    if (bestAvcAny == null) bestAvcAny = uri;
+                    if (width > 0 && width <= 1080 && width >= bestAvcUnder1080Width) {
+                        bestAvcUnder1080Width = width;
+                        bestAvcUnder1080 = uri;
+                    }
+                }
+            }
+
+            String chosenVariant = bestAvcUnder1080 != null ? bestAvcUnder1080
+                : (bestAvcAny != null ? bestAvcAny
+                : (firstNonHevc != null ? firstNonHevc : firstAny));
+
+            if (chosenVariant == null) {
+                return extractMp4FromVariantM3u8(master, cleanUrl);
+            }
+
+            String variantUrl = new URL(new URL(cleanUrl), chosenVariant).toString();
+            String variantBody = httpGet(variantUrl, headers, 3500, 4500);
+            return extractMp4FromVariantM3u8(variantBody, variantUrl);
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static CacheEntry searchAppleMusic(String title, String artist, boolean[] anyProviderResponded) {
         String bearer = getAppleWebToken();
         if (bearer == null || bearer.isEmpty()) return null;
 
         try {
-            StringBuilder term = new StringBuilder();
-            if (!title.toLowerCase(Locale.ROOT).contains(artist.toLowerCase(Locale.ROOT))) {
-                term.append(artist).append(' ');
-            }
-            term.append(title);
-            if (album != null && !album.trim().isEmpty()
-                && !title.toLowerCase(Locale.ROOT).contains(album.toLowerCase(Locale.ROOT))) {
-                term.append(' ').append(album);
-            }
+            String term = title.toLowerCase(Locale.ROOT).contains(artist.toLowerCase(Locale.ROOT))
+                ? title
+                : (artist + " " + title);
 
-            String country = Locale.getDefault().getCountry();
-            String storefront = (country != null && country.length() == 2) ? country.toLowerCase(Locale.ROOT) : "us";
-            String url = APPLE_AMP_URL + "/" + storefront + "/search"
-                + "?term=" + URLEncoder.encode(term.toString().trim(), "UTF-8")
+            String url = APPLE_AMP_URL + "/us/search"
+                + "?term=" + URLEncoder.encode(term.trim(), "UTF-8")
                 + "&types=songs&limit=8&extend=editorialVideo&include=albums";
 
             Map<String, String> headers = new HashMap<>();
@@ -355,6 +467,7 @@ public class MotionArtworkPlugin extends Plugin {
                 return null;
             }
             if (body == null || body.isEmpty()) return null;
+            anyProviderResponded[0] = true;
 
             JSONObject root = new JSONObject(body);
             JSONObject results = root.optJSONObject("results");
@@ -374,10 +487,20 @@ public class MotionArtworkPlugin extends Plugin {
                 List<String> gotArtists = splitArtists(songArtist);
                 if (!isArtistMatch(artist, gotArtists)) continue;
 
-                JSONObject editorial = attrs.optJSONObject("editorialVideo");
-                String videoUrl = extractEditorialVideoUrl(editorial);
+                String videoUrl = extractEditorialVideoUrl(attrs.optJSONObject("editorialVideo"));
+                if (videoUrl == null) {
+                    JSONObject rels = song.optJSONObject("relationships");
+                    JSONObject relAlbums = rels != null ? rels.optJSONObject("albums") : null;
+                    JSONArray albData = relAlbums != null ? relAlbums.optJSONArray("data") : null;
+                    JSONObject firstAlbum = (albData != null && albData.length() > 0) ? albData.optJSONObject(0) : null;
+                    JSONObject albAttrs = firstAlbum != null ? firstAlbum.optJSONObject("attributes") : null;
+                    videoUrl = extractEditorialVideoUrl(albAttrs != null ? albAttrs.optJSONObject("editorialVideo") : null);
+                }
                 if (videoUrl != null) {
-                    return new CacheEntry(true, videoUrl, "apple", videoUrl.contains(".m3u8"));
+                    String mp4Url = resolveAppleHlsToMp4(videoUrl);
+                    if (mp4Url != null) {
+                        return new CacheEntry(true, mp4Url, "apple", false);
+                    }
                 }
             }
         } catch (Throwable ignored) {}
@@ -388,12 +511,10 @@ public class MotionArtworkPlugin extends Plugin {
     public void lookup(PluginCall call) {
         final String rawTitle = call.getString("title", "");
         final String rawArtist = call.getString("artist", "");
-        final String rawAlbum = call.getString("album", "");
         final String trackId = call.getString("trackId", "");
 
-        final String title = cleanQueryNoise(rawTitle);
         final String artist = cleanQueryNoise(rawArtist);
-        final String album = cleanQueryNoise(rawAlbum);
+        final String title = cleanQueryNoise(stripLeadingArtist(rawTitle, artist));
 
         if (title.isEmpty() || artist.isEmpty()
             || artist.equalsIgnoreCase("youtube")
@@ -427,15 +548,22 @@ public class MotionArtworkPlugin extends Plugin {
         }
 
         IO_EXECUTOR.execute(() -> {
-            CacheEntry entry = searchTidal(title, artist, album);
+            boolean[] anyProviderResponded = new boolean[] { false };
+            CacheEntry entry = searchTidal(title, artist, anyProviderResponded);
             if (entry == null) {
-                entry = searchAppleMusic(title, artist, album);
+                entry = searchAppleMusic(title, artist, anyProviderResponded);
             }
-            if (entry == null) {
+            if (entry != null) {
+                synchronized (LRU_CACHE) {
+                    LRU_CACHE.put(cacheKey, entry);
+                }
+            } else {
                 entry = new CacheEntry(false, "", "", false);
-            }
-            synchronized (LRU_CACHE) {
-                LRU_CACHE.put(cacheKey, entry);
+                if (anyProviderResponded[0]) {
+                    synchronized (LRU_CACHE) {
+                        LRU_CACHE.put(cacheKey, entry);
+                    }
+                }
             }
 
             JSObject ret = new JSObject();

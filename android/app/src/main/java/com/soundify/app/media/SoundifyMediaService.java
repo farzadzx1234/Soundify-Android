@@ -91,8 +91,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.12";
-    private static final String APP_VERSION_HEADER = "1.1.12";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.13";
+    private static final String APP_VERSION_HEADER = "1.1.13";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;

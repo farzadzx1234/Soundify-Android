@@ -278,18 +278,12 @@ html {
   scrollbar-color: rgba(129, 140, 248, 0.45) transparent;
   scrollbar-width: thin;
   font-family: "Google Sans", "IRANYekanXVFaNumVF", "SF Arabic Pro", "SF Arabic", "IRANYekanXVF", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  font-size-adjust: from-font;
+  line-height: 1.5;
   font-synthesis-weight: none;
 }
 
 html[lang="en"] {
   font-family: "Google Sans", "IRANYekanXVF", "SF Arabic Pro", "SF Arabic", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-}
-
-@supports not (font-size-adjust: from-font) {
-  html {
-    line-height: 1.5;
-  }
 }
 
 @layer base {

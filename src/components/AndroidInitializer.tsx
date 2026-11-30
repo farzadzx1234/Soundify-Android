@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { navigatePrimaryOrFallback, normalizePrimaryTab, useInstantPathname } from "@/components/PrimaryTabsHost";
 import { useAuth } from "@/context/AuthContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { useDeviceSync } from "@/context/DeviceSyncContext";
@@ -69,7 +70,8 @@ export function AndroidInitializer() {
   }, []);
 
   const router = useRouter();
-  const pathname = usePathname();
+  const nextPathname = usePathname();
+  const pathname = useInstantPathname(nextPathname);
   const { expanded, setExpanded } = usePlayer();
   const { authDialogOpen, closeAuthDialog } = useAuth();
   const { devicePickerOpen, toggleDevicePicker } = useDeviceSync();
@@ -101,7 +103,17 @@ export function AndroidInitializer() {
         toggleDevicePicker();
         return true;
       }
-      if (pathname !== "/") {
+      const livePath =
+        typeof window !== "undefined" ? (window.location.pathname || "/") : pathname;
+      if (livePath !== "/") {
+        if (normalizePrimaryTab(livePath) !== null) {
+          if (typeof window !== "undefined" && window.history.length > 1) {
+            window.history.back();
+          } else {
+            navigatePrimaryOrFallback("/", (h) => router.push(h));
+          }
+          return true;
+        }
         router.back();
         return true;
       }
@@ -123,6 +135,7 @@ export function AndroidInitializer() {
         eventName: string,
         listenerFunc: (info: { canGoBack: boolean }) => void
       ) => Promise<{ remove: () => Promise<void> }> | { remove: () => void };
+      minimizeApp?: () => Promise<void> | void;
       exitApp?: () => void;
     } | null;
 
@@ -130,8 +143,11 @@ export function AndroidInitializer() {
       const handle = capApp.addListener("backButton", ({ canGoBack }) => {
         const handled = dispatchAndroidBack();
         if (!handled) {
-          if (canGoBack && pathname !== "/") {
+          const livePath = window.location.pathname || "/";
+          if (canGoBack && livePath !== "/") {
             window.history.back();
+          } else if (capApp.minimizeApp) {
+            void capApp.minimizeApp();
           } else {
             capApp.exitApp?.();
           }

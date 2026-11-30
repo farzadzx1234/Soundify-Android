@@ -23,6 +23,7 @@ import {
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
 import { api, ApiError } from "@/lib/api";
+import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -202,6 +203,14 @@ function SearchPageInner() {
     } else if (!accessModalOpen && dlg.open) {
       dlg.close();
     }
+  }, [accessModalOpen]);
+
+  useEffect(() => {
+    if (!accessModalOpen) return;
+    return registerBackButtonHandler(() => {
+      setAccessModalOpen(false);
+      return true;
+    });
   }, [accessModalOpen]);
 
   // Click outside and cancel listener for access dialog

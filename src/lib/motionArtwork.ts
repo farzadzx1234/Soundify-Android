@@ -20,6 +20,35 @@ export interface MotionArtworkResult {
   isHls?: boolean;
 }
 
+export interface ArtistReleaseItem {
+  id: string;
+  title: string;
+  coverUrl: string;
+  releaseDate?: string;
+  recordType?: string;
+  explicit?: boolean;
+  source: "deezer" | "local";
+}
+
+export interface ArtistPlaylistItem {
+  id: string;
+  title: string;
+  coverUrl: string;
+  trackCount: number;
+  creator?: string;
+  source: "spotify-mix" | "deezer";
+}
+
+export interface ArtistProfileResult {
+  found: boolean;
+  heroImageUrl?: string;
+  artistName?: string;
+  fans?: number;
+  source?: string;
+  albums: ArtistReleaseItem[];
+  playlists: ArtistPlaylistItem[];
+}
+
 interface MotionArtworkNativePlugin {
   lookup?: (options: {
     title: string;
@@ -41,23 +70,72 @@ interface MotionArtworkNativePlugin {
     url?: string;
     source?: "tidal" | "apple" | "community";
   }>;
+  lookupArtistProfile?: (options: {
+    artist: string;
+  }) => Promise<{
+    ok?: boolean;
+    found?: boolean;
+    artistName?: string;
+    heroImageUrl?: string;
+    fans?: number;
+    source?: string;
+    albums?: Array<{
+      id?: string;
+      title?: string;
+      coverUrl?: string;
+      releaseDate?: string;
+      recordType?: string;
+      explicit?: boolean;
+      source?: string;
+    }>;
+    playlists?: Array<{
+      id?: string;
+      title?: string;
+      coverUrl?: string;
+      trackCount?: number;
+      creator?: string;
+      source?: string;
+    }>;
+  }>;
+  fetchArtistCollectionTracks?: (options: {
+    type: "album" | "playlist";
+    id: string;
+    artistName?: string;
+    albumTitle?: string;
+    coverUrl?: string;
+    releaseDate?: string;
+  }) => Promise<{
+    ok?: boolean;
+    tracks?: Array<{
+      id?: string;
+      title?: string;
+      artistName?: string;
+      album?: string;
+      coverUrl?: string;
+      durationSec?: number;
+      explicit?: boolean;
+      releaseDate?: string;
+    }>;
+  }>;
 }
 
 const LRU_LIMIT = 64;
 const ARTIST_LRU_LIMIT = 32;
 const motionLruCache = new Map<string, MotionArtworkResult>();
 const artistMotionLruCache = new Map<string, MotionArtworkResult>();
+const artistProfileLruCache = new Map<string, ArtistProfileResult>();
 
 export function clearMotionArtworkCache(): void {
   motionLruCache.clear();
   artistMotionLruCache.clear();
+  artistProfileLruCache.clear();
 }
 
-function setBoundedLruEntry(
-  cache: Map<string, MotionArtworkResult>,
+function setBoundedLruEntry<T>(
+  cache: Map<string, T>,
   limit: number,
   key: string,
-  val: MotionArtworkResult,
+  val: T,
 ): void {
   if (cache.has(key)) {
     cache.delete(key);
@@ -193,5 +271,144 @@ export async function lookupArtistMotionArtwork(
     return normalized;
   } catch {
     return { found: false };
+  }
+}
+
+export async function lookupArtistProfile(
+  artistName: string | null | undefined,
+): Promise<ArtistProfileResult> {
+  const cleanArtist = (artistName || "").trim();
+  const empty: ArtistProfileResult = { found: false, albums: [], playlists: [] };
+  if (!cleanArtist) {
+    return empty;
+  }
+
+  const key = cleanArtist.toLowerCase();
+  const cached = artistProfileLruCache.get(key);
+  if (cached) {
+    setBoundedLruEntry(artistProfileLruCache, ARTIST_LRU_LIMIT, key, cached);
+    return cached;
+  }
+
+  const plugin = getMotionArtworkNativePlugin();
+  if (!plugin?.lookupArtistProfile) {
+    return empty;
+  }
+
+  try {
+    const res = await plugin.lookupArtistProfile({ artist: cleanArtist });
+    if (!res?.ok) {
+      return empty;
+    }
+
+    const albums: ArtistReleaseItem[] = Array.isArray(res.albums)
+      ? res.albums
+          .filter((a): a is NonNullable<typeof a> & { id: string; title: string } => Boolean(a?.id && a?.title))
+          .map((a) => ({
+            id: String(a.id),
+            title: String(a.title).trim(),
+            coverUrl: String(a.coverUrl || "").trim(),
+            releaseDate: a.releaseDate ? String(a.releaseDate).trim() : undefined,
+            recordType: a.recordType ? String(a.recordType).trim() : undefined,
+            explicit: Boolean(a.explicit),
+            source: "deezer" as const,
+          }))
+      : [];
+
+    const playlists: ArtistPlaylistItem[] = Array.isArray(res.playlists)
+      ? res.playlists
+          .filter((p): p is NonNullable<typeof p> & { id: string; title: string } => Boolean(p?.id && p?.title))
+          .map((p) => ({
+            id: String(p.id),
+            title: String(p.title).trim(),
+            coverUrl: String(p.coverUrl || "").trim(),
+            trackCount: typeof p.trackCount === "number" ? p.trackCount : 0,
+            creator: p.creator ? String(p.creator).trim() : undefined,
+            source: "deezer" as const,
+          }))
+      : [];
+
+    const heroImageUrl = res.heroImageUrl ? String(res.heroImageUrl).trim() : "";
+    const normalized: ArtistProfileResult = {
+      found: Boolean(heroImageUrl || albums.length > 0 || playlists.length > 0),
+      heroImageUrl: heroImageUrl || undefined,
+      artistName: res.artistName ? String(res.artistName).trim() : cleanArtist,
+      fans: typeof res.fans === "number" && res.fans > 0 ? res.fans : undefined,
+      source: res.source ? String(res.source).trim() : undefined,
+      albums,
+      playlists,
+    };
+
+    setBoundedLruEntry(artistProfileLruCache, ARTIST_LRU_LIMIT, key, normalized);
+    return normalized;
+  } catch {
+    return empty;
+  }
+}
+
+export async function fetchArtistCollectionTracks(opts: {
+  type: "album" | "playlist";
+  id: string;
+  artistName?: string;
+  albumTitle?: string;
+  coverUrl?: string;
+  releaseDate?: string;
+}): Promise<Track[]> {
+  const plugin = getMotionArtworkNativePlugin();
+  if (!plugin?.fetchArtistCollectionTracks || !opts.id) {
+    return [];
+  }
+
+  try {
+    const res = await plugin.fetchArtistCollectionTracks(opts);
+    if (!res?.ok || !Array.isArray(res.tracks)) {
+      return [];
+    }
+
+    return res.tracks
+      .filter((t) => Boolean(t?.id && t?.title))
+      .map((item) => {
+        const cleanId = `ext-spotify-dz-${String(item.id)}`;
+        const title = String(item.title || "").trim();
+        const artist = String(item.artistName || opts.artistName || "").trim() || "Artist";
+        const album = String(item.album || opts.albumTitle || "Spotify").trim();
+        const cover = String(item.coverUrl || opts.coverUrl || "").trim();
+        const explicitFlag = Boolean(item.explicit);
+        const relDate = item.releaseDate || opts.releaseDate;
+
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: "ext-artist-spotify",
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#1DB954",
+          album,
+          albumFa: album,
+          genre: "Global",
+          mood: "",
+          durationSec: typeof item.durationSec === "number" && item.durationSec > 0 ? Math.round(item.durationSec) : 0,
+          audioUrl: "",
+          coverUrl: cover,
+          accentColor: "#1DB954",
+          waveform: [],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          releaseDate: relDate,
+          createdAt: relDate,
+          source: "spotify",
+          qualityLabel: "Spotify High",
+          explicit: explicitFlag,
+          isExplicit: explicitFlag,
+        };
+      });
+  } catch {
+    return [];
   }
 }

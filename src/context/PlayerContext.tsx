@@ -88,6 +88,7 @@ import {
   nativeAudioStop,
   nativeAudioSyncQueue,
   subscribeNativeAudioState,
+  type NativeAudioStateEvent,
 } from "@/lib/nativeAudioBridge";
 import {
   hasGlobalSearchPrivilege,
@@ -3664,6 +3665,121 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   });
 
+  const hydrateFromNativeAudioState = useCallback(
+    (st: NativeAudioStateEvent | null) => {
+      if (!st || !st.active) return;
+
+      nativeAudioActiveRef.current = true;
+      localSessionStartedRef.current = true;
+
+      const targetId = typeof st.trackId === "string" ? st.trackId.trim() : "";
+      let resolvedTrack: Track | null =
+        currentTrackRef.current && (!targetId || currentTrackRef.current.id === targetId)
+          ? currentTrackRef.current
+          : null;
+
+      if (!resolvedTrack && targetId) {
+        resolvedTrack =
+          queueRef.current.find((t) => t.id === targetId || areTracksSameIdentity(t, { id: targetId, title: st.title || "", artistName: st.artist || "" } as Track)) ||
+          externalTracksCache.get(targetId) ||
+          null;
+      }
+
+      if (!resolvedTrack && targetId && typeof window !== "undefined") {
+        try {
+          const savedRaw = window.localStorage.getItem("soundify_player_state");
+          if (savedRaw) {
+            const parsed = JSON.parse(savedRaw) as { track?: Track; queue?: Track[] };
+            if (parsed.track && (parsed.track.id === targetId || areTracksSameIdentity(parsed.track, { id: targetId, title: st.title || "", artistName: st.artist || "" } as Track))) {
+              resolvedTrack = parsed.track;
+            } else if (Array.isArray(parsed.queue)) {
+              resolvedTrack = parsed.queue.find((t) => t.id === targetId) || null;
+            }
+            if (Array.isArray(parsed.queue) && parsed.queue.length > 0 && queueRef.current.length === 0) {
+              queueRef.current = parsed.queue;
+              setQueue(parsed.queue);
+            }
+          }
+        } catch {}
+      }
+
+      if (!resolvedTrack && (targetId || st.title)) {
+        const cleanDur =
+          typeof st.duration === "number" && Number.isFinite(st.duration) && st.duration > 0
+            ? Math.round(st.duration)
+            : 0;
+        resolvedTrack = {
+          id: targetId || "native-active-track",
+          title: st.title || "Soundify",
+          titleFa: st.title || "Soundify",
+          artistId: "native-artist",
+          artistName: st.artist || "",
+          artistNameFa: st.artist || "",
+          artistAvatarColor: "#4F46E5",
+          album: "",
+          albumFa: "",
+          genre: "",
+          mood: "",
+          durationSec: cleanDur,
+          coverUrl: st.coverUrl || "",
+          audioUrl: "",
+          accentColor: "#4F46E5",
+          waveform: [],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          createdAt: new Date().toISOString(),
+          qualityLabel: "Native",
+        };
+      }
+
+      if (resolvedTrack && currentTrackRef.current?.id !== resolvedTrack.id) {
+        resetLyricsForTrackSwitch();
+        recordedPlayForIdRef.current = null;
+        currentTrackRef.current = resolvedTrack;
+        setCurrentTrack(resolvedTrack);
+        setCurrentlyPlayingTrackId(resolvedTrack.id);
+        void loadLyricsForTrack(resolvedTrack.id, false);
+        if (queueRef.current.length === 0) {
+          queueRef.current = [resolvedTrack];
+          setQueue([resolvedTrack]);
+        }
+      }
+
+      if (typeof st.position === "number" && Number.isFinite(st.position) && st.position >= 0) {
+        currentTimeRef.current = st.position;
+        setCurrentTime(st.position);
+      }
+      if (typeof st.duration === "number" && Number.isFinite(st.duration) && st.duration > 0) {
+        durationRef.current = st.duration;
+        setDuration(st.duration);
+      }
+      if (typeof st.isPlaying === "boolean") {
+        isPlayingRef.current = st.isPlaying;
+        setIsPlaying(st.isPlaying);
+      }
+      setIsBuffering(Boolean(st.isBuffering));
+      isBufferingRef.current = Boolean(st.isBuffering);
+
+      const parsedRepeat = parseRepeatMode(st.repeatMode);
+      if (parsedRepeat && repeatRef.current !== parsedRepeat) {
+        repeatRef.current = parsedRepeat;
+        setRepeat(parsedRepeat);
+      }
+      if (typeof st.shuffle === "boolean" && shuffleRef.current !== st.shuffle) {
+        shuffleRef.current = st.shuffle;
+        setShuffle(st.shuffle);
+      }
+      setIsCrossfading(false);
+      setCrossfadeFromTrack(null);
+    },
+    [loadLyricsForTrack, resetLyricsForTrackSwitch],
+  );
+
   // Immediate state restoration on mount (so refreshed page has track, dock, and audio prepared immediately)
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -3722,9 +3838,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } catch {}
+
+      if (isNativeAudioAvailable()) {
+        void nativeAudioGetState()
+          .then((st) => {
+            if (st && st.active) {
+              hydrateFromNativeAudioState(st);
+            }
+          })
+          .catch(() => {});
+      }
     }, 0);
     return () => clearTimeout(timer);
-  }, [ensureAudioPrepared, loadLyricsForTrack]);
+  }, [ensureAudioPrepared, hydrateFromNativeAudioState, loadLyricsForTrack]);
 
   // Listen for account reset on logout / token wipe to prevent leftover playback state
   useEffect(() => {
@@ -5018,36 +5144,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const unsubApp = subscribeToAppState((inFg) => {
       if (!inFg) return;
-      if (nativeAudioActiveRef.current) {
+      if (isNativeAudioAvailable()) {
         void nativeAudioGetState().then((st) => {
-          if (!st || !st.active || !nativeAudioActiveRef.current) return;
-          if (st.trackId && currentTrackRef.current?.id !== st.trackId) {
-            const matched = queueRef.current.find((t) => t.id === st.trackId);
-            if (matched) {
-              resetLyricsForTrackSwitch();
-              recordedPlayForIdRef.current = null;
-              currentTrackRef.current = matched;
-              setCurrentTrack(matched);
-              setCurrentlyPlayingTrackId(matched.id);
-              void loadLyricsForTrack(matched.id, false);
-            }
+          if (st && st.active) {
+            hydrateFromNativeAudioState(st);
+          } else if (nativeAudioActiveRef.current) {
+            nativeAudioActiveRef.current = false;
+            setIsPlaying(false);
+            isPlayingRef.current = false;
+            setIsBuffering(false);
+            isBufferingRef.current = false;
+          } else if (audio) {
+            currentTimeRef.current = audio.currentTime;
+            setCurrentTime(audio.currentTime);
           }
-          if (typeof st.position === "number" && Number.isFinite(st.position) && st.position >= 0) {
-            currentTimeRef.current = st.position;
-            setCurrentTime(st.position);
-          }
-          if (typeof st.duration === "number" && Number.isFinite(st.duration) && st.duration > 0) {
-            durationRef.current = st.duration;
-            setDuration(st.duration);
-          }
-          if (typeof st.isPlaying === "boolean") {
-            setIsPlaying(st.isPlaying);
-            isPlayingRef.current = st.isPlaying;
-          }
-          setIsBuffering(Boolean(st.isBuffering));
-          isBufferingRef.current = Boolean(st.isBuffering);
-          setIsCrossfading(false);
-          setCrossfadeFromTrack(null);
         }).catch(() => {});
       } else if (audio) {
         currentTimeRef.current = audio.currentTime;
@@ -5077,7 +5187,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.removeEventListener("durationchange", onLoadedMetadata);
       audio.removeEventListener("error", onError);
     };
-  }, [audioDeckVersion, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, getTabId, lang, loadLyricsForTrack, notifyServerConnectivityIssue, resetLyricsForTrackSwitch, savePlayerState, t, triggerExternalFallback, updateTrackInQueue]);
+  }, [audioDeckVersion, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, getTabId, hydrateFromNativeAudioState, lang, loadLyricsForTrack, notifyServerConnectivityIssue, resetLyricsForTrackSwitch, savePlayerState, t, triggerExternalFallback, updateTrackInQueue]);
 
   // Intelligent Network Resilience subscription:
   // Keeps offline UI synced and automatically resumes interrupted playback when VPN/network returns.
@@ -5338,7 +5448,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isNativeAudioAvailable()) return;
     const unsub = subscribeNativeAudioState((state) => {
-      if (!nativeAudioActiveRef.current) return;
+      if (!nativeAudioActiveRef.current) {
+        if (state.active && (state.isPlaying || state.isBuffering || state.trackId)) {
+          hydrateFromNativeAudioState(state);
+        }
+        return;
+      }
 
       if (state.event === "crossfadeStarted") {
         autoMixStartedRef.current = true;
@@ -5583,7 +5698,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsub;
-  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, startNativeStreamForTrack, triggerExternalFallback, updateTrackInQueue]);
+  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, hydrateFromNativeAudioState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, startNativeStreamForTrack, triggerExternalFallback, updateTrackInQueue]);
 
   // Synchronize Metadata whenever currentTrack changes
   useEffect(() => {

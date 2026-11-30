@@ -62,8 +62,10 @@ public class MotionArtworkPlugin extends Plugin {
     private static final String APPLE_WEB_BROWSE = "https://music.apple.com/us/browse";
     private static final String APPLE_WEB_NEW = "https://music.apple.com/us/new";
     private static final String APPLE_AMP_URL = "https://amp-api.music.apple.com/v1/catalog";
+    private static final String DEEZER_API_URL = "https://api.deezer.com";
     private static final String COMMUNITY_MANIFEST_URL = "https://vivimusicanvas.mkmdevilmi.workers.dev/canvas.json";
     private static final String ITUNES_SEARCH_URL = "https://itunes.apple.com/search";
+    private static final String DEEZER_BLANK_ARTIST_HASH = "d41d8cd98f00b204e9800998ecf8427e";
     private static final String CANVAS_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -73,6 +75,7 @@ public class MotionArtworkPlugin extends Plugin {
     private static final int MIN_APPLE_SCORE = 12;
     private static final int CACHE_CAPACITY = 64;
     private static final int ARTIST_CACHE_CAPACITY = 32;
+    private static final int ARTIST_PROFILE_CACHE_CAPACITY = 32;
     private static final int MAX_ASSEMBLE_SEGMENTS = 12;
     private static final int MAX_ASSEMBLE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_CACHED_MP4_FILES = 30;
@@ -169,6 +172,39 @@ public class MotionArtworkPlugin extends Plugin {
             return size() > ARTIST_CACHE_CAPACITY;
         }
     };
+
+    private static final class ArtistProfileCacheEntry {
+        final String artistName;
+        final String heroImageUrl;
+        final long fans;
+        final String source;
+        final JSONArray albums;
+        final JSONArray playlists;
+
+        ArtistProfileCacheEntry(
+            String artistName,
+            String heroImageUrl,
+            long fans,
+            String source,
+            JSONArray albums,
+            JSONArray playlists
+        ) {
+            this.artistName = artistName != null ? artistName : "";
+            this.heroImageUrl = heroImageUrl != null ? heroImageUrl : "";
+            this.fans = fans;
+            this.source = source != null ? source : "";
+            this.albums = albums != null ? albums : new JSONArray();
+            this.playlists = playlists != null ? playlists : new JSONArray();
+        }
+    }
+
+    private static final Map<String, ArtistProfileCacheEntry> ARTIST_PROFILE_LRU_CACHE =
+        new LinkedHashMap<String, ArtistProfileCacheEntry>(ARTIST_PROFILE_CACHE_CAPACITY, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, ArtistProfileCacheEntry> eldest) {
+                return size() > ARTIST_PROFILE_CACHE_CAPACITY;
+            }
+        };
 
     private static volatile String cachedAppleToken = null;
     private static volatile long appleTokenExpiresAtMs = 0L;
@@ -1472,6 +1508,464 @@ public class MotionArtworkPlugin extends Plugin {
                 ret.put("url", entry.url);
                 ret.put("source", entry.source);
             }
+            call.resolve(ret);
+        });
+    }
+
+    private static boolean isValidArtistPortraitUrl(String url) {
+        if (url == null) return false;
+        String trimmed = url.trim();
+        if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) return false;
+        if (trimmed.contains("/images/artist//") || trimmed.contains(DEEZER_BLANK_ARTIST_HASH)) return false;
+        if (trimmed.endsWith("/default.jpg") || trimmed.endsWith("/placeholder.png")) return false;
+        return true;
+    }
+
+    private static String resolveAppleArtworkTemplateUrl(String templateUrl) {
+        if (templateUrl == null || templateUrl.trim().isEmpty()) return "";
+        return templateUrl
+            .replace("{w}", "1200")
+            .replace("{h}", "1200")
+            .replace("{f}", "jpg")
+            .replace("{c}", "bb");
+    }
+
+    private static String extractApplePortraitFromNode(Object node) {
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("artistLogo") || obj.has("videoArtwork") || obj.has("colorBackdropArtwork")) {
+                for (String key : new String[] { "artwork", "colorBackdropArtwork" }) {
+                    JSONObject art = obj.optJSONObject(key);
+                    JSONObject dict = art != null ? art.optJSONObject("dictionary") : art;
+                    if (dict != null) {
+                        String rawUrl = dict.optString("url", "");
+                        String resolved = resolveAppleArtworkTemplateUrl(rawUrl);
+                        if (isValidArtistPortraitUrl(resolved)) {
+                            return resolved;
+                        }
+                    }
+                }
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                String found = extractApplePortraitFromNode(obj.opt(k));
+                if (!found.isEmpty()) return found;
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                String found = extractApplePortraitFromNode(arr.opt(i));
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return "";
+    }
+
+    private static String extractAppleArtistPortraitFromHtml(String html) {
+        if (html == null || html.isEmpty()) return "";
+
+        int marker = html.indexOf("id=\"serialized-server-data\"");
+        if (marker >= 0) {
+            int start = html.indexOf('>', marker);
+            int end = start >= 0 ? html.indexOf("</script>", start + 1) : -1;
+            if (start >= 0 && end > start + 1) {
+                String jsonText = html.substring(start + 1, end).trim();
+                try {
+                    Object parsed = new JSONTokener(jsonText).nextValue();
+                    String found = extractApplePortraitFromNode(parsed);
+                    if (isValidArtistPortraitUrl(found)) {
+                        return found;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        Matcher ogM = Pattern.compile(
+            "<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(html);
+        if (ogM.find()) {
+            String ogUrl = ogM.group(1);
+            if (ogUrl != null && ogUrl.contains("mzstatic.com/image/thumb/")) {
+                ogUrl = ogUrl.replaceAll("/\\d+x\\d+[^/]*\\.(jpg|png|webp)$", "/1200x1200bb.jpg");
+                if (isValidArtistPortraitUrl(ogUrl)) {
+                    return ogUrl;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String fetchAppleArtistPortraitUrl(String artist, boolean[] anyResponded) {
+        try {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", CANVAS_UA);
+
+            String searchUrl = ITUNES_SEARCH_URL
+                + "?term=" + URLEncoder.encode(artist.trim(), "UTF-8")
+                + "&entity=musicArtist&limit=5";
+            String searchBody = httpGet(searchUrl, headers, 5000, 8000);
+            if (searchBody == null || searchBody.isEmpty()) return "";
+            anyResponded[0] = true;
+
+            JSONArray results = new JSONObject(searchBody).optJSONArray("results");
+            if (results == null || results.length() == 0) return "";
+
+            String wantKey = normalizeForMatch(artist);
+            String bestPageUrl = null;
+            String fallbackPageUrl = null;
+
+            for (int i = 0; i < results.length(); i++) {
+                JSONObject r = results.optJSONObject(i);
+                if (r == null) continue;
+                String gotName = r.optString("artistName", "");
+                String gotKey = normalizeForMatch(gotName);
+                long artistId = r.optLong("artistId", 0L);
+                if (artistId <= 0L) continue;
+
+                String link = r.optString("artistLinkUrl", "");
+                int q = link.indexOf('?');
+                if (q >= 0) link = link.substring(0, q);
+                String pageUrl = !link.isEmpty() ? link : ("https://music.apple.com/us/artist/" + artistId);
+
+                if (gotKey.equals(wantKey)) {
+                    bestPageUrl = pageUrl;
+                    break;
+                }
+                if (fallbackPageUrl == null && isArtistMatch(artist, splitArtists(gotName))) {
+                    fallbackPageUrl = pageUrl;
+                }
+            }
+
+            String targetPage = bestPageUrl != null ? bestPageUrl : fallbackPageUrl;
+            if (targetPage == null) return "";
+
+            String html = httpGet(targetPage, headers, 5500, 9000);
+            if (html == null || html.isEmpty()) return "";
+            return extractAppleArtistPortraitFromHtml(html);
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static JSObject serializeArtistProfileEntry(boolean ok, ArtistProfileCacheEntry entry) {
+        JSObject ret = new JSObject();
+        ret.put("ok", ok);
+        ret.put("found", !entry.heroImageUrl.isEmpty() || entry.albums.length() > 0 || entry.playlists.length() > 0);
+        ret.put("artistName", entry.artistName);
+        ret.put("heroImageUrl", entry.heroImageUrl);
+        ret.put("fans", entry.fans);
+        ret.put("source", entry.source);
+        ret.put("albums", entry.albums);
+        ret.put("playlists", entry.playlists);
+        return ret;
+    }
+
+    @PluginMethod
+    public void lookupArtistProfile(PluginCall call) {
+        final String rawArtist = call.getString("artist", "");
+        final String artist = cleanArtistName(rawArtist);
+        if (artist.isEmpty()
+            || artist.equalsIgnoreCase("youtube")
+            || artist.equalsIgnoreCase("soundcloud")
+            || artist.equalsIgnoreCase("spotify")
+            || artist.equalsIgnoreCase("unknown artist")) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("found", false);
+            empty.put("heroImageUrl", "");
+            empty.put("albums", new JSONArray());
+            empty.put("playlists", new JSONArray());
+            call.resolve(empty);
+            return;
+        }
+
+        final String cacheKey = normalizeForMatch(artist);
+        synchronized (ARTIST_PROFILE_LRU_CACHE) {
+            ArtistProfileCacheEntry cached = ARTIST_PROFILE_LRU_CACHE.get(cacheKey);
+            if (cached != null) {
+                call.resolve(serializeArtistProfileEntry(true, cached));
+                return;
+            }
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            boolean[] anyResponded = new boolean[] { false };
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", CANVAS_UA);
+
+            long deezerArtistId = 0L;
+            long fans = 0L;
+            String matchedArtistName = artist;
+            String heroImageUrl = "";
+            String imageSource = "";
+            JSONArray albums = new JSONArray();
+            JSONArray playlists = new JSONArray();
+
+            try {
+                String artistSearchUrl = DEEZER_API_URL + "/search/artist?q="
+                    + URLEncoder.encode(artist.trim(), "UTF-8") + "&limit=8";
+                String artistBody = httpGet(artistSearchUrl, headers, 5000, 8000);
+                if (artistBody != null && !artistBody.isEmpty()) {
+                    anyResponded[0] = true;
+                    JSONArray data = new JSONObject(artistBody).optJSONArray("data");
+                    if (data != null) {
+                        JSONObject bestExact = null;
+                        long bestExactFans = -1L;
+                        JSONObject bestFallback = null;
+                        long bestFallbackFans = -1L;
+
+                        for (int i = 0; i < data.length(); i++) {
+                            JSONObject item = data.optJSONObject(i);
+                            if (item == null) continue;
+                            String gotName = item.optString("name", "");
+                            if (gotName.isEmpty()) continue;
+                            long gotFans = item.optLong("nb_fan", 0L);
+                            String gotKey = normalizeForMatch(gotName);
+                            if (gotKey.equals(cacheKey)) {
+                                if (bestExact == null || gotFans > bestExactFans) {
+                                    bestExact = item;
+                                    bestExactFans = gotFans;
+                                }
+                            } else if (isArtistMatch(artist, splitArtists(gotName))) {
+                                if (bestFallback == null || gotFans > bestFallbackFans) {
+                                    bestFallback = item;
+                                    bestFallbackFans = gotFans;
+                                }
+                            }
+                        }
+
+                        JSONObject chosen = bestExact != null ? bestExact : bestFallback;
+                        if (chosen != null) {
+                            deezerArtistId = chosen.optLong("id", 0L);
+                            fans = chosen.optLong("nb_fan", 0L);
+                            String resolvedName = chosen.optString("name", "").trim();
+                            if (!resolvedName.isEmpty()) matchedArtistName = resolvedName;
+
+                            String picXl = chosen.optString("picture_xl", "");
+                            String picBig = chosen.optString("picture_big", "");
+                            if (isValidArtistPortraitUrl(picXl)) {
+                                heroImageUrl = picXl;
+                                imageSource = "deezer";
+                            } else if (isValidArtistPortraitUrl(picBig)) {
+                                heroImageUrl = picBig;
+                                imageSource = "deezer";
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            if (deezerArtistId > 0L) {
+                try {
+                    String albumsUrl = DEEZER_API_URL + "/artist/" + deezerArtistId + "/albums?limit=24";
+                    String albumsBody = httpGet(albumsUrl, headers, 5000, 8000);
+                    if (albumsBody != null && !albumsBody.isEmpty()) {
+                        anyResponded[0] = true;
+                        JSONArray data = new JSONObject(albumsBody).optJSONArray("data");
+                        if (data != null) {
+                            List<JSONObject> albumList = new ArrayList<>();
+                            Set<String> seenAlbumTitles = new HashSet<>();
+                            for (int i = 0; i < data.length(); i++) {
+                                JSONObject item = data.optJSONObject(i);
+                                if (item == null) continue;
+                                long albId = item.optLong("id", 0L);
+                                String albTitle = item.optString("title", "").trim();
+                                if (albId <= 0L || albTitle.isEmpty()) continue;
+                                String dedupKey = normalizeForMatch(albTitle);
+                                if (!seenAlbumTitles.add(dedupKey)) continue;
+
+                                String cover = item.optString("cover_xl", "");
+                                if (cover.isEmpty()) cover = item.optString("cover_big", "");
+                                String releaseDate = item.optString("release_date", "").trim();
+                                String recordType = item.optString("record_type", "album").trim();
+
+                                JSONObject entry = new JSONObject();
+                                entry.put("id", String.valueOf(albId));
+                                entry.put("title", albTitle);
+                                entry.put("coverUrl", cover);
+                                entry.put("releaseDate", releaseDate);
+                                entry.put("recordType", recordType);
+                                entry.put("explicit", item.optBoolean("explicit_lyrics", false));
+                                entry.put("source", "deezer");
+                                albumList.add(entry);
+                            }
+
+                            Collections.sort(albumList, (a, b) -> {
+                                String da = a.optString("releaseDate", "");
+                                String db = b.optString("releaseDate", "");
+                                return db.compareTo(da);
+                            });
+
+                            for (JSONObject obj : albumList) {
+                                albums.put(obj);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            try {
+                String plSearchUrl = DEEZER_API_URL + "/search/playlist?q="
+                    + URLEncoder.encode(artist.trim(), "UTF-8") + "&limit=12";
+                String plBody = httpGet(plSearchUrl, headers, 5000, 8000);
+                if (plBody != null && !plBody.isEmpty()) {
+                    anyResponded[0] = true;
+                    JSONArray data = new JSONObject(plBody).optJSONArray("data");
+                    if (data != null) {
+                        final List<JSONObject> scoredPlaylists = new ArrayList<>();
+                        final Map<JSONObject, Integer> plScoreMap = new HashMap<>();
+                        for (int i = 0; i < data.length(); i++) {
+                            JSONObject item = data.optJSONObject(i);
+                            if (item == null) continue;
+                            long plId = item.optLong("id", 0L);
+                            String plTitle = item.optString("title", "").trim();
+                            int nbTracks = item.optInt("nb_tracks", 0);
+                            if (plId <= 0L || plTitle.isEmpty() || nbTracks < 5) continue;
+
+                            String plNorm = normalizeForMatch(plTitle);
+                            if (!plNorm.contains(cacheKey) && !isArtistMatch(artist, splitArtists(plTitle))) continue;
+
+                            String cover = item.optString("picture_xl", "");
+                            if (cover.isEmpty()) cover = item.optString("picture_big", "");
+                            if (cover.isEmpty()) continue;
+
+                            JSONObject userObj = item.optJSONObject("user");
+                            String creator = userObj != null ? userObj.optString("name", "").trim() : "";
+
+                            int score = Math.min(nbTracks, 100);
+                            String lowerTitle = plTitle.toLowerCase(Locale.ROOT);
+                            if (plNorm.equals(cacheKey)) score += 120;
+                            if (lowerTitle.contains("this is") || lowerTitle.contains("complete") || lowerTitle.contains("essentials")) score += 80;
+                            if (lowerTitle.contains("best") || lowerTitle.contains("top") || lowerTitle.contains("hits")) score += 50;
+
+                            JSONObject plEntry = new JSONObject();
+                            plEntry.put("id", String.valueOf(plId));
+                            plEntry.put("title", plTitle);
+                            plEntry.put("coverUrl", cover);
+                            plEntry.put("trackCount", nbTracks);
+                            plEntry.put("creator", creator);
+                            plEntry.put("source", "deezer");
+                            scoredPlaylists.add(plEntry);
+                            plScoreMap.put(plEntry, score);
+                        }
+
+                        Collections.sort(scoredPlaylists, (a, b) -> {
+                            int sa = plScoreMap.containsKey(a) ? plScoreMap.get(a) : 0;
+                            int sb = plScoreMap.containsKey(b) ? plScoreMap.get(b) : 0;
+                            return Integer.compare(sb, sa);
+                        });
+
+                        int cap = Math.min(6, scoredPlaylists.size());
+                        for (int i = 0; i < cap; i++) {
+                            playlists.put(scoredPlaylists.get(i));
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            if (heroImageUrl.isEmpty()) {
+                String applePortrait = fetchAppleArtistPortraitUrl(matchedArtistName, anyResponded);
+                if (isValidArtistPortraitUrl(applePortrait)) {
+                    heroImageUrl = applePortrait;
+                    imageSource = "apple";
+                }
+            }
+
+            ArtistProfileCacheEntry result = new ArtistProfileCacheEntry(
+                matchedArtistName,
+                heroImageUrl,
+                fans,
+                imageSource,
+                albums,
+                playlists
+            );
+
+            if (anyResponded[0]) {
+                synchronized (ARTIST_PROFILE_LRU_CACHE) {
+                    ARTIST_PROFILE_LRU_CACHE.put(cacheKey, result);
+                }
+            }
+
+            call.resolve(serializeArtistProfileEntry(anyResponded[0], result));
+        });
+    }
+
+    @PluginMethod
+    public void fetchArtistCollectionTracks(PluginCall call) {
+        final String type = call.getString("type", "album");
+        final String rawId = call.getString("id", "");
+        final String fallbackArtist = call.getString("artistName", "");
+        final String fallbackAlbum = call.getString("albumTitle", "");
+        final String fallbackCover = call.getString("coverUrl", "");
+        final String fallbackReleaseDate = call.getString("releaseDate", "");
+
+        final String cleanId = rawId != null ? rawId.trim() : "";
+        if (!cleanId.matches("^\\d+$") || (!"album".equals(type) && !"playlist".equals(type))) {
+            JSObject invalid = new JSObject();
+            invalid.put("ok", false);
+            invalid.put("tracks", new JSONArray());
+            call.resolve(invalid);
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            JSONArray outTracks = new JSONArray();
+            boolean ok = false;
+            try {
+                Map<String, String> headers = new HashMap<>();
+                headers.put("User-Agent", CANVAS_UA);
+
+                String endpoint = "playlist".equals(type)
+                    ? (DEEZER_API_URL + "/playlist/" + cleanId + "/tracks?limit=50")
+                    : (DEEZER_API_URL + "/album/" + cleanId + "/tracks?limit=50");
+                String body = httpGet(endpoint, headers, 5000, 9000);
+                if (body != null && !body.isEmpty()) {
+                    ok = true;
+                    JSONArray data = new JSONObject(body).optJSONArray("data");
+                    if (data != null) {
+                        for (int i = 0; i < data.length(); i++) {
+                            JSONObject tr = data.optJSONObject(i);
+                            if (tr == null) continue;
+                            long trId = tr.optLong("id", 0L);
+                            String title = tr.optString("title", "").trim();
+                            if (trId <= 0L || title.isEmpty()) continue;
+
+                            JSONObject artObj = tr.optJSONObject("artist");
+                            String trArtist = artObj != null ? artObj.optString("name", "").trim() : "";
+                            if (trArtist.isEmpty()) trArtist = fallbackArtist != null ? fallbackArtist : "";
+
+                            JSONObject albObj = tr.optJSONObject("album");
+                            String trAlbum = albObj != null ? albObj.optString("title", "").trim() : "";
+                            if (trAlbum.isEmpty()) trAlbum = fallbackAlbum != null ? fallbackAlbum : "";
+
+                            String trCover = "";
+                            if (albObj != null) {
+                                trCover = albObj.optString("cover_xl", "");
+                                if (trCover.isEmpty()) trCover = albObj.optString("cover_big", "");
+                            }
+                            if (trCover.isEmpty() && fallbackCover != null) trCover = fallbackCover;
+
+                            JSONObject item = new JSONObject();
+                            item.put("id", String.valueOf(trId));
+                            item.put("title", title);
+                            item.put("artistName", trArtist);
+                            item.put("album", trAlbum);
+                            item.put("coverUrl", trCover);
+                            item.put("durationSec", tr.optInt("duration", 0));
+                            item.put("explicit", tr.optBoolean("explicit_lyrics", false));
+                            if (fallbackReleaseDate != null && !fallbackReleaseDate.isEmpty()) {
+                                item.put("releaseDate", fallbackReleaseDate);
+                            }
+                            outTracks.put(item);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("tracks", outTracks);
             call.resolve(ret);
         });
     }

@@ -10,6 +10,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
+import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { api } from "@/lib/api";
 import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import {
@@ -125,6 +126,14 @@ export function PlaylistPickerSheet() {
         dialog.close();
       } catch {}
     }
+  }, [targetTrack]);
+
+  useEffect(() => {
+    if (!targetTrack) return;
+    return registerBackButtonHandler(() => {
+      setTargetTrack(null);
+      return true;
+    });
   }, [targetTrack]);
 
   const trackTitle = targetTrack ? pickText(targetTrack.title, targetTrack.titleFa) : "";

@@ -13,18 +13,29 @@ import {
   UserIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { ArtistMotionHeaderOverlay } from "@/components/MotionCoverOverlay";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { DownloadButton } from "@/components/DownloadButton";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { api, externalTracksCache, getCachedCatalogTracks } from "@/lib/api";
 import { canonicalizeArtistString, toPhoneticSkeleton } from "@/lib/artistResolver";
 import { useDownloadedTracks } from "@/lib/downloadManager";
+import { detectTrackExplicit } from "@/lib/explicitContent";
+import { extractTrackReleaseInfo, sortExternalTracksByReleaseDate } from "@/lib/externalSort";
 import { FALLBACK_TRACKS } from "@/lib/fallbackSeedData";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
+import {
+  fetchArtistCollectionTracks,
+  lookupArtistProfile,
+  type ArtistPlaylistItem,
+  type ArtistProfileResult,
+  type ArtistReleaseItem,
+} from "@/lib/motionArtwork";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import type { Track } from "@/lib/types";
 import { LiquidGlassPlayPauseGlyph } from "./LiquidGlassGlyphs";
@@ -35,6 +46,16 @@ interface LiquidGlassArtistSheetProps {
   seedTrack?: Track | null;
   onClose: () => void;
 }
+
+type SourceFilter = "all" | "spotify" | "youtube" | "soundcloud";
+
+type SelectedCollectionState = {
+  kind: "album" | "playlist" | "local-album";
+  id: string;
+  title: string;
+  tracks: Track[];
+  loading: boolean;
+};
 
 const GENERIC_ALBUM_LABELS = new Set([
   "single",
@@ -47,8 +68,80 @@ const GENERIC_ALBUM_LABELS = new Set([
   "soundify",
   "soundify offline",
   "offline",
+  "unknown",
+  "unknown album",
+  "اسپاتیفای",
+  "یوتیوب",
+  "صوتی یوتیوب",
+  "یوتیوب موزیک",
+  "ساندکلود",
+  "تک‌آهنگ",
+  "تک آهنگ",
+  "ساندیفای",
   "آفلاین ساندیفای",
 ]);
+
+function isGenericAlbumLabel(raw: string | null | undefined): boolean {
+  const clean = (raw || "").trim().toLowerCase();
+  if (!clean) return true;
+  return GENERIC_ALBUM_LABELS.has(clean);
+}
+
+function resolveTrackSourceBucket(track: Track): "spotify" | "youtube" | "soundcloud" | "other" {
+  const src = (track.source || "").toLowerCase();
+  const id = (track.id || "").toLowerCase();
+  const pageUrl = (track.pageUrl || "").toLowerCase();
+  if (src === "spotify" || id.startsWith("ext-spotify") || pageUrl.includes("open.spotify.com")) {
+    return "spotify";
+  }
+  if (src === "soundcloud" || id.startsWith("ext-sc") || id.startsWith("ext-soundcloud") || pageUrl.includes("soundcloud.com")) {
+    return "soundcloud";
+  }
+  if (src === "youtube" || id.startsWith("ext-yt") || id.startsWith("ext-youtube") || pageUrl.includes("youtube.com") || pageUrl.includes("youtu.be")) {
+    return "youtube";
+  }
+  return "other";
+}
+
+function mergeTrackMetadata(existing: Track, incoming: Track): Track {
+  const existingInfo = extractTrackReleaseInfo(existing);
+  const incomingInfo = extractTrackReleaseInfo(incoming);
+  const betterCover =
+    existing.coverUrl && !existing.coverUrl.includes("unsplash")
+      ? existing.coverUrl
+      : incoming.coverUrl || existing.coverUrl;
+  const betterAlbum = !isGenericAlbumLabel(existing.album)
+    ? existing.album
+    : !isGenericAlbumLabel(incoming.album)
+      ? incoming.album
+      : existing.album || incoming.album;
+  const betterAlbumFa = !isGenericAlbumLabel(existing.albumFa)
+    ? existing.albumFa
+    : !isGenericAlbumLabel(incoming.albumFa)
+      ? incoming.albumFa
+      : existing.albumFa || incoming.albumFa;
+
+  return {
+    ...existing,
+    coverUrl: betterCover,
+    album: betterAlbum,
+    albumFa: betterAlbumFa,
+    durationSec: existing.durationSec > 0 ? existing.durationSec : incoming.durationSec,
+    releaseTimestamp: existing.releaseTimestamp ?? incoming.releaseTimestamp,
+    releaseDate: existing.releaseDate || incoming.releaseDate,
+    uploadDate: existing.uploadDate || incoming.uploadDate,
+    publishedAt: existing.publishedAt || incoming.publishedAt,
+    explicit: Boolean(existing.explicit || existing.isExplicit || incoming.explicit || incoming.isExplicit),
+    isExplicit: Boolean(existing.explicit || existing.isExplicit || incoming.explicit || incoming.isExplicit),
+    ...(incomingInfo.timestampMs !== null &&
+    (existingInfo.timestampMs === null || incomingInfo.source === "metadata")
+      ? {
+          releaseTimestamp: incoming.releaseTimestamp ?? incomingInfo.timestampMs,
+          releaseDate: incoming.releaseDate || existing.releaseDate,
+        }
+      : {}),
+  };
+}
 
 function matchesArtist(track: Track, targetName: string): boolean {
   const cleanTarget = canonicalizeArtistString(targetName);
@@ -97,20 +190,26 @@ function getFollowedArtistsSnapshot(): string {
 
 export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: LiquidGlassArtistSheetProps) {
   const { lang, pickText, t, formatNum } = useI18n();
-  const { currentTrack, isPlaying, queue, playTrack, togglePlay, setExpanded } = usePlayer();
+  const { currentTrack, isPlaying, playTrack, togglePlay, setExpanded } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const backdropParallaxRef = useRef<HTMLDivElement>(null);
   const pullStartYRef = useRef<number | null>(null);
+  const collectionTracksCacheRef = useRef<Map<string, Track[]>>(new Map());
 
   const [prevArtist, setPrevArtist] = useState<string | null>(artistName);
   const [remoteTracks, setRemoteTracks] = useState<Track[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(Boolean(artistName));
-  const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
+  const [artistProfile, setArtistProfile] = useState<ArtistProfileResult | null>(null);
+  const [profileLoading, setProfileLoading] = useState(Boolean(artistName));
+  const [heroPhotoFailed, setHeroPhotoFailed] = useState(false);
+  const [selectedCollection, setSelectedCollection] = useState<SelectedCollectionState | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [overscrollY, setOverscrollY] = useState(0);
   const [isOverscrolling, setIsOverscrolling] = useState(false);
+
   const followedRaw = useSyncExternalStore(
     subscribeFollowedArtists,
     getFollowedArtistsSnapshot,
@@ -143,10 +242,14 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   if (artistName !== prevArtist) {
     setPrevArtist(artistName);
     setRemoteTracks([]);
-    setSelectedAlbum(null);
+    setArtistProfile(null);
+    setHeroPhotoFailed(false);
+    setSelectedCollection(null);
+    setSourceFilter("all");
     setActionMenuOpen(false);
     setOverscrollY(0);
     setLoadingRemote(Boolean(artistName));
+    setProfileLoading(Boolean(artistName));
   }
 
   const isOpen = Boolean(artistName && artistName.trim().length > 0);
@@ -174,43 +277,73 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen) return;
+    return registerBackButtonHandler(() => {
+      if (actionMenuOpen) {
+        setActionMenuOpen(false);
+        return true;
+      }
+      if (selectedCollection) {
+        setSelectedCollection(null);
+        return true;
+      }
+      onClose();
+      return true;
+    });
+  }, [isOpen, actionMenuOpen, selectedCollection, onClose]);
+
+  useEffect(() => {
     if (!artistName) return;
     let active = true;
+
+    void lookupArtistProfile(artistName)
+      .then((profile) => {
+        if (!active) return;
+        setArtistProfile(profile);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setProfileLoading(false);
+      });
+
     void Promise.allSettled([
-      api.getTracks({ q: artistName, limit: 24 }),
-      api.searchExternal(artistName, "all", 24),
+      api.getTracks({ q: artistName, limit: 32 }),
+      api.searchExternal(artistName, "spotify", 32),
+      api.searchExternal(artistName, "youtube", 32),
+      api.searchExternal(artistName, "soundcloud", 32),
     ])
-      .then((results) => {
+      .then(([localRes, spRes, ytRes, scRes]) => {
         if (!active) return;
         const collected: Track[] = [];
-        const localRes = results[0];
         if (localRes.status === "fulfilled" && Array.isArray(localRes.value?.tracks)) {
           collected.push(...localRes.value.tracks);
         }
-        const extRes = results[1];
-        if (extRes.status === "fulfilled" && Array.isArray(extRes.value?.results)) {
-          collected.push(...extRes.value.results);
+        for (const extRes of [spRes, ytRes, scRes]) {
+          if (extRes.status === "fulfilled" && Array.isArray(extRes.value?.results)) {
+            collected.push(...extRes.value.results);
+          }
         }
         setRemoteTracks(collected.filter((tr) => matchesArtist(tr, artistName)));
       })
       .finally(() => {
         if (active) setLoadingRemote(false);
       });
+
     return () => {
       active = false;
     };
   }, [artistName]);
 
+  // Deterministic, playback-independent discography pool sorted newest release first.
+  // Never injects `currentTrack` or `queue` so tapping track #20 never jumps it to #1.
   const artistTracks = useMemo(() => {
     if (!artistName) return [] as Track[];
     const pool: Track[] = [];
-    if (seedTrack) pool.push(seedTrack);
-    if (currentTrack && matchesArtist(currentTrack, artistName)) pool.push(currentTrack);
+    for (const rt of remoteTracks) {
+      pool.push(rt);
+    }
     for (const d of downloadedTracks) {
       if (matchesArtist(d.track, artistName)) pool.push(d.track);
-    }
-    for (const q of queue) {
-      if (matchesArtist(q, artistName)) pool.push(q);
     }
     for (const cached of getCachedCatalogTracks() ?? []) {
       if (matchesArtist(cached, artistName)) pool.push(cached);
@@ -221,24 +354,41 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     externalTracksCache.forEach((tr) => {
       if (matchesArtist(tr, artistName)) pool.push(tr);
     });
-    for (const rt of remoteTracks) {
-      pool.push(rt);
+    if (seedTrack && matchesArtist(seedTrack, artistName)) {
+      pool.push(seedTrack);
     }
 
     const deduped: Track[] = [];
     for (const item of pool) {
-      if (!deduped.some((existing) => existing.id === item.id || areTracksSameIdentity(existing, item))) {
+      const existingIdx = deduped.findIndex(
+        (existing) => existing.id === item.id || areTracksSameIdentity(existing, item),
+      );
+      if (existingIdx >= 0) {
+        deduped[existingIdx] = mergeTrackMetadata(deduped[existingIdx], item);
+      } else {
         deduped.push(item);
       }
     }
-    return deduped;
-  }, [artistName, currentTrack, downloadedTracks, queue, remoteTracks, seedTrack]);
 
-  const albums = useMemo(() => {
+    return sortExternalTracksByReleaseDate(deduped);
+  }, [artistName, downloadedTracks, remoteTracks, seedTrack]);
+
+  const sourceCounts = useMemo(() => {
+    const counts = { spotify: 0, youtube: 0, soundcloud: 0 };
+    for (const tr of artistTracks) {
+      const bucket = resolveTrackSourceBucket(tr);
+      if (bucket === "spotify" || bucket === "youtube" || bucket === "soundcloud") {
+        counts[bucket] += 1;
+      }
+    }
+    return counts;
+  }, [artistTracks]);
+
+  const localAlbums = useMemo(() => {
     const map = new Map<string, { name: string; coverTrack: Track; tracks: Track[] }>();
     for (const tr of artistTracks) {
       const alb = pickText(tr.album, tr.albumFa)?.trim();
-      if (!alb || GENERIC_ALBUM_LABELS.has(alb.toLowerCase())) continue;
+      if (!alb || isGenericAlbumLabel(alb)) continue;
       const existing = map.get(alb);
       if (existing) {
         existing.tracks.push(tr);
@@ -249,18 +399,166 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     return Array.from(map.values());
   }, [artistTracks, pickText]);
 
+  const officialReleases = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Array<{
+      kind: "album" | "local-album";
+      id: string;
+      title: string;
+      coverUrl: string;
+      releaseDate?: string;
+      recordType?: string;
+      coverTrack?: Track;
+      localTracks?: Track[];
+    }> = [];
+
+    for (const alb of artistProfile?.albums ?? ([] as ArtistReleaseItem[])) {
+      const norm = canonicalizeArtistString(alb.title) || alb.title.toLowerCase();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      combined.push({
+        kind: "album",
+        id: alb.id,
+        title: alb.title,
+        coverUrl: alb.coverUrl,
+        releaseDate: alb.releaseDate,
+        recordType: alb.recordType,
+      });
+    }
+
+    for (const local of localAlbums) {
+      const norm = canonicalizeArtistString(local.name) || local.name.toLowerCase();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      combined.push({
+        kind: "local-album",
+        id: `local:${local.name}`,
+        title: local.name,
+        coverUrl: local.coverTrack.coverUrl,
+        releaseDate: local.coverTrack.releaseDate,
+        coverTrack: local.coverTrack,
+        localTracks: local.tracks,
+      });
+    }
+
+    return combined;
+  }, [artistProfile?.albums, localAlbums]);
+
+  const artistPlaylists = useMemo(() => {
+    if (!artistName) return [] as ArtistPlaylistItem[];
+    const list: ArtistPlaylistItem[] = [];
+    if (artistTracks.length >= 2) {
+      list.push({
+        id: "__this-is__",
+        title: `This Is ${artistName}`,
+        coverUrl: artistProfile?.heroImageUrl || artistTracks[0]?.coverUrl || "",
+        trackCount: artistTracks.length,
+        creator: lang === "fa" ? "اسپاتیفای · یوتیوب · ساندکلود" : "Spotify · YouTube · SoundCloud",
+        source: "spotify-mix",
+      });
+    }
+    for (const pl of artistProfile?.playlists ?? []) {
+      list.push(pl);
+    }
+    return list;
+  }, [artistName, artistProfile?.heroImageUrl, artistProfile?.playlists, artistTracks, lang]);
+
   const displayedTracks = useMemo(() => {
-    if (!selectedAlbum) return artistTracks;
-    return artistTracks.filter((tr) => pickText(tr.album, tr.albumFa)?.trim() === selectedAlbum);
-  }, [artistTracks, pickText, selectedAlbum]);
+    if (selectedCollection) {
+      return selectedCollection.tracks;
+    }
+    if (sourceFilter === "all") {
+      return artistTracks;
+    }
+    return artistTracks.filter((tr) => resolveTrackSourceBucket(tr) === sourceFilter);
+  }, [artistTracks, selectedCollection, sourceFilter]);
 
   if (!isOpen || !artistName) return null;
 
-  const heroTrack = seedTrack || artistTracks[0] || null;
+  const realArtistPortrait = !heroPhotoFailed ? artistProfile?.heroImageUrl || "" : "";
+  const heroTrack = artistTracks[0] || seedTrack || null;
   const totalSec = artistTracks.reduce((acc, tr) => acc + (tr.durationSec || 0), 0);
   const totalMin = Math.max(0, Math.round(totalSec / 60));
   const isPlayingArtist =
-    Boolean(currentTrack && isPlaying && artistTracks.some((tr) => areTracksSameIdentity(tr, currentTrack)));
+    Boolean(currentTrack && isPlaying && displayedTracks.some((tr) => areTracksSameIdentity(tr, currentTrack)));
+
+  const openCollection = async (opts: {
+    kind: "album" | "playlist" | "local-album";
+    id: string;
+    title: string;
+    coverUrl?: string;
+    releaseDate?: string;
+    localTracks?: Track[];
+  }) => {
+    void triggerHapticFeedback("selection");
+
+    if (opts.id === "__this-is__") {
+      setSelectedCollection(null);
+      setSourceFilter("all");
+      if (artistTracks.length > 0) {
+        playTrack(artistTracks[0], artistTracks, 0, true, `artist:${artistName}`);
+      }
+      return;
+    }
+
+    if (selectedCollection && selectedCollection.kind === opts.kind && selectedCollection.id === opts.id) {
+      setSelectedCollection(null);
+      return;
+    }
+
+    if (opts.kind === "local-album") {
+      setSelectedCollection({
+        kind: "local-album",
+        id: opts.id,
+        title: opts.title,
+        tracks: sortExternalTracksByReleaseDate(opts.localTracks || []),
+        loading: false,
+      });
+      return;
+    }
+
+    const cacheKey = `${opts.kind}:${opts.id}`;
+    const cached = collectionTracksCacheRef.current.get(cacheKey);
+    if (cached && cached.length > 0) {
+      setSelectedCollection({
+        kind: opts.kind,
+        id: opts.id,
+        title: opts.title,
+        tracks: cached,
+        loading: false,
+      });
+      return;
+    }
+
+    setSelectedCollection({
+      kind: opts.kind,
+      id: opts.id,
+      title: opts.title,
+      tracks: [],
+      loading: true,
+    });
+
+    const fetched = await fetchArtistCollectionTracks({
+      type: opts.kind,
+      id: opts.id,
+      artistName,
+      albumTitle: opts.title,
+      coverUrl: opts.coverUrl,
+      releaseDate: opts.releaseDate,
+    });
+    const sortedFetched = opts.kind === "album" ? fetched : sortExternalTracksByReleaseDate(fetched);
+    if (sortedFetched.length > 0) {
+      collectionTracksCacheRef.current.set(cacheKey, sortedFetched);
+    }
+    setSelectedCollection((prev) => {
+      if (!prev || prev.kind !== opts.kind || prev.id !== opts.id) return prev;
+      return {
+        ...prev,
+        tracks: sortedFetched,
+        loading: false,
+      };
+    });
+  };
 
   const handlePlayAll = (shuffleMode = false) => {
     if (displayedTracks.length === 0) return;
@@ -277,7 +575,6 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     const backdrop = backdropParallaxRef.current;
     if (!backdrop) return;
     const st = Math.max(0, e.currentTarget.scrollTop);
-    // Liquid Glass DetailScreen PageBackground parallax (-0.55x smooth glide)
     const offset = -Math.min(st * 0.55, 280);
     backdrop.style.transform = `translate3d(0, ${offset}px, 0)`;
   };
@@ -319,7 +616,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       ? `${formatNum(count)} ${t("tracksCount")}`
       : `${formatNum(count)} ${count === 1 ? "track" : "tracks"}`;
 
-  const topRelease = albums[0] ?? null;
+  const topRelease = officialReleases[0] ?? null;
 
   return (
     <dialog
@@ -329,17 +626,35 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       aria-label={artistName}
       onCancel={(e) => {
         e.preventDefault();
+        if (actionMenuOpen) {
+          setActionMenuOpen(false);
+          return;
+        }
+        if (selectedCollection) {
+          setSelectedCollection(null);
+          return;
+        }
         onClose();
       }}
       className="fixed inset-0 z-[80] m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#f4f4f6] dark:bg-[#09090b] text-slate-950 dark:text-white overflow-hidden flex flex-col sf-lg-sheet-in outline-none focus:outline-none"
     >
-      {/* Full-Bleed Edge-to-Edge Artist Hero Artwork Dissolving Smoothly into Stage Wash (DetailScreen.kt PageBackground) */}
+      {/* Full-Bleed Edge-to-Edge Real Artist Profile Portrait Dissolving Smoothly into Stage Wash */}
       <div
         ref={backdropParallaxRef}
         className="sf-lg-artist-hero-mask pointer-events-none absolute inset-x-0 top-0 h-[56vh] min-h-[340px] max-h-[520px] will-change-transform [&>div]:!aspect-auto [&>div]:!bg-transparent"
         aria-hidden="true"
       >
-        {heroTrack ? (
+        {realArtistPortrait ? (
+          <img
+            src={realArtistPortrait}
+            alt=""
+            decoding="async"
+            onError={() => setHeroPhotoFailed(true)}
+            className="h-full w-full object-cover object-top scale-[1.03] saturate-115"
+          />
+        ) : profileLoading ? (
+          <div className="h-full w-full bg-gradient-to-b from-slate-300/60 via-slate-200/30 to-transparent dark:from-white/10 dark:via-white/5 dark:to-transparent" />
+        ) : heroTrack ? (
           <OptimizedTrackImage
             src={heroTrack.coverUrl}
             trackId={heroTrack.id}
@@ -380,6 +695,10 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           type="button"
           onClick={() => {
             void triggerHapticFeedback("selection");
+            if (selectedCollection) {
+              setSelectedCollection(null);
+              return;
+            }
             onClose();
           }}
           aria-label={lang === "fa" ? "بازگشت" : "Back"}
@@ -430,12 +749,12 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             transition: isOverscrolling ? "none" : "transform 0.42s cubic-bezier(0.22, 1.35, 0.36, 1)",
           }}
         >
-          {/* Spacer letting the full-bleed artwork breathe cleanly above the artist title */}
+          {/* Spacer letting the full-bleed artist portrait breathe cleanly above the artist title */}
           <div className="h-[22vh] min-h-[155px] sm:h-[26vh]" aria-hidden="true" />
 
-          {/* Centered Display Artist Title + 3-Button Action Row (52px Shuffle · 70px Play · 52px Star) */}
+          {/* Centered Display Artist Title + 3-Button Action Row */}
           <section className="mx-auto max-w-2xl flex flex-col items-center text-center pb-6 space-y-5">
-            {!heroTrack && (
+            {!realArtistPortrait && !profileLoading && !heroTrack && (
               <div className="h-24 w-24 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center ring-1 ring-black/10 dark:ring-white/15">
                 <UserIcon size={44} className="text-slate-500 dark:text-white/50" aria-hidden="true" />
               </div>
@@ -497,41 +816,56 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             </div>
           </section>
 
-          {/* Top / Latest Release Spotlight Card (DetailScreen.kt TopReleaseCard) */}
+          {/* Latest Official Release Spotlight Card */}
           {topRelease && (
             <section className="mx-auto max-w-2xl pb-6">
               <div
-                onClick={() => playTrack(topRelease.tracks[0], topRelease.tracks, 0, true, `artist:${artistName}`)}
+                onClick={() => void openCollection(topRelease)}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    playTrack(topRelease.tracks[0], topRelease.tracks, 0, true, `artist:${artistName}`);
+                    void openCollection(topRelease);
                   }
                 }}
                 className="flex items-center gap-3.5 rounded-[22px] p-2.5 pe-4 bg-white/85 dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.11] shadow-[0_10px_28px_rgba(15,23,42,0.06)] dark:shadow-[0_14px_34px_rgba(0,0,0,0.34)] hover:bg-white dark:hover:bg-white/[0.09] transition-colors cursor-pointer"
               >
                 <div className="h-[84px] w-[84px] rounded-[16px] overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black/10 dark:bg-white/5">
-                  <OptimizedTrackImage
-                    src={topRelease.coverTrack.coverUrl}
-                    trackId={topRelease.coverTrack.id}
-                    trackTitle={topRelease.coverTrack.title}
-                    artistName={topRelease.coverTrack.artistName}
-                    pageUrl={topRelease.coverTrack.pageUrl}
-                    alt={topRelease.name}
-                    className="h-full w-full object-cover"
-                  />
+                  {topRelease.coverTrack ? (
+                    <OptimizedTrackImage
+                      src={topRelease.coverTrack.coverUrl}
+                      trackId={topRelease.coverTrack.id}
+                      trackTitle={topRelease.coverTrack.title}
+                      artistName={topRelease.coverTrack.artistName}
+                      pageUrl={topRelease.coverTrack.pageUrl}
+                      alt={topRelease.title}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <img
+                      src={topRelease.coverUrl}
+                      alt={topRelease.title}
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  )}
                 </div>
                 <div className="flex-1 min-w-0 space-y-1 text-start">
                   <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-white/55">
-                    {lang === "fa" ? "جدیدترین و برترین انتشار" : "Latest Release"}
+                    {topRelease.releaseDate
+                      ? `${(topRelease.recordType || "Release").toUpperCase()} · ${topRelease.releaseDate.slice(0, 4)}`
+                      : lang === "fa"
+                        ? "جدیدترین و برترین انتشار"
+                        : "Latest Release"}
                   </p>
                   <p className="text-base font-extrabold tracking-tight leading-snug line-clamp-2 text-slate-950 dark:text-white">
-                    {topRelease.name}
+                    {topRelease.title}
                   </p>
                   <p className="text-xs font-medium text-slate-500 dark:text-white/60 tabular-nums">
-                    {formatTrackLabel(topRelease.tracks.length)} · {artistName}
+                    {topRelease.localTracks
+                      ? `${formatTrackLabel(topRelease.localTracks.length)} · ${artistName}`
+                      : artistName}
                   </p>
                 </div>
                 <span className="h-9 w-9 rounded-full sf-lg-pill-glass inline-flex items-center justify-center text-slate-900 dark:text-white shrink-0">
@@ -541,51 +875,52 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             </section>
           )}
 
-          {/* Albums / Releases Horizontal Shelf */}
-          {albums.length > 0 && (
+          {/* Artist Curated Playlists Shelf (This Is Artist + Curated Collections) */}
+          {artistPlaylists.length > 0 && (
             <section className="mx-auto max-w-2xl pb-6 space-y-3">
               <div className="flex items-center justify-between px-1">
                 <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
-                  {lang === "fa" ? "آلبوم‌ها و مجموعه‌ها" : "Albums & Releases"}
+                  {lang === "fa" ? "پلی‌لیست‌های هنرمند" : "Artist Playlists"}
                 </h2>
-                {selectedAlbum && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedAlbum(null)}
-                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
-                  >
-                    {lang === "fa" ? "نمایش همه" : "Show all"}
-                  </button>
-                )}
               </div>
               <div className="flex gap-3.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {albums.map((alb) => {
-                  const activeAlb = selectedAlbum === alb.name;
+                {artistPlaylists.map((pl) => {
+                  const activePl = selectedCollection?.kind === "playlist" && selectedCollection.id === pl.id;
                   return (
                     <button
-                      key={alb.name}
+                      key={pl.id}
                       type="button"
-                      onClick={() => setSelectedAlbum(activeAlb ? null : alb.name)}
+                      onClick={() =>
+                        void openCollection({
+                          kind: "playlist",
+                          id: pl.id,
+                          title: pl.title,
+                          coverUrl: pl.coverUrl,
+                        })
+                      }
                       className={`sf-lg-control-btn shrink-0 w-36 text-start rounded-[20px] p-2 border transition-all cursor-pointer ${
-                        activeAlb
+                        activePl
                           ? "bg-slate-950 text-white dark:bg-white dark:text-slate-950 border-transparent shadow-md"
                           : "bg-white/80 dark:bg-white/[0.05] border-black/[0.06] dark:border-white/[0.09] hover:bg-white dark:hover:bg-white/[0.08]"
                       }`}
                     >
-                      <div className="aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10">
-                        <OptimizedTrackImage
-                          src={alb.coverTrack.coverUrl}
-                          trackId={alb.coverTrack.id}
-                          trackTitle={alb.coverTrack.title}
-                          artistName={alb.coverTrack.artistName}
-                          pageUrl={alb.coverTrack.pageUrl}
-                          alt={alb.name}
-                          className="h-full w-full object-cover"
-                        />
+                      <div className="relative aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10 bg-black/10 dark:bg-white/5">
+                        {pl.coverUrl ? (
+                          <img
+                            src={pl.coverUrl}
+                            alt={pl.title}
+                            decoding="async"
+                            className="h-full w-full object-cover object-top"
+                          />
+                        ) : (
+                          <div className="h-full w-full flex items-center justify-center">
+                            <UserIcon size={28} className="opacity-45" aria-hidden="true" />
+                          </div>
+                        )}
                       </div>
-                      <p className="truncate text-xs font-bold">{alb.name}</p>
-                      <p className="text-[11px] opacity-65 tabular-nums">
-                        {formatTrackLabel(alb.tracks.length)}
+                      <p className="truncate text-xs font-bold">{pl.title}</p>
+                      <p className="truncate text-[11px] opacity-65 tabular-nums">
+                        {formatTrackLabel(pl.trackCount)}
                       </p>
                     </button>
                   );
@@ -594,26 +929,135 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             </section>
           )}
 
-          {/* Crisp Numbered Top Songs Section */}
+          {/* Albums & Singles Horizontal Shelf */}
+          {officialReleases.length > 0 && (
+            <section className="mx-auto max-w-2xl pb-6 space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
+                  {lang === "fa" ? "آلبوم‌ها و تک‌آهنگ‌ها" : "Albums & Singles"}
+                </h2>
+                {selectedCollection && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCollection(null)}
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                  >
+                    {lang === "fa" ? "نمایش همه" : "Show all"}
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-3.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {officialReleases.map((alb) => {
+                  const activeAlb =
+                    selectedCollection?.kind === alb.kind && selectedCollection.id === alb.id;
+                  return (
+                    <button
+                      key={`${alb.kind}:${alb.id}`}
+                      type="button"
+                      onClick={() => void openCollection(alb)}
+                      className={`sf-lg-control-btn shrink-0 w-36 text-start rounded-[20px] p-2 border transition-all cursor-pointer ${
+                        activeAlb
+                          ? "bg-slate-950 text-white dark:bg-white dark:text-slate-950 border-transparent shadow-md"
+                          : "bg-white/80 dark:bg-white/[0.05] border-black/[0.06] dark:border-white/[0.09] hover:bg-white dark:hover:bg-white/[0.08]"
+                      }`}
+                    >
+                      <div className="aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10">
+                        {alb.coverTrack ? (
+                          <OptimizedTrackImage
+                            src={alb.coverTrack.coverUrl}
+                            trackId={alb.coverTrack.id}
+                            trackTitle={alb.coverTrack.title}
+                            artistName={alb.coverTrack.artistName}
+                            pageUrl={alb.coverTrack.pageUrl}
+                            alt={alb.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <img
+                            src={alb.coverUrl}
+                            alt={alb.title}
+                            decoding="async"
+                            className="h-full w-full object-cover"
+                          />
+                        )}
+                      </div>
+                      <p className="truncate text-xs font-bold">{alb.title}</p>
+                      <p className="truncate text-[11px] opacity-65 tabular-nums">
+                        {alb.releaseDate
+                          ? `${alb.releaseDate.slice(0, 4)}${alb.recordType ? ` · ${alb.recordType}` : ""}`
+                          : alb.localTracks
+                            ? formatTrackLabel(alb.localTracks.length)
+                            : ""}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Crisp Numbered Songs Section */}
           <section className="mx-auto max-w-2xl space-y-2.5">
-            <div className="flex items-center justify-between px-1">
-              <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
-                {selectedAlbum
-                  ? selectedAlbum
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white truncate">
+                {selectedCollection
+                  ? selectedCollection.title
                   : lang === "fa"
-                    ? "آهنگ‌های برتر"
-                    : "Top Songs"}
+                    ? "آهنگ‌ها"
+                    : "Songs"}
               </h2>
-              {loadingRemote && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-white/55">
-                  <CircleNotchIcon size={13} className="animate-spin" aria-hidden="true" />
-                  <span>{lang === "fa" ? "جستجوی بیشتر..." : "Loading more..."}</span>
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {selectedCollection && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCollection(null)}
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                  >
+                    {lang === "fa" ? "نمایش همه" : "Show all"}
+                  </button>
+                )}
+                {(loadingRemote || selectedCollection?.loading) && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-white/55">
+                    <CircleNotchIcon size={13} className="animate-spin" aria-hidden="true" />
+                    <span>{lang === "fa" ? "در حال بارگذاری..." : "Loading..."}</span>
+                  </span>
+                )}
+              </div>
             </div>
 
+            {!selectedCollection && artistTracks.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {(
+                  [
+                    { key: "all", label: lang === "fa" ? "همه" : "All", count: artistTracks.length },
+                    { key: "spotify", label: "Spotify", count: sourceCounts.spotify },
+                    { key: "youtube", label: "YouTube", count: sourceCounts.youtube },
+                    { key: "soundcloud", label: "SoundCloud", count: sourceCounts.soundcloud },
+                  ] as const
+                )
+                  .filter((tab) => tab.key === "all" || tab.count > 0)
+                  .map((tab) => {
+                    const activeTab = sourceFilter === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setSourceFilter(tab.key)}
+                        className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                          activeTab
+                            ? "bg-slate-950 text-white dark:bg-white dark:text-slate-950"
+                            : "bg-white/75 dark:bg-white/[0.07] text-slate-700 dark:text-white/75 border border-black/[0.06] dark:border-white/[0.1]"
+                        }`}
+                      >
+                        {tab.label} ({formatNum(tab.count)})
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
             <div className="rounded-[24px] bg-white/85 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_8px_28px_rgba(15,23,42,0.04)] dark:shadow-[0_10px_32px_rgba(0,0,0,0.3)] divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
-              {displayedTracks.length === 0 && !loadingRemote ? (
+              {displayedTracks.length === 0 && !loadingRemote && !selectedCollection?.loading ? (
                 <p className="px-4 py-8 text-center text-xs text-slate-500 dark:text-white/60">
                   {lang === "fa" ? "آهنگی برای این خواننده پیدا نشد." : "No tracks found for this artist."}
                 </p>
@@ -622,6 +1066,8 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                   const isCurr = Boolean(currentTrack && areTracksSameIdentity(currentTrack, tr));
                   const isCurrPlaying = isCurr && isPlaying;
                   const trTitle = pickText(tr.title, tr.titleFa);
+                  const isExplicit = detectTrackExplicit(tr);
+                  const relYear = extractTrackReleaseInfo(tr).displayYear;
                   return (
                     <div
                       key={tr.id}
@@ -669,12 +1115,16 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className={`truncate text-sm ${isCurr ? "font-extrabold" : "font-semibold"}`}>
-                            {trTitle}
-                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {isExplicit && <ExplicitBadge size="sm" />}
+                            <p className={`truncate text-sm ${isCurr ? "font-extrabold" : "font-semibold"}`}>
+                              {trTitle}
+                            </p>
+                          </div>
                           <p className="truncate text-xs text-slate-500 dark:text-white/60 tabular-nums">
-                            {pickText(tr.album || tr.artistName, tr.albumFa || tr.artistNameFa)} ·{" "}
-                            {formatDuration(tr.durationSec || 0)}
+                            {pickText(tr.album || tr.artistName, tr.albumFa || tr.artistNameFa)}
+                            {relYear ? ` · ${relYear}` : ""}
+                            {tr.durationSec > 0 ? ` · ${formatDuration(tr.durationSec)}` : ""}
                           </p>
                         </div>
                       </button>

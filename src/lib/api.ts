@@ -320,6 +320,7 @@ export function extractCanonicalExternalUrl(inputUrl?: string | null, trackId?: 
  */
 export const externalTracksCache = new Map<string, Track>();
 const streamResolutionCache = new Map<string, { track: Track; resolvedAt: number }>();
+const inFlightSpotifyResolutions = new Map<string, Promise<Track>>();
 const STREAM_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 /**
@@ -417,6 +418,29 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
  * If the track metadata is synthetic or generic, queries Spotify oEmbed to discover real track name and artwork.
  */
 export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
+  if (track.source !== "spotify") return track;
+
+  // Check in-memory stream resolution cache
+  const cachedStream = streamResolutionCache.get(track.id);
+  if (cachedStream && Date.now() - cachedStream.resolvedAt < STREAM_CACHE_TTL_MS) {
+    return cachedStream.track;
+  }
+
+  const existingPromise = inFlightSpotifyResolutions.get(track.id);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const pending = resolveSpotifyTrackStreamInternal(track).finally(() => {
+    if (inFlightSpotifyResolutions.get(track.id) === pending) {
+      inFlightSpotifyResolutions.delete(track.id);
+    }
+  });
+  inFlightSpotifyResolutions.set(track.id, pending);
+  return pending;
+}
+
+async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
   if (track.source !== "spotify") return track;
 
   // Check in-memory stream resolution cache

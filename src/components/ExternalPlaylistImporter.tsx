@@ -74,7 +74,7 @@ export function ExternalPlaylistImporter({
 }: ExternalPlaylistImporterProps) {
   const { user, openAuthDialog } = useAuth();
   const { pickText, formatNum, t } = useI18n();
-  const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
+  const { currentTrack, isPlaying, isBuffering, playbackContextId, playTrack, togglePlay } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
   const activeDownloads = useActiveDownloads();
 
@@ -256,6 +256,9 @@ export function ExternalPlaylistImporter({
   const handlePlayAll = () => {
     if (loadedTracks.length === 0) return;
     void triggerHapticFeedback("playPause");
+    if (isPlaylistPlaying && isBuffering) {
+      return;
+    }
     if (isPlaylistPlaying) {
       togglePlay();
       return;

@@ -95,8 +95,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.23";
-    private static final String APP_VERSION_HEADER = "1.1.23";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.24";
+    private static final String APP_VERSION_HEADER = "1.1.24";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -2805,6 +2805,7 @@ public class SoundifyMediaService extends Service {
             mainHandler.removeCallbacks(nativeProgressTicker);
             ensureNativePlayerOnMainThread(authToken, url);
             currentNativeVolume = Math.max(0.0f, Math.min(1.0f, volume));
+            wasPlayingBeforeTransientLoss = false;
             cancelCrossfadeOnMainThread();
             resetOutroCounters();
             if (nativeDeckDsp != null) {
@@ -3292,10 +3293,19 @@ public class SoundifyMediaService extends Service {
 
     public void nativePause() {
         mainHandler.post(() -> {
+            mainHandler.removeCallbacks(nativeProgressTicker);
+            wasPlayingBeforeTransientLoss = false;
+            isPlaying = false;
+            nativeSnapshotPlaying = false;
+            nativeSnapshotBuffering = false;
             cancelCrossfadeOnMainThread();
             if (nativeAudioActive && nativePlayer != null) {
+                nativePlayer.setPlayWhenReady(false);
                 nativePlayer.pause();
             }
+            releaseWakeLock();
+            updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
+            emitNativeState("state", null);
         });
     }
 
@@ -3303,13 +3313,21 @@ public class SoundifyMediaService extends Service {
         mainHandler.post(() -> {
             mainHandler.removeCallbacks(nativeProgressTicker);
             cancelCrossfadeOnMainThread();
+            wasPlayingBeforeTransientLoss = false;
+            isPlaying = false;
+            nativeSnapshotPlaying = false;
+            nativeSnapshotBuffering = false;
             nativeAudioActive = false;
+            currentTrackId = "";
+            lastNativeStreamUrl = "";
             if (nativePlayer != null) {
                 try {
+                    nativePlayer.setPlayWhenReady(false);
                     nativePlayer.stop();
                     nativePlayer.clearMediaItems();
                 } catch (Exception ignored) {}
             }
+            releaseWakeLock();
         });
     }
 

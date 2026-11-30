@@ -522,6 +522,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const isRetryingPlayRef = useRef(false);
   const userPausedIntentRef = useRef(false);
   const playRequestIdRef = useRef(0);
+  const inFlightPlayTrackIdRef = useRef<string | null>(null);
+  const inFlightPlayStartedAtRef = useRef<number>(0);
+  const nativeLoadedTrackIdRef = useRef<string | null>(null);
   const lyricsRequestSeqRef = useRef(0);
   const lyricsTrackIdRef = useRef<string | null>(null);
   const remotePlayStateLockUntilRef = useRef(0);
@@ -1984,7 +1987,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [lang]);
 
   const startNativeStreamForTrack = useCallback(
-    async (targetTrack: Track, streamSource: string, startSec = 0) => {
+    async (targetTrack: Track, streamSource: string, startSec = 0, expectedReqId?: number) => {
+      if (expectedReqId !== undefined && (playRequestIdRef.current !== expectedReqId || userPausedIntentRef.current)) {
+        return;
+      }
       const audio = getSingletonAudio();
       if (audio) {
         isSettingSourceRef.current = true;
@@ -2018,6 +2024,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
 
       await nativeAudioSetRepeatMode(repeatRef.current);
+      if (expectedReqId !== undefined && (playRequestIdRef.current !== expectedReqId || userPausedIntentRef.current)) {
+        return;
+      }
+      nativeLoadedTrackIdRef.current = targetTrack.id;
       await nativeAudioPlayStream({
         url: sanitizedStreamSource,
         authToken: getApiToken() || "",
@@ -2089,14 +2099,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         try {
           isRetryingPlayRef.current = false;
           isSettingSourceRef.current = false;
-          await startNativeStreamForTrack(track, candidateStreamUrl, desiredPos);
+          await startNativeStreamForTrack(track, candidateStreamUrl, desiredPos, reqId);
           return playRequestIdRef.current === reqId;
         } catch {
           nativeAudioActiveRef.current = false;
+          nativeLoadedTrackIdRef.current = null;
           // Fall through cleanly to HTML5 <audio> if native bridge rejected
         }
       } else if (nativeAudioActiveRef.current) {
         nativeAudioActiveRef.current = false;
+        nativeLoadedTrackIdRef.current = null;
         void nativeAudioStop();
       }
 
@@ -2435,6 +2447,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           userPausedIntentRef.current = true;
+          inFlightPlayTrackIdRef.current = null;
           cancelAutoMixRef.current();
           playRequestIdRef.current += 1;
           isSettingSourceRef.current = false;
@@ -2456,20 +2469,95 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (currentTrackRef.current?.id !== normalizedTrack.id) {
+      const isTrackChanging = currentTrackRef.current?.id !== normalizedTrack.id;
+
+      // Prevent rapid duplicate taps on the exact same loading track from cancelling the in-flight request
+      if (
+        resolvedAutoPlay &&
+        !isTrackChanging &&
+        inFlightPlayTrackIdRef.current === normalizedTrack.id &&
+        Date.now() - inFlightPlayStartedAtRef.current < 8_000 &&
+        !userPausedIntentRef.current
+      ) {
+        return;
+      }
+
+      const myPlaySeq = ++playRequestIdRef.current;
+      const isStalePlay = () => playRequestIdRef.current !== myPlaySeq;
+      inFlightPlayTrackIdRef.current = normalizedTrack.id;
+      inFlightPlayStartedAtRef.current = Date.now();
+
+      try {
+      if (isTrackChanging) {
         cancelAutoMixRef.current();
+        resetLyricsForTrackSwitch();
+        clearPreservedPlaybackIntent();
+        userPausedIntentRef.current = !resolvedAutoPlay;
+        if (nativeAudioActiveRef.current) {
+          nativeAudioActiveRef.current = false;
+          nativeLoadedTrackIdRef.current = null;
+          void nativeAudioStop();
+        }
+        const existingAudio = getSingletonAudio();
+        if (existingAudio && !existingAudio.paused) {
+          isSettingSourceRef.current = true;
+          try { existingAudio.pause(); } catch {}
+          isSettingSourceRef.current = false;
+        }
+        recordedPlayForIdRef.current = null;
+        currentTrackRef.current = normalizedTrack;
+        setCurrentTrack(normalizedTrack);
         currentTimeRef.current = startSec;
         lastAdvancingPlaybackPosRef.current = startSec;
         setCurrentTime(startSec);
+        durationRef.current = normalizedTrack.durationSec || 0;
+        setDuration(normalizedTrack.durationSec || 0);
+        setCurrentlyPlayingTrackId(normalizedTrack.id);
+        setOfflineNotice(null);
+        if (playbackContextIdRef.current !== targetContextId) {
+          playbackContextIdRef.current = targetContextId;
+          setPlaybackContextId(targetContextId);
+        }
+        if (resolvedAutoPlay) {
+          setIsPlaying(true);
+          isPlayingRef.current = true;
+          setIsBuffering(true);
+          isBufferingRef.current = true;
+        } else {
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          setIsBuffering(false);
+          isBufferingRef.current = false;
+        }
         nativeErrorRetryCountRef.current[normalizedTrack.id] = 0;
         streamFallbackAttemptsRef.current[normalizedTrack.id] = false;
         refreshAttemptsRef.current[normalizedTrack.id] = 0;
         delete triedFallbackUrlsRef.current[normalizedTrack.id];
         delete fallbackCandidatesRef.current[normalizedTrack.id];
+      } else if (resolvedAutoPlay) {
+        userPausedIntentRef.current = false;
+        setIsBuffering(true);
+        isBufferingRef.current = true;
       }
 
-      const myPlaySeq = ++playRequestIdRef.current;
-      const isStalePlay = () => playRequestIdRef.current !== myPlaySeq;
+      // Playing a track from mobile/local UI ALWAYS takes sovereignty immediately
+      localSessionStartedRef.current = true;
+      isThisDeviceActiveRef.current = true;
+      activeDeviceIdRef.current = deviceId;
+      setActiveDeviceId(deviceId);
+      isLeaderRef.current = true;
+
+      if (normalizedQueue && normalizedQueue.length > 0) {
+        const hasTrack = normalizedQueue.some((t) => t.id === normalizedTrack.id);
+        const finalQueue = hasTrack ? normalizedQueue : [normalizedTrack, ...normalizedQueue];
+        queueRef.current = finalQueue;
+        setQueue(finalQueue);
+      } else {
+        const prev = queueRef.current;
+        const nextQ = prev.some((t) => t.id === normalizedTrack.id) ? prev : [normalizedTrack, ...prev];
+        queueRef.current = nextQ;
+        setQueue(nextQ);
+      }
 
       const matchedDownloadedId = await resolveDownloadedTrackIdAsync(normalizedTrack);
       if (isStalePlay()) return;
@@ -2490,17 +2578,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ) {
         void prefetchCover(resolveMediaUrl(normalizedTrack.coverUrl)).catch(() => false);
       }
-      if (resolvedAutoPlay) {
-        setIsBuffering(true);
-        isBufferingRef.current = true;
-      }
-
-      // Playing a track from mobile/local UI ALWAYS takes sovereignty immediately
-      localSessionStartedRef.current = true;
-      isThisDeviceActiveRef.current = true;
-      activeDeviceIdRef.current = deviceId;
-      setActiveDeviceId(deviceId);
-      isLeaderRef.current = true;
 
       void claimThisDevice({
         track: normalizedTrack,
@@ -2512,18 +2589,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         repeat: repeatRef.current,
         shuffle: shuffleRef.current,
       });
-
-      if (normalizedQueue && normalizedQueue.length > 0) {
-        const hasTrack = normalizedQueue.some((t) => t.id === normalizedTrack.id);
-        const finalQueue = hasTrack ? normalizedQueue : [normalizedTrack, ...normalizedQueue];
-        queueRef.current = finalQueue;
-        setQueue(finalQueue);
-      } else {
-        const prev = queueRef.current;
-        const nextQ = prev.some((t) => t.id === normalizedTrack.id) ? prev : [normalizedTrack, ...prev];
-        queueRef.current = nextQ;
-        setQueue(nextQ);
-      }
 
       const audio = getSingletonAudio();
       if (!audio) return;
@@ -2825,7 +2890,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ((!isDownloaded && (audioSource.startsWith("http://") || audioSource.startsWith("https://"))) ||
           isLocalNativeStream);
 
-      if (currentTrackRef.current?.id === track.id) {
+      if (!isTrackChanging) {
         if (!willUseNativeStream) {
           const absSrc = getResolvedSourceUrl(audioSource);
           if (audio.src !== absSrc && audio.src !== audioSource) {
@@ -2839,7 +2904,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           }
         }
-        if (trackToPlay.coverUrl !== currentTrackRef.current.coverUrl) {
+        if (trackToPlay.coverUrl !== currentTrackRef.current?.coverUrl) {
           currentTrackRef.current = trackToPlay;
           setCurrentTrack(trackToPlay);
         }
@@ -2909,6 +2974,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
           if (
             nativeAudioActiveRef.current &&
+            nativeLoadedTrackIdRef.current === trackToPlay.id &&
             (!isDownloaded || isLocalNativeStream) &&
             (typeof startTime !== "number" || startTime === 0) &&
             !isPlayingRef.current
@@ -3025,6 +3091,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       await attemptPlayWithRetry(audio, trackToPlay, isDownloaded, audioSource, startSec, false, myPlaySeq);
       if (isStalePlay()) return;
       void loadLyricsForTrack(track.id, false);
+      } finally {
+        if (playRequestIdRef.current === myPlaySeq) {
+          inFlightPlayTrackIdRef.current = null;
+        }
+      }
     },
     [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, initAudioGraph, loadLyricsForTrack, resetLyricsForTrackSwitch, sendRemoteCommand, setActiveDeviceId, shouldActAsRemoteController, t],
   );
@@ -3337,7 +3408,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           shuffle: shuffleRef.current,
         });
       }
-      if (nativeAudioActiveRef.current && (!isDownloadedSync || Boolean(localDeviceUri))) {
+      if (
+        nativeAudioActiveRef.current &&
+        nativeLoadedTrackIdRef.current === curr.id &&
+        (!isDownloadedSync || Boolean(localDeviceUri))
+      ) {
         userPausedIntentRef.current = false;
         setIsPlaying(true);
         isPlayingRef.current = true;
@@ -3354,6 +3429,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     } else {
       userPausedIntentRef.current = true;
+      inFlightPlayTrackIdRef.current = null;
       cancelAutoMixRef.current();
       playRequestIdRef.current += 1;
       isSettingSourceRef.current = false;
@@ -3791,10 +3867,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (st: NativeAudioStateEvent | null) => {
       if (!st || !st.active) return;
 
-      nativeAudioActiveRef.current = true;
-      localSessionStartedRef.current = true;
-
       const targetId = typeof st.trackId === "string" ? st.trackId.trim() : "";
+      // Never let a paused/idle old track in native background service hijack a newer selected track
+      if (
+        currentTrackRef.current &&
+        targetId &&
+        currentTrackRef.current.id !== targetId &&
+        !st.isPlaying &&
+        !st.isBuffering
+      ) {
+        return;
+      }
+
+      nativeAudioActiveRef.current = true;
+      nativeLoadedTrackIdRef.current = targetId || null;
+      localSessionStartedRef.current = true;
       let resolvedTrack: Track | null =
         currentTrackRef.current && (!targetId || currentTrackRef.current.id === targetId)
           ? currentTrackRef.current
@@ -3962,8 +4049,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
 
       if (isNativeAudioAvailable()) {
+        const mountSyncSeq = playRequestIdRef.current;
         void nativeAudioGetState()
           .then((st) => {
+            if (playRequestIdRef.current !== mountSyncSeq) return;
             if (st && st.active) {
               hydrateFromNativeAudioState(st);
             }
@@ -4543,7 +4632,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setCurrentTrack(rescuedTrack);
                 updateTrackInQueue(rescuedTrack);
                 externalTracksCache.set(curr.id, rescuedTrack);
-                await startNativeStreamForTrack(rescuedTrack, directMirror.url, resumePosSec);
+                await startNativeStreamForTrack(rescuedTrack, directMirror.url, resumePosSec, fallbackSeq);
                 if (isStaleFallback()) return false;
                 setIsPlaying(true);
                 isPlayingRef.current = true;
@@ -4585,7 +4674,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 Boolean(fbSource) &&
                 (fbSource.startsWith("http://") || fbSource.startsWith("https://"));
               if (useNativeFallback) {
-                await startNativeStreamForTrack(refreshedTrack, stripFastStartParam(fbSource), resumePosSec);
+                await startNativeStreamForTrack(refreshedTrack, stripFastStartParam(fbSource), resumePosSec, fallbackSeq);
               } else {
                 isSettingSourceRef.current = true;
                 audio.src = fbSource;
@@ -4716,7 +4805,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               }
               if (isStaleFallback()) return false;
             }
-            await startNativeStreamForTrack(fallbackTrack, nativeTargetUrl, resumePosSec);
+            await startNativeStreamForTrack(fallbackTrack, nativeTargetUrl, resumePosSec, fallbackSeq);
           } else {
             isSettingSourceRef.current = true;
             audio.src = fbSource;
@@ -5003,8 +5092,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const onError = async () => {
       if (audio !== getSingletonAudio() || nativeAudioActiveRef.current) return;
-      if (isRetryingPlayRef.current) {
-        // Retry engine is actively handling transient network/VPN hiccups
+      if (isRetryingPlayRef.current || userPausedIntentRef.current) {
+        // Retry engine is actively handling transient network/VPN hiccups or user paused
         return;
       }
       const curr = currentTrackRef.current;
@@ -5014,17 +5103,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         broadcastLeaderState();
         return;
       }
+      const errSeq = playRequestIdRef.current;
+      const isStaleErr = () =>
+        playRequestIdRef.current !== errSeq ||
+        userPausedIntentRef.current ||
+        currentTrackRef.current?.id !== curr.id;
+
       if (!userPausedIntentRef.current) {
         preservePlaybackIntent(curr.id, audio.currentTime || currentTimeRef.current, true);
       }
 
       // Proactive offline fallback: If this track is downloaded locally, switch audio.src immediately
       const matchedOfflineId = await resolveDownloadedTrackIdAsync(curr);
+      if (isStaleErr()) return;
       const isDownloaded = Boolean(matchedOfflineId);
 
       if (isDownloaded) {
         try {
           const blobUrl = await getDownloadedTrackBlobUrl(matchedOfflineId || curr.id);
+          if (isStaleErr()) return;
           if (blobUrl && audio.src !== blobUrl) {
             const resumePos = currentTimeRef.current || 0;
             audio.src = blobUrl;
@@ -5038,6 +5135,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               audio.addEventListener("loadedmetadata", onMeta);
             }
             await audio.play();
+            if (isStaleErr()) return;
             setIsPlaying(true);
             isPlayingRef.current = true;
             broadcastLeaderState();
@@ -5047,6 +5145,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // If offline blob fallback fails, notify user about saved file error
         }
+        if (isStaleErr()) return;
         setOfflineNotice(
           lang === "fa"
             ? "خطا در بارگذاری فایل صوتی ذخیره‌شده برای پخش آفلاین"
@@ -5072,6 +5171,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           api
             .refreshStreamUrl(curr.id, canonical || curr.pageUrl || curr.audioUrl || curr.id)
             .then(async (res) => {
+              if (isStaleErr()) return;
               if (res.ok && (res.audioUrl || res.streamUrl)) {
                 const refreshedTrack: Track = {
                   ...curr,
@@ -5080,6 +5180,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                     : res.streamUrl,
                   pageUrl: res.canonicalUrl || curr.pageUrl || canonical,
                 };
+                if (isStaleErr()) return;
                 currentTrackRef.current = refreshedTrack;
                 setCurrentTrack(refreshedTrack);
                 updateTrackInQueue(refreshedTrack);
@@ -5101,6 +5202,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
                 try {
                   await audio.play();
+                  if (isStaleErr()) return;
                   isSettingSourceRef.current = false;
                   setIsPlaying(true);
                   isPlayingRef.current = true;
@@ -5109,6 +5211,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   setOfflineNotice(null);
                   return;
                 } catch {
+                  if (isStaleErr()) return;
                   // Fallback: direct streamUrl if proxy fails and direct is non-googlevideo (or not domestic blocked)
                   if (
                     res.streamUrl &&
@@ -5120,6 +5223,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                       isSettingSourceRef.current = true;
                       audio.src = res.streamUrl;
                       await audio.play();
+                      if (isStaleErr()) return;
                       isSettingSourceRef.current = false;
                       setIsPlaying(true);
                       isPlayingRef.current = true;
@@ -5132,6 +5236,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
 
+              if (isStaleErr()) return;
               // Multi-candidate resilient fallback across SoundCloud and YouTube (runs if refresh returned no url OR if playing refreshed url failed)
               const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(curr.title, curr.artistName);
                 const fallbackQuery = `${cleanA ? `${cleanA} ` : ""}${cleanT}`.trim();
@@ -5149,6 +5254,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                       : Promise.resolve({ results: [] as Track[] }),
                     api.searchExternal(fallbackQuery, "youtube", 3),
                   ]);
+                  if (isStaleErr()) return;
 
                   if (scRes.status === "fulfilled" && scRes.value.results) {
                     for (const r of scRes.value.results) {
@@ -5203,6 +5309,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   if (curr.source === "soundcloud" && fallbackCandidates.length === 0) {
                     try {
                       const scSearch = await api.searchExternal(fallbackQuery, "soundcloud", 3);
+                      if (isStaleErr()) return;
                       if (scSearch.results) {
                         for (const r of scSearch.results) {
                           if (
@@ -5230,6 +5337,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   }
 
                   for (const candidate of fallbackCandidates) {
+                    if (isStaleErr()) return;
                     try {
                       const fallbackTrack: Track = {
                         ...curr,
@@ -5246,6 +5354,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                       isSettingSourceRef.current = true;
                       audio.src = fbSource;
                       await audio.play();
+                      if (isStaleErr()) return;
                       isSettingSourceRef.current = false;
                       setIsPlaying(true);
                       isPlayingRef.current = true;
@@ -5257,6 +5366,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                     } catch {}
                   }
                 }
+                if (isStaleErr()) return;
                 setIsPlaying(false);
                 isPlayingRef.current = false;
                 setIsBuffering(false);
@@ -5266,6 +5376,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setOfflineNotice(null);
             })
             .catch(() => {
+              if (isStaleErr()) return;
               setIsPlaying(false);
               isPlayingRef.current = false;
               setIsBuffering(false);
@@ -5316,11 +5427,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const unsubApp = subscribeToAppState((inFg) => {
       if (!inFg) return;
       if (isNativeAudioAvailable()) {
+        const syncSeq = playRequestIdRef.current;
         void nativeAudioGetState().then((st) => {
+          if (playRequestIdRef.current !== syncSeq) return;
           if (st && st.active) {
             hydrateFromNativeAudioState(st);
           } else if (nativeAudioActiveRef.current) {
             nativeAudioActiveRef.current = false;
+            nativeLoadedTrackIdRef.current = null;
             setIsPlaying(false);
             isPlayingRef.current = false;
             setIsBuffering(false);
@@ -5495,6 +5609,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         const audio = getSingletonAudio();
         userPausedIntentRef.current = true;
+        inFlightPlayTrackIdRef.current = null;
         playRequestIdRef.current += 1;
         isSettingSourceRef.current = false;
         isRetryingPlayRef.current = false;
@@ -5564,12 +5679,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       onStop: () => {
         const audio = getSingletonAudio();
         userPausedIntentRef.current = true;
+        inFlightPlayTrackIdRef.current = null;
         playRequestIdRef.current += 1;
         isSettingSourceRef.current = false;
         isRetryingPlayRef.current = false;
         clearPreservedPlaybackIntent();
         if (nativeAudioActiveRef.current) {
           nativeAudioActiveRef.current = false;
+          nativeLoadedTrackIdRef.current = null;
           void nativeAudioStop();
         }
         if (audio && !audio.paused) {
@@ -5583,6 +5700,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       onBecomingNoisy: () => {
         const audio = getSingletonAudio();
         userPausedIntentRef.current = true;
+        inFlightPlayTrackIdRef.current = null;
         playRequestIdRef.current += 1;
         isSettingSourceRef.current = false;
         isRetryingPlayRef.current = false;
@@ -5637,6 +5755,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           autoMixTargetTrackRef.current;
         setIsCrossfading(true);
         setCrossfadeFromTrack(outgoingTrack && promoted && outgoingTrack.id !== promoted.id ? outgoingTrack : null);
+        if (promoted) {
+          nativeLoadedTrackIdRef.current = promoted.id;
+        }
         if (promoted && currentTrackRef.current?.id !== promoted.id) {
           resetLyricsForTrackSwitch();
           recordedPlayForIdRef.current = null;
@@ -5704,6 +5825,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsCrossfading(false);
         setCrossfadeFromTrack(null);
 
+        if (promoted) {
+          nativeLoadedTrackIdRef.current = promoted.id;
+        }
         if (promoted && currentTrackRef.current?.id !== promoted.id) {
           resetLyricsForTrackSwitch();
           recordedPlayForIdRef.current = null;
@@ -5817,7 +5941,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isBufferingRef.current = false;
         handlersRef.current.next(true);
       } else if (state.event === "error") {
-        if (typeof state.trackId === "string" && state.trackId && curr && state.trackId !== curr.id) {
+        if (
+          userPausedIntentRef.current ||
+          (typeof state.trackId === "string" && state.trackId && curr && state.trackId !== curr.id)
+        ) {
           return;
         }
         setIsBuffering(false);
@@ -5826,12 +5953,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const retryCount = nativeErrorRetryCountRef.current[curr.id] || 0;
           if (retryCount < 2) {
             nativeErrorRetryCountRef.current[curr.id] = retryCount + 1;
+            const errSeq = playRequestIdRef.current;
             const resumePos = currentTimeRef.current > 3 ? currentTimeRef.current : 0;
             void triggerExternalFallback(curr, resumePos).then((recovered) => {
-              if (!recovered && currentTrackRef.current?.id === curr.id) {
+              if (
+                playRequestIdRef.current !== errSeq ||
+                userPausedIntentRef.current ||
+                currentTrackRef.current?.id !== curr.id
+              ) {
+                return;
+              }
+              if (!recovered) {
                 const proxyUrl = resolveMediaUrl(curr.audioUrl);
                 if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
-                  void startNativeStreamForTrack(curr, proxyUrl, resumePos);
+                  void startNativeStreamForTrack(curr, proxyUrl, resumePos, errSeq);
                   return;
                 }
                 setIsPlaying(false);

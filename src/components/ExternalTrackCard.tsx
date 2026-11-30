@@ -48,7 +48,8 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isCurrent = currentTrack?.id === track.id;
-  const isCurrentPlaying = isCurrent && isPlaying;
+  const isCurrentBuffering = isCurrent && isBuffering;
+  const isCurrentPlaying = isCurrent && isPlaying && !isBuffering;
 
   const handleLikeToggle = async () => {
     if (!user) {
@@ -97,7 +98,10 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
 
   const handlePlayButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isCurrent && isPlaying) {
+    if (isCurrentBuffering) {
+      return;
+    }
+    if (isCurrentPlaying) {
       togglePlay();
       return;
     }
@@ -117,7 +121,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           ? queue
           : [track, ...queue]
         : [track];
-    if (!isCurrentPlaying) {
+    if (!isCurrentPlaying && !isCurrentBuffering) {
       playTrack(track, effectiveQueue, 0, true, contextId);
     }
     if (autoExpand) {
@@ -262,7 +266,9 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           }`}
           style={compact && !isCurrent ? undefined : { backgroundColor: brandInfo.accent }}
         >
-          {isCurrentPlaying ? (
+          {isCurrentBuffering ? (
+            <CircleNotchIcon size={17} className="animate-spin" aria-hidden="true" />
+          ) : isCurrentPlaying ? (
             <PauseIcon size={17} weight="fill" aria-hidden="true" />
           ) : (
             <PlayIcon size={17} weight="fill" className="ms-0.5" aria-hidden="true" />

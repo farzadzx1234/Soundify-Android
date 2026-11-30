@@ -57,12 +57,15 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Soundify Android Foreground Media Service
@@ -91,8 +94,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.16";
-    private static final String APP_VERSION_HEADER = "1.1.16";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.17";
+    private static final String APP_VERSION_HEADER = "1.1.17";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -122,6 +125,28 @@ public class SoundifyMediaService extends Service {
     private String currentCoverUrl = "";
     private String currentTrackId = "";
     private String currentCarLyricLine = "";
+
+    private static final class NativeLyricLine {
+        final long timeMs;
+        final String text;
+        NativeLyricLine(long timeMs, String text) {
+            this.timeMs = timeMs;
+            this.text = text;
+        }
+    }
+
+    private List<NativeLyricLine> nativeSyncedLyrics = new ArrayList<>();
+    private String nativeSyncedLyricsTrackId = "";
+    private long nativeLyricsOffsetMs = 0L;
+    private volatile boolean carLiveLyricsEnabled = true;
+    private volatile String nativeLyricsFetchingTrackId = "";
+    private final Map<String, List<NativeLyricLine>> nativeLyricsCacheByTrackId =
+        new LinkedHashMap<String, List<NativeLyricLine>>(32, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, List<NativeLyricLine>> eldest) {
+                return size() > 32;
+            }
+        };
     private double currentPositionSec = 0.0;
     private double currentDurationSec = 0.0;
     private double currentPlaybackRate = 1.0;
@@ -417,6 +442,7 @@ public class SoundifyMediaService extends Service {
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
                     currentDurationSec = durMs / 1000.0;
                 }
+                syncNativeCarLyricForPosition(posMs);
                 // Autonomous screen-off queue pre-buffer so AutoMix & Loop never stall when Chromium JS sleeps
                 double quickRemSec = currentDurationSec > 0 ? Math.max(0.0, currentDurationSec - currentPositionSec) : 999.0;
                 boolean screenInteractive = isScreenInteractive();
@@ -1201,6 +1227,7 @@ public class SoundifyMediaService extends Service {
         if (intent != null && intent.getAction() != null) {
             handleAction(intent);
         }
+        MediaSessionPlugin.applyPendingLyricsToService(this);
         return START_NOT_STICKY;
     }
 
@@ -1891,6 +1918,20 @@ public class SoundifyMediaService extends Service {
         if (trackChanged || coverChanged) {
             if (trackChanged) {
                 this.currentCarLyricLine = "";
+                this.nativeSyncedLyricsTrackId = safeTrackId;
+                List<NativeLyricLine> cachedLines;
+                synchronized (nativeLyricsCacheByTrackId) {
+                    cachedLines = nativeLyricsCacheByTrackId.get(safeTrackId);
+                }
+                if (cachedLines != null && !cachedLines.isEmpty()) {
+                    this.nativeSyncedLyrics = cachedLines;
+                    syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
+                } else {
+                    this.nativeSyncedLyrics = new ArrayList<>();
+                    if (carLiveLyricsEnabled && !this.currentTitle.isEmpty()) {
+                        triggerNativeBackgroundLyricsFetch(safeTrackId, this.currentTitle, this.currentArtist, (int) Math.round(durationSec));
+                    }
+                }
             }
             this.cachedArtworkBitmap = null;
             artworkRequestSeq.incrementAndGet();
@@ -1900,6 +1941,141 @@ public class SoundifyMediaService extends Service {
         } else {
             applyMediaMetadata();
             updateNotification();
+        }
+    }
+
+    public void setSyncedLyricsForTrack(final String trackId, final String lyricsJson, final long offsetMs, final boolean enabled) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> setSyncedLyricsForTrack(trackId, lyricsJson, offsetMs, enabled));
+            return;
+        }
+        this.carLiveLyricsEnabled = enabled;
+        this.nativeLyricsOffsetMs = offsetMs;
+        if (!enabled) {
+            setCarLyricLine("");
+            return;
+        }
+        String safeId = trackId != null ? trackId : "";
+        List<NativeLyricLine> parsed = parseLyricsJson(lyricsJson);
+        if (!safeId.isEmpty() && !parsed.isEmpty()) {
+            synchronized (nativeLyricsCacheByTrackId) {
+                nativeLyricsCacheByTrackId.put(safeId, parsed);
+            }
+        }
+        if (safeId.isEmpty() || safeId.equals(this.currentTrackId)) {
+            this.nativeSyncedLyricsTrackId = safeId;
+            this.nativeSyncedLyrics = parsed;
+            syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
+        }
+    }
+
+    private static List<NativeLyricLine> parseLyricsJson(String lyricsJson) {
+        List<NativeLyricLine> out = new ArrayList<>();
+        if (lyricsJson == null || lyricsJson.trim().isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(lyricsJson);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                long timeMs = obj.optLong("timeMs", -1L);
+                String text = obj.optString("text", "").trim();
+                if (timeMs >= 0L && !text.isEmpty()) {
+                    out.add(new NativeLyricLine(timeMs, text));
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static List<NativeLyricLine> parseLrcStringToNative(String lrcContent) {
+        List<NativeLyricLine> out = new ArrayList<>();
+        if (lrcContent == null || lrcContent.trim().isEmpty()) return out;
+        Pattern linePat = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\](.*)");
+        for (String raw : lrcContent.split("\\r?\\n")) {
+            Matcher m = linePat.matcher(raw.trim());
+            if (!m.matches()) continue;
+            try {
+                long min = Long.parseLong(m.group(1));
+                long sec = Long.parseLong(m.group(2));
+                String msRaw = m.group(3);
+                long msPart = 0L;
+                if (msRaw != null && !msRaw.isEmpty()) {
+                    if (msRaw.length() == 1) msPart = Long.parseLong(msRaw) * 100L;
+                    else if (msRaw.length() == 2) msPart = Long.parseLong(msRaw) * 10L;
+                    else msPart = Long.parseLong(msRaw.substring(0, 3));
+                }
+                String txt = m.group(4).trim();
+                if (!txt.isEmpty()) {
+                    out.add(new NativeLyricLine(min * 60_000L + sec * 1000L + msPart, txt));
+                }
+            } catch (NumberFormatException ignored) {}
+        }
+        return out;
+    }
+
+    private void triggerNativeBackgroundLyricsFetch(final String trackId, final String title, final String artist, final int durationSec) {
+        if (trackId == null || trackId.isEmpty() || trackId.equals(nativeLyricsFetchingTrackId)) {
+            return;
+        }
+        nativeLyricsFetchingTrackId = trackId;
+        String videoId = "";
+        if (trackId.startsWith("ext-youtube-") && trackId.length() == 23) {
+            videoId = trackId.substring(12);
+        } else if (trackId.startsWith("yt-") && trackId.length() == 14) {
+            videoId = trackId.substring(3);
+        }
+        final String resolvedVid = videoId;
+        executorService.execute(() -> {
+            try {
+                String lrc = LyricsDirectPlugin.fetchBestSyncedLrcForService(title, artist, durationSec, resolvedVid);
+                List<NativeLyricLine> lines = parseLrcStringToNative(lrc);
+                if (!lines.isEmpty()) {
+                    synchronized (nativeLyricsCacheByTrackId) {
+                        nativeLyricsCacheByTrackId.put(trackId, lines);
+                    }
+                    mainHandler.post(() -> {
+                        if (trackId.equals(this.currentTrackId) && this.nativeSyncedLyrics.isEmpty()) {
+                            this.nativeSyncedLyricsTrackId = trackId;
+                            this.nativeSyncedLyrics = lines;
+                            syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
+                        }
+                    });
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void syncNativeCarLyricForPosition(long posMs) {
+        if (!carLiveLyricsEnabled) {
+            if (!this.currentCarLyricLine.isEmpty()) {
+                setCarLyricLine("");
+            }
+            return;
+        }
+        List<NativeLyricLine> lines = this.nativeSyncedLyrics;
+        if (lines == null || lines.isEmpty() || !this.isPlaying) {
+            return;
+        }
+        long targetMs = posMs - this.nativeLyricsOffsetMs;
+        if (targetMs < lines.get(0).timeMs) {
+            setCarLyricLine("");
+            return;
+        }
+        int lo = 0;
+        int hi = lines.size() - 1;
+        int bestIdx = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (lines.get(mid).timeMs <= targetMs) {
+                bestIdx = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        String text = lines.get(bestIdx).text;
+        if (text != null && !text.equals(this.currentCarLyricLine)) {
+            setCarLyricLine(text);
         }
     }
 
@@ -2003,6 +2179,7 @@ public class SoundifyMediaService extends Service {
         }
 
         applyPlaybackState();
+        syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
         updateNotification();
         notifyAutoStateListeners();
     }

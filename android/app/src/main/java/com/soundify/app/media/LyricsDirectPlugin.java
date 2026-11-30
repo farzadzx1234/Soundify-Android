@@ -790,4 +790,65 @@ public class LyricsDirectPlugin extends Plugin {
             call.resolve(miss);
         });
     }
+
+    /**
+     * Blocking helper used by SoundifyMediaService when advancing tracks with the screen off
+     * so car stereo Bluetooth AVRCP lyrics remain synced without Chromium WebView JS.
+     */
+    public static String fetchBestSyncedLrcForService(
+        String rawTitle,
+        String rawArtist,
+        int durationSec,
+        String videoId
+    ) {
+        final String artist = cleanTitleNoise(rawArtist != null ? rawArtist : "");
+        final String title = cleanTitleNoise(stripLeadingArtist(rawTitle != null ? rawTitle : "", artist));
+        if (title.isEmpty() || title.length() < 2) {
+            return "";
+        }
+        final String safeVid = videoId != null ? videoId.trim() : "";
+        final String cacheKey = normalizeTokens(title) + "|" + normalizeTokens(artist) + "|" + safeVid;
+
+        synchronized (LRU_CACHE) {
+            LyricsCandidate cached = LRU_CACHE.get(cacheKey);
+            if (cached != null) {
+                return (cached.isSynced && !cached.lrcContent.isEmpty()) ? cached.lrcContent : "";
+            }
+        }
+
+        final boolean[] anyResponded = new boolean[] { false };
+        List<Callable<LyricsCandidate>> tasks = new ArrayList<>();
+        tasks.add(() -> fetchFromLrclib(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromBetterLyrics(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromKuGou(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromNetEase(title, artist, anyResponded));
+        if (!safeVid.isEmpty()) {
+            tasks.add(() -> fetchFromYouTubeCaptions(safeVid, title, artist, anyResponded));
+        }
+
+        LyricsCandidate bestSynced = null;
+        try {
+            List<Future<LyricsCandidate>> futures = IO_EXECUTOR.invokeAll(tasks, 3600, TimeUnit.MILLISECONDS);
+            for (Future<LyricsCandidate> f : futures) {
+                if (!f.isDone() || f.isCancelled()) continue;
+                try {
+                    LyricsCandidate cand = f.get();
+                    if (cand != null && cand.isSynced && !cand.lrcContent.isEmpty()) {
+                        if (bestSynced == null || cand.priorityRank < bestSynced.priorityRank) {
+                            bestSynced = cand;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {}
+
+        if (bestSynced != null) {
+            synchronized (LRU_CACHE) {
+                LRU_CACHE.put(cacheKey, bestSynced);
+            }
+            return bestSynced.lrcContent;
+        }
+        return "";
+    }
 }

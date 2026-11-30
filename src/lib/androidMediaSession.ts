@@ -48,6 +48,12 @@ export interface NativeMediaSessionPluginInterface {
   stopMediaService?: () => Promise<void>;
   updateMetadata?: (meta: AndroidMediaMetadata) => Promise<void>;
   updateCarLyric?: (options: { lyricLine: string }) => Promise<void>;
+  setSyncedLyrics?: (options: {
+    trackId: string;
+    lyricsJson: string;
+    offsetMs: number;
+    enabled: boolean;
+  }) => Promise<void>;
   updatePlaybackState?: (state: AndroidPlaybackState) => Promise<void>;
   requestAudioFocus?: () => Promise<{ granted: boolean }>;
   abandonAudioFocus?: () => Promise<void>;
@@ -429,6 +435,27 @@ export async function updateAndroidCarLyric(lyricLine: string): Promise<void> {
   if (nativePlugin?.updateCarLyric) {
     try {
       await nativePlugin.updateCarLyric({ lyricLine: lyricLine || "" });
+    } catch {
+      // Safe fallback
+    }
+  }
+}
+
+export async function setAndroidSyncedLyrics(payload: {
+  trackId: string;
+  lines: Array<{ timeMs: number; text: string }>;
+  offsetMs: number;
+  enabled: boolean;
+}): Promise<void> {
+  const nativePlugin = getNativePlugin();
+  if (nativePlugin?.setSyncedLyrics) {
+    try {
+      await nativePlugin.setSyncedLyrics({
+        trackId: payload.trackId || "",
+        lyricsJson: JSON.stringify(Array.isArray(payload.lines) ? payload.lines : []),
+        offsetMs: Math.round(payload.offsetMs || 0),
+        enabled: payload.enabled,
+      });
     } catch {
       // Safe fallback
     }

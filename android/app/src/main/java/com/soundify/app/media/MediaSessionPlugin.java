@@ -23,6 +23,16 @@ public class MediaSessionPlugin extends Plugin {
     private static String lastCoverUrl = "";
     private static double lastDuration = 0.0;
     private static String lastTrackId = "";
+    private static String lastLyricsTrackId = "";
+    private static String lastLyricsJson = "[]";
+    private static long lastLyricsOffsetMs = 0L;
+    private static boolean lastCarLyricsEnabled = true;
+
+    public static void applyPendingLyricsToService(SoundifyMediaService service) {
+        if (service != null && lastLyricsTrackId != null && !lastLyricsTrackId.isEmpty()) {
+            service.setSyncedLyricsForTrack(lastLyricsTrackId, lastLyricsJson, lastLyricsOffsetMs, lastCarLyricsEnabled);
+        }
+    }
 
     public static MediaSessionPlugin getInstance() {
         return instance;
@@ -129,6 +139,29 @@ public class MediaSessionPlugin extends Plugin {
             SoundifyMediaService service = SoundifyMediaService.getInstance();
             if (service != null) {
                 service.setCarLyricLine(lyricLine != null ? lyricLine : "");
+            }
+            call.resolve();
+        } catch (Throwable ignored) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void setSyncedLyrics(PluginCall call) {
+        try {
+            String trackId = call.getString("trackId", "");
+            String lyricsJson = call.getString("lyricsJson", "[]");
+            Integer offsetInt = call.getInt("offsetMs", 0);
+            Boolean enabled = call.getBoolean("enabled", true);
+
+            lastLyricsTrackId = trackId != null ? trackId : "";
+            lastLyricsJson = lyricsJson != null ? lyricsJson : "[]";
+            lastLyricsOffsetMs = offsetInt != null ? offsetInt.longValue() : 0L;
+            lastCarLyricsEnabled = !Boolean.FALSE.equals(enabled);
+
+            SoundifyMediaService service = SoundifyMediaService.getInstance();
+            if (service != null) {
+                service.setSyncedLyricsForTrack(lastLyricsTrackId, lastLyricsJson, lastLyricsOffsetMs, lastCarLyricsEnabled);
             }
             call.resolve();
         } catch (Throwable ignored) {

@@ -61,6 +61,7 @@ import { prebufferTrack, recordPlaybackSessionStep } from "@/lib/audioBufferMana
 import { prefetchCover } from "@/lib/coverCacheManager";
 import {
   initAndroidMediaSession,
+  setAndroidSyncedLyrics,
   updateAndroidCarLyric,
   updateAndroidMediaMetadata,
   updateAndroidPlaybackState,
@@ -5573,7 +5574,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [lyrics, currentTime, lyricsOffsetMs],
   );
 
-  // Sync active lyric line cleanly to Car Bluetooth AVRCP / Android Auto display
+  // Push full synced lyrics array to Android native Foreground Service so AVRCP car lyrics
+  // continue ticking accurately even when WebView is backgrounded or screen is turned off.
+  useEffect(() => {
+    if (typeof window === "undefined" || !currentTrack?.id) return;
+    let enabled = true;
+    try {
+      enabled = window.localStorage?.getItem("soundify_car_live_lyrics") !== "false";
+    } catch {}
+    void setAndroidSyncedLyrics({
+      trackId: currentTrack.id,
+      lines: Array.isArray(lyrics) ? lyrics : [],
+      offsetMs: lyricsOffsetMs || 0,
+      enabled,
+    });
+  }, [currentTrack?.id, lyrics, lyricsOffsetMs]);
+
+  // WebView fallback / immediate push for non-native playback mode
   useEffect(() => {
     if (typeof window === "undefined") return;
     let enabled = true;

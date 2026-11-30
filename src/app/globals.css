@@ -1,6 +1,13 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-resolved-theme="dark"], [data-resolved-theme="dark"] *));
 
+@theme {
+  --font-weight-semibold: 550;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 650;
+  --font-weight-black: 700;
+}
+
 @font-face {
   font-family: "Google Sans";
   src: url("/fonts/gsans/GoogleSans-LatinExt.woff2") format("woff2");
@@ -272,6 +279,7 @@ html {
   scrollbar-width: thin;
   font-family: "Google Sans", "IRANYekanXVFaNumVF", "SF Arabic Pro", "SF Arabic", "IRANYekanXVF", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   font-size-adjust: from-font;
+  font-synthesis-weight: none;
 }
 
 html[lang="en"] {
@@ -1802,5 +1810,13 @@ dialog.sf-picker-dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .sf-scroll-card {
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 248px;
+  }
 }
 

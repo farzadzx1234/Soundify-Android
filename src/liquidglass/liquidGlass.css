@@ -241,22 +241,31 @@
 @media (max-width: 768px), (pointer: coarse) {
   .sf-lg-pill-glass,
   .sf-lg-mini-pill {
-    background: rgba(18, 18, 22, 0.46) !important;
+    background: rgba(18, 18, 22, 0.56) !important;
     border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
     box-shadow:
       inset 0 0.75px 0 rgba(255, 255, 255, 0.22),
       inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
       0 10px 28px rgba(0, 0, 0, 0.46) !important;
-    backdrop-filter: blur(18px) saturate(1.9) brightness(1.05) !important;
-    -webkit-backdrop-filter: blur(18px) saturate(1.9) brightness(1.05) !important;
+    backdrop-filter: blur(10px) saturate(1.35) !important;
+    -webkit-backdrop-filter: blur(10px) saturate(1.35) !important;
   }
-  :root[data-ui-skin="liquid-glass"] .sf-lg-segmented-glass,
+  .sf-lg-segmented-glass,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-segmented-glass {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(24, 24, 32, 0.82) !important;
+  }
+  [data-resolved-theme="light"] .sf-lg-segmented-glass,
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-segmented-glass {
+    background: rgba(245, 246, 250, 0.9) !important;
+  }
   :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass,
   :root[data-ui-skin="liquid-glass"] .sf-dialog,
   :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div,
   :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div {
-    backdrop-filter: blur(18px) saturate(1.85) !important;
-    -webkit-backdrop-filter: blur(18px) saturate(1.85) !important;
+    backdrop-filter: blur(12px) saturate(1.45) !important;
+    -webkit-backdrop-filter: blur(12px) saturate(1.45) !important;
   }
   :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-pill-glass,
   :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-mini-pill {

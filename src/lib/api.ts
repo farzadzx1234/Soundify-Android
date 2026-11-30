@@ -77,6 +77,14 @@ import {
 } from "./mobileCrypto";
 import { getCachedUserSync, queueOfflineLike } from "./mobileSync";
 import { isNativeAudioAvailable } from "./nativeAudioBridge";
+import {
+  clearGlobalAccessCache,
+  isYouTubeDirectAvailable,
+  normalizeYouTubeDirectItemToTrack,
+  resolveYouTubeStreamDirect,
+  searchYouTubeDirect,
+  verifyGlobalSearchAccessFromServer,
+} from "./youtubeDirect";
 
 export class ApiError extends Error {
   status: number;
@@ -585,6 +593,7 @@ export function onAuthTokensChanged(listener: AuthTokenListener): () => void {
 export function setApiTokens(token: string | null, newRefreshToken?: string | null) {
   authToken = token;
   setMediaAuthToken(token);
+  clearGlobalAccessCache();
   if (token) {
     void secureStorage.setItem("soundify_token", token);
   } else {
@@ -1067,8 +1076,29 @@ export const api = {
       const targetSource = isSpotifyUrl ? "youtube" : source;
       const backendLimit = Math.max(8, Math.min(limit, 32));
       const useNativeAudio = isNativeAudioAvailable();
+      const useDirectYouTube = isYouTubeDirectAvailable();
       const pageNum = Math.max(1, Math.min(options?.page ?? 1, 6));
       const cacheBuster = options?.forceRefresh ? String(Date.now()) : "";
+
+      if (useDirectYouTube && (targetSource === "youtube" || targetSource === "all")) {
+        try {
+          const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), Boolean(options?.forceRefresh));
+          if (!allowed) {
+            return {
+              query: q,
+              source,
+              results: [],
+              total: 0,
+              code: "GLOBAL_SEARCH_ACCESS_REQUIRED",
+              error: "دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.",
+            };
+          }
+        } catch (permErr) {
+          if (isBlockingAccessOrVersionErr(permErr)) {
+            throw permErr;
+          }
+        }
+      }
 
       const normalizeExternalResults = (items: Track[], forcedSourceOverride?: "youtube" | "soundcloud" | "spotify"): Track[] => {
         const normalized = items.map((tr) => {
@@ -1118,6 +1148,16 @@ export const api = {
         return apiFetch<ExternalSearchPayload>(`/api/external/search?${params.toString()}`);
       };
 
+      const fetchYouTubeSmartBatch = async (qStr: string, lim: number): Promise<ExternalSearchPayload> => {
+        if (useDirectYouTube) {
+          const directResults = await searchYouTubeDirect(qStr, lim);
+          if (directResults && directResults.length > 0) {
+            return { query: qStr, source: "youtube", results: directResults, total: directResults.length };
+          }
+        }
+        return fetchSourceBatch(qStr, "youtube", lim);
+      };
+
       let res: ExternalSearchPayload | undefined;
 
       // Multi-page discovery expansion (`page >= 2`) to fetch fresh related tracks via query variations
@@ -1141,7 +1181,7 @@ export const api = {
 
         if (targetSource === "all") {
           const settled = await Promise.allSettled([
-            fetchSourceBatch(`${effectiveQuery} ${s1}`, "youtube", 24),
+            fetchYouTubeSmartBatch(`${effectiveQuery} ${s1}`, 24),
             fetchSourceBatch(`${effectiveQuery} ${s2}`, "soundcloud", 24),
             fetchSourceBatch(`${effectiveQuery} ${s1}`, "spotify", 12),
           ]);
@@ -1165,9 +1205,12 @@ export const api = {
             if (firstRejected) throw firstRejected.reason;
           }
         } else {
+          const batchFetcher = targetSource === "youtube"
+            ? (qStr: string, lim: number) => fetchYouTubeSmartBatch(qStr, lim)
+            : (qStr: string, lim: number) => fetchSourceBatch(qStr, targetSource, lim);
           const settled = await Promise.allSettled([
-            fetchSourceBatch(`${effectiveQuery} ${s1}`, targetSource, backendLimit),
-            fetchSourceBatch(`${effectiveQuery} ${s2}`, targetSource, backendLimit),
+            batchFetcher(`${effectiveQuery} ${s1}`, backendLimit),
+            batchFetcher(`${effectiveQuery} ${s2}`, backendLimit),
           ]);
           for (const item of settled) {
             if (item.status === "rejected" && isBlockingAccessOrVersionErr(item.reason)) {
@@ -1200,7 +1243,7 @@ export const api = {
       // Parallel multi-provider fan-out for "all" searches when >20 results requested
       if (targetSource === "all" && !isSpotifyUrl && limit > 20) {
         const settled = await Promise.allSettled([
-          fetchSourceBatch(effectiveQuery, "youtube", 32),
+          fetchYouTubeSmartBatch(effectiveQuery, 32),
           fetchSourceBatch(effectiveQuery, "soundcloud", 32),
           fetchSourceBatch(effectiveQuery, "spotify", 16),
         ]);
@@ -1250,7 +1293,9 @@ export const api = {
       }
 
       if (!res) {
-        res = await fetchSourceBatch(effectiveQuery, targetSource, backendLimit);
+        res = targetSource === "youtube"
+          ? await fetchYouTubeSmartBatch(effectiveQuery, backendLimit)
+          : await fetchSourceBatch(effectiveQuery, targetSource, backendLimit);
       }
 
       // Fast secondary alias fallback if specific source returned empty results (e.g. SoundCloud/YouTube/Spotify)
@@ -1292,7 +1337,9 @@ export const api = {
         !/\b(?:music|remix)\b/i.test(effectiveQuery)
       ) {
         try {
-          const enrichRes = await fetchSourceBatch(`${effectiveQuery} music`, targetSource, 20);
+          const enrichRes = targetSource === "youtube"
+            ? await fetchYouTubeSmartBatch(`${effectiveQuery} music`, 20)
+            : await fetchSourceBatch(`${effectiveQuery} music`, targetSource, 20);
           if (enrichRes?.results && enrichRes.results.length > 0) {
             const seenKeys = new Set<string>();
             for (const existing of res.results) {
@@ -1800,11 +1847,57 @@ export const api = {
     url: string,
     options?: { limit?: number; forceRefresh?: boolean },
   ): Promise<ExternalPlaylistResponse> {
+    const cleanUrl = url.trim();
     const useNativeAudio = isNativeAudioAvailable();
+    if (isYouTubeDirectAvailable() && !/[?&]list=/i.test(cleanUrl)) {
+      const ytId = extractYouTubeIdClient(cleanUrl);
+      if (ytId) {
+        const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), options?.forceRefresh === true);
+        if (!allowed) {
+          throw new ApiError("دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.", 403, "GLOBAL_SEARCH_ACCESS_REQUIRED");
+        }
+        const direct = await resolveYouTubeStreamDirect(ytId, options?.forceRefresh === true);
+        if (direct && direct.title) {
+          const track = normalizeTrack(
+            normalizeYouTubeDirectItemToTrack({
+              id: `ext-youtube-${ytId}`,
+              videoId: ytId,
+              title: direct.title,
+              artistName: direct.artist || "YouTube",
+              durationSec: direct.durationSec || 180,
+              coverUrl: direct.coverUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              pageUrl: `https://www.youtube.com/watch?v=${ytId}`,
+              source: "youtube",
+            }),
+          );
+          const safeTracks = filterSensitiveTracks([track]);
+          safeTracks.forEach((tr) => externalTracksCache.set(tr.id, tr));
+          return {
+            playlist: {
+              id: `ext-pl-youtube-${ytId}`,
+              title: safeTracks[0]?.title || direct.title,
+              titleFa: safeTracks[0]?.title || direct.title,
+              description: safeTracks[0]?.artistName || direct.artist || "YouTube",
+              descriptionFa: safeTracks[0]?.artistName || direct.artist || "یوتیوب",
+              creator: safeTracks[0]?.artistName || direct.artist || "YouTube",
+              coverUrl: safeTracks[0]?.coverUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              coverUrls: safeTracks[0]?.coverUrl ? [safeTracks[0].coverUrl] : [],
+              accentColor: "#EF4444",
+              source: "youtube",
+              sourceUrl: `https://www.youtube.com/watch?v=${ytId}`,
+              trackCount: safeTracks.length,
+            },
+            tracks: safeTracks,
+            total: safeTracks.length,
+          };
+        }
+      }
+    }
+
     const res = await apiFetch<ExternalPlaylistResponse>("/api/external/playlist", {
       method: "POST",
       body: JSON.stringify({
-        url: url.trim(),
+        url: cleanUrl,
         limit: options?.limit ?? 80,
         forceRefresh: options?.forceRefresh === true,
       }),

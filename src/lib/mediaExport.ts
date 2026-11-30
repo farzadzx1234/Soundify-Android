@@ -87,6 +87,7 @@ function getMediaStorePluginNative(): {
     fileName: string;
     coverUrl?: string;
     authToken?: string;
+    userAgent?: string;
     appVersion?: string;
     lyricsText?: string;
     title: string;
@@ -130,6 +131,7 @@ export async function downloadTrackAudioDirectNative(options: {
   track: Track;
   coverUrl?: string;
   authToken?: string | null;
+  userAgent?: string;
   appVersion: string;
   lyricsText?: string;
   onProgress?: (ev: { progress: number; bytesDownloaded: number; totalBytes: number }) => void;
@@ -170,6 +172,7 @@ export async function downloadTrackAudioDirectNative(options: {
       fileName,
       coverUrl: options.coverUrl || "",
       authToken: options.authToken || "",
+      userAgent: options.userAgent || "",
       appVersion: options.appVersion,
       lyricsText: options.lyricsText || "",
       title: options.track.title || "",

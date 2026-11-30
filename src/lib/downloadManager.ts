@@ -2,6 +2,11 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isAndroidNative } from "./androidBridge";
+import {
+  isYouTubeDirectAvailable,
+  resolveYouTubeStreamDirect,
+  verifyGlobalSearchAccessFromServer,
+} from "./youtubeDirect";
 import { triggerHapticFeedback } from "./hapticFeedback";
 import { parseLrc } from "./lrc";
 import {
@@ -885,9 +890,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       let lyricsData: DownloadedLyrics | undefined;
       let license: OfflineLicense | undefined;
       let coverBlob: Blob | undefined;
-      const auxController = new AbortController();
-      const auxTimer = setTimeout(() => auxController.abort(), 5000);
-      await Promise.allSettled([
+      const auxPromise = Promise.allSettled([
         (async () => {
           try {
             const lyricsRes = await api.getLyrics(trackId);
@@ -910,24 +913,41 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
           } catch {}
         })(),
       ]);
-      clearTimeout(auxTimer);
 
-      const plainLyricsText = lyricsData?.lines
-        ? lyricsData.lines.map((l) => (l?.text || "").trim()).filter(Boolean).join("\n")
-        : "";
       const coverHttpUrl =
         trackToSave.coverUrl && !trackToSave.coverUrl.startsWith("blob:") && !trackToSave.coverUrl.startsWith("data:")
           ? resolveMediaUrl(trackToSave.coverUrl)
           : "";
 
       let nativeUrl = resolvedAudioUrl;
+      let nativeUserAgent = "";
+      const directYtId = isYouTubeDirectAvailable()
+        ? extractYouTubeIdClient(trackToSave.pageUrl || rawAudioUrl || trackToSave.id)
+        : null;
+      if (directYtId) {
+        try {
+          const allowed = await verifyGlobalSearchAccessFromServer(() => api.me());
+          if (allowed) {
+            const directYt = await resolveYouTubeStreamDirect(directYtId);
+            if (directYt?.url) {
+              nativeUrl = directYt.url;
+              nativeUserAgent = directYt.userAgent || "";
+              if (directYt.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
+                trackToSave = { ...trackToSave, durationSec: directYt.durationSec };
+              }
+            }
+          }
+        } catch {}
+      }
+
       let nativeRes = await downloadTrackAudioDirectNative({
         url: nativeUrl,
         track: trackToSave,
         coverUrl: coverHttpUrl,
         authToken: token,
+        userAgent: nativeUserAgent,
         appVersion: APP_VERSION,
-        lyricsText: plainLyricsText,
+        lyricsText: "",
         onProgress: (ev) => {
           const cur = activeDownloads.get(trackId);
           if (cur) {
@@ -939,18 +959,21 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         },
       }).catch(() => null);
 
-      if (!nativeRes && (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))) {
+      if (!nativeRes && nativeUserAgent && directYtId) {
+        // Retry once via refreshed direct YouTube resolution or fallback server stream
         try {
-          const refreshRes = await api.refreshStreamUrl(trackToSave.id, trackToSave.pageUrl || rawAudioUrl);
-          if (refreshRes?.ok && refreshRes.audioUrl) {
-            nativeUrl = resolveMediaUrl(refreshRes.audioUrl);
+          const refreshedDirect = await resolveYouTubeStreamDirect(directYtId, true);
+          if (refreshedDirect?.url) {
+            nativeUrl = refreshedDirect.url;
+            nativeUserAgent = refreshedDirect.userAgent || "";
             nativeRes = await downloadTrackAudioDirectNative({
               url: nativeUrl,
               track: trackToSave,
               coverUrl: coverHttpUrl,
               authToken: token,
+              userAgent: nativeUserAgent,
               appVersion: APP_VERSION,
-              lyricsText: plainLyricsText,
+              lyricsText: "",
               onProgress: (ev) => {
                 const cur = activeDownloads.get(trackId);
                 if (cur) {
@@ -964,6 +987,37 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
           }
         } catch {}
       }
+
+      if (!nativeRes && (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))) {
+        try {
+          const refreshRes = await api.refreshStreamUrl(trackToSave.id, trackToSave.pageUrl || rawAudioUrl);
+          if (refreshRes?.ok && refreshRes.audioUrl) {
+            nativeUrl = resolveMediaUrl(refreshRes.audioUrl);
+            nativeRes = await downloadTrackAudioDirectNative({
+              url: nativeUrl,
+              track: trackToSave,
+              coverUrl: coverHttpUrl,
+              authToken: token,
+              appVersion: APP_VERSION,
+              lyricsText: "",
+              onProgress: (ev) => {
+                const cur = activeDownloads.get(trackId);
+                if (cur) {
+                  cur.progress = ev.progress;
+                  cur.bytesDownloaded = ev.bytesDownloaded;
+                  cur.totalBytes = ev.totalBytes;
+                  notifyListeners();
+                }
+              },
+            }).catch(() => null);
+          }
+        } catch {}
+      }
+
+      await Promise.race([
+        auxPromise,
+        new Promise((resolve) => setTimeout(resolve, 1500)),
+      ]);
 
       if (nativeRes && nativeRes.success) {
         const localUri = nativeRes.privateUri || nativeRes.uri || "";

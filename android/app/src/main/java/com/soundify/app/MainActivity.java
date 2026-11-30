@@ -18,6 +18,7 @@ import com.getcapacitor.BridgeActivity;
 import com.soundify.app.media.MediaSessionPlugin;
 import com.soundify.app.media.MediaStorePlugin;
 import com.soundify.app.media.NativeAudioPlugin;
+import com.soundify.app.media.YouTubeDirectPlugin;
 import com.soundify.app.security.SecurityIntegrityPlugin;
 
 import java.io.File;
@@ -202,6 +203,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaSessionPlugin.class);
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(NativeAudioPlugin.class);
+        registerPlugin(YouTubeDirectPlugin.class);
 
         super.onCreate(savedInstanceState);
 

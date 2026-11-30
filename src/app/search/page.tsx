@@ -735,7 +735,7 @@ function SearchPageInner() {
                   label: (
                     <span className="inline-flex items-center justify-center gap-1.5 font-bold">
                       <HardDrivesIcon size={16} weight="duotone" className="text-indigo-400 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{pickText("Soundify", "آرشیو ساندیفای")}</span>
+                      <span className="truncate py-0.5 leading-normal">{pickText("Soundify", "آرشیو ساندیفای")}</span>
                     </span>
                   ),
                 },
@@ -744,7 +744,7 @@ function SearchPageInner() {
                   label: (
                     <span className="inline-flex items-center justify-center gap-1.5 font-bold">
                       <GlobeHemisphereWestIcon size={16} weight="duotone" className="text-emerald-400 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{pickText("Global Search", "پخش جهانی")}</span>
+                      <span className="truncate py-0.5 leading-normal">{pickText("Global Search", "پخش جهانی")}</span>
                     </span>
                   ),
                 },

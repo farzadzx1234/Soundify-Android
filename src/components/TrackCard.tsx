@@ -121,7 +121,7 @@ export const TrackCard = memo(function TrackCard({
 
   return (
     <article
-      className={`group relative rounded-2xl p-2 sm:p-3 pb-2.5 sm:pb-3.5 flex flex-col gap-1.5 sm:gap-2.5 bg-white/85 hover:bg-white dark:bg-white/[0.035] dark:hover:bg-white/[0.065] border border-black/[0.06] hover:border-black/[0.1] dark:border-white/[0.05] dark:hover:border-white/[0.09] shadow-[0_4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] transition-all duration-200 ${
+      className={`sf-scroll-card group relative rounded-2xl p-2 sm:p-3 pb-2.5 sm:pb-3.5 flex flex-col gap-1.5 sm:gap-2.5 bg-white/85 hover:bg-white dark:bg-white/[0.035] dark:hover:bg-white/[0.065] border border-black/[0.06] hover:border-black/[0.1] dark:border-white/[0.05] dark:hover:border-white/[0.09] shadow-[0_4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] transition-[background-color,border-color] duration-150 ${
         isCurrentPlaying ? "ring-1 ring-indigo-400/40 dark:ring-white/20 shadow-[0_4px_20px_rgba(0,0,0,0.4)]" : ""
       }`}
     >
@@ -144,7 +144,7 @@ export const TrackCard = memo(function TrackCard({
           trackId={activeTrack.id}
           trackTitle={activeTrack.title}
           artistName={activeTrack.artistName}
-          className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+          className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover:scale-[1.03]"
         />
         {/* Subtle Dark Gradient Overlay for Contrast */}
         <div

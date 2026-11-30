@@ -117,6 +117,7 @@ public class MediaStorePlugin extends Plugin {
         String lower = name.toLowerCase(Locale.US);
         return lower.endsWith(".mp3")
             || lower.endsWith(".m4a")
+            || lower.endsWith(".webm")
             || lower.endsWith(".aac")
             || lower.endsWith(".ogg")
             || lower.endsWith(".opus")
@@ -241,6 +242,7 @@ public class MediaStorePlugin extends Plugin {
         String fileName = call.getString("fileName", "");
         String coverUrl = call.getString("coverUrl", "");
         String authToken = call.getString("authToken", "");
+        String customUserAgent = call.getString("userAgent", "");
         String appVersion = call.getString("appVersion", "1.0.56");
         String lyricsText = call.getString("lyricsText", "");
         String title = call.getString("title", "Track");
@@ -267,80 +269,171 @@ public class MediaStorePlugin extends Plugin {
                 long receivedBytes = 0L;
                 String contentType = "audio/mpeg";
                 String currentUrl = urlStr.trim();
-                HttpURLConnection conn = null;
-
-                for (int hop = 0; hop < 6; hop++) {
-                    URL u = new URL(currentUrl);
-                    conn = (HttpURLConnection) u.openConnection();
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(60000);
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setRequestProperty("Accept", "audio/*, */*");
-                    conn.setRequestProperty("User-Agent", "SoundifyAndroid/" + appVersion);
-                    if (appVersion != null && !appVersion.isEmpty()) {
-                        conn.setRequestProperty("X-App-Version", appVersion);
-                    }
-                    if (authToken != null && !authToken.isEmpty()) {
-                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
-                    }
-                    int code = conn.getResponseCode();
-                    if (code >= 300 && code < 400) {
-                        String loc = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (loc == null || loc.isEmpty()) break;
-                        currentUrl = new URL(u, loc).toString();
-                        continue;
-                    }
-                    break;
-                }
-
-                if (conn == null) {
-                    call.reject("HTTP_0: Connection failed");
-                    return;
-                }
-                int status = conn.getResponseCode();
-                if (status < 200 || status >= 300) {
-                    String statusMsg = conn.getResponseMessage();
-                    conn.disconnect();
-                    call.reject("HTTP_" + status + ": " + (statusMsg != null ? statusMsg : "Download error"));
-                    return;
-                }
-
-                String hdrType = conn.getContentType();
-                if (hdrType != null && !hdrType.trim().isEmpty()) {
-                    contentType = hdrType;
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    totalBytes = conn.getContentLengthLong();
-                } else {
-                    totalBytes = conn.getContentLength();
-                }
+                boolean isDirectCdn = currentUrl.contains("googlevideo.com")
+                    || (customUserAgent != null && !customUserAgent.trim().isEmpty());
+                String effectiveUa = (customUserAgent != null && !customUserAgent.trim().isEmpty())
+                    ? customUserAgent.trim()
+                    : (isDirectCdn
+                        ? "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                        : "SoundifyAndroid/" + appVersion);
 
                 long lastNotifyAt = 0L;
-                try (InputStream is = new BufferedInputStream(conn.getInputStream(), 32 * 1024);
-                     BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 32 * 1024)) {
-                    byte[] buf = new byte[32 * 1024];
-                    int n;
-                    while ((n = is.read(buf)) > 0) {
-                        bos.write(buf, 0, n);
-                        receivedBytes += n;
-                        long now = System.currentTimeMillis();
-                        if (now - lastNotifyAt >= 250L) {
-                            lastNotifyAt = now;
-                            JSObject ev = new JSObject();
-                            ev.put("trackId", trackId);
-                            ev.put("bytesDownloaded", receivedBytes);
-                            ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
-                            int pct = totalBytes > 0L
-                                ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
-                                : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
-                            ev.put("progress", pct);
-                            notifyListeners("downloadProgress", ev);
+                final long CHUNK_SIZE = 2L * 1024L * 1024L;
+                byte[] buf = new byte[128 * 1024];
+
+                if (currentUrl.contains("googlevideo.com")) {
+                    // Range-chunked direct CDN download avoids YouTube CDN bandwidth throttling
+                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
+                        long offset = 0L;
+                        boolean done = false;
+                        while (!done) {
+                            HttpURLConnection conn = null;
+                            try {
+                                URL u = new URL(currentUrl);
+                                conn = (HttpURLConnection) u.openConnection();
+                                conn.setConnectTimeout(12000);
+                                conn.setReadTimeout(30000);
+                                conn.setInstanceFollowRedirects(true);
+                                conn.setRequestProperty("Accept", "*/*");
+                                conn.setRequestProperty("User-Agent", effectiveUa);
+                                conn.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + CHUNK_SIZE - 1L));
+
+                                int status = conn.getResponseCode();
+                                if (status < 200 || status >= 300) {
+                                    String msg = conn.getResponseMessage();
+                                    call.reject("HTTP_" + status + ": " + (msg != null ? msg : "CDN download error"));
+                                    return;
+                                }
+
+                                String hdrType = conn.getContentType();
+                                if (hdrType != null && !hdrType.trim().isEmpty()) {
+                                    contentType = hdrType;
+                                }
+
+                                String contentRange = conn.getHeaderField("Content-Range");
+                                if (contentRange != null && contentRange.contains("/")) {
+                                    String totalStr = contentRange.substring(contentRange.indexOf("/") + 1).trim();
+                                    try {
+                                        long parsedTotal = Long.parseLong(totalStr);
+                                        if (parsedTotal > 0L) totalBytes = parsedTotal;
+                                    } catch (NumberFormatException ignored) {}
+                                } else if (totalBytes <= 0L) {
+                                    long cl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                                        ? conn.getContentLengthLong()
+                                        : conn.getContentLength();
+                                    if (status == 200 && cl > 0L) {
+                                        totalBytes = cl;
+                                    }
+                                }
+
+                                long chunkRead = 0L;
+                                try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024)) {
+                                    int n;
+                                    while ((n = is.read(buf)) > 0) {
+                                        bos.write(buf, 0, n);
+                                        chunkRead += n;
+                                        receivedBytes += n;
+                                        long now = System.currentTimeMillis();
+                                        if (now - lastNotifyAt >= 200L) {
+                                            lastNotifyAt = now;
+                                            JSObject ev = new JSObject();
+                                            ev.put("trackId", trackId);
+                                            ev.put("bytesDownloaded", receivedBytes);
+                                            ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
+                                            int pct = totalBytes > 0L
+                                                ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
+                                                : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
+                                            ev.put("progress", pct);
+                                            notifyListeners("downloadProgress", ev);
+                                        }
+                                    }
+                                }
+                                offset += chunkRead;
+                                if (status == 200 || chunkRead == 0L || (totalBytes > 0L && receivedBytes >= totalBytes)) {
+                                    done = true;
+                                }
+                            } finally {
+                                if (conn != null) conn.disconnect();
+                            }
                         }
+                        bos.flush();
                     }
-                    bos.flush();
-                } finally {
-                    conn.disconnect();
+                } else {
+                    HttpURLConnection conn = null;
+                    for (int hop = 0; hop < 6; hop++) {
+                        URL u = new URL(currentUrl);
+                        conn = (HttpURLConnection) u.openConnection();
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(45000);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestProperty("Accept", "audio/*, */*");
+                        conn.setRequestProperty("User-Agent", effectiveUa);
+                        if (!isDirectCdn) {
+                            if (appVersion != null && !appVersion.isEmpty()) {
+                                conn.setRequestProperty("X-App-Version", appVersion);
+                            }
+                            if (authToken != null && !authToken.isEmpty()) {
+                                conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                            }
+                        }
+                        int code = conn.getResponseCode();
+                        if (code >= 300 && code < 400) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (loc == null || loc.isEmpty()) break;
+                            currentUrl = new URL(u, loc).toString();
+                            isDirectCdn = isDirectCdn || currentUrl.contains("googlevideo.com");
+                            continue;
+                        }
+                        break;
+                    }
+
+                    if (conn == null) {
+                        call.reject("HTTP_0: Connection failed");
+                        return;
+                    }
+                    int status = conn.getResponseCode();
+                    if (status < 200 || status >= 300) {
+                        String statusMsg = conn.getResponseMessage();
+                        conn.disconnect();
+                        call.reject("HTTP_" + status + ": " + (statusMsg != null ? statusMsg : "Download error"));
+                        return;
+                    }
+
+                    String hdrType = conn.getContentType();
+                    if (hdrType != null && !hdrType.trim().isEmpty()) {
+                        contentType = hdrType;
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        totalBytes = conn.getContentLengthLong();
+                    } else {
+                        totalBytes = conn.getContentLength();
+                    }
+
+                    try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
+                         BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
+                        int n;
+                        while ((n = is.read(buf)) > 0) {
+                            bos.write(buf, 0, n);
+                            receivedBytes += n;
+                            long now = System.currentTimeMillis();
+                            if (now - lastNotifyAt >= 200L) {
+                                lastNotifyAt = now;
+                                JSObject ev = new JSObject();
+                                ev.put("trackId", trackId);
+                                ev.put("bytesDownloaded", receivedBytes);
+                                ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
+                                int pct = totalBytes > 0L
+                                    ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
+                                    : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
+                                ev.put("progress", pct);
+                                notifyListeners("downloadProgress", ev);
+                            }
+                        }
+                        bos.flush();
+                    } finally {
+                        conn.disconnect();
+                    }
                 }
 
                 if (receivedBytes <= 1024L || !tempRaw.exists()) {
@@ -507,13 +600,29 @@ public class MediaStorePlugin extends Plugin {
         String mimeType,
         int passedDurationSec
     ) throws Exception {
+        String lowerMime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "audio/mpeg";
+        if (lowerMime.contains(";")) {
+            lowerMime = lowerMime.substring(0, lowerMime.indexOf(";")).trim();
+        }
+        String audioExt = ".mp3";
+        String resolvedMime = "audio/mpeg";
+        if (lowerMime.contains("mp4") || lowerMime.contains("m4a") || lowerMime.contains("aac")) {
+            audioExt = ".m4a";
+            resolvedMime = "audio/mp4";
+        } else if (lowerMime.contains("webm")) {
+            audioExt = ".webm";
+            resolvedMime = "audio/webm";
+        } else if (lowerMime.contains("ogg") || lowerMime.contains("opus")) {
+            audioExt = ".ogg";
+            resolvedMime = "audio/ogg";
+        }
+        mimeType = resolvedMime;
+
         if (fileName == null || fileName.isEmpty()) {
-            fileName = "Soundify_" + System.currentTimeMillis() + ".mp3";
+            fileName = "Soundify_" + System.currentTimeMillis() + audioExt;
         }
         fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
-        if (!fileName.toLowerCase(Locale.US).endsWith(".mp3")) {
-            fileName += ".mp3";
-        }
+        fileName = fileName.replaceFirst("\\.[^.]+$", "") + audioExt;
 
         Context context = getContext();
         ContentResolver resolver = context.getContentResolver();
@@ -535,27 +644,30 @@ public class MediaStorePlugin extends Plugin {
             if (probed > 0) effectiveDurationSec = probed;
         }
 
-        // Write ID3v2.3 tags (TIT2, TPE1, TALB, APIC cover art, USLT lyrics) into tagged temp file
+        // Write ID3v2.3 tags ONLY for MP3 containers (never prepend ID3 headers to M4A/MP4/WebM/OGG)
         File cacheDir = new File(context.getCacheDir(), "soundify_chunks");
         if (!cacheDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             cacheDir.mkdirs();
         }
-        File taggedSource = File.createTempFile("tagged_", ".mp3", cacheDir);
+        boolean isMp3 = ".mp3".equals(audioExt);
+        File taggedSource = File.createTempFile("tagged_", audioExt, cacheDir);
         try {
             boolean tagged = false;
-            try {
-                tagged = Mp3Id3Tagger.writeId3v23ToFile(
-                    rawSourceFile,
-                    taggedSource,
-                    title != null && !title.trim().isEmpty() ? title : fileName.replaceFirst("\\.[^.]+$", ""),
-                    artist != null ? artist : "",
-                    album != null && !album.trim().isEmpty() ? album : "Soundify",
-                    coverBytes,
-                    lyricsText != null ? lyricsText : ""
-                );
-            } catch (Throwable ignored) {
-                tagged = false;
+            if (isMp3) {
+                try {
+                    tagged = Mp3Id3Tagger.writeId3v23ToFile(
+                        rawSourceFile,
+                        taggedSource,
+                        title != null && !title.trim().isEmpty() ? title : fileName.replaceFirst("\\.[^.]+$", ""),
+                        artist != null ? artist : "",
+                        album != null && !album.trim().isEmpty() ? album : "Soundify",
+                        coverBytes,
+                        lyricsText != null ? lyricsText : ""
+                    );
+                } catch (Throwable ignored) {
+                    tagged = false;
+                }
             }
             File readyFile = (tagged && taggedSource.exists() && taggedSource.length() > 0L) ? taggedSource : rawSourceFile;
 
@@ -566,11 +678,11 @@ public class MediaStorePlugin extends Plugin {
                 try {
                     File privateDir = getPrivateOfflineDir(context);
                     String safeId = sanitizeIdForFile(trackId);
-                    File privateMp3 = new File(privateDir, safeId + ".mp3");
-                    if (!privateMp3.exists() || privateMp3.length() == 0L || (coverBytes != null && coverBytes.length > 0) || (lyricsText != null && !lyricsText.trim().isEmpty())) {
-                        Mp3Id3Tagger.copyFileStreaming(readyFile, privateMp3);
+                    File privateAudioFile = new File(privateDir, safeId + audioExt);
+                    if (!privateAudioFile.exists() || privateAudioFile.length() == 0L || (coverBytes != null && coverBytes.length > 0) || (lyricsText != null && !lyricsText.trim().isEmpty())) {
+                        Mp3Id3Tagger.copyFileStreaming(readyFile, privateAudioFile);
                     }
-                    privateUriStr = Uri.fromFile(privateMp3).toString();
+                    privateUriStr = Uri.fromFile(privateAudioFile).toString();
 
                     if (coverBytes != null && coverBytes.length > 0) {
                         File privateCover = new File(privateDir, safeId + ".jpg");

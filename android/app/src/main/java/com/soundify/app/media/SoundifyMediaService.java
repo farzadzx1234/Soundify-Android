@@ -91,8 +91,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.9";
-    private static final String APP_VERSION_HEADER = "1.1.9";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.10";
+    private static final String APP_VERSION_HEADER = "1.1.10";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -2459,10 +2459,17 @@ public class SoundifyMediaService extends Service {
     }
 
     private void ensureNativePlayerOnMainThread(String authToken) {
+        ensureNativePlayerOnMainThread(authToken, null);
+    }
+
+    private void ensureNativePlayerOnMainThread(String authToken, String targetStreamUrl) {
+        boolean isExternalCdn = targetStreamUrl != null && targetStreamUrl.contains("googlevideo.com");
         Map<String, String> headers = new HashMap<>();
-        headers.put("X-App-Version", APP_VERSION_HEADER);
-        if (authToken != null && !authToken.trim().isEmpty()) {
-            headers.put("Authorization", "Bearer " + authToken.trim());
+        if (!isExternalCdn) {
+            headers.put("X-App-Version", APP_VERSION_HEADER);
+            if (authToken != null && !authToken.trim().isEmpty()) {
+                headers.put("Authorization", "Bearer " + authToken.trim());
+            }
         }
 
         if (nativeHttpFactory == null) {
@@ -2472,6 +2479,11 @@ public class SoundifyMediaService extends Service {
                 .setConnectTimeoutMs(20_000)
                 .setReadTimeoutMs(60_000);
         }
+        nativeHttpFactory.setUserAgent(
+            isExternalCdn
+                ? "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                : APP_USER_AGENT
+        );
         nativeHttpFactory.setDefaultRequestProperties(headers);
 
         if (nativePlayer == null) {
@@ -2582,7 +2594,7 @@ public class SoundifyMediaService extends Service {
                 return;
             }
             mainHandler.removeCallbacks(nativeProgressTicker);
-            ensureNativePlayerOnMainThread(authToken);
+            ensureNativePlayerOnMainThread(authToken, url);
             currentNativeVolume = Math.max(0.0f, Math.min(1.0f, volume));
             cancelCrossfadeOnMainThread();
             resetOutroCounters();
@@ -3388,7 +3400,7 @@ public class SoundifyMediaService extends Service {
 
     private void playNativeQueueEntryOnMainThread(final NativeQueueEntry entry) {
         if (entry == null || entry.url == null || entry.url.isEmpty()) return;
-        ensureNativePlayerOnMainThread(lastNativeAuthToken);
+        ensureNativePlayerOnMainThread(lastNativeAuthToken, entry.url);
         cancelCrossfadeOnMainThread();
         resetOutroCounters();
         if (nativeDeckDsp != null) {

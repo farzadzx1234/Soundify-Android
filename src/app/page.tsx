@@ -190,7 +190,7 @@ export default function HomePage() {
         {featured && (
           <HomeSectionErrorBoundary>
             <section aria-label={t("heroBadge")}>
-            <div className="sf-content-surface relative overflow-hidden rounded-[28px] sm:rounded-3xl p-5 sm:p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_20px_50px_rgba(0,0,0,0.4)] border border-white/[0.08]">
+            <div className="sf-content-surface [contain:layout_paint] relative overflow-hidden rounded-[28px] sm:rounded-3xl p-5 sm:p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_28px_rgba(0,0,0,0.34)] border border-white/[0.08]">
               {/* Vibrant blurred artwork glow inside Hero (desktop only for Android scroll fps) */}
               <img
                 src={featured.coverUrl}
@@ -231,6 +231,7 @@ export default function HomePage() {
                     alt={pickText(featured.title, featured.titleFa)}
                     width={280}
                     height={280}
+                    decoding="async"
                     fetchPriority="high"
                     onError={(e) => {
                       const img = e.currentTarget as HTMLImageElement;
@@ -319,7 +320,7 @@ export default function HomePage() {
                 return (
                   <div
                     key={mix.id}
-                    className="group sf-content-card rounded-2xl p-2 sm:p-3 flex flex-col gap-2"
+                    className="sf-scroll-card group sf-content-card rounded-2xl p-2 sm:p-3 flex flex-col gap-2"
                   >
                     <div className="relative aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
                       <Link href={getPlaylistDetailHref(mix.id)} className="block h-full w-full">

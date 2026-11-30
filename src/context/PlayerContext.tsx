@@ -89,6 +89,11 @@ import {
   subscribeNativeAudioState,
 } from "@/lib/nativeAudioBridge";
 import {
+  isYouTubeDirectAvailable,
+  resolveYouTubeStreamDirect,
+  verifyGlobalSearchAccessFromServer,
+} from "@/lib/youtubeDirect";
+import {
   analyzeDownloadedBlobAutoMix,
   analyzeDownloadedPairAutoMixPlan,
   computeAutoMixPlan,
@@ -2469,12 +2474,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        let directAudioSource: string | null = null;
+        if (isNativePlayer && isYouTubeDirectAvailable()) {
+          const ytId = extractYouTubeIdClient(canonical || trackToPlay.audioUrl || trackToPlay.id);
+          if (ytId) {
+            try {
+              const allowed = await verifyGlobalSearchAccessFromServer(() => api.me());
+              if (allowed) {
+                const directYt = await resolveYouTubeStreamDirect(ytId);
+                if (directYt?.url) {
+                  directAudioSource = directYt.url;
+                  if (directYt.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
+                    trackToPlay = { ...trackToPlay, durationSec: directYt.durationSec };
+                  }
+                }
+              }
+            } catch {}
+          }
+        }
+
         trackToPlay = {
           ...trackToPlay,
           pageUrl: canonical || trackToPlay.pageUrl,
           audioUrl: resolvedAudio,
         };
-        audioSource = resolveMediaUrl(resolvedAudio);
+        audioSource = directAudioSource || resolveMediaUrl(resolvedAudio);
         externalTracksCache.set(trackToPlay.id, trackToPlay);
         setQueue((prevQueue) => {
           const nextQ = prevQueue.map((t) => (t.id === trackToPlay.id ? trackToPlay : t));

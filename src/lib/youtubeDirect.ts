@@ -1,0 +1,183 @@
+/**
+ * Client-side Direct YouTube InnerTube Bridge for Android
+ *
+ * Offloads YouTube search and direct audio stream resolution from the Soundify
+ * backend onto the user's Android device via `YouTubeDirectPlugin` while gating
+ * access strictly against the user's server-issued global search permission.
+ */
+
+import { isAndroidNative } from "./androidBridge";
+import type { Track, User } from "./types";
+
+export interface YouTubeDirectSearchItem {
+  id: string;
+  videoId: string;
+  title: string;
+  artistName: string;
+  durationSec: number;
+  coverUrl: string;
+  pageUrl: string;
+  source: "youtube";
+}
+
+export interface YouTubeDirectStreamResult {
+  ok: boolean;
+  url: string;
+  mimeType: string;
+  bitrate: number;
+  contentLength: number;
+  durationSec: number;
+  userAgent: string;
+  title: string;
+  artist: string;
+  coverUrl: string;
+}
+
+interface YouTubeDirectNativePlugin {
+  search?: (options: { query: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: YouTubeDirectSearchItem[];
+  }>;
+  resolveStream?: (options: { videoId: string; forceRefresh?: boolean }) => Promise<YouTubeDirectStreamResult>;
+}
+
+const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CachedGlobalAccess {
+  allowed: boolean;
+  checkedAt: number;
+  userId?: string;
+}
+
+let cachedGlobalAccess: CachedGlobalAccess | null = null;
+
+export function clearGlobalAccessCache(): void {
+  cachedGlobalAccess = null;
+}
+
+function getYouTubeDirectNativePlugin(): YouTubeDirectNativePlugin | null {
+  if (!isAndroidNative()) return null;
+  const win =
+    typeof window !== "undefined"
+      ? window
+      : (globalThis as unknown as { window?: Window & typeof globalThis }).window;
+  const plugins = win?.Capacitor?.Plugins as Record<string, unknown> | undefined;
+  return (plugins?.YouTubeDirect as YouTubeDirectNativePlugin) || null;
+}
+
+export function isYouTubeDirectAvailable(): boolean {
+  const plugin = getYouTubeDirectNativePlugin();
+  return Boolean(plugin?.search && plugin?.resolveStream);
+}
+
+export function hasGlobalSearchPrivilege(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return Boolean(user.canAccessGlobalSearch || user.role === "admin" || user.isAdmin);
+}
+
+/**
+ * Verifies against the Soundify server whether the current authenticated user
+ * has permission to use Global Search (cached for 5 minutes to keep UI snappy).
+ */
+export async function verifyGlobalSearchAccessFromServer(
+  fetchMe: () => Promise<{ user: User | null }>,
+  forceRefresh = false,
+): Promise<boolean> {
+  const now = Date.now();
+  if (!forceRefresh && cachedGlobalAccess && now - cachedGlobalAccess.checkedAt < GLOBAL_ACCESS_CACHE_TTL_MS) {
+    return cachedGlobalAccess.allowed;
+  }
+
+  const res = await fetchMe();
+  const allowed = hasGlobalSearchPrivilege(res?.user);
+  cachedGlobalAccess = {
+    allowed,
+    checkedAt: now,
+    userId: res?.user?.id,
+  };
+  return allowed;
+}
+
+export function normalizeYouTubeDirectItemToTrack(item: YouTubeDirectSearchItem): Track {
+  const videoId = String(item.videoId || "").trim();
+  const canonicalUrl = item.pageUrl || (videoId ? `https://www.youtube.com/watch?v=${videoId}` : "");
+  const trackId = item.id || (videoId ? `ext-youtube-${videoId}` : `ext-youtube-${Date.now()}`);
+  const title = (item.title || "YouTube Audio").trim();
+  const artist = (item.artistName || "YouTube").trim();
+  const coverUrl = item.coverUrl || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "/covers/track-01.jpg");
+  const durationSec = Math.max(1, Number(item.durationSec) || 180);
+
+  return {
+    id: trackId,
+    title,
+    titleFa: title,
+    artistId: `ext-yt-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "youtube"}`,
+    artistName: artist,
+    artistNameFa: artist,
+    artistAvatarColor: "#EF4444",
+    album: "YouTube Audio",
+    albumFa: "صوتی یوتیوب",
+    genre: "YouTube Stream",
+    mood: "YouTube",
+    durationSec,
+    audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(trackId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+    coverUrl,
+    accentColor: "#EF4444",
+    waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+    hasLyrics: false,
+    lyricsSource: "none",
+    playsCount: 0,
+    likesCount: 0,
+    repostsCount: 0,
+    likedByMe: false,
+    repostedByMe: false,
+    uploadedBy: "youtube",
+    createdAt: new Date().toISOString(),
+    source: "youtube",
+    pageUrl: canonicalUrl,
+    qualityLabel: "YouTube High",
+  };
+}
+
+export async function searchYouTubeDirect(query: string, limit = 24): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.search) return null;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+
+  try {
+    const res = await plugin.search({ query: cleanQ, limit });
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.videoId && item?.title))
+      .map(normalizeYouTubeDirectItemToTrack);
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveYouTubeStreamDirect(
+  videoId: string,
+  forceRefresh = false,
+): Promise<YouTubeDirectStreamResult | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.resolveStream) return null;
+  const cleanId = videoId.trim();
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) return null;
+
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 4000);
+    });
+    const res = await Promise.race([
+      plugin.resolveStream({ videoId: cleanId, forceRefresh }),
+      timeoutPromise,
+    ]);
+    if (res && res.ok && res.url && res.url.startsWith("http")) {
+      return res;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

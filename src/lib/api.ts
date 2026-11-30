@@ -424,13 +424,9 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
     return cachedStream.track;
   }
 
-  // If already mapped to a verified YouTube stream proxy
-  if (
-    track.audioUrl &&
-    track.audioUrl.includes("/api/stream/external") &&
-    track.pageUrl &&
-    (track.pageUrl.includes("youtube.com") || track.pageUrl.includes("youtu.be"))
-  ) {
+  // If already mapped to a verified YouTube video ID
+  const mappedYtId = extractYouTubeIdClient(track.pageUrl || track.audioUrl || track.id);
+  if (mappedYtId && track.audioUrl && track.audioUrl.includes("/api/stream/external")) {
     streamResolutionCache.set(track.id, { track, resolvedAt: Date.now() });
     return track;
   }
@@ -487,21 +483,75 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
   if (!query) return track;
 
   try {
-    const searchRes = await api.searchExternal(query, "youtube", 6);
-    if (searchRes.results && searchRes.results.length > 0) {
+    let candidates: Track[] = [];
+    if (isYouTubeDirectAvailable()) {
+      const directList = await searchYouTubeDirect(query, 10);
+      if (directList && directList.length > 0) {
+        candidates = directList;
+      }
+    }
+    if (candidates.length === 0) {
+      const searchRes = await api.searchExternal(query, "youtube", 10);
+      if (searchRes.results && searchRes.results.length > 0) {
+        candidates = searchRes.results;
+      }
+    }
+
+    if (candidates.length > 0) {
       const hasKnownTitle = Boolean(effectiveTitle) && (!isInitiallyGenericTitle || foundOembedTitle);
-      const bestMatch = hasKnownTitle
-        ? searchRes.results.find((c) =>
-            isMatchingExternalFallback(
-              effectiveTitle,
-              effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : "",
-              c.title,
-              c.artistName,
-              isInitiallyGenericTitle ? undefined : track.durationSec,
-              c.durationSec,
-            ),
-          )
-        : searchRes.results[0];
+      const cleanArtist = effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : "";
+      let bestMatch: Track | undefined;
+
+      if (hasKnownTitle) {
+        // Tier 1: strict title + artist + duration match
+        bestMatch = candidates.find((c) =>
+          isMatchingExternalFallback(
+            effectiveTitle,
+            cleanArtist,
+            c.title,
+            c.artistName,
+            isInitiallyGenericTitle ? undefined : track.durationSec,
+            c.durationSec,
+          ),
+        );
+
+        // Tier 2: relaxed duration/word match so legitimate uploads with slight metadata differences still play
+        if (!bestMatch) {
+          const coreTokens = effectiveTitle
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, " ")
+            .split(/\s+/)
+            .filter((w) => w.length >= 2);
+          const artistFirst = cleanArtist.toLowerCase().split(/[,&]|feat|ft/i)[0]?.trim() || "";
+          bestMatch = candidates.find((c) => {
+            if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 90) {
+              return false;
+            }
+            const cHay = `${c.title} ${c.artistName}`.toLowerCase();
+            const hasTitleHit = coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok));
+            const hasArtistHit = !artistFirst || artistFirst.length < 2 || cHay.includes(artistFirst);
+            return hasTitleHit && hasArtistHit;
+          });
+        }
+
+        // Tier 3: best playable non-short, non-hour-mix video containing a title token (or top candidate)
+        if (!bestMatch) {
+          const coreTokens = effectiveTitle
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, " ")
+            .split(/\s+/)
+            .filter((w) => w.length >= 2);
+          bestMatch =
+            candidates.find(
+              (c) =>
+                (c.durationSec <= 0 || (c.durationSec >= 30 && c.durationSec <= 660)) &&
+                (coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok))),
+            ) || candidates[0];
+        }
+      } else {
+        bestMatch = candidates[0];
+      }
+
       if (!bestMatch) {
         return track;
       }

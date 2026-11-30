@@ -1074,6 +1074,12 @@ export function LiquidGlassNowPlaying() {
       }
       return lang === "fa" ? "در حال پخش از پلی‌لیست" : "Playing from Playlist";
     }
+    if (playbackContextId?.startsWith("extpl:")) {
+      if (hasGenuineAlbum) {
+        return lang === "fa" ? `در حال پخش از ${album}` : `Playing from ${album}`;
+      }
+      return lang === "fa" ? "در حال پخش از پلی‌لیست" : "Playing from Playlist";
+    }
     if (playbackContextId?.startsWith("artist:")) {
       const aName = playbackContextId.slice("artist:".length);
       return lang === "fa" ? `در حال پخش از ${aName}` : `Playing from ${aName}`;

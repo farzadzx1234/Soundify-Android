@@ -28,6 +28,20 @@ interface PlaylistMosaicProps {
 const RAW_MOSAIC_FALLBACK_SVG = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240' width='240' height='240'><rect width='100%' height='100%' fill='#0f172a'/><circle cx='120' cy='120' r='56' fill='none' stroke='rgba(99,102,241,0.35)' stroke-width='4'/><circle cx='120' cy='120' r='16' fill='rgba(99,102,241,0.55)'/></svg>`;
 const MOSAIC_FALLBACK_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(RAW_MOSAIC_FALLBACK_SVG)}`;
 
+function canonicalizeMosaicCoverKey(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("/api/stream/external-cover")) {
+    const queryIdx = trimmed.indexOf("?");
+    if (queryIdx >= 0) {
+      const params = new URLSearchParams(trimmed.slice(queryIdx + 1));
+      const inner = params.get("url")?.trim();
+      if (inner) return inner;
+    }
+  }
+  return trimmed;
+}
+
 function MosaicTile({
   src,
   trackId = "",
@@ -190,11 +204,12 @@ export function PlaylistMosaic({
           }),
         ) ||
         getTrackDownloadSnapshot(tr.id).status === "downloaded";
-      if (validUrl && seenUrls.has(validUrl) && !hasOfflineCover) {
+      const coverKey = validUrl ? canonicalizeMosaicCoverKey(validUrl) : "";
+      if (coverKey && seenUrls.has(coverKey) && !hasOfflineCover) {
         continue;
       }
       seenIds.add(tr.id);
-      if (validUrl) seenUrls.add(validUrl);
+      if (coverKey) seenUrls.add(coverKey);
       tiles.push({
         key: tr.id,
         src: validUrl,
@@ -209,11 +224,15 @@ export function PlaylistMosaic({
     const seen = new Set<string>();
     for (let i = 0; i < coverUrls.length; i++) {
       const src = coverUrls[i];
-      if (typeof src !== "string" || !src.trim() || src.startsWith("blob:") || seen.has(src)) {
+      if (typeof src !== "string" || !src.trim() || src.startsWith("blob:")) {
         continue;
       }
-      seen.add(src);
-      tiles.push({ key: `${src}-${i}`, src });
+      const coverKey = canonicalizeMosaicCoverKey(src);
+      if (!coverKey || seen.has(coverKey)) {
+        continue;
+      }
+      seen.add(coverKey);
+      tiles.push({ key: `${coverKey}-${i}`, src });
       if (tiles.length >= 4) break;
     }
   }

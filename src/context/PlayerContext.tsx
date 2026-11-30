@@ -96,6 +96,8 @@ import {
   prefetchExternalStreamDirect,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
+  searchSoundCloudDirect,
+  searchYouTubeDirect,
   seedGlobalSearchAccess,
   verifyGlobalSearchAccessFromServer,
 } from "@/lib/youtubeDirect";
@@ -114,6 +116,76 @@ import { WarningCircleIcon, XIcon } from "@phosphor-icons/react";
 import type { DeviceInfo, LyricLine, Track } from "@/lib/types";
 
 export type RepeatMode = "off" | "all" | "one";
+
+async function resolveDirectMirrorOnDevice(
+  track: Track,
+  skipYtId?: string | null,
+): Promise<{ url: string; source: "youtube" | "soundcloud"; pageUrl?: string; durationSec?: number } | null> {
+  if (!isYouTubeDirectAvailable()) return null;
+  const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
+  const cleanTitle = (rawCleanT || track.title || "").trim();
+  const cleanArtist =
+    rawCleanA && !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud)$/i.test(rawCleanA.trim())
+      ? rawCleanA.trim()
+      : "";
+  const baseQuery = [cleanArtist, cleanTitle].filter(Boolean).join(" ").trim();
+  if (baseQuery.length < 2) return null;
+
+  const [ytSearchRes, scSearchRes] = await Promise.allSettled([
+    searchYouTubeDirect(`${baseQuery} audio`.trim(), 6),
+    searchSoundCloudDirect(baseQuery, 5),
+  ]);
+
+  const ytList = ytSearchRes.status === "fulfilled" && Array.isArray(ytSearchRes.value) ? ytSearchRes.value : [];
+  const scList = scSearchRes.status === "fulfilled" && Array.isArray(scSearchRes.value) ? scSearchRes.value : [];
+
+  const matchedYt = ytList.filter((cand) => {
+    const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+    if (!cid || (skipYtId && cid === skipYtId)) return false;
+    return isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec);
+  });
+  const relaxedYt =
+    matchedYt.length > 0
+      ? matchedYt
+      : ytList.filter((cand) => {
+          const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+          if (!cid || (skipYtId && cid === skipYtId)) return false;
+          return cand.durationSec <= 0 || (cand.durationSec >= 30 && cand.durationSec <= 660);
+        });
+
+  for (const cand of relaxedYt.slice(0, 3)) {
+    const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+    if (!cid) continue;
+    const directYt = await resolveYouTubeStreamDirect(cid).catch(() => null);
+    if (directYt?.url) {
+      return {
+        url: directYt.url,
+        source: "youtube",
+        pageUrl: cand.pageUrl || `https://www.youtube.com/watch?v=${cid}`,
+        durationSec: directYt.durationSec || cand.durationSec,
+      };
+    }
+  }
+
+  const matchedSc = scList.filter((cand) =>
+    isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
+  );
+  const scPool = matchedSc.length > 0 ? matchedSc : scList;
+  for (const cand of scPool.slice(0, 2)) {
+    if (!cand.pageUrl) continue;
+    const directSc = await resolveSoundCloudStreamDirect(cand.pageUrl).catch(() => null);
+    if (directSc?.url) {
+      return {
+        url: directSc.url,
+        source: "soundcloud",
+        pageUrl: cand.pageUrl,
+        durationSec: directSc.durationSec || cand.durationSec,
+      };
+    }
+  }
+
+  return null;
+}
 
 const REPEAT_MODE_STORAGE_KEY = "soundify_repeat_mode";
 
@@ -2467,11 +2539,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const isExternal = isExternalTrack(trackToPlay);
 
       if (isExternal && !isDownloaded) {
+        const existingYtId = extractYouTubeIdClient(trackToPlay.pageUrl || trackToPlay.audioUrl || trackToPlay.id);
+        const hasDirectCdnAudio = Boolean(
+          trackToPlay.audioUrl &&
+          (trackToPlay.audioUrl.includes("googlevideo.com") ||
+            trackToPlay.audioUrl.includes("sndcdn.com") ||
+            trackToPlay.audioUrl.includes("soundcloud.cloud")),
+        );
         const needsSpotifyResolution =
-          trackToPlay.source === "spotify" &&
-          (!trackToPlay.audioUrl ||
-            trackToPlay.audioUrl.includes("open.spotify.com") ||
-            trackToPlay.audioUrl.includes("fallback-preview.mp3"));
+          trackToPlay.source === "spotify" && !existingYtId && !hasDirectCdnAudio;
         if (needsSpotifyResolution) {
           try {
             trackToPlay = await resolveSpotifyTrackStream(trackToPlay);
@@ -2505,12 +2581,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         let directAudioSource: string | null = null;
         if (isNativePlayer && isYouTubeDirectAvailable()) {
           const ytId = extractYouTubeIdClient(canonical || trackToPlay.audioUrl || trackToPlay.id);
+          let directAllowed = false;
           if (ytId) {
             try {
               const [allowed, directYt] = await Promise.all([
                 verifyGlobalSearchAccessFromServer(() => api.me()),
                 resolveYouTubeStreamDirect(ytId),
               ]);
+              directAllowed = Boolean(allowed);
               if (isStalePlay()) return;
               if (allowed && directYt?.url) {
                 directAudioSource = directYt.url;
@@ -2529,6 +2607,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 verifyGlobalSearchAccessFromServer(() => api.me()),
                 resolveSoundCloudStreamDirect(canonical),
               ]);
+              directAllowed = Boolean(allowed);
               if (isStalePlay()) return;
               if (allowed && directSc?.url) {
                 directAudioSource = directSc.url;
@@ -2538,6 +2617,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               }
             } catch {}
             if (isStalePlay()) return;
+          }
+
+          if (!directAudioSource) {
+            try {
+              if (!directAllowed) {
+                directAllowed = await verifyGlobalSearchAccessFromServer(() => api.me());
+              }
+              if (isStalePlay()) return;
+              if (directAllowed) {
+                const mirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
+                if (isStalePlay()) return;
+                if (mirror?.url) {
+                  directAudioSource = mirror.url;
+                  trackToPlay = {
+                    ...trackToPlay,
+                    source: mirror.source,
+                    pageUrl: mirror.pageUrl || trackToPlay.pageUrl,
+                    durationSec:
+                      mirror.durationSec && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)
+                        ? mirror.durationSec
+                        : trackToPlay.durationSec,
+                  };
+                }
+              }
+            } catch {}
           }
         }
 
@@ -4399,8 +4503,42 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(curr.title, curr.artistName);
         const canonical = extractCanonicalExternalUrl(curr.pageUrl || curr.audioUrl, curr.id);
 
-        // Step 1 (First recovery attempt): Ask backend to re-extract fresh stream URL / mirror for the exact track
+        // Step 1 (First recovery attempt): Try fast on-device multi-provider mirror rescue first,
+        // then fall back to backend refreshStreamUrl.
         if (attempts === 0) {
+          if (isNativeAudioAvailable() && isYouTubeDirectAvailable()) {
+            try {
+              const skipYtId = extractYouTubeIdClient(canonical || curr.pageUrl || curr.audioUrl || curr.id);
+              const directMirror = await resolveDirectMirrorOnDevice(curr, skipYtId);
+              if (isStaleFallback()) return false;
+              if (directMirror?.url) {
+                const rescuedTrack: Track = {
+                  ...curr,
+                  source: directMirror.source,
+                  pageUrl: directMirror.pageUrl || curr.pageUrl,
+                  durationSec:
+                    directMirror.durationSec && (!curr.durationSec || curr.durationSec === 210)
+                      ? directMirror.durationSec
+                      : curr.durationSec,
+                };
+                currentTrackRef.current = rescuedTrack;
+                setCurrentTrack(rescuedTrack);
+                updateTrackInQueue(rescuedTrack);
+                externalTracksCache.set(curr.id, rescuedTrack);
+                await startNativeStreamForTrack(rescuedTrack, directMirror.url, resumePosSec);
+                if (isStaleFallback()) return false;
+                setIsPlaying(true);
+                isPlayingRef.current = true;
+                broadcastLeaderState();
+                broadcastCurrentState();
+                noticeTypeRef.current = null;
+                setOfflineNotice(null);
+                return true;
+              }
+            } catch {}
+            if (isStaleFallback()) return false;
+          }
+
           try {
             const refreshed = await api.refreshStreamUrl(
               curr.id,
@@ -4545,7 +4683,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             Boolean(fbSource) &&
             (fbSource.startsWith("http://") || fbSource.startsWith("https://"));
           if (useNativeFallback) {
-            await startNativeStreamForTrack(fallbackTrack, stripFastStartParam(fbSource), resumePosSec);
+            let nativeTargetUrl = stripFastStartParam(fbSource);
+            if (isYouTubeDirectAvailable()) {
+              const candYtId = extractYouTubeIdClient(nextCandidate.pageUrl || nextCandidate.audioUrl);
+              if (candYtId) {
+                const directYt = await resolveYouTubeStreamDirect(candYtId).catch(() => null);
+                if (directYt?.url) nativeTargetUrl = directYt.url;
+              } else if (
+                nextCandidate.pageUrl &&
+                (nextCandidate.pageUrl.includes("soundcloud.com/") || nextCandidate.pageUrl.includes("api.soundcloud.com/tracks/"))
+              ) {
+                const directSc = await resolveSoundCloudStreamDirect(nextCandidate.pageUrl).catch(() => null);
+                if (directSc?.url) nativeTargetUrl = directSc.url;
+              }
+              if (isStaleFallback()) return false;
+            }
+            await startNativeStreamForTrack(fallbackTrack, nativeTargetUrl, resumePosSec);
           } else {
             isSettingSourceRef.current = true;
             audio.src = fbSource;
@@ -5749,6 +5902,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [currentTrack, duration]);
+
+  // 10-second stuck-buffering watchdog for native external streams:
+  // If a track remains stalled at <0.4s for 10s, automatically fail over to an on-device mirror.
+  useEffect(() => {
+    if (
+      !isNativeAudioAvailable() ||
+      !nativeAudioActiveRef.current ||
+      !isBuffering ||
+      !currentTrack ||
+      !isExternalTrack(currentTrack) ||
+      userPausedIntentRef.current
+    ) {
+      return;
+    }
+    const targetTrack = currentTrack;
+    const timer = setTimeout(() => {
+      if (
+        !userPausedIntentRef.current &&
+        nativeAudioActiveRef.current &&
+        isBufferingRef.current &&
+        currentTrackRef.current?.id === targetTrack.id &&
+        currentTimeRef.current < 0.4
+      ) {
+        void triggerExternalFallback(targetTrack, 0);
+      }
+    }, 10_000);
+    return () => clearTimeout(timer);
+  }, [currentTrack, isBuffering, triggerExternalFallback]);
 
   // Keep Native ExoPlayer Repeat Mode synchronized with repeat toggle
   useEffect(() => {

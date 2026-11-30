@@ -447,12 +447,12 @@ export function ExternalPlaylistImporter({
         ) : (
         <div className="space-y-4">
           {/* Curated External Playlist Header */}
-          <Glass className="rounded-3xl p-5 sm:p-6 space-y-4">
+          <Glass className="rounded-3xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 sm:gap-5">
               <PlaylistMosaic
                 coverUrls={loadedPlaylist.coverUrls}
                 tracks={loadedTracks}
-                className="h-32 w-32 sm:h-36 sm:w-36 rounded-2xl shadow-lg shrink-0"
+                className="h-36 w-36 rounded-2xl shadow-xl ring-1 ring-black/10 dark:ring-white/15 shrink-0"
               />
               <div className="flex-1 min-w-0 text-center sm:text-start space-y-1.5">
                 <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
@@ -462,7 +462,7 @@ export function ExternalPlaylistImporter({
                     {sourceBadge.icon}
                     <span>{sourceBadge.label}</span>
                   </span>
-                  <span className="text-xs font-semibold text-[var(--sf-muted)]">
+                  <span className="text-xs font-semibold text-[var(--sf-muted)] tabular-nums">
                     {formatNum(loadedTracks.length)} {t("tracksCount")}
                     {totalDurationSec > 0 ? ` • ${formatDuration(totalDurationSec)}` : ""}
                   </span>
@@ -480,92 +480,96 @@ export function ExternalPlaylistImporter({
               </div>
             </div>
 
-            {/* Play / Shuffle / Batch Download / Full Playlist Save Controls */}
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <Button
-                type="button"
-                variant="filled"
-                onClick={handlePlayAll}
-                icon={
-                  isPlaylistPlaying ? (
-                    <PauseIcon size={17} weight="fill" aria-hidden="true" />
-                  ) : (
-                    <PlayIcon size={17} weight="fill" aria-hidden="true" />
-                  )
-                }
-                className="!min-h-[42px] !px-5 text-xs font-bold"
-              >
-                {isPlaylistPlaying
-                  ? t("pause")
-                  : pickText("Play Playlist", "پخش کامل")}
-              </Button>
-
-              <Button
-                type="button"
-                variant="glass"
-                onClick={handleShuffle}
-                icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
-                className="!min-h-[42px] !px-4 text-xs font-bold"
-              >
-                {t("shuffle")}
-              </Button>
-
-              <Button
-                type="button"
-                variant="glass"
-                onClick={() => void handleDownloadAll()}
-                disabled={batchDownloading && activePlaylistDownloadCount > 0}
-                icon={
-                  activePlaylistDownloadCount > 0 ? (
-                    <CircleNotchIcon size={16} className="animate-spin text-emerald-500" aria-hidden="true" />
-                  ) : downloadedCount === loadedTracks.length ? (
-                    <CheckIcon size={16} weight="bold" className="text-emerald-500" aria-hidden="true" />
-                  ) : (
-                    <ArrowDownIcon size={16} weight="bold" className="text-indigo-500" aria-hidden="true" />
-                  )
-                }
-                className="!min-h-[42px] !px-4 text-xs font-bold"
-              >
-                {downloadedCount === loadedTracks.length
-                  ? pickText("All Downloaded", "همه دانلود شدند")
-                  : activePlaylistDownloadCount > 0
-                    ? pickText(
-                        `Downloading (${downloadedCount}/${loadedTracks.length})`,
-                        `در حال دانلود (${formatNum(downloadedCount)}/${formatNum(loadedTracks.length)})`,
-                      )
-                    : pickText("Download All", "دانلود همه ترک‌ها")}
-              </Button>
-
-              {savedLocalId ? (
-                <Link
-                  href={getPlaylistDetailHref(savedLocalId)}
-                  className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-xs font-bold transition-colors hover:bg-emerald-500/25"
+            {/* Symmetrical 2-Row Action Grid */}
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2.5 w-full">
+                <Button
+                  type="button"
+                  variant="filled"
+                  onClick={handlePlayAll}
+                  icon={
+                    isPlaylistPlaying ? (
+                      <PauseIcon size={17} weight="fill" aria-hidden="true" />
+                    ) : (
+                      <PlayIcon size={17} weight="fill" aria-hidden="true" />
+                    )
+                  }
+                  className="w-full justify-center !min-h-[46px] !px-4 text-xs font-bold"
                 >
-                  <CheckIcon size={16} weight="bold" aria-hidden="true" />
-                  <span>{pickText("Saved • Open Playlist", "ذخیره شد • مشاهده پلی‌لیست")}</span>
-                </Link>
-              ) : (
+                  {isPlaylistPlaying
+                    ? t("pause")
+                    : pickText("Play All", "پخش کامل")}
+                </Button>
+
                 <Button
                   type="button"
                   variant="glass"
-                  disabled={saving}
-                  onClick={() => void handleSaveFullPlaylist()}
+                  onClick={handleShuffle}
+                  icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
+                  className="w-full justify-center !min-h-[46px] !px-4 text-xs font-bold"
+                >
+                  {t("shuffle")}
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 w-full">
+                <Button
+                  type="button"
+                  variant="glass"
+                  onClick={() => void handleDownloadAll()}
+                  disabled={batchDownloading && activePlaylistDownloadCount > 0}
                   icon={
-                    saving ? (
-                      <CircleNotchIcon size={16} className="animate-spin" aria-hidden="true" />
+                    activePlaylistDownloadCount > 0 ? (
+                      <CircleNotchIcon size={15} className="animate-spin text-emerald-500 shrink-0" aria-hidden="true" />
+                    ) : downloadedCount === loadedTracks.length ? (
+                      <CheckIcon size={15} weight="bold" className="text-emerald-500 shrink-0" aria-hidden="true" />
                     ) : (
-                      <BookmarkSimpleIcon size={16} weight="bold" className="text-amber-500" aria-hidden="true" />
+                      <ArrowDownIcon size={15} weight="bold" className="text-indigo-500 shrink-0" aria-hidden="true" />
                     )
                   }
-                  className="!min-h-[42px] !px-4 text-xs font-bold"
+                  className="w-full justify-center !min-h-[42px] !rounded-2xl !px-3 text-[11px] font-bold"
                 >
-                  {pickText("Save Full Playlist", "افزودن کامل به پلی‌لیست‌ها")}
+                  {downloadedCount === loadedTracks.length
+                    ? pickText("All Downloaded", "همه دانلود شدند")
+                    : activePlaylistDownloadCount > 0
+                      ? pickText(
+                          `Downloading (${downloadedCount}/${loadedTracks.length})`,
+                          `دانلود (${formatNum(downloadedCount)}/${formatNum(loadedTracks.length)})`,
+                        )
+                      : pickText("Download All", "دانلود همه")}
                 </Button>
-              )}
+
+                {savedLocalId ? (
+                  <Link
+                    href={getPlaylistDetailHref(savedLocalId)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[11px] font-bold transition-colors hover:bg-emerald-500/25 truncate"
+                  >
+                    <CheckIcon size={15} weight="bold" className="shrink-0" aria-hidden="true" />
+                    <span className="truncate">{pickText("Saved • Open", "ذخیره شد • باز کردن")}</span>
+                  </Link>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="glass"
+                    disabled={saving}
+                    onClick={() => void handleSaveFullPlaylist()}
+                    icon={
+                      saving ? (
+                        <CircleNotchIcon size={15} className="animate-spin shrink-0" aria-hidden="true" />
+                      ) : (
+                        <BookmarkSimpleIcon size={15} weight="bold" className="text-amber-500 shrink-0" aria-hidden="true" />
+                      )
+                    }
+                    className="w-full justify-center !min-h-[42px] !rounded-2xl !px-3 text-[11px] font-bold"
+                  >
+                    {pickText("Save Playlist", "ذخیره پلی‌لیست")}
+                  </Button>
+                )}
+              </div>
             </div>
 
             {saveFeedback && (
-              <p role="status" className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              <p role="status" className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 text-center">
                 {saveFeedback}
               </p>
             )}
@@ -578,6 +582,8 @@ export function ExternalPlaylistImporter({
                 key={tr.id}
                 track={tr}
                 queue={loadedTracks}
+                contextId={playlistContextId}
+                compact={true}
                 autoExpand={true}
               />
             ))}

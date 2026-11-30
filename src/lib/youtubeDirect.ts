@@ -48,6 +48,18 @@ interface YouTubeDirectNativePlugin {
     ok?: boolean;
     results?: YouTubeDirectSearchItem[];
   }>;
+  searchSoundCloud?: (options: { query: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: Array<{
+      id: string;
+      title: string;
+      artistName: string;
+      durationSec: number;
+      coverUrl: string;
+      pageUrl: string;
+      source: "soundcloud";
+    }>;
+  }>;
   resolveStream?: (options: { videoId: string; forceRefresh?: boolean }) => Promise<YouTubeDirectStreamResult>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
@@ -312,4 +324,56 @@ export async function prefetchExternalStreamDirect(options: {
   try {
     await plugin.prefetchStream(options);
   } catch {}
+}
+
+export async function searchSoundCloudDirect(query: string, limit = 6): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchSoundCloud) return null;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+
+  try {
+    const res = await plugin.searchSoundCloud({ query: cleanQ, limit });
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.pageUrl && item?.title))
+      .map((item) => {
+        const cleanId = item.id || `ext-sc-${Date.now()}`;
+        const title = item.title.trim();
+        const artist = (item.artistName || "SoundCloud").trim();
+        const canonicalUrl = item.pageUrl.trim();
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-sc-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "soundcloud"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#F97316",
+          album: "SoundCloud",
+          albumFa: "ساندکلود",
+          genre: "SoundCloud Stream",
+          mood: "SoundCloud",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#F97316",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "soundcloud",
+          createdAt: new Date().toISOString(),
+          source: "soundcloud",
+          pageUrl: canonicalUrl,
+          qualityLabel: "SoundCloud High",
+        };
+      });
+  } catch {
+    return null;
+  }
 }

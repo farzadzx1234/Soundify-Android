@@ -164,6 +164,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static final class InnerTubeClientProfile {
         final String clientName;
+        final String clientNameId;
         final String clientVersion;
         final String userAgent;
         final String osName;
@@ -174,6 +175,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
         InnerTubeClientProfile(
             String clientName,
+            String clientNameId,
             String clientVersion,
             String userAgent,
             String osName,
@@ -183,6 +185,7 @@ public class YouTubeDirectPlugin extends Plugin {
             String androidSdkVersion
         ) {
             this.clientName = clientName;
+            this.clientNameId = clientNameId;
             this.clientVersion = clientVersion;
             this.userAgent = userAgent;
             this.osName = osName;
@@ -196,6 +199,7 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final InnerTubeClientProfile[] PLAYER_PROFILES = new InnerTubeClientProfile[] {
         new InnerTubeClientProfile(
             "ANDROID_VR",
+            "28",
             "1.65.10",
             "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             "Android",
@@ -205,7 +209,19 @@ public class YouTubeDirectPlugin extends Plugin {
             "32"
         ),
         new InnerTubeClientProfile(
+            "IOS",
+            "5",
+            "20.10.4",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "iPhone",
+            "18.3.2.22D82",
+            "Apple",
+            "iPhone16,2",
+            null
+        ),
+        new InnerTubeClientProfile(
             "ANDROID_VR",
+            "28",
             "1.43.32",
             "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
             "Android",
@@ -725,7 +741,7 @@ public class YouTubeDirectPlugin extends Plugin {
             body.put("racyCheckOk", true);
 
             Map<String, String> headers = new java.util.HashMap<>();
-            headers.put("X-YouTube-Client-Name", "28");
+            headers.put("X-YouTube-Client-Name", profile.clientNameId);
             headers.put("X-YouTube-Client-Version", profile.clientVersion);
             if (visitorData != null && !visitorData.isEmpty()) {
                 headers.put("X-Goog-Visitor-Id", visitorData);
@@ -757,30 +773,40 @@ public class YouTubeDirectPlugin extends Plugin {
 
             JSONObject streamingData = json.optJSONObject("streamingData");
             JSONObject bestFmt = pickBestAudioFormat(streamingData);
-            if (bestFmt == null) {
-                return null;
+            String streamUrl = "";
+            String mimeType = "audio/mp4";
+            int bitrate = 128000;
+            long contentLength = 0L;
+            long approxDurationMs = 0L;
+
+            if (bestFmt != null) {
+                streamUrl = bestFmt.optString("url", "").trim();
+                String rawMime = bestFmt.optString("mimeType", "audio/mp4");
+                mimeType = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
+                bitrate = bestFmt.optInt("bitrate", 128000);
+                approxDurationMs = bestFmt.optLong("approxDurationMs", 0L);
+                try {
+                    String clStr = bestFmt.optString("contentLength", "0");
+                    contentLength = Long.parseLong(clStr);
+                } catch (NumberFormatException ignored) {}
+            } else if (streamingData != null) {
+                String hlsManifest = streamingData.optString("hlsManifestUrl", "").trim();
+                if (hlsManifest.startsWith("http")) {
+                    streamUrl = hlsManifest;
+                    mimeType = "application/x-mpegURL";
+                }
             }
 
-            String streamUrl = bestFmt.optString("url", "").trim();
             if (streamUrl.isEmpty() || !streamUrl.startsWith("http")) {
                 return null;
             }
-            String rawMime = bestFmt.optString("mimeType", "audio/mp4");
-            String mimeType = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
-            int bitrate = bestFmt.optInt("bitrate", 128000);
-            long contentLength = 0L;
-            try {
-                String clStr = bestFmt.optString("contentLength", "0");
-                contentLength = Long.parseLong(clStr);
-            } catch (NumberFormatException ignored) {}
 
             JSONObject videoDetails = json.optJSONObject("videoDetails");
             String title = videoDetails != null ? videoDetails.optString("title", "") : "";
             String artist = videoDetails != null ? videoDetails.optString("author", "") : "";
             int durationSec = videoDetails != null ? videoDetails.optInt("lengthSeconds", 0) : 0;
-            if (durationSec <= 0) {
-                long approxMs = bestFmt.optLong("approxDurationMs", 0L);
-                if (approxMs > 0L) durationSec = (int) Math.round(approxMs / 1000.0);
+            if (durationSec <= 0 && approxDurationMs > 0L) {
+                durationSec = (int) Math.round(approxDurationMs / 1000.0);
             }
             String coverUrl = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
 
@@ -1157,5 +1183,102 @@ public class YouTubeDirectPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void searchSoundCloud(PluginCall call) {
+        final String query = call.getString("query", "").trim();
+        final int limit = Math.max(1, Math.min(call.getInt("limit", 6), 12));
+        if (query.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        IO_EXECUTOR.execute(() -> {
+            String clientId = getSoundCloudClientId(appCtx, false);
+            if (clientId == null || clientId.isEmpty()) {
+                clientId = getSoundCloudClientId(appCtx, true);
+            }
+            JSArray results = new JSArray();
+            boolean ok = false;
+
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    String apiUrl = "https://api-v2.soundcloud.com/search/tracks?q="
+                        + URLEncoder.encode(query, "UTF-8")
+                        + "&limit=" + limit
+                        + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
+                    String raw;
+                    try {
+                        raw = getText(apiUrl, WEB_USER_AGENT, null, 4500, 6500);
+                    } catch (Exception e) {
+                        String msg = e.getMessage() != null ? e.getMessage() : "";
+                        if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
+                            clientId = getSoundCloudClientId(appCtx, true);
+                            if (clientId != null && !clientId.isEmpty()) continue;
+                        }
+                        break;
+                    }
+                    ok = true;
+                    JSONArray collection = new JSONObject(raw).optJSONArray("collection");
+                    if (collection != null) {
+                        for (int i = 0; i < collection.length(); i++) {
+                            JSONObject tr = collection.optJSONObject(i);
+                            if (tr == null) continue;
+                            long id = tr.optLong("id", 0L);
+                            String title = tr.optString("title", "").trim();
+                            String permalink = tr.optString("permalink_url", "").trim();
+                            if (id <= 0L || title.isEmpty() || permalink.isEmpty()) continue;
+
+                            JSONObject media = tr.optJSONObject("media");
+                            JSONArray transcodings = media != null ? media.optJSONArray("transcodings") : null;
+                            if (transcodings == null || transcodings.length() == 0) continue;
+                            boolean hasFull = false;
+                            for (int j = 0; j < transcodings.length(); j++) {
+                                JSONObject tc = transcodings.optJSONObject(j);
+                                if (tc != null && !tc.optBoolean("snipped", false)) {
+                                    hasFull = true;
+                                    break;
+                                }
+                            }
+                            if (!hasFull) continue;
+
+                            JSONObject userObj = tr.optJSONObject("user");
+                            String artistName = userObj != null ? userObj.optString("username", "").trim() : "";
+                            if (artistName.isEmpty()) artistName = "SoundCloud";
+
+                            String coverUrl = tr.optString("artwork_url", "").trim();
+                            if (coverUrl.isEmpty() && userObj != null) {
+                                coverUrl = userObj.optString("avatar_url", "").trim();
+                            }
+                            if (!coverUrl.isEmpty()) {
+                                coverUrl = coverUrl.replace("-large.", "-t500x500.");
+                            }
+                            int durationSec = (int) Math.round(tr.optLong("duration", 0L) / 1000.0);
+
+                            JSObject item = new JSObject();
+                            item.put("id", "ext-sc-" + id);
+                            item.put("title", title);
+                            item.put("artistName", artistName);
+                            item.put("durationSec", Math.max(1, durationSec));
+                            item.put("coverUrl", coverUrl);
+                            item.put("pageUrl", permalink);
+                            item.put("source", "soundcloud");
+                            results.put(item);
+                        }
+                    }
+                    break;
+                } catch (Throwable ignored) {}
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("results", results);
+            call.resolve(ret);
+        });
     }
 }

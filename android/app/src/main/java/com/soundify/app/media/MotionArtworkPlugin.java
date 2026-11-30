@@ -1661,6 +1661,58 @@ public class MotionArtworkPlugin extends Plugin {
         return ret;
     }
 
+    private static boolean containsWholeWordPhrase(String haystackNorm, String phraseNorm) {
+        if (haystackNorm == null || phraseNorm == null || haystackNorm.isEmpty() || phraseNorm.isEmpty()) {
+            return false;
+        }
+        if (haystackNorm.equals(phraseNorm)) {
+            return true;
+        }
+        return Pattern.compile("(^|\\s)" + Pattern.quote(phraseNorm) + "(\\s|$)").matcher(haystackNorm).find();
+    }
+
+    private static boolean verifyDeezerPlaylistForArtist(
+        long playlistId,
+        long targetDeezerArtistId,
+        String artist,
+        String artistNorm,
+        Map<String, String> headers
+    ) {
+        if (playlistId <= 0L) return false;
+        try {
+            String url = DEEZER_API_URL + "/playlist/" + playlistId + "/tracks?limit=12";
+            String body = httpGet(url, headers, 4000, 6000);
+            if (body == null || body.isEmpty()) return false;
+            JSONArray tracks = new JSONObject(body).optJSONArray("data");
+            if (tracks == null || tracks.length() == 0) return false;
+
+            int checked = 0;
+            int matched = 0;
+            for (int i = 0; i < tracks.length(); i++) {
+                JSONObject tr = tracks.optJSONObject(i);
+                if (tr == null) continue;
+                JSONObject artObj = tr.optJSONObject("artist");
+                if (artObj == null) continue;
+                long trackArtistId = artObj.optLong("id", 0L);
+                String trackArtistName = artObj.optString("name", "").trim();
+                if (trackArtistName.isEmpty() && trackArtistId <= 0L) continue;
+
+                checked++;
+                String trackArtistNorm = normalizeForMatch(trackArtistName);
+                boolean isMatch =
+                    (targetDeezerArtistId > 0L && trackArtistId == targetDeezerArtistId)
+                    || (!artistNorm.isEmpty() && trackArtistNorm.equals(artistNorm))
+                    || containsWholeWordPhrase(trackArtistNorm, artistNorm)
+                    || isArtistMatch(artist, splitArtists(trackArtistName));
+                if (isMatch) {
+                    matched++;
+                }
+            }
+            return checked >= 3 && matched >= 3 && (matched * 100 / checked) >= 40;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
     @PluginMethod
     public void lookupArtistProfile(PluginCall call) {
         final String rawArtist = call.getString("artist", "");
@@ -1824,7 +1876,7 @@ public class MotionArtworkPlugin extends Plugin {
                             if (plId <= 0L || plTitle.isEmpty() || nbTracks < 5) continue;
 
                             String plNorm = normalizeForMatch(plTitle);
-                            if (!plNorm.contains(cacheKey) && !isArtistMatch(artist, splitArtists(plTitle))) continue;
+                            if (!containsWholeWordPhrase(plNorm, cacheKey)) continue;
 
                             String cover = item.optString("picture_xl", "");
                             if (cover.isEmpty()) cover = item.optString("picture_big", "");
@@ -1856,9 +1908,14 @@ public class MotionArtworkPlugin extends Plugin {
                             return Integer.compare(sb, sa);
                         });
 
-                        int cap = Math.min(6, scoredPlaylists.size());
-                        for (int i = 0; i < cap; i++) {
-                            playlists.put(scoredPlaylists.get(i));
+                        int checkedCount = 0;
+                        for (int i = 0; i < scoredPlaylists.size() && checkedCount < 5 && playlists.length() < 4; i++) {
+                            JSONObject cand = scoredPlaylists.get(i);
+                            long candId = Long.parseLong(cand.optString("id", "0"));
+                            checkedCount++;
+                            if (verifyDeezerPlaylistForArtist(candId, deezerArtistId, artist, cacheKey, headers)) {
+                                playlists.put(cand);
+                            }
                         }
                     }
                 }

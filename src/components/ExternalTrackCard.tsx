@@ -28,12 +28,16 @@ interface ExternalTrackCardProps {
   track: Track;
   queue?: Track[];
   autoExpand?: boolean;
+  contextId?: string;
+  compact?: boolean;
 }
 
 export const ExternalTrackCard = memo(function ExternalTrackCard({
   track,
   queue = [],
   autoExpand = false,
+  contextId,
+  compact = false,
 }: ExternalTrackCardProps) {
   const { user, openAuthDialog } = useAuth();
   const { pickText, t } = useI18n();
@@ -103,7 +107,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           ? queue
           : [track, ...queue]
         : [track];
-    playTrack(track, effectiveQueue);
+    playTrack(track, effectiveQueue, 0, true, contextId);
   };
 
   const handleCardClick = () => {
@@ -114,7 +118,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           : [track, ...queue]
         : [track];
     if (!isCurrentPlaying) {
-      playTrack(track, effectiveQueue);
+      playTrack(track, effectiveQueue, 0, true, contextId);
     }
     if (autoExpand) {
       setExpanded(true);
@@ -251,8 +255,12 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           type="button"
           onClick={handlePlayButtonClick}
           aria-label={isCurrentPlaying ? t("pause") : t("play")}
-          className="sf-press flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-white shadow-sm cursor-pointer transition-transform"
-          style={{ backgroundColor: brandInfo.accent }}
+          className={`sf-press flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-full shadow-sm cursor-pointer transition-transform ${
+            compact && !isCurrent
+              ? "bg-black/[0.06] dark:bg-white/[0.1] text-slate-800 dark:text-white border border-black/[0.08] dark:border-white/[0.14]"
+              : "text-white"
+          }`}
+          style={compact && !isCurrent ? undefined : { backgroundColor: brandInfo.accent }}
         >
           {isCurrentPlaying ? (
             <PauseIcon size={17} weight="fill" aria-hidden="true" />

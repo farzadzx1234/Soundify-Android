@@ -54,6 +54,8 @@ interface YouTubeDirectNativePlugin {
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
+const GLOBAL_ACCESS_PERSIST_TTL_MS = 24 * 60 * 60 * 1000;
+const GLOBAL_ACCESS_STORAGE_KEY = "soundify_global_access_v1";
 
 interface CachedGlobalAccess {
   allowed: boolean;
@@ -64,9 +66,53 @@ interface CachedGlobalAccess {
 let cachedGlobalAccess: CachedGlobalAccess | null = null;
 let backgroundAccessRefreshInFlight = false;
 
+function readPersistedGlobalAccess(): CachedGlobalAccess | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage?.getItem(GLOBAL_ACCESS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedGlobalAccess>;
+    if (
+      parsed &&
+      typeof parsed.allowed === "boolean" &&
+      typeof parsed.checkedAt === "number" &&
+      Date.now() - parsed.checkedAt < GLOBAL_ACCESS_PERSIST_TTL_MS
+    ) {
+      return {
+        allowed: parsed.allowed,
+        checkedAt: parsed.checkedAt,
+        userId: typeof parsed.userId === "string" ? parsed.userId : undefined,
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function writePersistedGlobalAccess(entry: CachedGlobalAccess): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage?.setItem(GLOBAL_ACCESS_STORAGE_KEY, JSON.stringify(entry));
+  } catch {}
+}
+
+export function seedGlobalSearchAccess(allowed: boolean, userId?: string): void {
+  const entry: CachedGlobalAccess = {
+    allowed: Boolean(allowed),
+    checkedAt: Date.now(),
+    userId,
+  };
+  cachedGlobalAccess = entry;
+  writePersistedGlobalAccess(entry);
+}
+
 export function clearGlobalAccessCache(): void {
   cachedGlobalAccess = null;
   backgroundAccessRefreshInFlight = false;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage?.removeItem(GLOBAL_ACCESS_STORAGE_KEY);
+    } catch {}
+  }
 }
 
 function getYouTubeDirectNativePlugin(): YouTubeDirectNativePlugin | null {
@@ -99,6 +145,13 @@ export async function verifyGlobalSearchAccessFromServer(
   forceRefresh = false,
 ): Promise<boolean> {
   const now = Date.now();
+  if (!forceRefresh && !cachedGlobalAccess) {
+    const persisted = readPersistedGlobalAccess();
+    if (persisted) {
+      cachedGlobalAccess = persisted;
+    }
+  }
+
   if (!forceRefresh && cachedGlobalAccess) {
     if (now - cachedGlobalAccess.checkedAt < GLOBAL_ACCESS_CACHE_TTL_MS) {
       return cachedGlobalAccess.allowed;
@@ -108,11 +161,13 @@ export async function verifyGlobalSearchAccessFromServer(
         backgroundAccessRefreshInFlight = true;
         void fetchMe()
           .then((res) => {
-            cachedGlobalAccess = {
+            const nextEntry: CachedGlobalAccess = {
               allowed: hasGlobalSearchPrivilege(res?.user),
               checkedAt: Date.now(),
               userId: res?.user?.id,
             };
+            cachedGlobalAccess = nextEntry;
+            writePersistedGlobalAccess(nextEntry);
           })
           .catch(() => {})
           .finally(() => {
@@ -125,11 +180,13 @@ export async function verifyGlobalSearchAccessFromServer(
 
   const res = await fetchMe();
   const allowed = hasGlobalSearchPrivilege(res?.user);
-  cachedGlobalAccess = {
+  const nextEntry: CachedGlobalAccess = {
     allowed,
     checkedAt: now,
     userId: res?.user?.id,
   };
+  cachedGlobalAccess = nextEntry;
+  writePersistedGlobalAccess(nextEntry);
   return allowed;
 }
 

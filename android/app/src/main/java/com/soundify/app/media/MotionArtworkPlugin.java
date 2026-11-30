@@ -1,6 +1,7 @@
 package com.soundify.app.media;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -75,7 +76,10 @@ public class MotionArtworkPlugin extends Plugin {
     private static final int MAX_ASSEMBLE_SEGMENTS = 12;
     private static final int MAX_ASSEMBLE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_CACHED_MP4_FILES = 30;
-    private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
+    private static final String APPLE_JWT_PREFS = "soundify_apple_motion";
+    private static final String APPLE_PREF_JWT = "apple_jwt";
+    private static final String APPLE_PREF_EXP = "apple_jwt_exp";
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(3);
 
     private static final Pattern APPLE_ALBUM_ID_PATTERN = Pattern.compile("/album/(?:[^/]+/)?(\\d+)");
     private static final Pattern ARTIST_SUFFIX_PATTERN = Pattern.compile(
@@ -90,6 +94,7 @@ public class MotionArtworkPlugin extends Plugin {
     private static final Pattern JWT_PATTERN = Pattern.compile("ey[A-Za-z0-9_-]+\\.ey[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+");
     private static final Pattern JWT_EXP_PATTERN = Pattern.compile("\"exp\"\\s*:\\s*(\\d+)");
     private static final Pattern HLS_RES_PATTERN = Pattern.compile("RESOLUTION=(\\d+)x(\\d+)");
+    private static final Pattern HLS_BW_PATTERN = Pattern.compile("(?:AVERAGE-)?BANDWIDTH=(\\d+)");
     private static final Pattern HLS_MAP_URI_PATTERN = Pattern.compile("#EXT-X-MAP:[^\\n]*URI=\"([^\"]+)\"");
     private static final Pattern ARTIST_VIDEO_REGEX = Pattern.compile(
         "(?:motionArtistSquare1x1|motionArtistWide16x9|motionArtistFullscreen16x9).{0,600}?(https://[^\"\\\\\\s]+\\.m3u8)",
@@ -606,7 +611,29 @@ public class MotionArtworkPlugin extends Plugin {
         }
     }
 
-    private static String scanStreamForAppleJwt(String urlStr, Map<String, String> headers, Set<String> rejected, long now) throws Exception {
+    private static void saveAppleJwtToPrefs(Context ctx, String jwt, long expMs) {
+        if (ctx == null || jwt == null || jwt.isEmpty()) return;
+        try {
+            ctx.getSharedPreferences(APPLE_JWT_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(APPLE_PREF_JWT, jwt)
+                .putLong(APPLE_PREF_EXP, expMs)
+                .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static void clearAppleJwtInPrefs(Context ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.getSharedPreferences(APPLE_JWT_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(APPLE_PREF_JWT)
+                .remove(APPLE_PREF_EXP)
+                .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private static String scanStreamForAppleJwt(Context ctx, String urlStr, Map<String, String> headers, Set<String> rejected, long now) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
@@ -647,6 +674,7 @@ public class MotionArtworkPlugin extends Plugin {
                             if (hdr.contains("WebPlayKid") || payload.contains("AMPWebPlay")) {
                                 cachedAppleToken = jwt;
                                 appleTokenExpiresAtMs = expMs;
+                                saveAppleJwtToPrefs(ctx, jwt, expMs);
                                 return jwt;
                             }
                             if (fallbackJwt == null) {
@@ -661,6 +689,7 @@ public class MotionArtworkPlugin extends Plugin {
             if (fallbackJwt != null) {
                 cachedAppleToken = fallbackJwt;
                 appleTokenExpiresAtMs = fallbackExp;
+                saveAppleJwtToPrefs(ctx, fallbackJwt, fallbackExp);
                 return fallbackJwt;
             }
         } finally {
@@ -669,10 +698,22 @@ public class MotionArtworkPlugin extends Plugin {
         return null;
     }
 
-    private static synchronized String getAppleWebToken() {
+    private static synchronized String getAppleWebToken(Context ctx) {
         long now = System.currentTimeMillis();
         if (cachedAppleToken != null && now < appleTokenExpiresAtMs - 60_000L) {
             return cachedAppleToken;
+        }
+        if (ctx != null) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(APPLE_JWT_PREFS, Context.MODE_PRIVATE);
+                String savedJwt = prefs.getString(APPLE_PREF_JWT, null);
+                long savedExp = prefs.getLong(APPLE_PREF_EXP, 0L);
+                if (savedJwt != null && !savedJwt.isEmpty() && !rejectedAppleTokens.contains(savedJwt) && now < savedExp - 60_000L) {
+                    cachedAppleToken = savedJwt;
+                    appleTokenExpiresAtMs = savedExp;
+                    return savedJwt;
+                }
+            } catch (Throwable ignored) {}
         }
         if (now < appleRetryAfterMs) {
             return null;
@@ -695,7 +736,7 @@ public class MotionArtworkPlugin extends Plugin {
                 }
 
                 for (String path : scripts) {
-                    String found = scanStreamForAppleJwt("https://music.apple.com" + path, headers, rejectedAppleTokens, now);
+                    String found = scanStreamForAppleJwt(ctx, "https://music.apple.com" + path, headers, rejectedAppleTokens, now);
                     if (found != null) {
                         return found;
                     }
@@ -736,6 +777,10 @@ public class MotionArtworkPlugin extends Plugin {
             if (master == null || master.isEmpty()) return null;
 
             String[] masterLines = master.split("\\r?\\n");
+            String bestAvcMid = null;
+            int bestAvcMidBw = Integer.MAX_VALUE;
+            String bestAvcSmall = null;
+            int bestAvcSmallWidth = -1;
             String bestAvcUnder768 = null;
             int bestAvcUnder768Width = -1;
             String bestAvcUnder1080 = null;
@@ -767,11 +812,27 @@ public class MotionArtworkPlugin extends Plugin {
                         width = Integer.parseInt(rm.group(1));
                     } catch (Throwable ignored) {}
                 }
+                int bw = Integer.MAX_VALUE;
+                Matcher bm = HLS_BW_PATTERN.matcher(line);
+                if (bm.find()) {
+                    try {
+                        bw = Integer.parseInt(bm.group(1));
+                    } catch (Throwable ignored) {}
+                }
 
                 if (firstAny == null) firstAny = uri;
                 if (!isHevc && firstNonHevc == null) firstNonHevc = uri;
                 if (isAvc) {
                     if (bestAvcAny == null) bestAvcAny = uri;
+                    // Prefer ~486x486 lowest-bandwidth AVC SDR (~1.8 MB) for fast mobile startup
+                    if (width >= 450 && width <= 540 && bw < bestAvcMidBw) {
+                        bestAvcMidBw = bw;
+                        bestAvcMid = uri;
+                    }
+                    if (width >= 360 && width < 450 && width >= bestAvcSmallWidth) {
+                        bestAvcSmallWidth = width;
+                        bestAvcSmall = uri;
+                    }
                     if (width > 0 && width <= 768 && width >= bestAvcUnder768Width) {
                         bestAvcUnder768Width = width;
                         bestAvcUnder768 = uri;
@@ -783,10 +844,12 @@ public class MotionArtworkPlugin extends Plugin {
                 }
             }
 
-            String chosenVariant = bestAvcUnder768 != null ? bestAvcUnder768
+            String chosenVariant = bestAvcMid != null ? bestAvcMid
+                : (bestAvcSmall != null ? bestAvcSmall
+                : (bestAvcUnder768 != null ? bestAvcUnder768
                 : (bestAvcUnder1080 != null ? bestAvcUnder1080
                 : (bestAvcAny != null ? bestAvcAny
-                : (firstNonHevc != null ? firstNonHevc : firstAny)));
+                : (firstNonHevc != null ? firstNonHevc : firstAny)))));
 
             String variantUrl = cleanUrl;
             String variantBody = master;
@@ -910,7 +973,7 @@ public class MotionArtworkPlugin extends Plugin {
     }
 
     private static CacheEntry searchAppleMusic(Context ctx, String title, String artist, String album, boolean[] anyProviderResponded) {
-        String bearer = getAppleWebToken();
+        String bearer = getAppleWebToken(ctx);
         if (bearer == null || bearer.isEmpty()) return null;
 
         try {
@@ -943,6 +1006,7 @@ public class MotionArtworkPlugin extends Plugin {
                         if (bearer.equals(cachedAppleToken)) {
                             cachedAppleToken = null;
                             appleTokenExpiresAtMs = 0L;
+                            clearAppleJwtInPrefs(ctx);
                         }
                     }
                 }
@@ -1214,7 +1278,7 @@ public class MotionArtworkPlugin extends Plugin {
     }
 
     private static CacheEntry searchAppleMusicArtistViaAmpApi(Context ctx, String artist, boolean[] anyProviderResponded) {
-        String bearer = getAppleWebToken();
+        String bearer = getAppleWebToken(ctx);
         if (bearer == null || bearer.isEmpty()) return null;
 
         try {
@@ -1238,6 +1302,7 @@ public class MotionArtworkPlugin extends Plugin {
                         if (bearer.equals(cachedAppleToken)) {
                             cachedAppleToken = null;
                             appleTokenExpiresAtMs = 0L;
+                            clearAppleJwtInPrefs(ctx);
                         }
                     }
                 }
@@ -1318,9 +1383,9 @@ public class MotionArtworkPlugin extends Plugin {
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         IO_EXECUTOR.execute(() -> {
             boolean[] anyProviderResponded = new boolean[] { false };
-            CacheEntry entry = searchAppleMusic(appCtx, title, artist, album, anyProviderResponded);
+            CacheEntry entry = searchCommunityCanvas(appCtx, title, artist, album, anyProviderResponded);
             if (entry == null) {
-                entry = searchCommunityCanvas(appCtx, title, artist, album, anyProviderResponded);
+                entry = searchAppleMusic(appCtx, title, artist, album, anyProviderResponded);
             }
 
             if (entry != null) {

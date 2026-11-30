@@ -90,10 +90,12 @@ import {
   subscribeNativeAudioState,
 } from "@/lib/nativeAudioBridge";
 import {
+  hasGlobalSearchPrivilege,
   isYouTubeDirectAvailable,
   prefetchExternalStreamDirect,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
+  seedGlobalSearchAccess,
   verifyGlobalSearchAccessFromServer,
 } from "@/lib/youtubeDirect";
 import {
@@ -731,6 +733,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const { user } = useAuth();
+  useEffect(() => {
+    if (hasGlobalSearchPrivilege(user)) {
+      seedGlobalSearchAccess(true, user?.id);
+    }
+  }, [user]);
   const {
     deviceId,
     activeDeviceId,
@@ -1961,8 +1968,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       baseAudioSource?: string,
       targetStartSec?: number,
       forceWebAudio = false,
+      expectedReqId?: number,
     ): Promise<boolean> => {
-      const reqId = ++playRequestIdRef.current;
+      if (expectedReqId !== undefined && playRequestIdRef.current !== expectedReqId) {
+        return false;
+      }
+      const reqId = expectedReqId ?? ++playRequestIdRef.current;
       userPausedIntentRef.current = false;
       isRetryingPlayRef.current = true;
       setIsPlaying(true);
@@ -1995,11 +2006,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           candidateStreamUrl.startsWith("https://") ||
           isLocalNativeFile)
       ) {
+        if (playRequestIdRef.current !== reqId || userPausedIntentRef.current) {
+          isRetryingPlayRef.current = false;
+          isSettingSourceRef.current = false;
+          return false;
+        }
         try {
           isRetryingPlayRef.current = false;
           isSettingSourceRef.current = false;
           await startNativeStreamForTrack(track, candidateStreamUrl, desiredPos);
-          return true;
+          return playRequestIdRef.current === reqId;
         } catch {
           nativeAudioActiveRef.current = false;
           // Fall through cleanly to HTML5 <audio> if native bridge rejected
@@ -2377,7 +2393,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         delete fallbackCandidatesRef.current[normalizedTrack.id];
       }
 
+      const myPlaySeq = ++playRequestIdRef.current;
+      const isStalePlay = () => playRequestIdRef.current !== myPlaySeq;
+
       const matchedDownloadedId = await resolveDownloadedTrackIdAsync(normalizedTrack);
+      if (isStalePlay()) return;
       const localDeviceUri = resolveLocalDeviceAudioUri(normalizedTrack);
       const isDownloaded = Boolean(matchedDownloadedId || localDeviceUri);
       const offlineStorageId = matchedDownloadedId || normalizedTrack.id;
@@ -2437,6 +2457,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       try {
         await getApiTokenAsync();
       } catch {}
+      if (isStalePlay()) return;
 
       // Resolve audio source URL and offline cover if downloaded
       let audioSource = resolveMediaUrl(normalizedTrack.audioUrl);
@@ -2454,6 +2475,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           try {
             trackToPlay = await resolveSpotifyTrackStream(trackToPlay);
           } catch {}
+          if (isStalePlay()) return;
         }
         const canonical = extractCanonicalExternalUrl(trackToPlay.pageUrl || trackToPlay.audioUrl, trackToPlay.id);
         const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(trackToPlay.title, trackToPlay.artistName);
@@ -2488,6 +2510,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 verifyGlobalSearchAccessFromServer(() => api.me()),
                 resolveYouTubeStreamDirect(ytId),
               ]);
+              if (isStalePlay()) return;
               if (allowed && directYt?.url) {
                 directAudioSource = directYt.url;
                 if (directYt.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
@@ -2495,6 +2518,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } catch {}
+            if (isStalePlay()) return;
           } else if (
             canonical &&
             (canonical.includes("soundcloud.com/") || canonical.includes("api.soundcloud.com/tracks/"))
@@ -2504,6 +2528,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 verifyGlobalSearchAccessFromServer(() => api.me()),
                 resolveSoundCloudStreamDirect(canonical),
               ]);
+              if (isStalePlay()) return;
               if (allowed && directSc?.url) {
                 directAudioSource = directSc.url;
                 if (directSc.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
@@ -2511,6 +2536,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } catch {}
+            if (isStalePlay()) return;
           }
         }
 
@@ -2568,10 +2594,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             matchedDownloadedId ? getDownloadedTrackBlobUrl(offlineStorageId) : Promise.resolve(null),
             matchedDownloadedId ? getDownloadedCoverBlobUrl(offlineStorageId) : Promise.resolve(null),
           ]);
+          if (isStalePlay()) return;
           let resolvedBlobUrl = blobUrlRaw;
           let directRec: Awaited<ReturnType<typeof getDownloadedTrack>> = null;
           if (!resolvedBlobUrl && matchedDownloadedId) {
             directRec = await getDownloadedTrack(offlineStorageId).catch(() => null);
+            if (isStalePlay()) return;
             if (directRec?.audioBlob && directRec.audioBlob.size > 0 && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
               resolvedBlobUrl = URL.createObjectURL(directRec.audioBlob);
             }
@@ -2580,6 +2608,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (!nativeFileUri && isNativeAudioAvailable() && matchedDownloadedId) {
             if (!directRec) {
               directRec = await getDownloadedTrack(offlineStorageId).catch(() => null);
+              if (isStalePlay()) return;
             }
             if (
               directRec?.track?.audioUrl &&
@@ -2593,6 +2622,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 directRec.audioBlob,
                 directRec.coverBlob,
               ).catch(() => null);
+              if (isStalePlay()) return;
               const exportedUri = exported?.privateUri || exported?.uri;
               if (exportedUri) {
                 nativeFileUri = exportedUri;
@@ -2628,6 +2658,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 trackId: offlineStorageId,
                 audioUri: nativeFileUri || undefined,
               }));
+            if (isStalePlay()) return;
             if (fallbackCover) {
               trackToPlay = { ...trackToPlay, coverUrl: fallbackCover };
             }
@@ -2659,6 +2690,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           return src;
         }
       };
+
+      if (isStalePlay()) return;
 
       const isLocalNativeStream =
         Boolean(audioSource) &&
@@ -2767,7 +2800,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             ? !isPlayingRef.current || isBufferingRef.current
             : audio.paused || audio.readyState < 2 || isBufferingRef.current || Boolean(audio.error);
           if (needsAttempt) {
-            await attemptPlayWithRetry(audio, trackToPlay, isDownloaded, audioSource, startSec);
+            if (isStalePlay()) return;
+            await attemptPlayWithRetry(audio, trackToPlay, isDownloaded, audioSource, startSec, false, myPlaySeq);
           } else if (typeof startTime === "number" && startTime >= 0) {
             if (nativeAudioActiveRef.current) {
               void nativeAudioSeek(startSec);
@@ -2864,7 +2898,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      await attemptPlayWithRetry(audio, trackToPlay, isDownloaded, audioSource, startSec);
+      if (isStalePlay()) return;
+      await attemptPlayWithRetry(audio, trackToPlay, isDownloaded, audioSource, startSec, false, myPlaySeq);
+      if (isStalePlay()) return;
       void loadLyricsForTrack(track.id, false);
     },
     [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, initAudioGraph, loadLyricsForTrack, resetLyricsForTrackSwitch, sendRemoteCommand, setActiveDeviceId, shouldActAsRemoteController, t],
@@ -4216,8 +4252,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const isDownloaded = Boolean(resolveDownloadedTrackId(curr));
       if (isDownloaded || (!nativeAudioActiveRef.current && audio.src.startsWith("blob:"))) return false;
 
+      const fallbackSeq = playRequestIdRef.current;
+      const isStaleFallback = () =>
+        playRequestIdRef.current !== fallbackSeq ||
+        currentTrackRef.current?.id !== curr.id ||
+        userPausedIntentRef.current;
+
       const attempts = refreshAttemptsRef.current[curr.id] || 0;
-      if (attempts >= 5) return false;
+      if (attempts >= 2) return false;
       refreshAttemptsRef.current[curr.id] = attempts + 1;
 
       const tried = triedFallbackUrlsRef.current[curr.id] ?? (triedFallbackUrlsRef.current[curr.id] = new Set());
@@ -4240,6 +4282,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               cleanT || curr.title,
               cleanA || curr.artistName,
             );
+            if (isStaleFallback()) return false;
             if (refreshed.ok && (refreshed.audioUrl || refreshed.streamUrl)) {
               const rawRefreshed = refreshed.audioUrl
                 ? `${refreshed.audioUrl}${refreshed.audioUrl.includes("?") ? "&" : "?"}_t=${Date.now()}`
@@ -4249,6 +4292,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 audioUrl: rawRefreshed,
                 pageUrl: refreshed.canonicalUrl || curr.pageUrl || canonical,
               };
+              if (isStaleFallback()) return false;
               currentTrackRef.current = refreshedTrack;
               setCurrentTrack(refreshedTrack);
               updateTrackInQueue(refreshedTrack);
@@ -4272,6 +4316,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setIsBuffering(false);
                 isBufferingRef.current = false;
               }
+              if (isStaleFallback()) return false;
               setIsPlaying(true);
               isPlayingRef.current = true;
               broadcastLeaderState();
@@ -4281,6 +4326,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               return true;
             }
           } catch {}
+          if (isStaleFallback()) return false;
         }
 
         // Step 2: Populate & iterate verified cross-platform mirror queue (opposite provider prioritized)
@@ -4299,6 +4345,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             api.searchExternal(fallbackQuery, "soundcloud", 8),
             api.searchExternal(fallbackQuery, "youtube", 8),
           ]);
+          if (isStaleFallback()) return false;
 
           const scItems = scRes.status === "fulfilled" && scRes.value.results ? scRes.value.results : [];
           const ytItems = ytRes.status === "fulfilled" && ytRes.value.results ? ytRes.value.results : [];
@@ -4352,6 +4399,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const queueList = fallbackCandidatesRef.current[curr.id] || [];
         const nextCandidate = queueList.shift();
         if (nextCandidate) {
+          if (isStaleFallback()) return false;
           tried.add(nextCandidate.audioUrl);
           if (nextCandidate.pageUrl) tried.add(nextCandidate.pageUrl);
           const fallbackTrack: Track = {
@@ -4381,6 +4429,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setIsBuffering(false);
             isBufferingRef.current = false;
           }
+          if (isStaleFallback()) return false;
           setIsPlaying(true);
           isPlayingRef.current = true;
           broadcastLeaderState();
@@ -5482,6 +5531,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isBufferingRef.current = false;
         handlersRef.current.next(true);
       } else if (state.event === "error") {
+        if (typeof state.trackId === "string" && state.trackId && curr && state.trackId !== curr.id) {
+          return;
+        }
         setIsBuffering(false);
         isBufferingRef.current = false;
         if (curr && isExternalTrack(curr)) {
@@ -5500,26 +5552,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               return;
             }
           }
-          if (retryCount === 3) {
-            const rawHttp = resolveMediaUrl(curr.audioUrl);
-            const webAudio = getSingletonAudio();
-            if (
-              webAudio &&
-              rawHttp &&
-              (rawHttp.startsWith("http://") || rawHttp.startsWith("https://"))
-            ) {
-              nativeErrorRetryCountRef.current[curr.id] = retryCount + 1;
-              nativeAudioActiveRef.current = false;
-              void nativeAudioStop();
-              const resumePos = currentTimeRef.current > 3 ? currentTimeRef.current : 0;
-              isSettingSourceRef.current = true;
-              webAudio.src = rawHttp;
-              try { webAudio.load(); } catch {}
-              void attemptPlayWithRetry(webAudio, curr, false, rawHttp, resumePos, true);
-              return;
-            }
-          }
-          if (retryCount < 4) {
+          if (retryCount < 2) {
             nativeErrorRetryCountRef.current[curr.id] = retryCount + 1;
             const resumePos = currentTimeRef.current > 3 ? currentTimeRef.current : 0;
             void triggerExternalFallback(curr, resumePos).then((recovered) => {

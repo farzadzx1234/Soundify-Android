@@ -589,11 +589,6 @@ export function LiquidGlassNowPlaying() {
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
-  const [heroCoverMetrics, setHeroCoverMetrics] = useState<{
-    url: string;
-    width: number;
-    height: number;
-  } | null>(null);
 
   const containerRef = useRef<HTMLDialogElement>(null);
   const isClosingRef = useRef(false);
@@ -968,27 +963,6 @@ export function LiquidGlassNowPlaying() {
     prev();
   }, [prev]);
 
-  useEffect(() => {
-    const coverUrl = currentTrack?.coverUrl;
-    if (!coverUrl || !expanded) return;
-    let alive = true;
-    const probeImg = new window.Image();
-    probeImg.onload = () => {
-      if (!alive) return;
-      if (probeImg.naturalWidth > 0 && probeImg.naturalHeight > 0) {
-        setHeroCoverMetrics({
-          url: coverUrl,
-          width: probeImg.naturalWidth,
-          height: probeImg.naturalHeight,
-        });
-      }
-    };
-    probeImg.src = coverUrl;
-    return () => {
-      alive = false;
-    };
-  }, [currentTrack?.coverUrl, expanded]);
-
   if (!expanded || !currentTrack) return null;
 
   const title = pickText(currentTrack.title, currentTrack.titleFa);
@@ -1001,15 +975,6 @@ export function LiquidGlassNowPlaying() {
       : buildPaletteFromHex(currentTrack.accentColor);
   const isExplicit = detectTrackExplicit(currentTrack, lyrics);
   const isYtLetterboxCover = /\/vi\/[^/]+\/(?:hqdefault|sddefault)\.jpg/i.test(currentTrack.coverUrl || "");
-  const matchedHeroMetrics =
-    heroCoverMetrics && heroCoverMetrics.url === currentTrack.coverUrl ? heroCoverMetrics : null;
-  const heroAspectRatio = matchedHeroMetrics
-    ? matchedHeroMetrics.width / Math.max(1, matchedHeroMetrics.height)
-    : 1;
-  const isSmallHeroCover =
-    !isYtLetterboxCover && Boolean(matchedHeroMetrics && matchedHeroMetrics.width < 420 && heroAspectRatio <= 1.22);
-  const isLandscapeHeroCover =
-    !isYtLetterboxCover && Boolean(matchedHeroMetrics && heroAspectRatio > 1.22);
 
   const effectiveLiked =
     optimisticLike && optimisticLike.trackId === currentTrack.id
@@ -1697,71 +1662,23 @@ export function LiquidGlassNowPlaying() {
                             : "sf-lg-track-next"
                       }`}
                     >
-                      {(isYtLetterboxCover || isSmallHeroCover || isLandscapeHeroCover) && (
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 z-0 overflow-hidden [&>div]:!aspect-auto [&>div]:!bg-transparent"
-                        >
-                          <OptimizedTrackImage
-                            src={currentTrack.coverUrl}
-                            trackId={currentTrack.id}
-                            trackTitle={currentTrack.title}
-                            artistName={currentTrack.artistName}
-                            pageUrl={currentTrack.pageUrl}
-                            alt=""
-                            className="h-full w-full object-cover scale-115 blur-2xl opacity-75 saturate-125"
-                          />
-                        </div>
-                      )}
-                      {isSmallHeroCover || isLandscapeHeroCover ? (
-                        <div className="relative z-[1] flex h-full w-full items-center justify-center px-6 pt-11 pb-10">
-                          <div
-                            className={`relative overflow-hidden rounded-2xl shadow-[0_20px_48px_rgba(0,0,0,0.45)] ring-1 ring-white/15 ${
-                              isLandscapeHeroCover
-                                ? "w-full max-h-[34dvh] aspect-video"
-                                : "w-full max-w-[290px] aspect-square"
-                            }`}
-                          >
-                            <OptimizedTrackImage
-                              src={currentTrack.coverUrl}
-                              trackId={currentTrack.id}
-                              trackTitle={currentTrack.title}
-                              artistName={currentTrack.artistName}
-                              pageUrl={currentTrack.pageUrl}
-                              alt={title}
-                              priority
-                              className={`h-full w-full ${
-                                isLandscapeHeroCover ? "object-contain" : "object-cover object-center"
-                              }`}
-                            />
-                            <MotionCoverOverlay
-                              track={currentTrack}
-                              active={expanded && mobileTab === "hero"}
-                              playing={isPlaying}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <OptimizedTrackImage
-                            src={currentTrack.coverUrl}
-                            trackId={currentTrack.id}
-                            trackTitle={currentTrack.title}
-                            artistName={currentTrack.artistName}
-                            pageUrl={currentTrack.pageUrl}
-                            alt={title}
-                            priority
-                            className={`relative z-[1] h-full w-full object-cover object-center ${
-                              isYtLetterboxCover ? "scale-[1.24]" : ""
-                            }`}
-                          />
-                          <MotionCoverOverlay
-                            track={currentTrack}
-                            active={expanded && mobileTab === "hero"}
-                            playing={isPlaying}
-                          />
-                        </>
-                      )}
+                      <OptimizedTrackImage
+                        src={currentTrack.coverUrl}
+                        trackId={currentTrack.id}
+                        trackTitle={currentTrack.title}
+                        artistName={currentTrack.artistName}
+                        pageUrl={currentTrack.pageUrl}
+                        alt={title}
+                        priority
+                        className={`relative z-[1] h-full w-full object-cover object-center ${
+                          isYtLetterboxCover ? "scale-[1.35]" : ""
+                        }`}
+                      />
+                      <MotionCoverOverlay
+                        track={currentTrack}
+                        active={expanded && mobileTab === "hero"}
+                        playing={isPlaying}
+                      />
                     </div>
                     {/* Deep top/bottom ambient dissolve so covers melt seamlessly into controls */}
                     <div

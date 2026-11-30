@@ -62,17 +62,25 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   }, []);
 
   const trackId = track?.id || "";
+  const trackTitle = track?.title || "";
+  const trackArtist = track?.artistName || "";
+  const trackAlbum = track?.album || "";
   const shouldLoad = Boolean(track && trackId && active && enabled && inForeground && failedTrackId !== trackId);
   const shouldPlay = Boolean(shouldLoad && (playing ?? active));
 
   useEffect(() => {
-    if (!shouldLoad || !track) return;
+    if (!shouldLoad || !trackId || !trackTitle || !trackArtist) return;
     let alive = true;
     const timer = setTimeout(() => {
-      void lookupMotionArtwork(track).then((res) => {
+      void lookupMotionArtwork({
+        id: trackId,
+        title: trackTitle,
+        artistName: trackArtist,
+        album: trackAlbum,
+      } as Track).then((res) => {
         if (!alive) return;
         if (res.found && res.url) {
-          setResolved({ trackId: track.id, url: res.url });
+          setResolved({ trackId, url: res.url });
         }
       });
     }, 120);
@@ -80,7 +88,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       alive = false;
       clearTimeout(timer);
     };
-  }, [shouldLoad, track]);
+  }, [shouldLoad, trackId, trackTitle, trackArtist, trackAlbum]);
 
   const videoUrl = shouldLoad && resolved?.trackId === trackId ? resolved.url : "";
   const isVideoReady = Boolean(videoUrl && playingTrackId === trackId);

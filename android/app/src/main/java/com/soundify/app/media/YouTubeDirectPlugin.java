@@ -13,6 +13,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -45,16 +46,23 @@ import java.util.regex.Pattern;
 public class YouTubeDirectPlugin extends Plugin {
 
     private static final long STREAM_CACHE_TTL_MS = 2L * 60L * 60L * 1000L; // 2 hours
+    private static final long VISITOR_DATA_TTL_MS = 6L * 60L * 60L * 1000L; // 6 hours
     private static final long SC_STREAM_CACHE_TTL_MS = 25L * 60L * 1000L; // 25 minutes
     private static final long SC_CLIENT_ID_TTL_MS = 24L * 60L * 60L * 1000L; // 24 hours
+
+    private static final String YT_PREFS_NAME = "soundify_yt_direct";
+    private static final String YT_PREF_VISITOR_DATA = "visitor_data";
+    private static final String YT_PREF_VISITOR_AT = "visitor_at_ms";
+
     private static final String SC_PREFS_NAME = "soundify_sc_direct";
     private static final String SC_PREF_CLIENT_ID = "client_id";
     private static final String SC_PREF_FETCHED_AT = "fetched_at_ms";
+    private static final String FALLBACK_SC_CLIENT_ID = "9jxFKcjbLJBh4lVn35d7CIMYIGb6OboF";
 
     private static final String WEB_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(4);
 
     private static final Pattern SC_ASSET_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"'\\s]+\\.js");
     private static final Pattern SC_CLIENT_ID_QUOTE = Pattern.compile("client_id\\s*[:=]\\s*\"([a-zA-Z0-9]{20,40})\"");
@@ -125,6 +133,9 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final ConcurrentHashMap<String, CachedSoundCloudStream> SC_STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, String> STREAM_UA_BY_URL = new ConcurrentHashMap<>();
     private static final Set<String> INFLIGHT_PREFETCH = ConcurrentHashMap.newKeySet();
+
+    private static volatile String cachedVisitorData = null;
+    private static volatile long visitorDataFetchedAtMs = 0L;
 
     private static volatile String cachedScClientId = null;
     private static volatile long scClientIdFetchedAtMs = 0L;
@@ -203,38 +214,7 @@ public class YouTubeDirectPlugin extends Plugin {
             "Quest 3",
             "31"
         ),
-        new InnerTubeClientProfile(
-            "IOS",
-            "21.26.4",
-            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            "iOS",
-            "18.3.2.22D82",
-            "Apple",
-            "iPhone16,2",
-            null
-        ),
-        new InnerTubeClientProfile(
-            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            "2.0",
-            WEB_USER_AGENT,
-            "Windows",
-            "10.0",
-            "Microsoft",
-            "Edge",
-            null
-        ),
     };
-
-    @Override
-    public void load() {
-        super.load();
-        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
-        IO_EXECUTOR.execute(() -> {
-            try {
-                getSoundCloudClientId(appCtx, false);
-            } catch (Throwable ignored) {}
-        });
-    }
 
     private static String normalizeDigits(String s) {
         if (s == null) return "";
@@ -363,6 +343,46 @@ public class YouTubeDirectPlugin extends Plugin {
         }
     }
 
+    private static String scanStreamForSoundCloudClientId(String urlStr) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", WEB_USER_AGENT);
+            conn.setRequestProperty("Accept", "*/*");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return null;
+
+            String tail = "";
+            try (InputStream is = new BufferedInputStream(conn.getInputStream())) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    String chunk = tail + new String(buf, 0, n, StandardCharsets.UTF_8);
+                    Matcher qm = SC_CLIENT_ID_QUOTE.matcher(chunk);
+                    if (qm.find()) {
+                        return qm.group(1);
+                    }
+                    Matcher uqm = SC_CLIENT_ID_QUERY.matcher(chunk);
+                    if (uqm.find()) {
+                        return uqm.group(1);
+                    }
+                    tail = chunk.length() > 256 ? chunk.substring(chunk.length() - 256) : chunk;
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+        return null;
+    }
+
     private static String postJson(
         String endpoint,
         JSONObject payload,
@@ -421,6 +441,64 @@ public class YouTubeDirectPlugin extends Plugin {
         }
     }
 
+    private static synchronized String getYouTubeVisitorData(Context ctx, boolean forceRefresh) {
+        long now = System.currentTimeMillis();
+        if (!forceRefresh && cachedVisitorData != null && (now - visitorDataFetchedAtMs) < VISITOR_DATA_TTL_MS) {
+            return cachedVisitorData;
+        }
+        if (!forceRefresh && ctx != null) {
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(YT_PREFS_NAME, Context.MODE_PRIVATE);
+                String saved = prefs.getString(YT_PREF_VISITOR_DATA, null);
+                long savedAt = prefs.getLong(YT_PREF_VISITOR_AT, 0L);
+                if (saved != null && !saved.isEmpty() && (now - savedAt) < VISITOR_DATA_TTL_MS) {
+                    cachedVisitorData = saved;
+                    visitorDataFetchedAtMs = savedAt;
+                    return saved;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            JSONObject client = new JSONObject();
+            client.put("clientName", "ANDROID_VR");
+            client.put("clientVersion", "1.65.10");
+            client.put("hl", "en");
+            client.put("gl", "US");
+            JSONObject context = new JSONObject();
+            context.put("client", client);
+            JSONObject body = new JSONObject();
+            body.put("context", context);
+
+            String raw = postJson(
+                "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
+                body,
+                DEFAULT_VR_USER_AGENT,
+                null,
+                5000,
+                6000
+            );
+            JSONObject json = new JSONObject(raw);
+            JSONObject respCtx = json.optJSONObject("responseContext");
+            String fresh = respCtx != null ? respCtx.optString("visitorData", "").trim() : "";
+            if (!fresh.isEmpty()) {
+                cachedVisitorData = fresh;
+                visitorDataFetchedAtMs = now;
+                if (ctx != null) {
+                    try {
+                        ctx.getSharedPreferences(YT_PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(YT_PREF_VISITOR_DATA, fresh)
+                            .putLong(YT_PREF_VISITOR_AT, now)
+                            .apply();
+                    } catch (Throwable ignored) {}
+                }
+                return fresh;
+            }
+        } catch (Throwable ignored) {}
+        return cachedVisitorData;
+    }
+
     @PluginMethod
     public void search(PluginCall call) {
         String query = call.getString("query", "");
@@ -450,7 +528,6 @@ public class YouTubeDirectPlugin extends Plugin {
                 JSONObject body = new JSONObject();
                 body.put("context", context);
                 body.put("query", cleanQuery);
-                // Filter results to videos only
                 body.put("params", "EgIQAQ%3D%3D");
 
                 Map<String, String> headers = new java.util.HashMap<>();
@@ -490,7 +567,6 @@ public class YouTubeDirectPlugin extends Plugin {
                     String lengthText = extractTextField(vr.optJSONObject("lengthText"));
                     int durationSec = parseDurationTextSec(lengthText);
                     if (durationSec <= 0) {
-                        // Skip livestreams without finite duration or short junk when no duration text
                         continue;
                     }
 
@@ -568,15 +644,15 @@ public class YouTubeDirectPlugin extends Plugin {
         if (!isAudio) return -1;
 
         int score = bitrate / 1000;
-        if (itag == 140) score += 20000;      // AAC M4A ~128kbps - fastest startup & ExoPlayer native
-        else if (itag == 141) score += 19000; // AAC M4A ~256kbps
-        else if (itag == 139) score += 16000; // AAC M4A ~48kbps
+        if (itag == 140) score += 20000;
+        else if (itag == 141) score += 19000;
+        else if (itag == 139) score += 16000;
         else if (mime.contains("audio/mp4")) score += 15000;
-        else if (itag == 251) score += 12000; // Opus webm
+        else if (itag == 251) score += 12000;
         else if (itag == 250) score += 11000;
         else if (itag == 249) score += 10000;
         else if (mime.contains("audio/webm")) score += 9000;
-        else if (!adaptive && itag == 18) score += 1000; // Last resort muxed MP4
+        else if (!adaptive && itag == 18) score += 1000;
         return score;
     }
 
@@ -614,104 +690,116 @@ public class YouTubeDirectPlugin extends Plugin {
         return best;
     }
 
-    private static CachedStream resolveWithProfile(String videoId, InnerTubeClientProfile profile) throws Exception {
-        JSONObject client = new JSONObject();
-        client.put("clientName", profile.clientName);
-        client.put("clientVersion", profile.clientVersion);
-        client.put("userAgent", profile.userAgent);
-        client.put("osName", profile.osName);
-        client.put("osVersion", profile.osVersion);
-        client.put("deviceMake", profile.deviceMake);
-        client.put("deviceModel", profile.deviceModel);
-        if (profile.androidSdkVersion != null) {
-            client.put("androidSdkVersion", Integer.parseInt(profile.androidSdkVersion));
-        }
-        client.put("hl", "en");
-        client.put("gl", "US");
+    private static CachedStream resolveWithProfile(
+        Context ctx,
+        String videoId,
+        InnerTubeClientProfile profile,
+        String initialVisitorData
+    ) throws Exception {
+        String visitorData = initialVisitorData;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            JSONObject client = new JSONObject();
+            client.put("clientName", profile.clientName);
+            client.put("clientVersion", profile.clientVersion);
+            client.put("userAgent", profile.userAgent);
+            client.put("osName", profile.osName);
+            client.put("osVersion", profile.osVersion);
+            client.put("deviceMake", profile.deviceMake);
+            client.put("deviceModel", profile.deviceModel);
+            if (profile.androidSdkVersion != null) {
+                client.put("androidSdkVersion", Integer.parseInt(profile.androidSdkVersion));
+            }
+            if (visitorData != null && !visitorData.isEmpty()) {
+                client.put("visitorData", visitorData);
+            }
+            client.put("hl", "en");
+            client.put("gl", "US");
 
-        JSONObject context = new JSONObject();
-        context.put("client", client);
+            JSONObject context = new JSONObject();
+            context.put("client", client);
 
-        JSONObject body = new JSONObject();
-        body.put("context", context);
-        body.put("videoId", videoId);
-        body.put("contentCheckOk", true);
-        body.put("racyCheckOk", true);
+            JSONObject body = new JSONObject();
+            body.put("context", context);
+            body.put("videoId", videoId);
+            body.put("contentCheckOk", true);
+            body.put("racyCheckOk", true);
 
-        Map<String, String> headers = new java.util.HashMap<>();
-        if ("IOS".equals(profile.clientName)) {
-            headers.put("X-YouTube-Client-Name", "5");
-        } else if ("TVHTML5_SIMPLY_EMBEDDED_PLAYER".equals(profile.clientName)) {
-            headers.put("Origin", "https://www.youtube.com");
-            headers.put("X-YouTube-Client-Name", "85");
-            JSONObject tp = new JSONObject();
-            tp.put("embedUrl", "https://www.youtube.com/");
-            body.put("thirdParty", tp);
-        } else {
+            Map<String, String> headers = new java.util.HashMap<>();
             headers.put("X-YouTube-Client-Name", "28");
-        }
-        headers.put("X-YouTube-Client-Version", profile.clientVersion);
+            headers.put("X-YouTube-Client-Version", profile.clientVersion);
+            if (visitorData != null && !visitorData.isEmpty()) {
+                headers.put("X-Goog-Visitor-Id", visitorData);
+            }
 
-        String raw = postJson(
-            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-            body,
-            profile.userAgent,
-            headers,
-            6000,
-            8000
-        );
-        JSONObject json = new JSONObject(raw);
-        JSONObject playability = json.optJSONObject("playabilityStatus");
-        if (playability != null) {
-            String status = playability.optString("status", "").trim();
+            String raw = postJson(
+                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                body,
+                profile.userAgent,
+                headers,
+                6000,
+                8000
+            );
+            JSONObject json = new JSONObject(raw);
+            JSONObject playability = json.optJSONObject("playabilityStatus");
+            String status = playability != null ? playability.optString("status", "").trim() : "";
+
+            if ("LOGIN_REQUIRED".equalsIgnoreCase(status) && attempt == 0) {
+                String refreshed = getYouTubeVisitorData(ctx, true);
+                if (refreshed != null && !refreshed.isEmpty() && !refreshed.equals(visitorData)) {
+                    visitorData = refreshed;
+                    continue;
+                }
+                return null;
+            }
             if (!status.isEmpty() && !"OK".equalsIgnoreCase(status)) {
                 return null;
             }
-        }
 
-        JSONObject streamingData = json.optJSONObject("streamingData");
-        JSONObject bestFmt = pickBestAudioFormat(streamingData);
-        if (bestFmt == null) {
-            return null;
-        }
+            JSONObject streamingData = json.optJSONObject("streamingData");
+            JSONObject bestFmt = pickBestAudioFormat(streamingData);
+            if (bestFmt == null) {
+                return null;
+            }
 
-        String streamUrl = bestFmt.optString("url", "").trim();
-        if (streamUrl.isEmpty() || !streamUrl.startsWith("http")) {
-            return null;
-        }
-        String rawMime = bestFmt.optString("mimeType", "audio/mp4");
-        String mimeType = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
-        int bitrate = bestFmt.optInt("bitrate", 128000);
-        long contentLength = 0L;
-        try {
-            String clStr = bestFmt.optString("contentLength", "0");
-            contentLength = Long.parseLong(clStr);
-        } catch (NumberFormatException ignored) {}
+            String streamUrl = bestFmt.optString("url", "").trim();
+            if (streamUrl.isEmpty() || !streamUrl.startsWith("http")) {
+                return null;
+            }
+            String rawMime = bestFmt.optString("mimeType", "audio/mp4");
+            String mimeType = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
+            int bitrate = bestFmt.optInt("bitrate", 128000);
+            long contentLength = 0L;
+            try {
+                String clStr = bestFmt.optString("contentLength", "0");
+                contentLength = Long.parseLong(clStr);
+            } catch (NumberFormatException ignored) {}
 
-        JSONObject videoDetails = json.optJSONObject("videoDetails");
-        String title = videoDetails != null ? videoDetails.optString("title", "") : "";
-        String artist = videoDetails != null ? videoDetails.optString("author", "") : "";
-        int durationSec = videoDetails != null ? videoDetails.optInt("lengthSeconds", 0) : 0;
-        if (durationSec <= 0) {
-            long approxMs = bestFmt.optLong("approxDurationMs", 0L);
-            if (approxMs > 0L) durationSec = (int) Math.round(approxMs / 1000.0);
-        }
-        String coverUrl = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+            JSONObject videoDetails = json.optJSONObject("videoDetails");
+            String title = videoDetails != null ? videoDetails.optString("title", "") : "";
+            String artist = videoDetails != null ? videoDetails.optString("author", "") : "";
+            int durationSec = videoDetails != null ? videoDetails.optInt("lengthSeconds", 0) : 0;
+            if (durationSec <= 0) {
+                long approxMs = bestFmt.optLong("approxDurationMs", 0L);
+                if (approxMs > 0L) durationSec = (int) Math.round(approxMs / 1000.0);
+            }
+            String coverUrl = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
 
-        return new CachedStream(
-            streamUrl,
-            mimeType.isEmpty() ? "audio/mp4" : mimeType,
-            bitrate,
-            contentLength,
-            durationSec,
-            profile.userAgent,
-            title,
-            artist,
-            coverUrl
-        );
+            return new CachedStream(
+                streamUrl,
+                mimeType.isEmpty() ? "audio/mp4" : mimeType,
+                bitrate,
+                contentLength,
+                durationSec,
+                profile.userAgent,
+                title,
+                artist,
+                coverUrl
+            );
+        }
+        return null;
     }
 
-    private static CachedStream resolveYouTubeInternal(String videoId, boolean forceRefresh) {
+    private static CachedStream resolveYouTubeInternal(Context ctx, String videoId, boolean forceRefresh) {
         if (!forceRefresh) {
             CachedStream cached = STREAM_CACHE.get(videoId);
             if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
@@ -722,12 +810,13 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
 
+        final String visitorData = getYouTubeVisitorData(ctx, false);
         CachedStream resolved = null;
         CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(IO_EXECUTOR);
         List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
 
         for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
-            futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(videoId, profile)));
+            futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
         }
 
         try {
@@ -776,6 +865,12 @@ public class YouTubeDirectPlugin extends Plugin {
             } catch (Throwable ignored) {}
         }
 
+        if (!forceRefresh) {
+            cachedScClientId = FALLBACK_SC_CLIENT_ID;
+            scClientIdFetchedAtMs = now;
+            return cachedScClientId;
+        }
+
         try {
             String html = getText("https://soundcloud.com", WEB_USER_AGENT, null, 6000, 8000);
             Set<String> assetUrlsSet = new LinkedHashSet<>();
@@ -787,32 +882,24 @@ public class YouTubeDirectPlugin extends Plugin {
             int checked = 0;
             for (int i = assetUrls.size() - 1; i >= 0 && checked < 4; i--) {
                 checked++;
-                try {
-                    String js = getText(assetUrls.get(i), WEB_USER_AGENT, null, 6000, 8000);
-                    Matcher qm = SC_CLIENT_ID_QUOTE.matcher(js);
-                    String foundId = qm.find() ? qm.group(1) : null;
-                    if (foundId == null) {
-                        Matcher uqm = SC_CLIENT_ID_QUERY.matcher(js);
-                        if (uqm.find()) foundId = uqm.group(1);
+                String foundId = scanStreamForSoundCloudClientId(assetUrls.get(i));
+                if (foundId != null && !foundId.isEmpty()) {
+                    cachedScClientId = foundId;
+                    scClientIdFetchedAtMs = now;
+                    if (ctx != null) {
+                        try {
+                            ctx.getSharedPreferences(SC_PREFS_NAME, Context.MODE_PRIVATE)
+                                .edit()
+                                .putString(SC_PREF_CLIENT_ID, foundId)
+                                .putLong(SC_PREF_FETCHED_AT, now)
+                                .apply();
+                        } catch (Throwable ignored) {}
                     }
-                    if (foundId != null && !foundId.isEmpty()) {
-                        cachedScClientId = foundId;
-                        scClientIdFetchedAtMs = now;
-                        if (ctx != null) {
-                            try {
-                                ctx.getSharedPreferences(SC_PREFS_NAME, Context.MODE_PRIVATE)
-                                    .edit()
-                                    .putString(SC_PREF_CLIENT_ID, foundId)
-                                    .putLong(SC_PREF_FETCHED_AT, now)
-                                    .apply();
-                            } catch (Throwable ignored) {}
-                        }
-                        return foundId;
-                    }
-                } catch (Throwable ignored) {}
+                    return foundId;
+                }
             }
         } catch (Throwable ignored) {}
-        return cachedScClientId;
+        return cachedScClientId != null ? cachedScClientId : FALLBACK_SC_CLIENT_ID;
     }
 
     private static CachedSoundCloudStream resolveSoundCloudInternal(Context ctx, String targetUrl, boolean forceRefresh) {
@@ -967,8 +1054,9 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
 
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         IO_EXECUTOR.execute(() -> {
-            CachedStream resolved = resolveYouTubeInternal(videoId, forceRefresh);
+            CachedStream resolved = resolveYouTubeInternal(appCtx, videoId, forceRefresh);
             if (resolved == null) {
                 call.reject("YT_DIRECT_RESOLVE_FAILED: No playable audio format");
                 return;
@@ -1044,7 +1132,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 && INFLIGHT_PREFETCH.add("yt:" + videoId)) {
                 IO_EXECUTOR.execute(() -> {
                     try {
-                        resolveYouTubeInternal(videoId, false);
+                        resolveYouTubeInternal(appCtx, videoId, false);
                     } finally {
                         INFLIGHT_PREFETCH.remove("yt:" + videoId);
                     }

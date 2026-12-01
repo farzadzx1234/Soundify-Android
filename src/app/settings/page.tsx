@@ -101,7 +101,18 @@ export default function SettingsPage() {
 
   const [highQuality, handleToggleHighQuality] = useLocalStorageBool("soundify_hq", true);
   const [offlineCache, handleToggleOfflineCache] = useLocalStorageBool("soundify_offline_cache", true);
-  const [carLiveLyrics, handleToggleCarLiveLyrics] = useLocalStorageBool("soundify_car_live_lyrics", true);
+  const [carLiveLyrics, setCarLiveLyricsStorage] = useLocalStorageBool("soundify_car_live_lyrics", true);
+  const isAndroidMounted = useSyncExternalStore(
+    () => () => {},
+    () => isAndroidNative(),
+    () => false,
+  );
+  const handleToggleCarLiveLyrics = (nextVal: boolean) => {
+    setCarLiveLyricsStorage(nextVal);
+    try {
+      window.dispatchEvent(new CustomEvent("soundify-car-lyrics-changed", { detail: { enabled: nextVal } }));
+    } catch {}
+  };
   const autoMixEnabled = useAutoMixEnabled();
   const motionArtworkEnabled = useMotionArtworkEnabled();
 
@@ -199,7 +210,7 @@ export default function SettingsPage() {
     setAdminUsersLoading(true);
     try {
       const res = await api.adminGetUsers({ limit: 50 });
-      setAdminUsers(res.users);
+      setAdminUsers(Array.isArray(res?.users) ? res.users : []);
     } catch {
       // Ignore
     } finally {
@@ -213,7 +224,7 @@ export default function SettingsPage() {
       api
         .adminGetUsers({ limit: 50 })
         .then((res) => {
-          if (active) setAdminUsers(res.users);
+          if (active) setAdminUsers(Array.isArray(res?.users) ? res.users : []);
         })
         .catch(() => {});
     }
@@ -812,7 +823,7 @@ export default function SettingsPage() {
             />
           </div>
 
-          {isAndroidNative() && (
+          {isAndroidMounted && (
             <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
               <div className="flex items-center gap-3 min-w-0">
                 <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-600 text-white shadow-sm shrink-0">

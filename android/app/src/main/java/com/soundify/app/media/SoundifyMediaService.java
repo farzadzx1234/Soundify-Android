@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.28";
-    private static final String APP_VERSION_HEADER = "1.1.28";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.29";
+    private static final String APP_VERSION_HEADER = "1.1.29";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -138,11 +138,25 @@ public class SoundifyMediaService extends Service {
         }
     }
 
+    private static final long MIN_CAR_LYRIC_INTERVAL_MS = 3800L;
+    private static final long PLAYBACK_STATE_HEARTBEAT_MS = 5000L;
+    private static final long BLUETOOTH_STATE_CACHE_TTL_MS = 4000L;
+    private static final int MAX_CAR_LYRIC_LENGTH = 64;
+    private static final int MAX_AVRCP_META_LENGTH = 96;
+
     private List<NativeLyricLine> nativeSyncedLyrics = new ArrayList<>();
     private String nativeSyncedLyricsTrackId = "";
     private long nativeLyricsOffsetMs = 0L;
     private volatile boolean carLiveLyricsEnabled = true;
     private volatile String nativeLyricsFetchingTrackId = "";
+    private long lastCarLyricPushElapsedMs = 0L;
+    private long lastBluetoothCheckElapsedMs = 0L;
+    private boolean cachedBluetoothConnected = false;
+    private boolean playbackStateForceNext = true;
+    private boolean lastPushedPlaybackPlaying = false;
+    private double lastPushedPlaybackRate = 1.0;
+    private long lastPushedPlaybackPosMs = -1L;
+    private long lastPushedPlaybackElapsedMs = 0L;
     private final Map<String, List<NativeLyricLine>> nativeLyricsCacheByTrackId =
         new LinkedHashMap<String, List<NativeLyricLine>>(32, 0.75f, true) {
             @Override
@@ -1934,6 +1948,8 @@ public class SoundifyMediaService extends Service {
         if (trackChanged || coverChanged) {
             if (trackChanged) {
                 this.currentCarLyricLine = "";
+                this.lastCarLyricPushElapsedMs = 0L;
+                this.playbackStateForceNext = true;
                 this.nativeSyncedLyricsTrackId = safeTrackId;
                 List<NativeLyricLine> cachedLines;
                 synchronized (nativeLyricsCacheByTrackId) {
@@ -1951,11 +1967,11 @@ public class SoundifyMediaService extends Service {
             }
             this.cachedArtworkBitmap = null;
             artworkRequestSeq.incrementAndGet();
-            applyMediaMetadata();
+            applyMediaMetadata(false);
             updateNotification();
             loadArtworkAsync(this.currentCoverUrl);
         } else {
-            applyMediaMetadata();
+            applyMediaMetadata(false);
             updateNotification();
         }
     }
@@ -1968,6 +1984,7 @@ public class SoundifyMediaService extends Service {
         this.carLiveLyricsEnabled = enabled;
         this.nativeLyricsOffsetMs = offsetMs;
         if (!enabled) {
+            this.lastCarLyricPushElapsedMs = 0L;
             setCarLyricLine("");
             return;
         }
@@ -2089,9 +2106,68 @@ public class SoundifyMediaService extends Service {
         });
     }
 
+    private boolean isBluetoothAudioOutputConnectedCached(boolean forceRefresh) {
+        long now = SystemClock.elapsedRealtime();
+        if (!forceRefresh && lastBluetoothCheckElapsedMs > 0L && (now - lastBluetoothCheckElapsedMs) < BLUETOOTH_STATE_CACHE_TTL_MS) {
+            return cachedBluetoothConnected;
+        }
+        cachedBluetoothConnected = isBluetoothAudioOutputConnected();
+        lastBluetoothCheckElapsedMs = now;
+        return cachedBluetoothConnected;
+    }
+
+    /**
+     * Strips 4-byte astral emojis (UTF-16 surrogates), control chars, newlines, directional marks,
+     * and enforces car-stereo-safe AVRCP string lengths so embedded head-unit parsers never overflow.
+     */
+    private static String sanitizeAvrcpText(String raw, int maxLen) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), maxLen + 8));
+        boolean prevSpace = true;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (Character.isSurrogate(c)) continue;
+            if (c < 0x20 || c == 0x7F) {
+                if (!prevSpace && sb.length() > 0) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+            if ((c >= '\u200B' && c <= '\u200F')
+                || (c >= '\u202A' && c <= '\u202E')
+                || (c >= '\u2066' && c <= '\u2069')
+                || (c >= '\uFE00' && c <= '\uFE0F')) {
+                if (c == '\u200C' && !prevSpace && sb.length() > 0) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+            if (Character.isWhitespace(c)) {
+                if (!prevSpace && sb.length() > 0) {
+                    sb.append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+            sb.append(c);
+            prevSpace = false;
+        }
+        String cleaned = sb.toString().trim();
+        if (cleaned.length() <= maxLen) return cleaned;
+        int cut = Math.max(8, maxLen - 3);
+        int lastSpace = cleaned.lastIndexOf(' ', cut);
+        if (lastSpace > maxLen / 2) {
+            cut = lastSpace;
+        }
+        return cleaned.substring(0, cut).trim() + "...";
+    }
+
     private void syncNativeCarLyricForPosition(long posMs) {
-        if (!carLiveLyricsEnabled) {
+        if (!carLiveLyricsEnabled || !isBluetoothAudioOutputConnectedCached(false)) {
             if (!this.currentCarLyricLine.isEmpty()) {
+                this.lastCarLyricPushElapsedMs = 0L;
                 setCarLyricLine("");
             }
             return;
@@ -2102,7 +2178,10 @@ public class SoundifyMediaService extends Service {
         }
         long targetMs = posMs - this.nativeLyricsOffsetMs;
         if (targetMs < lines.get(0).timeMs) {
-            setCarLyricLine("");
+            if (!this.currentCarLyricLine.isEmpty()) {
+                this.lastCarLyricPushElapsedMs = 0L;
+                setCarLyricLine("");
+            }
             return;
         }
         int lo = 0;
@@ -2117,10 +2196,16 @@ public class SoundifyMediaService extends Service {
                 hi = mid - 1;
             }
         }
-        String text = lines.get(bestIdx).text;
-        if (text != null && !text.equals(this.currentCarLyricLine)) {
-            setCarLyricLine(text);
+        String sanitized = sanitizeAvrcpText(lines.get(bestIdx).text, MAX_CAR_LYRIC_LENGTH);
+        if (sanitized.isEmpty() || sanitized.equals(this.currentCarLyricLine)) {
+            return;
         }
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (this.lastCarLyricPushElapsedMs > 0L
+            && (nowElapsed - this.lastCarLyricPushElapsedMs) < MIN_CAR_LYRIC_INTERVAL_MS) {
+            return;
+        }
+        setCarLyricLine(sanitized);
     }
 
     public void setCarLyricLine(final String lyricLine) {
@@ -2128,12 +2213,22 @@ public class SoundifyMediaService extends Service {
             mainHandler.post(() -> setCarLyricLine(lyricLine));
             return;
         }
-        String safe = lyricLine != null ? lyricLine.trim() : "";
+        String safe = sanitizeAvrcpText(lyricLine, MAX_CAR_LYRIC_LENGTH);
+        if (!safe.isEmpty() && (!carLiveLyricsEnabled || !isBluetoothAudioOutputConnectedCached(false))) {
+            safe = "";
+        }
         if (safe.equals(this.currentCarLyricLine)) {
             return;
         }
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (!safe.isEmpty()
+            && this.lastCarLyricPushElapsedMs > 0L
+            && (nowElapsed - this.lastCarLyricPushElapsedMs) < MIN_CAR_LYRIC_INTERVAL_MS) {
+            return;
+        }
         this.currentCarLyricLine = safe;
-        applyMediaMetadata();
+        this.lastCarLyricPushElapsedMs = safe.isEmpty() ? 0L : nowElapsed;
+        applyMediaMetadata(true);
     }
 
     private Notification buildMinimalFallbackNotification() {
@@ -2229,24 +2324,36 @@ public class SoundifyMediaService extends Service {
     }
 
     private void applyMediaMetadata() {
-        notifyAutoStateListeners();
+        applyMediaMetadata(false);
+    }
+
+    private void applyMediaMetadata(boolean isLyricUpdate) {
+        if (!isLyricUpdate) {
+            notifyAutoStateListeners();
+        }
         if (mediaSession == null) return;
         try {
-            String effectiveAlbum = (currentCarLyricLine != null && !currentCarLyricLine.isEmpty())
+            boolean hasLyric = carLiveLyricsEnabled
+                && currentCarLyricLine != null
+                && !currentCarLyricLine.isEmpty();
+            String safeTitle = sanitizeAvrcpText(currentTitle, MAX_AVRCP_META_LENGTH);
+            String safeArtist = sanitizeAvrcpText(currentArtist, MAX_AVRCP_META_LENGTH);
+            String effectiveAlbum = hasLyric
                 ? currentCarLyricLine
-                : currentAlbum;
+                : sanitizeAvrcpText(currentAlbum, MAX_AVRCP_META_LENGTH);
             MediaMetadata.Builder builder = new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
+                .putString(MediaMetadata.METADATA_KEY_TITLE, !safeTitle.isEmpty() ? safeTitle : "Soundify")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
                 .putString(MediaMetadata.METADATA_KEY_ALBUM, effectiveAlbum)
-                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, currentTitle)
-                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, currentArtist)
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, !safeTitle.isEmpty() ? safeTitle : "Soundify")
+                .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
                 .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, effectiveAlbum)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (currentDurationSec * 1000));
 
-            if (cachedArtworkBitmap != null && !cachedArtworkBitmap.isRecycled()) {
+            // Never push heavy Bitmap artwork repeatedly on lyric updates: re-sending artwork over
+            // Bluetooth AVRCP triggers BIP cover image invalidations/allocations that crash car stereos.
+            if (!isLyricUpdate && cachedArtworkBitmap != null && !cachedArtworkBitmap.isRecycled()) {
                 builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cachedArtworkBitmap);
-                builder.putBitmap(MediaMetadata.METADATA_KEY_ART, cachedArtworkBitmap);
             }
 
             mediaSession.setMetadata(builder.build());
@@ -2256,6 +2363,23 @@ public class SoundifyMediaService extends Service {
     private void applyPlaybackState() {
         if (mediaSession == null) return;
         try {
+            long positionMs = Math.max(0L, (long) (currentPositionSec * 1000));
+            long nowElapsed = SystemClock.elapsedRealtime();
+            double safeRate = currentPlaybackRate > 0 ? currentPlaybackRate : 1.0;
+
+            if (!playbackStateForceNext && lastPushedPlaybackElapsedMs > 0L) {
+                long elapsedDeltaMs = Math.max(0L, nowElapsed - lastPushedPlaybackElapsedMs);
+                long expectedPosMs = lastPushedPlaybackPlaying
+                    ? lastPushedPlaybackPosMs + Math.round(elapsedDeltaMs * lastPushedPlaybackRate)
+                    : lastPushedPlaybackPosMs;
+                boolean samePlaying = (isPlaying == lastPushedPlaybackPlaying);
+                boolean sameRate = Math.abs(safeRate - lastPushedPlaybackRate) <= 0.01;
+                boolean minorDrift = Math.abs(positionMs - expectedPosMs) <= 2500L;
+                if (samePlaying && sameRate && minorDrift && elapsedDeltaMs < PLAYBACK_STATE_HEARTBEAT_MS) {
+                    return;
+                }
+            }
+
             long actions = PlaybackState.ACTION_PLAY |
                 PlaybackState.ACTION_PAUSE |
                 PlaybackState.ACTION_PLAY_PAUSE |
@@ -2267,13 +2391,17 @@ public class SoundifyMediaService extends Service {
                 PlaybackState.ACTION_STOP;
 
             int state = isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
-            long positionMs = (long) (currentPositionSec * 1000);
 
             PlaybackState.Builder stateBuilder = new PlaybackState.Builder()
                 .setActions(actions)
-                .setState(state, positionMs, (float) currentPlaybackRate);
+                .setState(state, positionMs, (float) safeRate);
 
             mediaSession.setPlaybackState(stateBuilder.build());
+            playbackStateForceNext = false;
+            lastPushedPlaybackPlaying = isPlaying;
+            lastPushedPlaybackRate = safeRate;
+            lastPushedPlaybackPosMs = positionMs;
+            lastPushedPlaybackElapsedMs = nowElapsed;
         } catch (Throwable ignored) {}
     }
 
@@ -2347,7 +2475,7 @@ public class SoundifyMediaService extends Service {
                         int commaIndex = coverUrl.indexOf(',');
                         if (commaIndex != -1) {
                             byte[] decoded = Base64.decode(coverUrl.substring(commaIndex + 1), Base64.DEFAULT);
-                            bitmap = decodeSampledBitmap(decoded, 512);
+                            bitmap = decodeSampledBitmap(decoded, 256);
                         }
                     } else if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
                         URL url = new URL(coverUrl);
@@ -2363,7 +2491,7 @@ public class SoundifyMediaService extends Service {
                                 try (InputStream is = conn.getInputStream()) {
                                     byte[] imgBytes = readArtworkBytesCapped(is, 4 * 1024 * 1024);
                                     if (imgBytes != null) {
-                                        bitmap = decodeSampledBitmap(imgBytes, 512);
+                                        bitmap = decodeSampledBitmap(imgBytes, 256);
                                     }
                                 }
                             }
@@ -2383,7 +2511,7 @@ public class SoundifyMediaService extends Service {
                     }
 
                     if (bitmap != null && reqSeq == artworkRequestSeq.get() && rawCoverUrl.equals(currentCoverUrl)) {
-                        int maxDim = 512;
+                        int maxDim = 256;
                         int width = bitmap.getWidth();
                         int height = bitmap.getHeight();
                         if (width > maxDim || height > maxDim) {

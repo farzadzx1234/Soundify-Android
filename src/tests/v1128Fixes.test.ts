@@ -54,7 +54,7 @@ describe("v1.1.28 regression fixes: auto-pause root cause, 4-platform links & do
     );
     expect(ytSrc).toContain("public void resolveSoundCloudLink(PluginCall call)");
     expect(ytSrc).toContain("canonicalizeSoundCloudUrl");
-    expect(ytSrc).toContain('"/tracks?ids="');
+    expect(ytSrc).toContain("api-v2.soundcloud.com/tracks?ids=");
   });
 
   it("detects Apple Music, Spotify (/intl-xx/), SoundCloud (short & sets), and YouTube URLs cleanly", () => {

@@ -6180,6 +6180,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // Push full synced lyrics array to Android native Foreground Service so AVRCP car lyrics
   // continue ticking accurately even when WebView is backgrounded or screen is turned off.
+  const [carLyricsVersion, setCarLyricsVersion] = useState(0);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onChanged = () => setCarLyricsVersion((v) => v + 1);
+    window.addEventListener("soundify-car-lyrics-changed", onChanged);
+    return () => window.removeEventListener("soundify-car-lyrics-changed", onChanged);
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined" || !currentTrack?.id) return;
     let enabled = true;
@@ -6192,21 +6200,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       offsetMs: lyricsOffsetMs || 0,
       enabled,
     });
-  }, [currentTrack?.id, lyrics, lyricsOffsetMs]);
+  }, [currentTrack?.id, lyrics, lyricsOffsetMs, carLyricsVersion]);
 
-  // WebView fallback / immediate push for non-native playback mode
+  // WebView fallback push only for non-native HTML5 playback mode (native service already ticks car lyrics)
   useEffect(() => {
     if (typeof window === "undefined") return;
     let enabled = true;
     try {
       enabled = window.localStorage?.getItem("soundify_car_live_lyrics") !== "false";
     } catch {}
+    if (nativeAudioActiveRef.current && enabled && isPlaying) {
+      return;
+    }
     const lineText =
       enabled && isPlaying && activeLyricIndex >= 0
         ? lyrics[activeLyricIndex]?.text?.trim() || ""
         : "";
     void updateAndroidCarLyric(lineText);
-  }, [activeLyricIndex, isPlaying, lyrics]);
+  }, [activeLyricIndex, isPlaying, lyrics, carLyricsVersion]);
 
   const playerValue = useMemo<PlayerContextValue>(
     () => ({

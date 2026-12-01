@@ -54,11 +54,31 @@ function foldDiacriticsAndTurkish(str: string): string {
 
 function stripFallbackDecorators(title: string): string {
   return title
-    .replace(/\((?:prod\.?|feat\.?|ft\.?|explicit|official|audio|video|lyrics?|slowed|reverb)[^)]*\)/gi, " ")
+    .replace(/\((?:prod\.?|feat\.?|ft\.?|explicit|official|audio|video|lyrics?)[^)]*\)/gi, " ")
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/\|.*$/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
+  { key: "slowed", re: /\bslowed\b|\bslowed\s*\+?\s*reverb\b/i },
+  { key: "spedup", re: /\bsped\s*up\b|\bnightcore\b/i },
+  { key: "instrumental", re: /\binstrumental\b|\bkaraoke\b/i },
+  { key: "8d", re: /\b8d\b/i },
+  { key: "acoustic", re: /\bacoustic\b/i },
+  { key: "live", re: /\blive\b|\bconcert\b/i },
+];
+
+function hasMismatchedVersionQualifier(targetTitle: string, candidateTitle: string): boolean {
+  const t = targetTitle || "";
+  const c = candidateTitle || "";
+  for (const { re } of VERSION_QUALIFIER_PATTERNS) {
+    if (re.test(t) !== re.test(c)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function tokenizeSongTitle(raw: string, artistTokens: Set<string>): string[] {
@@ -93,6 +113,10 @@ export function isMatchingExternalFallback(
     candidateDurationSec > 20 &&
     Math.abs(targetDurationSec - candidateDurationSec) > 30
   ) {
+    return false;
+  }
+
+  if (hasMismatchedVersionQualifier(targetTitle, candidateTitle)) {
     return false;
   }
 

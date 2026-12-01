@@ -36,6 +36,10 @@ import {
   type ArtistProfileResult,
   type ArtistReleaseItem,
 } from "@/lib/motionArtwork";
+import {
+  searchSoundCloudArtistTracks,
+  searchYouTubeArtistTracks,
+} from "@/lib/youtubeDirect";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import type { Track } from "@/lib/types";
 import { LiquidGlassPlayPauseGlyph } from "./LiquidGlassGlyphs";
@@ -143,23 +147,56 @@ function mergeTrackMetadata(existing: Track, incoming: Track): Track {
   };
 }
 
+const COMPILATION_NOISE_RE =
+  /\b(?:terbaru|koplo|dangdut|full\s*album|megamix|nonstop|compilation|playlist\s*mix|1\s*hour|2\s*hour|full\s*concert|podcast|interview|reaction)\b/i;
+
+function isValidArtistTrack(track: Track, targetName: string): boolean {
+  if (!matchesArtist(track, targetName)) return false;
+  if (typeof track.durationSec === "number" && track.durationSec > 660) return false;
+  const combinedTitle = `${track.title || ""} ${track.titleFa || ""}`;
+  if (COMPILATION_NOISE_RE.test(combinedTitle)) return false;
+  return true;
+}
+
 function matchesArtist(track: Track, targetName: string): boolean {
   const cleanTarget = canonicalizeArtistString(targetName);
   const targetSkel = toPhoneticSkeleton(targetName);
   if (!cleanTarget && !targetSkel) return false;
+
+  const targetIsLatinOnly = /^[a-z0-9\s._-]+$/i.test(cleanTarget);
+  const escapeReg = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const wholeWordRegex =
+    cleanTarget.length >= 2 ? new RegExp(`(?:^|\\s)${escapeReg(cleanTarget)}(?:\\s|$)`, "i") : null;
+
   const candidates = [track.artistName, track.artistNameFa].filter(Boolean);
   for (const candidate of candidates) {
     const cleanCand = canonicalizeArtistString(candidate);
     if (!cleanCand) continue;
-    if (
-      cleanCand === cleanTarget ||
-      (cleanTarget.length >= 3 && (cleanCand.includes(cleanTarget) || cleanTarget.includes(cleanCand)))
-    ) {
+    if (cleanCand === cleanTarget) {
       return true;
     }
-    const candSkel = toPhoneticSkeleton(candidate);
-    if (targetSkel.length >= 3 && candSkel === targetSkel) {
+
+    // Split multi-artist credits cleanly ("CAPE, JXNDRO, Sayfalse", "Artist - Topic", "A & B")
+    const strippedChannel = cleanCand.replace(/\s*-\s*topic$/i, "").replace(/\s+vevo$/i, "").trim();
+    const creditParts = strippedChannel
+      .split(/[,،&×]|\s+(?:feat\.?|ft\.?|featuring|with|x|و)\s+/i)
+      .map((p) => canonicalizeArtistString(p))
+      .filter(Boolean);
+
+    if (creditParts.some((part) => part === cleanTarget)) {
       return true;
+    }
+    if (cleanTarget.length >= 4 && wholeWordRegex && wholeWordRegex.test(strippedChannel)) {
+      return true;
+    }
+
+    // Only apply vowel-dropped phonetic matching across Persian/Arabic <-> Latin boundaries,
+    // never to equate unrelated short Latin names (e.g. "KPO" vs "CAPE").
+    const candIsLatinOnly = /^[a-z0-9\s._-]+$/i.test(cleanCand);
+    if (targetSkel.length >= 3 && (!targetIsLatinOnly || !candIsLatinOnly)) {
+      if (creditParts.some((part) => toPhoneticSkeleton(part) === targetSkel)) {
+        return true;
+      }
     }
   }
   return false;
@@ -296,43 +333,93 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     if (!artistName) return;
     let active = true;
 
-    void lookupArtistProfile(artistName)
-      .then((profile) => {
+    const loadVerifiedArtistCatalog = async () => {
+      try {
+        const profile = await lookupArtistProfile(artistName).catch(() => null);
         if (!active) return;
-        setArtistProfile(profile);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setProfileLoading(false);
-      });
+        if (profile) {
+          setArtistProfile(profile);
+        }
+        setProfileLoading(false);
 
-    void Promise.allSettled([
-      api.getTracks({ q: artistName, limit: 32 }),
-      api.searchExternal(artistName, "spotify", 32),
-      api.searchExternal(artistName, "youtube", 32),
-      api.searchExternal(artistName, "soundcloud", 32),
-    ])
-      .then(([localRes, spRes, ytRes, scRes]) => {
+        const officialTracks = Array.isArray(profile?.tracks) ? profile.tracks : [];
+        const knownTitles = Array.from(
+          new Set(
+            [
+              ...officialTracks.map((t) => t.title),
+              ...(seedTrack ? [seedTrack.title] : []),
+            ]
+              .map((s) => (s || "").trim())
+              .filter((s) => s.length >= 2),
+          ),
+        );
+
+        const [localRes, spRes, ytArtistDirect, scArtistDirect] = await Promise.allSettled([
+          api.getTracks({ q: artistName, limit: 32 }),
+          api.searchExternal(artistName, "spotify", 24),
+          searchYouTubeArtistTracks(artistName, 24),
+          searchSoundCloudArtistTracks(artistName, knownTitles, 24),
+        ]);
         if (!active) return;
-        const collected: Track[] = [];
+
+        const collected: Track[] = [...officialTracks];
         if (localRes.status === "fulfilled" && Array.isArray(localRes.value?.tracks)) {
           collected.push(...localRes.value.tracks);
         }
-        for (const extRes of [spRes, ytRes, scRes]) {
-          if (extRes.status === "fulfilled" && Array.isArray(extRes.value?.results)) {
-            collected.push(...extRes.value.results);
+        if (spRes.status === "fulfilled" && Array.isArray(spRes.value?.results)) {
+          collected.push(...spRes.value.results);
+        }
+
+        const nativeYtTracks =
+          ytArtistDirect.status === "fulfilled" && Array.isArray(ytArtistDirect.value)
+            ? ytArtistDirect.value
+            : null;
+        if (nativeYtTracks !== null) {
+          collected.push(...nativeYtTracks);
+        } else {
+          const ytFallback = await api.searchExternal(`${artistName} - Topic`, "youtube", 16).catch(() => null);
+          if (active && ytFallback?.results) {
+            collected.push(...ytFallback.results);
           }
         }
-        setRemoteTracks(collected.filter((tr) => matchesArtist(tr, artistName)));
-      })
-      .finally(() => {
-        if (active) setLoadingRemote(false);
-      });
+
+        const nativeScResult =
+          scArtistDirect.status === "fulfilled" && scArtistDirect.value
+            ? scArtistDirect.value
+            : null;
+        if (nativeScResult) {
+          if (nativeScResult.verifiedCreator) {
+            collected.push(...nativeScResult.tracks);
+          }
+        } else if (knownTitles.length > 0) {
+          // On web / non-native fallback, only accept SoundCloud tracks whose titles overlap
+          // verified Apple/Spotify titles for this creator (blocks fake impersonators).
+          const scFallback = await api.searchExternal(artistName, "soundcloud", 16).catch(() => null);
+          if (active && scFallback?.results) {
+            const normKnown = knownTitles.map((kt) => canonicalizeArtistString(kt));
+            const verifiedFallback = scFallback.results.filter((tr) => {
+              const normT = canonicalizeArtistString(tr.title || "");
+              return normKnown.some((kt) => normT === kt || normT.includes(kt) || kt.includes(normT));
+            });
+            collected.push(...verifiedFallback);
+          }
+        }
+
+        setRemoteTracks(collected.filter((tr) => isValidArtistTrack(tr, artistName)));
+      } finally {
+        if (active) {
+          setProfileLoading(false);
+          setLoadingRemote(false);
+        }
+      }
+    };
+
+    void loadVerifiedArtistCatalog();
 
     return () => {
       active = false;
     };
-  }, [artistName]);
+  }, [artistName, seedTrack]);
 
   // Deterministic, playback-independent discography pool sorted newest release first.
   // Never injects `currentTrack` or `queue` so tapping track #20 never jumps it to #1.
@@ -343,18 +430,18 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       pool.push(rt);
     }
     for (const d of downloadedTracks) {
-      if (matchesArtist(d.track, artistName)) pool.push(d.track);
+      if (isValidArtistTrack(d.track, artistName)) pool.push(d.track);
     }
     for (const cached of getCachedCatalogTracks() ?? []) {
-      if (matchesArtist(cached, artistName)) pool.push(cached);
+      if (isValidArtistTrack(cached, artistName)) pool.push(cached);
     }
     for (const fb of FALLBACK_TRACKS) {
-      if (matchesArtist(fb, artistName)) pool.push(fb);
+      if (isValidArtistTrack(fb, artistName)) pool.push(fb);
     }
     externalTracksCache.forEach((tr) => {
-      if (matchesArtist(tr, artistName)) pool.push(tr);
+      if (isValidArtistTrack(tr, artistName)) pool.push(tr);
     });
-    if (seedTrack && matchesArtist(seedTrack, artistName)) {
+    if (seedTrack && isValidArtistTrack(seedTrack, artistName)) {
       pool.push(seedTrack);
     }
 

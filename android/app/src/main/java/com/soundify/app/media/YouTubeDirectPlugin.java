@@ -22,6 +22,9 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -150,7 +153,8 @@ public class YouTubeDirectPlugin extends Plugin {
         String lower = url.toLowerCase(Locale.ROOT);
         return lower.contains("googlevideo.com")
             || lower.contains("sndcdn.com")
-            || lower.contains("soundcloud.cloud");
+            || lower.contains("soundcloud.cloud")
+            || lower.contains("soundcloud.com");
     }
 
     public static String getUserAgentForStreamUrl(String url) {
@@ -158,7 +162,7 @@ public class YouTubeDirectPlugin extends Plugin {
         String ua = STREAM_UA_BY_URL.get(url);
         if (ua != null && !ua.isEmpty()) return ua;
         String lower = url.toLowerCase(Locale.ROOT);
-        if (lower.contains("sndcdn.com") || lower.contains("soundcloud.cloud")) {
+        if (lower.contains("sndcdn.com") || lower.contains("soundcloud.cloud") || lower.contains("soundcloud.com")) {
             return WEB_USER_AGENT;
         }
         return DEFAULT_VR_USER_AGENT;
@@ -655,6 +659,11 @@ public class YouTubeDirectPlugin extends Plugin {
     private static int scoreAudioFormat(JSONObject fmt, boolean adaptive) {
         String url = fmt.optString("url", "");
         if (url.isEmpty() || !url.startsWith("http")) return -1;
+        if (fmt.has("contentLength")) {
+            try {
+                if (Long.parseLong(fmt.optString("contentLength", "-1")) == 0L) return -1;
+            } catch (NumberFormatException ignored) {}
+        }
         int itag = fmt.optInt("itag", 0);
         String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
         int bitrate = fmt.optInt("bitrate", 0);
@@ -991,36 +1000,35 @@ public class YouTubeDirectPlugin extends Plugin {
 
                 JSONObject chosen = null;
                 int bestScore = Integer.MIN_VALUE;
-                boolean hasFull = false;
-                for (int i = 0; i < transcodings.length(); i++) {
-                    JSONObject tc = transcodings.optJSONObject(i);
-                    if (tc != null && !tc.optBoolean("snipped", false)) {
-                        hasFull = true;
-                        break;
-                    }
-                }
 
                 for (int i = 0; i < transcodings.length(); i++) {
                     JSONObject tc = transcodings.optJSONObject(i);
                     if (tc == null) continue;
                     String tcUrl = tc.optString("url", "").trim();
                     if (tcUrl.isEmpty()) continue;
+                    // Reject 30-second Go+ snippets cleanly so caller can fall back to full playable mirror.
                     boolean snipped = tc.optBoolean("snipped", false);
-                    if (hasFull && snipped) continue;
+                    if (snipped) continue;
 
                     JSONObject fmt = tc.optJSONObject("format");
                     String protocol = fmt != null ? fmt.optString("protocol", "").toLowerCase(Locale.ROOT) : "";
                     String mime = fmt != null ? fmt.optString("mime_type", "").toLowerCase(Locale.ROOT) : "";
 
-                    int score = 0;
+                    // Reject AES-CTR / AES-CBC encrypted SoundCloud HLS (ExoPlayer cannot decrypt SoundCloud keys)
+                    // and Ogg/Opus inside HLS (unsupported by Android media3-exoplayer-hls -> silent/fail).
+                    if (protocol.contains("encrypted") || protocol.contains("drm")) continue;
+                    if ("hls".equals(protocol) && (mime.contains("ogg") || mime.contains("opus"))) continue;
+
+                    int score = -1;
                     if ("progressive".equals(protocol)) {
-                        score += 1000;
+                        score = 1000;
                         if (mime.contains("mpeg")) score += 200;
+                        else if (mime.contains("mp4") || mime.contains("aac")) score += 150;
                     } else if ("hls".equals(protocol)) {
-                        score += 500;
-                        if (mime.contains("mp4")) score += 200;
+                        score = 500;
+                        if (mime.contains("mp4") || mime.contains("mp4a") || mime.contains("aac")) score += 200;
+                        else if (mime.contains("mpegurl") || mime.contains("mpeg")) score += 150;
                     }
-                    if (!snipped) score += 100;
                     if (score > bestScore) {
                         bestScore = score;
                         chosen = tc;
@@ -1039,7 +1047,17 @@ public class YouTubeDirectPlugin extends Plugin {
 
                 String sep = transcodingUrl.contains("?") ? "&" : "?";
                 String streamReqUrl = transcodingUrl + sep + "client_id=" + URLEncoder.encode(clientId, "UTF-8");
-                String streamJsonRaw = getText(streamReqUrl, WEB_USER_AGENT, null, 5000, 7000);
+                String streamJsonRaw;
+                try {
+                    streamJsonRaw = getText(streamReqUrl, WEB_USER_AGENT, null, 5000, 7000);
+                } catch (Exception streamErr) {
+                    String sMsg = streamErr.getMessage() != null ? streamErr.getMessage() : "";
+                    if (attempt == 0 && (sMsg.contains("HTTP_401") || sMsg.contains("HTTP_403"))) {
+                        clientId = getSoundCloudClientId(ctx, true);
+                        if (clientId != null && !clientId.isEmpty()) continue;
+                    }
+                    return null;
+                }
                 JSONObject streamJson = new JSONObject(streamJsonRaw);
                 String finalStreamUrl = streamJson.optString("url", "").trim();
                 if (finalStreamUrl.isEmpty() || !finalStreamUrl.startsWith("http")) {
@@ -1250,15 +1268,21 @@ public class YouTubeDirectPlugin extends Plugin {
                             JSONObject media = tr.optJSONObject("media");
                             JSONArray transcodings = media != null ? media.optJSONArray("transcodings") : null;
                             if (transcodings == null || transcodings.length() == 0) continue;
-                            boolean hasFull = false;
+                            boolean hasPlayable = false;
                             for (int j = 0; j < transcodings.length(); j++) {
                                 JSONObject tc = transcodings.optJSONObject(j);
-                                if (tc != null && !tc.optBoolean("snipped", false)) {
-                                    hasFull = true;
+                                if (tc == null || tc.optBoolean("snipped", false)) continue;
+                                JSONObject tcFmt = tc.optJSONObject("format");
+                                String proto = tcFmt != null ? tcFmt.optString("protocol", "").toLowerCase(Locale.ROOT) : "";
+                                String mime = tcFmt != null ? tcFmt.optString("mime_type", "").toLowerCase(Locale.ROOT) : "";
+                                if (proto.contains("encrypted") || proto.contains("drm")) continue;
+                                if ("hls".equals(proto) && (mime.contains("ogg") || mime.contains("opus"))) continue;
+                                if ("progressive".equals(proto) || "hls".equals(proto)) {
+                                    hasPlayable = true;
                                     break;
                                 }
                             }
-                            if (!hasFull) continue;
+                            if (!hasPlayable) continue;
 
                             JSONObject userObj = tr.optJSONObject("user");
                             String artistName = userObj != null ? userObj.optString("username", "").trim() : "";
@@ -1291,6 +1315,385 @@ public class YouTubeDirectPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", ok);
             ret.put("results", results);
+            call.resolve(ret);
+        });
+    }
+
+    private static String normalizeStrictKey(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.toLowerCase(Locale.ROOT)
+            .replaceAll("\\s*-\\s*topic$", "")
+            .replaceAll("\\b(?:official|music|channel|records|vevo|tv)\\b", " ")
+            .replaceAll("[^\\p{L}\\p{N}\\s]", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+        return cleaned;
+    }
+
+    private static boolean isCompilationOrGarbageVideo(String title, String channel, int durationSec) {
+        if (durationSec < 20 || durationSec > 660) return true;
+        String t = title != null ? title.toLowerCase(Locale.ROOT) : "";
+        String c = channel != null ? channel.toLowerCase(Locale.ROOT) : "";
+        return t.contains("terbaru")
+            || t.contains("koplo")
+            || t.contains("dangdut")
+            || t.contains("full album")
+            || t.contains("megamix")
+            || t.contains("nonstop")
+            || t.contains("compilation")
+            || t.contains("playlist mix")
+            || t.contains("1 hour")
+            || t.contains("2 hour")
+            || t.contains("full concert")
+            || c.contains("terbaru")
+            || c.contains("koplo");
+    }
+
+    private static boolean isStrictArtistChannelOrHeader(String targetArtist, String channelName, String videoTitle) {
+        String target = normalizeStrictKey(targetArtist);
+        if (target.length() < 2) return false;
+        String targetCompact = target.replace(" ", "");
+
+        String chan = normalizeStrictKey(channelName);
+        if (!chan.isEmpty()) {
+            if (chan.equals(target) || chan.replace(" ", "").equals(targetCompact)) {
+                return true;
+            }
+            if (Pattern.compile("(^|\\s)" + Pattern.quote(target) + "(\\s|$)").matcher(chan).find() && target.length() >= 3) {
+                return true;
+            }
+        }
+
+        String rawChanLower = channelName != null ? channelName.toLowerCase(Locale.ROOT) : "";
+        boolean isTopicOrOfficial = rawChanLower.contains("- topic") || rawChanLower.contains("vevo");
+        if (isTopicOrOfficial && !chan.isEmpty() && chan.contains(target) && target.length() >= 3) {
+            return true;
+        }
+
+        // Allow strict "Artist - Song" title header only when channel isn't unrelated spam
+        String titleClean = videoTitle != null ? videoTitle.trim() : "";
+        int dashIdx = titleClean.indexOf(" - ");
+        if (dashIdx > 0) {
+            String leftPart = normalizeStrictKey(titleClean.substring(0, dashIdx));
+            if (leftPart.equals(target) || Pattern.compile("(^|\\s)" + Pattern.quote(target) + "(\\s|$)").matcher(leftPart).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<JSObject> fetchYouTubeSearchItemsInternal(String query, int limit) throws Exception {
+        JSONObject client = new JSONObject();
+        client.put("clientName", "WEB");
+        client.put("clientVersion", "2.20241126.01.00");
+        client.put("hl", "en");
+        client.put("gl", "US");
+
+        JSONObject context = new JSONObject();
+        context.put("client", client);
+
+        JSONObject body = new JSONObject();
+        body.put("context", context);
+        body.put("query", query);
+        body.put("params", "EgIQAQ%3D%3D");
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Origin", "https://www.youtube.com");
+        headers.put("Referer", "https://www.youtube.com/");
+
+        String raw = postJson(
+            "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+            body,
+            WEB_USER_AGENT,
+            headers,
+            4000,
+            6000
+        );
+
+        JSONObject json = new JSONObject(raw);
+        List<JSONObject> renderers = new ArrayList<>();
+        collectVideoRenderers(json.optJSONObject("contents"), renderers, limit * 2);
+
+        List<JSObject> items = new ArrayList<>();
+        for (JSONObject vr : renderers) {
+            if (items.size() >= limit) break;
+            String videoId = vr.optString("videoId", "").trim();
+            if (videoId.isEmpty() || videoId.length() != 11) continue;
+            String title = extractTextField(vr.optJSONObject("title"));
+            if (title.isEmpty()) continue;
+
+            String artist = extractTextField(vr.optJSONObject("ownerText"));
+            if (artist.isEmpty()) artist = extractTextField(vr.optJSONObject("longBylineText"));
+            if (artist.isEmpty()) artist = "YouTube";
+
+            String lengthText = extractTextField(vr.optJSONObject("lengthText"));
+            int durationSec = parseDurationTextSec(lengthText);
+            if (durationSec <= 0) continue;
+
+            String coverUrl = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+            JSONObject thumbObj = vr.optJSONObject("thumbnail");
+            if (thumbObj != null) {
+                JSONArray thumbs = thumbObj.optJSONArray("thumbnails");
+                if (thumbs != null && thumbs.length() > 0) {
+                    String bestThumb = thumbs.optJSONObject(thumbs.length() - 1).optString("url", "");
+                    if (bestThumb.startsWith("https://")) coverUrl = bestThumb;
+                }
+            }
+
+            JSObject item = new JSObject();
+            item.put("id", "ext-youtube-" + videoId);
+            item.put("videoId", videoId);
+            item.put("title", title);
+            item.put("artistName", artist);
+            item.put("durationSec", durationSec);
+            item.put("coverUrl", coverUrl);
+            item.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+            item.put("source", "youtube");
+            items.add(item);
+        }
+        return items;
+    }
+
+    @PluginMethod
+    public void searchYouTubeArtistTracks(PluginCall call) {
+        final String artist = call.getString("artist", "").trim();
+        final int limit = Math.max(4, Math.min(call.getInt("limit", 24), 40));
+        if (artist.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            JSArray results = new JSArray();
+            boolean ok = false;
+            try {
+                List<JSObject> topicItems = fetchYouTubeSearchItemsInternal(artist + " - Topic", 24);
+                List<JSObject> directItems = fetchYouTubeSearchItemsInternal(artist + " official audio", 16);
+                ok = true;
+
+                Set<String> seenIds = new HashSet<>();
+                List<JSObject> combined = new ArrayList<>();
+                combined.addAll(topicItems);
+                combined.addAll(directItems);
+
+                for (JSObject item : combined) {
+                    if (results.length() >= limit) break;
+                    String vid = item.optString("videoId", "");
+                    String title = item.optString("title", "");
+                    String chan = item.optString("artistName", "");
+                    int dur = item.optInt("durationSec", 0);
+
+                    if (vid.isEmpty() || !seenIds.add(vid)) continue;
+                    if (isCompilationOrGarbageVideo(title, chan, dur)) continue;
+                    if (!isStrictArtistChannelOrHeader(artist, chan, title)) continue;
+
+                    // Normalize "- Topic" channel labels cleanly to target artist display name
+                    if (chan.toLowerCase(Locale.ROOT).contains("- topic")) {
+                        item.put("artistName", artist);
+                    }
+                    results.put(item);
+                }
+            } catch (Throwable ignored) {}
+
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("results", results);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void searchSoundCloudArtistTracks(PluginCall call) {
+        final String artist = call.getString("artist", "").trim();
+        final int limit = Math.max(4, Math.min(call.getInt("limit", 24), 40));
+        final JSArray rawKnown = call.getArray("knownTitles");
+        final Set<String> knownTitleKeys = new HashSet<>();
+        if (rawKnown != null) {
+            for (int i = 0; i < rawKnown.length(); i++) {
+                String k = normalizeStrictKey(rawKnown.optString(i, ""));
+                if (k.length() >= 3) knownTitleKeys.add(k);
+            }
+        }
+
+        if (artist.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("verifiedCreator", false);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        final String wantNorm = normalizeStrictKey(artist);
+        final String wantCompact = wantNorm.replace(" ", "");
+
+        IO_EXECUTOR.execute(() -> {
+            String clientId = getSoundCloudClientId(appCtx, false);
+            if (clientId == null || clientId.isEmpty()) {
+                clientId = getSoundCloudClientId(appCtx, true);
+            }
+            JSArray verifiedTracks = new JSArray();
+            boolean verifiedCreator = false;
+            boolean ok = false;
+
+            try {
+                String userSearchUrl = "https://api-v2.soundcloud.com/search/users?q="
+                    + URLEncoder.encode(artist, "UTF-8")
+                    + "&limit=8&client_id=" + URLEncoder.encode(clientId, "UTF-8");
+                String usersRaw;
+                try {
+                    usersRaw = getText(userSearchUrl, WEB_USER_AGENT, null, 4500, 6500);
+                } catch (Exception authErr) {
+                    String m = authErr.getMessage() != null ? authErr.getMessage() : "";
+                    if (m.contains("HTTP_401") || m.contains("HTTP_403")) {
+                        clientId = getSoundCloudClientId(appCtx, true);
+                        usersRaw = getText(
+                            "https://api-v2.soundcloud.com/search/users?q=" + URLEncoder.encode(artist, "UTF-8")
+                                + "&limit=8&client_id=" + URLEncoder.encode(clientId, "UTF-8"),
+                            WEB_USER_AGENT, null, 4500, 6500
+                        );
+                    } else {
+                        throw authErr;
+                    }
+                }
+                ok = true;
+
+                JSONArray users = new JSONObject(usersRaw).optJSONArray("collection");
+                List<JSONObject> matchingUsers = new ArrayList<>();
+                if (users != null) {
+                    for (int i = 0; i < users.length(); i++) {
+                        JSONObject u = users.optJSONObject(i);
+                        if (u == null) continue;
+                        long uid = u.optLong("id", 0L);
+                        String uname = normalizeStrictKey(u.optString("username", ""));
+                        String permalink = normalizeStrictKey(u.optString("permalink", ""));
+                        int trackCount = u.optInt("track_count", 0);
+                        if (uid <= 0L || trackCount <= 0) continue;
+
+                        boolean exactName = uname.equals(wantNorm)
+                            || uname.replace(" ", "").equals(wantCompact)
+                            || permalink.replace(" ", "").equals(wantCompact);
+                        if (!exactName) continue;
+                        matchingUsers.add(u);
+                    }
+                }
+
+                // Sort candidate users: verified badge first, then follower count descending
+                Collections.sort(matchingUsers, (a, b) -> {
+                    boolean va = a.optBoolean("verified", false);
+                    boolean vb = b.optBoolean("verified", false);
+                    if (va != vb) return vb ? 1 : -1;
+                    return Long.compare(b.optLong("followers_count", 0L), a.optLong("followers_count", 0L));
+                });
+
+                JSONArray bestCreatorRawTracks = null;
+                String bestCreatorName = artist;
+                int bestAuthenticityScore = Integer.MIN_VALUE;
+
+                int probeLimit = Math.min(3, matchingUsers.size());
+                for (int i = 0; i < probeLimit; i++) {
+                    JSONObject u = matchingUsers.get(i);
+                    long uid = u.optLong("id", 0L);
+                    boolean isVerifiedBadge = u.optBoolean("verified", false);
+                    long followers = u.optLong("followers_count", 0L);
+
+                    String trUrl = "https://api-v2.soundcloud.com/users/" + uid + "/tracks?limit=35&client_id="
+                        + URLEncoder.encode(clientId, "UTF-8");
+                    String trBody = getText(trUrl, WEB_USER_AGENT, null, 4500, 6500);
+                    JSONArray col = new JSONObject(trBody).optJSONArray("collection");
+                    if (col == null || col.length() == 0) continue;
+
+                    int catalogTitleMatches = 0;
+                    for (int t = 0; t < col.length(); t++) {
+                        JSONObject tr = col.optJSONObject(t);
+                        if (tr == null) continue;
+                        String trTitleKey = normalizeStrictKey(tr.optString("title", ""));
+                        for (String kt : knownTitleKeys) {
+                            if (trTitleKey.equals(kt) || trTitleKey.contains(kt) || kt.contains(trTitleKey)) {
+                                catalogTitleMatches++;
+                                break;
+                            }
+                        }
+                    }
+
+                    // Authenticity gate: verified badge OR catalog cross-match OR substantial real creator following
+                    boolean passesGate = isVerifiedBadge
+                        || (catalogTitleMatches >= 1 && followers >= 25)
+                        || (knownTitleKeys.isEmpty() && followers >= 150 && col.length() >= 2);
+                    if (!passesGate) continue;
+
+                    int score = (isVerifiedBadge ? 10000 : 0)
+                        + (catalogTitleMatches * 2000)
+                        + (int) Math.min(followers, 5000L);
+                    if (score > bestAuthenticityScore) {
+                        bestAuthenticityScore = score;
+                        bestCreatorRawTracks = col;
+                        bestCreatorName = u.optString("username", artist).trim();
+                        verifiedCreator = true;
+                    }
+                }
+
+                if (verifiedCreator && bestCreatorRawTracks != null) {
+                    for (int i = 0; i < bestCreatorRawTracks.length() && verifiedTracks.length() < limit; i++) {
+                        JSONObject tr = bestCreatorRawTracks.optJSONObject(i);
+                        if (tr == null) continue;
+                        long tid = tr.optLong("id", 0L);
+                        String title = tr.optString("title", "").trim();
+                        String permalink = tr.optString("permalink_url", "").trim();
+                        int durSec = (int) Math.round(tr.optLong("duration", 0L) / 1000.0);
+                        if (tid <= 0L || title.isEmpty() || permalink.isEmpty()) continue;
+                        if (durSec < 20 || durSec > 660) continue;
+
+                        JSONObject media = tr.optJSONObject("media");
+                        JSONArray transcodings = media != null ? media.optJSONArray("transcodings") : null;
+                        boolean hasPlayable = false;
+                        if (transcodings != null) {
+                            for (int j = 0; j < transcodings.length(); j++) {
+                                JSONObject tc = transcodings.optJSONObject(j);
+                                if (tc == null || tc.optBoolean("snipped", false)) continue;
+                                JSONObject tcFmt = tc.optJSONObject("format");
+                                String proto = tcFmt != null ? tcFmt.optString("protocol", "").toLowerCase(Locale.ROOT) : "";
+                                String mime = tcFmt != null ? tcFmt.optString("mime_type", "").toLowerCase(Locale.ROOT) : "";
+                                if (proto.contains("encrypted") || proto.contains("drm")) continue;
+                                if ("hls".equals(proto) && (mime.contains("ogg") || mime.contains("opus"))) continue;
+                                if ("progressive".equals(proto) || "hls".equals(proto)) {
+                                    hasPlayable = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!hasPlayable) continue;
+
+                        String coverUrl = tr.optString("artwork_url", "").trim();
+                        if (!coverUrl.isEmpty()) {
+                            coverUrl = coverUrl.replace("-large.", "-t500x500.");
+                        }
+                        String createdAt = tr.optString("release_date", "").trim();
+                        if (createdAt.isEmpty()) createdAt = tr.optString("created_at", "").trim();
+                        if (createdAt.length() >= 10) createdAt = createdAt.substring(0, 10);
+
+                        JSObject item = new JSObject();
+                        item.put("id", "ext-sc-" + tid);
+                        item.put("title", title);
+                        item.put("artistName", bestCreatorName);
+                        item.put("durationSec", durSec);
+                        item.put("coverUrl", coverUrl);
+                        item.put("pageUrl", permalink);
+                        item.put("releaseDate", createdAt);
+                        item.put("source", "soundcloud");
+                        verifiedTracks.put(item);
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("verifiedCreator", verifiedCreator);
+            ret.put("results", verifiedTracks);
             call.resolve(ret);
         });
     }

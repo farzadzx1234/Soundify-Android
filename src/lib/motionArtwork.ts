@@ -47,6 +47,7 @@ export interface ArtistProfileResult {
   source?: string;
   albums: ArtistReleaseItem[];
   playlists: ArtistPlaylistItem[];
+  tracks?: Track[];
 }
 
 interface MotionArtworkNativePlugin {
@@ -94,6 +95,17 @@ interface MotionArtworkNativePlugin {
       coverUrl?: string;
       trackCount?: number;
       creator?: string;
+      source?: string;
+    }>;
+    tracks?: Array<{
+      id?: string;
+      title?: string;
+      artistName?: string;
+      album?: string;
+      coverUrl?: string;
+      durationSec?: number;
+      releaseDate?: string;
+      explicit?: boolean;
       source?: string;
     }>;
   }>;
@@ -337,15 +349,61 @@ export async function lookupArtistProfile(
           }))
       : [];
 
+    const officialTracks: Track[] = Array.isArray(res.tracks)
+      ? res.tracks
+          .filter((tr): tr is NonNullable<typeof tr> & { title: string } => Boolean(tr?.title && tr?.title.trim()))
+          .map((tr, idx) => {
+            const trackId = String(tr.id || `ext-spotify-official-${idx}`).trim();
+            const title = String(tr.title).trim();
+            const artist = String(tr.artistName || res.artistName || cleanArtist).trim();
+            const album = String(tr.album || "Spotify").trim();
+            const cover = String(tr.coverUrl || "").trim();
+            const durationSec = typeof tr.durationSec === "number" && tr.durationSec > 0 ? Math.round(tr.durationSec) : 180;
+            return {
+              id: trackId,
+              title,
+              titleFa: title,
+              artistId: `ext-artist-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "spotify"}`,
+              artistName: artist,
+              artistNameFa: artist,
+              artistAvatarColor: "#1DB954",
+              album,
+              albumFa: album,
+              genre: "Spotify",
+              mood: "Energetic",
+              durationSec,
+              audioUrl: `/api/stream/external?url=${encodeURIComponent(trackId)}&id=${encodeURIComponent(trackId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+              coverUrl: cover || "/covers/track-01.jpg",
+              accentColor: "#1DB954",
+              waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+              hasLyrics: false,
+              lyricsSource: "none",
+              playsCount: 0,
+              likesCount: 0,
+              repostsCount: 0,
+              likedByMe: false,
+              repostedByMe: false,
+              uploadedBy: "spotify",
+              createdAt: tr.releaseDate || new Date().toISOString(),
+              releaseDate: tr.releaseDate ? String(tr.releaseDate).trim() : undefined,
+              source: "spotify",
+              qualityLabel: "Spotify High",
+              isExplicit: Boolean(tr.explicit),
+              explicit: Boolean(tr.explicit),
+            };
+          })
+      : [];
+
     const heroImageUrl = res.heroImageUrl ? String(res.heroImageUrl).trim() : "";
     const normalized: ArtistProfileResult = {
-      found: Boolean(heroImageUrl || albums.length > 0 || playlists.length > 0),
+      found: Boolean(heroImageUrl || albums.length > 0 || playlists.length > 0 || officialTracks.length > 0),
       heroImageUrl: heroImageUrl || undefined,
       artistName: res.artistName ? String(res.artistName).trim() : cleanArtist,
       fans: typeof res.fans === "number" && res.fans > 0 ? res.fans : undefined,
       source: res.source ? String(res.source).trim() : undefined,
       albums,
       playlists,
+      tracks: officialTracks,
     };
 
     setBoundedLruEntry(artistProfileLruCache, ARTIST_LRU_LIMIT, key, normalized);

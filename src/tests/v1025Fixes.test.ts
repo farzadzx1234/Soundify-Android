@@ -205,7 +205,7 @@ describe("Soundify v1.0.25 Global Search Playback, Limit Expansion & Release Dat
     );
     expect(service).toContain("isSwitchingNativeTrack");
     expect(service).toContain(".setReadTimeoutMs(60_000)");
-    expect(service).toContain("boolean effectivePlaying = nativePlayer.getPlayWhenReady()");
+    expect(service).toContain("boolean effectivePlaying = isBufferingState");
 
     const playNativeBlock = service.match(/public void playNativeStream\([\s\S]*?public void prepareNextNativeStream/);
     expect(playNativeBlock?.[0] ?? "").not.toContain("nativePlayer.stop()");

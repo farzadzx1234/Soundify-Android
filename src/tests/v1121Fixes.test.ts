@@ -95,9 +95,9 @@ describe("v1.1.21 Fixes: Back Stack & Minimize, Native Service Sync, Real Artist
       path.resolve(__dirname, "../liquidglass/LiquidGlassArtistSheet.tsx"),
       "utf8",
     );
-    expect(artistSheet).toContain('api.searchExternal(artistName, "spotify", 32)');
-    expect(artistSheet).toContain('api.searchExternal(artistName, "youtube", 32)');
-    expect(artistSheet).toContain('api.searchExternal(artistName, "soundcloud", 32)');
+    expect(artistSheet).toContain('api.searchExternal(artistName, "spotify", 24)');
+    expect(artistSheet).toContain("searchYouTubeArtistTracks(artistName, 24)");
+    expect(artistSheet).toContain("searchSoundCloudArtistTracks(artistName, knownTitles, 24)");
     expect(artistSheet).toContain("lookupArtistProfile(artistName)");
     expect(artistSheet).toContain("This Is ${artistName}");
     expect(artistSheet).toContain("sortExternalTracksByReleaseDate");

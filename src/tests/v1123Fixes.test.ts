@@ -63,6 +63,6 @@ describe("v1.1.23 Fixes: WebView HTTP Cache Purge, Official Track Covers for Pla
       "utf8",
     );
     expect(playerCtx).toContain("const fastAllowed = hasGlobalSearchPrivilege(userRef.current);");
-    expect(playerCtx).toContain("6_000");
+    expect(playerCtx).toContain("12_000");
   });
 });

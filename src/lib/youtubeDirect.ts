@@ -63,6 +63,28 @@ interface YouTubeDirectNativePlugin {
   resolveStream?: (options: { videoId: string; forceRefresh?: boolean }) => Promise<YouTubeDirectStreamResult>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
+  searchYouTubeArtistTracks?: (options: { artist: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: YouTubeDirectSearchItem[];
+  }>;
+  searchSoundCloudArtistTracks?: (options: {
+    artist: string;
+    knownTitles?: string[];
+    limit?: number;
+  }) => Promise<{
+    ok?: boolean;
+    verifiedCreator?: boolean;
+    results?: Array<{
+      id: string;
+      title: string;
+      artistName: string;
+      durationSec: number;
+      coverUrl: string;
+      pageUrl: string;
+      releaseDate?: string;
+      source: "soundcloud";
+    }>;
+  }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -330,6 +352,94 @@ export async function prefetchExternalStreamDirect(options: {
   try {
     await plugin.prefetchStream(options);
   } catch {}
+}
+
+export async function searchYouTubeArtistTracks(artist: string, limit = 24): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchYouTubeArtistTracks) return null;
+  const cleanArtist = artist.trim();
+  if (cleanArtist.length < 2) return [];
+
+  try {
+    const res = await Promise.race([
+      plugin.searchYouTubeArtistTracks({ artist: cleanArtist, limit }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 7000)),
+    ]);
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.videoId && item?.title))
+      .map(normalizeYouTubeDirectItemToTrack);
+  } catch {
+    return null;
+  }
+}
+
+export async function searchSoundCloudArtistTracks(
+  artist: string,
+  knownTitles: string[] = [],
+  limit = 24,
+): Promise<{ verifiedCreator: boolean; tracks: Track[] } | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchSoundCloudArtistTracks) return null;
+  const cleanArtist = artist.trim();
+  if (cleanArtist.length < 2) return { verifiedCreator: false, tracks: [] };
+
+  try {
+    const res = await Promise.race([
+      plugin.searchSoundCloudArtistTracks({
+        artist: cleanArtist,
+        knownTitles: knownTitles.slice(0, 30),
+        limit,
+      }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 7500)),
+    ]);
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    if (!res.verifiedCreator) {
+      return { verifiedCreator: false, tracks: [] };
+    }
+    const tracks: Track[] = res.results
+      .filter((item) => Boolean(item?.pageUrl && item?.title))
+      .map((item) => {
+        const cleanId = item.id || `ext-sc-${Date.now()}`;
+        const title = item.title.trim();
+        const artistName = (item.artistName || cleanArtist).trim();
+        const canonicalUrl = item.pageUrl.trim();
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-sc-${artistName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "soundcloud"}`,
+          artistName,
+          artistNameFa: artistName,
+          artistAvatarColor: "#F97316",
+          album: "SoundCloud",
+          albumFa: "ساندکلود",
+          genre: "SoundCloud Stream",
+          mood: "SoundCloud",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artistName)}`,
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#F97316",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "soundcloud",
+          createdAt: item.releaseDate || new Date().toISOString(),
+          releaseDate: item.releaseDate,
+          source: "soundcloud",
+          pageUrl: canonicalUrl,
+          qualityLabel: "SoundCloud High",
+        };
+      });
+    return { verifiedCreator: true, tracks };
+  } catch {
+    return null;
+  }
 }
 
 export async function searchSoundCloudDirect(query: string, limit = 6): Promise<Track[] | null> {

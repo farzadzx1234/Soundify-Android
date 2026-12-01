@@ -270,6 +270,10 @@ public class MediaStorePlugin extends Plugin {
                 String contentType = "audio/mpeg";
                 String currentUrl = urlStr.trim();
                 boolean isDirectCdn = currentUrl.contains("googlevideo.com")
+                    || currentUrl.contains("sndcdn.com")
+                    || currentUrl.contains("soundcloud.cloud")
+                    || currentUrl.contains("mzstatic.com")
+                    || currentUrl.contains("scdn.co")
                     || (customUserAgent != null && !customUserAgent.trim().isEmpty());
                 String effectiveUa = (customUserAgent != null && !customUserAgent.trim().isEmpty())
                     ? customUserAgent.trim()
@@ -307,6 +311,12 @@ public class MediaStorePlugin extends Plugin {
 
                                 String hdrType = conn.getContentType();
                                 if (hdrType != null && !hdrType.trim().isEmpty()) {
+                                    String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
+                                    if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
+                                        conn.disconnect();
+                                        call.reject("Unsupported non-audio response: " + hdrType);
+                                        return;
+                                    }
                                     contentType = hdrType;
                                 }
 
@@ -382,7 +392,12 @@ public class MediaStorePlugin extends Plugin {
                             conn.disconnect();
                             if (loc == null || loc.isEmpty()) break;
                             currentUrl = new URL(u, loc).toString();
-                            isDirectCdn = isDirectCdn || currentUrl.contains("googlevideo.com");
+                            isDirectCdn = isDirectCdn
+                                || currentUrl.contains("googlevideo.com")
+                                || currentUrl.contains("sndcdn.com")
+                                || currentUrl.contains("soundcloud.cloud")
+                                || currentUrl.contains("mzstatic.com")
+                                || currentUrl.contains("scdn.co");
                             continue;
                         }
                         break;
@@ -402,6 +417,12 @@ public class MediaStorePlugin extends Plugin {
 
                     String hdrType = conn.getContentType();
                     if (hdrType != null && !hdrType.trim().isEmpty()) {
+                        String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
+                        if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
+                            conn.disconnect();
+                            call.reject("Unsupported non-audio response: " + hdrType);
+                            return;
+                        }
                         contentType = hdrType;
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

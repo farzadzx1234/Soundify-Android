@@ -2,6 +2,7 @@
 
 import React, { memo, useState } from "react";
 import {
+  AppleLogoIcon,
   CircleNotchIcon,
   HeartIcon,
   ListPlusIcon,
@@ -71,6 +72,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
   const source = (track.source || "youtube").toLowerCase();
   const isYouTube = source === "youtube";
   const isSoundCloud = source === "soundcloud";
+  const isAppleMusic = source === "apple";
 
   const brandInfo = isYouTube
     ? {
@@ -88,13 +90,21 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
           badgeClass: "bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20",
           accent: "#F97316",
         }
-      : {
-          name: "Spotify",
-          nameFa: "اسپاتیفای",
-          icon: <SpotifyLogoIcon size={15} weight="fill" className="text-emerald-500 shrink-0" aria-hidden="true" />,
-          badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-          accent: "#1DB954",
-        };
+      : isAppleMusic
+        ? {
+            name: "Apple Music",
+            nameFa: "اپل موزیک",
+            icon: <AppleLogoIcon size={15} weight="fill" className="text-rose-500 shrink-0" aria-hidden="true" />,
+            badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
+            accent: "#FA243C",
+          }
+        : {
+            name: "Spotify",
+            nameFa: "اسپاتیفای",
+            icon: <SpotifyLogoIcon size={15} weight="fill" className="text-emerald-500 shrink-0" aria-hidden="true" />,
+            badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+            accent: "#1DB954",
+          };
 
   const handlePlayButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation();

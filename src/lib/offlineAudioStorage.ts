@@ -820,7 +820,7 @@ export async function getDownloadedTrackBlobUrl(trackId: string): Promise<string
   }
 
   const record = await getDownloadedTrack(trackId);
-  if (!record || !record.audioBlob) return null;
+  if (!record || !record.audioBlob || record.audioBlob.size === 0) return null;
 
   // Cryptographic offline DRM license validation (Spotify architecture)
   if (record.license && !validateOfflineLicense(record.license)) {

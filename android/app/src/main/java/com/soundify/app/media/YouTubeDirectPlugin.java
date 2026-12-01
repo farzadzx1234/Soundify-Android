@@ -1697,4 +1697,232 @@ public class YouTubeDirectPlugin extends Plugin {
             call.resolve(ret);
         });
     }
+
+    private String canonicalizeSoundCloudUrl(String rawUrl) {
+        String url = rawUrl != null ? rawUrl.trim() : "";
+        if (url.isEmpty()) return "";
+        if (url.contains("m.soundcloud.com/")) {
+            url = url.replace("m.soundcloud.com/", "soundcloud.com/");
+        }
+        if (url.contains("on.soundcloud.com/")) {
+            try {
+                String current = url;
+                for (int hop = 0; hop < 4; hop++) {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(4500);
+                    conn.setReadTimeout(4500);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", WEB_USER_AGENT);
+                    int code = conn.getResponseCode();
+                    String loc = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (code >= 300 && code < 400 && loc != null && !loc.isEmpty()) {
+                        current = new URL(new URL(current), loc).toString();
+                        if (current.contains("soundcloud.com/") && !current.contains("on.soundcloud.com/")) {
+                            break;
+                        }
+                        continue;
+                    }
+                    break;
+                }
+                int q = current.indexOf('?');
+                if (q > 0) current = current.substring(0, q);
+                if (current.contains("m.soundcloud.com/")) {
+                    current = current.replace("m.soundcloud.com/", "soundcloud.com/");
+                }
+                if (current.contains("soundcloud.com/") && !current.contains("on.soundcloud.com/")) {
+                    return current;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return url;
+    }
+
+    @PluginMethod
+    public void resolveSoundCloudLink(PluginCall call) {
+        final String rawUrl = call.getString("url", "").trim();
+        if (rawUrl.isEmpty() || (!rawUrl.contains("soundcloud.com/") && !rawUrl.contains("soundcloud.cloud/"))) {
+            JSObject invalid = new JSObject();
+            invalid.put("ok", false);
+            call.resolve(invalid);
+            return;
+        }
+
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        IO_EXECUTOR.execute(() -> {
+            String targetUrl = canonicalizeSoundCloudUrl(rawUrl);
+            String clientId = getSoundCloudClientId(appCtx, false);
+            if (clientId == null || clientId.isEmpty()) {
+                JSObject noCid = new JSObject();
+                noCid.put("ok", false);
+                call.resolve(noCid);
+                return;
+            }
+
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    String resolveEndpoint = "https://api-v2.soundcloud.com/resolve?url="
+                        + URLEncoder.encode(targetUrl, "UTF-8")
+                        + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
+                    String rawJson;
+                    try {
+                        rawJson = getText(resolveEndpoint, WEB_USER_AGENT, null, 5500, 8500);
+                    } catch (Exception err) {
+                        String msg = err.getMessage() != null ? err.getMessage() : "";
+                        if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
+                            clientId = getSoundCloudClientId(appCtx, true);
+                            if (clientId != null && !clientId.isEmpty()) continue;
+                        }
+                        break;
+                    }
+
+                    JSONObject obj = new JSONObject(rawJson);
+                    String kind = obj.optString("kind", "").toLowerCase(Locale.ROOT);
+                    if ("track".equals(kind)) {
+                        long tid = obj.optLong("id", 0L);
+                        String title = obj.optString("title", "").trim();
+                        String permalink = obj.optString("permalink_url", targetUrl).trim();
+                        JSONObject userObj = obj.optJSONObject("user");
+                        String artist = userObj != null ? userObj.optString("username", "").trim() : "";
+                        if (artist.isEmpty()) artist = "SoundCloud";
+                        String cover = obj.optString("artwork_url", "").trim();
+                        if (cover.isEmpty() && userObj != null) cover = userObj.optString("avatar_url", "").trim();
+                        if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
+                        int durSec = Math.max(1, (int) Math.round(obj.optLong("duration", 0L) / 1000.0));
+                        String relDate = obj.optString("release_date", "").trim();
+                        if (relDate.isEmpty()) relDate = obj.optString("created_at", "").trim();
+                        if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
+
+                        if (tid > 0L && !title.isEmpty()) {
+                            JSObject tr = new JSObject();
+                            tr.put("id", "ext-sc-" + tid);
+                            tr.put("title", title);
+                            tr.put("artistName", artist);
+                            tr.put("durationSec", durSec);
+                            tr.put("coverUrl", cover);
+                            tr.put("pageUrl", permalink);
+                            tr.put("releaseDate", relDate);
+                            tr.put("source", "soundcloud");
+
+                            JSArray arr = new JSArray();
+                            arr.put(tr);
+                            JSObject pl = new JSObject();
+                            pl.put("id", "ext-pl-sc-" + tid);
+                            pl.put("title", title);
+                            pl.put("creator", artist);
+                            pl.put("coverUrl", cover);
+                            pl.put("source", "soundcloud");
+                            pl.put("sourceUrl", permalink);
+
+                            JSObject ret = new JSObject();
+                            ret.put("ok", true);
+                            ret.put("kind", "track");
+                            ret.put("playlist", pl);
+                            ret.put("tracks", arr);
+                            call.resolve(ret);
+                            return;
+                        }
+                    } else if ("playlist".equals(kind) || "system-playlist".equals(kind)) {
+                        long pid = obj.optLong("id", 0L);
+                        String plTitle = obj.optString("title", "SoundCloud Playlist").trim();
+                        JSONObject plUser = obj.optJSONObject("user");
+                        String plCreator = plUser != null ? plUser.optString("username", "SoundCloud").trim() : "SoundCloud";
+                        String plCover = obj.optString("artwork_url", "").trim();
+                        if (!plCover.isEmpty()) plCover = plCover.replace("-large.", "-t500x500.");
+                        String plPermalink = obj.optString("permalink_url", targetUrl).trim();
+                        JSONArray rawTracks = obj.optJSONArray("tracks");
+
+                        List<JSONObject> hydratedList = new ArrayList<>();
+                        List<Long> missingIds = new ArrayList<>();
+                        if (rawTracks != null) {
+                            for (int i = 0; i < rawTracks.length() && hydratedList.size() + missingIds.size() < 80; i++) {
+                                JSONObject t = rawTracks.optJSONObject(i);
+                                if (t == null) continue;
+                                if (!t.optString("title", "").trim().isEmpty() && !t.optString("permalink_url", "").trim().isEmpty()) {
+                                    hydratedList.add(t);
+                                } else if (t.optLong("id", 0L) > 0L) {
+                                    missingIds.add(t.optLong("id", 0L));
+                                }
+                            }
+                        }
+
+                        if (!missingIds.isEmpty()) {
+                            for (int off = 0; off < missingIds.size(); off += 45) {
+                                int end = Math.min(missingIds.size(), off + 45);
+                                StringBuilder csv = new StringBuilder();
+                                for (int j = off; j < end; j++) {
+                                    if (j > off) csv.append(",");
+                                    csv.append(missingIds.get(j));
+                                }
+                                try {
+                                    String tUrl = "https://api-v2.soundcloud.com/tracks?ids=" + csv + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
+                                    String tBody = getText(tUrl, WEB_USER_AGENT, null, 5000, 8000);
+                                    JSONArray extra = new JSONArray(tBody);
+                                    for (int k = 0; k < extra.length(); k++) {
+                                        JSONObject et = extra.optJSONObject(k);
+                                        if (et != null) hydratedList.add(et);
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+
+                        JSArray arr = new JSArray();
+                        for (JSONObject trObj : hydratedList) {
+                            long tid = trObj.optLong("id", 0L);
+                            String tTitle = trObj.optString("title", "").trim();
+                            String tUrl = trObj.optString("permalink_url", "").trim();
+                            if (tid <= 0L || tTitle.isEmpty() || tUrl.isEmpty()) continue;
+                            JSONObject tu = trObj.optJSONObject("user");
+                            String tArtist = tu != null ? tu.optString("username", plCreator).trim() : plCreator;
+                            String tCover = trObj.optString("artwork_url", "").trim();
+                            if (tCover.isEmpty() && tu != null) tCover = tu.optString("avatar_url", "").trim();
+                            if (!tCover.isEmpty()) tCover = tCover.replace("-large.", "-t500x500.");
+                            if (plCover.isEmpty() && !tCover.isEmpty()) plCover = tCover;
+                            int durSec = Math.max(1, (int) Math.round(trObj.optLong("duration", 0L) / 1000.0));
+                            String relDate = trObj.optString("release_date", "").trim();
+                            if (relDate.isEmpty()) relDate = trObj.optString("created_at", "").trim();
+                            if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
+
+                            JSObject tr = new JSObject();
+                            tr.put("id", "ext-sc-" + tid);
+                            tr.put("title", tTitle);
+                            tr.put("artistName", tArtist);
+                            tr.put("durationSec", durSec);
+                            tr.put("coverUrl", tCover);
+                            tr.put("pageUrl", tUrl);
+                            tr.put("releaseDate", relDate);
+                            tr.put("source", "soundcloud");
+                            arr.put(tr);
+                        }
+
+                        if (arr.length() > 0) {
+                            JSObject pl = new JSObject();
+                            pl.put("id", "ext-pl-sc-" + pid);
+                            pl.put("title", plTitle);
+                            pl.put("creator", plCreator);
+                            pl.put("coverUrl", plCover);
+                            pl.put("source", "soundcloud");
+                            pl.put("sourceUrl", plPermalink);
+
+                            JSObject ret = new JSObject();
+                            ret.put("ok", true);
+                            ret.put("kind", "playlist");
+                            ret.put("playlist", pl);
+                            ret.put("tracks", arr);
+                            call.resolve(ret);
+                            return;
+                        }
+                    }
+                    break;
+                } catch (Throwable ignored) {
+                    break;
+                }
+            }
+
+            JSObject fail = new JSObject();
+            fail.put("ok", false);
+            call.resolve(fail);
+        });
+    }
 }

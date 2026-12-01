@@ -3,6 +3,7 @@ package com.soundify.app.media;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -2391,6 +2392,427 @@ public class MotionArtworkPlugin extends Plugin {
             ret.put("ok", true);
             ret.put("covers", covers);
             call.resolve(ret);
+        });
+    }
+
+    private static int parseIsoDurationSec(String iso) {
+        if (iso == null || iso.isEmpty()) return 0;
+        Matcher m = Pattern.compile("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?", Pattern.CASE_INSENSITIVE).matcher(iso);
+        if (!m.find()) return 0;
+        int h = m.group(1) != null ? Integer.parseInt(m.group(1)) : 0;
+        int min = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
+        int s = m.group(3) != null ? Integer.parseInt(m.group(3)) : 0;
+        return h * 3600 + min * 60 + s;
+    }
+
+    private static String extractSpotifyCoverUrl(JSONObject ent) {
+        if (ent == null) return "";
+        JSONObject coverArt = ent.optJSONObject("coverArt");
+        if (coverArt != null) {
+            JSONArray sources = coverArt.optJSONArray("sources");
+            if (sources != null && sources.length() > 0) {
+                for (int i = 0; i < sources.length(); i++) {
+                    JSONObject s = sources.optJSONObject(i);
+                    String u = s != null ? s.optString("url", "").trim() : "";
+                    if (!u.isEmpty()) return u;
+                }
+            }
+        }
+        JSONObject vi = ent.optJSONObject("visualIdentity");
+        if (vi != null) {
+            JSONArray imgs = vi.optJSONArray("image");
+            if (imgs != null && imgs.length() > 0) {
+                for (int i = 0; i < imgs.length(); i++) {
+                    JSONObject im = imgs.optJSONObject(i);
+                    String u = im != null ? im.optString("url", "").trim() : "";
+                    if (!u.isEmpty()) return u;
+                }
+            }
+        }
+        return "";
+    }
+
+    @PluginMethod
+    public void resolveExternalLink(PluginCall call) {
+        final String rawUrl = call.getString("url", "").trim();
+        if (rawUrl.isEmpty() || !rawUrl.startsWith("http")) {
+            JSObject invalid = new JSObject();
+            invalid.put("ok", false);
+            call.resolve(invalid);
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", CANVAS_UA);
+            headers.put("Accept-Language", "en-US,en;q=0.9");
+
+            try {
+                URL parsed = new URL(rawUrl);
+                String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
+                String path = parsed.getPath() != null ? parsed.getPath() : "";
+                String query = parsed.getQuery() != null ? parsed.getQuery() : "";
+
+                // 1. Apple Music: song, album?i=songId, album, or playlist
+                if (host.contains("music.apple.com")) {
+                    String iParam = "";
+                    Matcher qi = Pattern.compile("(?:^|&)i=(\\d+)(?:&|$)").matcher(query);
+                    if (qi.find()) iParam = qi.group(1);
+
+                    Matcher songPath = Pattern.compile("/song/(?:[^/]+/)?(\\d+)").matcher(path);
+                    Matcher albumPath = Pattern.compile("/album/(?:[^/]+/)?(\\d+)").matcher(path);
+                    Matcher playlistPath = Pattern.compile("/playlist/(?:[^/]+/)?(pl\\.[a-zA-Z0-9._-]+|\\d+)").matcher(path);
+
+                    String targetTrackId = !iParam.isEmpty() ? iParam : (songPath.find() ? songPath.group(1) : "");
+                    if (!targetTrackId.isEmpty()) {
+                        String body = httpGet("https://itunes.apple.com/lookup?id=" + targetTrackId, headers, 4500, 7500);
+                        if (body != null && !body.isEmpty()) {
+                            JSONArray results = new JSONObject(body).optJSONArray("results");
+                            if (results != null) {
+                                for (int i = 0; i < results.length(); i++) {
+                                    JSONObject item = results.optJSONObject(i);
+                                    if (item == null) continue;
+                                    String title = item.optString("trackName", "").trim();
+                                    String artist = item.optString("artistName", "").trim();
+                                    if (title.isEmpty()) continue;
+                                    String cover = item.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb");
+                                    int durSec = Math.max(1, (int) Math.round(item.optLong("trackTimeMillis", 0L) / 1000.0));
+                                    String relDate = item.optString("releaseDate", "").trim();
+                                    if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
+
+                                    JSObject tr = new JSObject();
+                                    tr.put("id", "ext-apple-" + targetTrackId);
+                                    tr.put("title", title);
+                                    tr.put("artistName", artist.isEmpty() ? "Apple Music" : artist);
+                                    tr.put("album", item.optString("collectionName", "Apple Music").trim());
+                                    tr.put("coverUrl", cover);
+                                    tr.put("durationSec", durSec);
+                                    tr.put("releaseDate", relDate);
+                                    tr.put("explicit", "explicit".equalsIgnoreCase(item.optString("trackExplicitness", "")));
+                                    tr.put("pageUrl", rawUrl);
+                                    tr.put("source", "apple");
+
+                                    JSArray arr = new JSArray();
+                                    arr.put(tr);
+                                    JSObject pl = new JSObject();
+                                    pl.put("id", "ext-pl-apple-" + targetTrackId);
+                                    pl.put("title", title);
+                                    pl.put("creator", artist.isEmpty() ? "Apple Music" : artist);
+                                    pl.put("coverUrl", cover);
+                                    pl.put("source", "apple");
+                                    pl.put("sourceUrl", rawUrl);
+
+                                    JSObject ret = new JSObject();
+                                    ret.put("ok", true);
+                                    ret.put("kind", "track");
+                                    ret.put("playlist", pl);
+                                    ret.put("tracks", arr);
+                                    call.resolve(ret);
+                                    return;
+                                }
+                            }
+                        }
+                    } else if (albumPath.find()) {
+                        String albumId = albumPath.group(1);
+                        String body = httpGet("https://itunes.apple.com/lookup?id=" + albumId + "&entity=song&limit=100", headers, 5000, 8500);
+                        if (body != null && !body.isEmpty()) {
+                            JSONArray results = new JSONObject(body).optJSONArray("results");
+                            if (results != null && results.length() > 0) {
+                                String colTitle = "";
+                                String colArtist = "Apple Music";
+                                String colCover = "";
+                                JSArray arr = new JSArray();
+                                for (int i = 0; i < results.length(); i++) {
+                                    JSONObject item = results.optJSONObject(i);
+                                    if (item == null) continue;
+                                    if ("collection".equalsIgnoreCase(item.optString("wrapperType", ""))) {
+                                        colTitle = item.optString("collectionName", "").trim();
+                                        colArtist = item.optString("artistName", "Apple Music").trim();
+                                        colCover = item.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb");
+                                        continue;
+                                    }
+                                    if (!"track".equalsIgnoreCase(item.optString("wrapperType", ""))) continue;
+                                    long tid = item.optLong("trackId", 0L);
+                                    String title = item.optString("trackName", "").trim();
+                                    String artist = item.optString("artistName", colArtist).trim();
+                                    if (tid <= 0L || title.isEmpty()) continue;
+                                    String cover = item.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb");
+                                    if (cover.isEmpty()) cover = colCover;
+                                    int durSec = Math.max(1, (int) Math.round(item.optLong("trackTimeMillis", 0L) / 1000.0));
+                                    String relDate = item.optString("releaseDate", "").trim();
+                                    if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
+
+                                    JSObject tr = new JSObject();
+                                    tr.put("id", "ext-apple-" + tid);
+                                    tr.put("title", title);
+                                    tr.put("artistName", artist);
+                                    tr.put("album", colTitle.isEmpty() ? item.optString("collectionName", "Apple Music") : colTitle);
+                                    tr.put("coverUrl", cover);
+                                    tr.put("durationSec", durSec);
+                                    tr.put("releaseDate", relDate);
+                                    tr.put("explicit", "explicit".equalsIgnoreCase(item.optString("trackExplicitness", "")));
+                                    tr.put("pageUrl", item.optString("trackViewUrl", rawUrl));
+                                    tr.put("source", "apple");
+                                    arr.put(tr);
+                                }
+                                if (arr.length() > 0) {
+                                    JSObject pl = new JSObject();
+                                    pl.put("id", "ext-pl-apple-al-" + albumId);
+                                    pl.put("title", colTitle.isEmpty() ? "Apple Music Album" : colTitle);
+                                    pl.put("creator", colArtist);
+                                    pl.put("coverUrl", colCover);
+                                    pl.put("source", "apple");
+                                    pl.put("sourceUrl", rawUrl);
+                                    JSObject ret = new JSObject();
+                                    ret.put("ok", true);
+                                    ret.put("kind", "playlist");
+                                    ret.put("playlist", pl);
+                                    ret.put("tracks", arr);
+                                    call.resolve(ret);
+                                    return;
+                                }
+                            }
+                        }
+                    } else if (playlistPath.find()) {
+                        String plId = playlistPath.group(1);
+                        String html = httpGet(rawUrl, headers, 5500, 9500);
+                        if (html != null && !html.isEmpty()) {
+                            Matcher ldM = Pattern.compile("<script[^>]*type=[\"']application/ld\\+json[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE).matcher(html);
+                            JSONObject playlistObj = null;
+                            while (ldM.find()) {
+                                try {
+                                    JSONObject candidate = new JSONObject(ldM.group(1).trim());
+                                    if (candidate.has("track") && candidate.optJSONArray("track") != null) {
+                                        playlistObj = candidate;
+                                        break;
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
+                            if (playlistObj != null) {
+                                String plTitle = playlistObj.optString("name", "Apple Music Playlist").trim();
+                                String plCover = "";
+                                JSONArray rawTracks = playlistObj.optJSONArray("track");
+                                List<String> songIds = new ArrayList<>();
+                                Map<String, JSONObject> fallbackMeta = new LinkedHashMap<>();
+                                if (rawTracks != null) {
+                                    for (int i = 0; i < rawTracks.length() && songIds.size() < 80; i++) {
+                                        JSONObject t = rawTracks.optJSONObject(i);
+                                        if (t == null) continue;
+                                        String tUrl = t.optString("url", "").trim();
+                                        String tName = t.optString("name", "").trim();
+                                        Matcher idM = Pattern.compile("/song/(?:[^/]+/)?(\\d+)").matcher(tUrl);
+                                        String sid = idM.find() ? idM.group(1) : "";
+                                        if (sid.isEmpty() || tName.isEmpty()) continue;
+                                        songIds.add(sid);
+                                        fallbackMeta.put(sid, t);
+                                    }
+                                }
+
+                                Map<String, JSONObject> hydrated = new HashMap<>();
+                                for (int off = 0; off < songIds.size(); off += 45) {
+                                    int end = Math.min(songIds.size(), off + 45);
+                                    StringBuilder idsCsv = new StringBuilder();
+                                    for (int j = off; j < end; j++) {
+                                        if (j > off) idsCsv.append(",");
+                                        idsCsv.append(songIds.get(j));
+                                    }
+                                    String lookupBody = httpGet("https://itunes.apple.com/lookup?id=" + idsCsv, headers, 5000, 8500);
+                                    if (lookupBody != null && !lookupBody.isEmpty()) {
+                                        JSONArray resArr = new JSONObject(lookupBody).optJSONArray("results");
+                                        if (resArr != null) {
+                                            for (int r = 0; r < resArr.length(); r++) {
+                                                JSONObject rObj = resArr.optJSONObject(r);
+                                                if (rObj == null) continue;
+                                                long rid = rObj.optLong("trackId", 0L);
+                                                if (rid > 0L) hydrated.put(String.valueOf(rid), rObj);
+                                            }
+                                        }
+                                    }
+                                }
+
+                                JSArray arr = new JSArray();
+                                for (String sid : songIds) {
+                                    JSONObject ldItem = fallbackMeta.get(sid);
+                                    JSONObject itItem = hydrated.get(sid);
+                                    String title = itItem != null ? itItem.optString("trackName", "").trim() : "";
+                                    if (title.isEmpty() && ldItem != null) title = ldItem.optString("name", "").trim();
+                                    if (title.isEmpty()) continue;
+
+                                    String artist = itItem != null ? itItem.optString("artistName", "").trim() : "";
+                                    if (artist.isEmpty()) artist = "Apple Music";
+                                    String cover = itItem != null
+                                        ? itItem.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb")
+                                        : "";
+                                    if (cover.isEmpty() && ldItem != null) {
+                                        JSONObject audioObj = ldItem.optJSONObject("audio");
+                                        if (audioObj != null) cover = audioObj.optString("thumbnailUrl", "").trim();
+                                    }
+                                    if (plCover.isEmpty() && !cover.isEmpty()) plCover = cover;
+
+                                    int durSec = itItem != null
+                                        ? Math.max(1, (int) Math.round(itItem.optLong("trackTimeMillis", 0L) / 1000.0))
+                                        : Math.max(1, parseIsoDurationSec(ldItem != null ? ldItem.optString("duration", "") : ""));
+                                    String relDate = itItem != null ? itItem.optString("releaseDate", "").trim() : "";
+                                    if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
+
+                                    JSObject tr = new JSObject();
+                                    tr.put("id", "ext-apple-" + sid);
+                                    tr.put("title", title);
+                                    tr.put("artistName", artist);
+                                    tr.put("album", itItem != null ? itItem.optString("collectionName", plTitle).trim() : plTitle);
+                                    tr.put("coverUrl", cover);
+                                    tr.put("durationSec", durSec > 0 ? durSec : 180);
+                                    tr.put("releaseDate", relDate);
+                                    tr.put("explicit", itItem != null && "explicit".equalsIgnoreCase(itItem.optString("trackExplicitness", "")));
+                                    tr.put("pageUrl", ldItem != null ? ldItem.optString("url", rawUrl) : rawUrl);
+                                    tr.put("source", "apple");
+                                    arr.put(tr);
+                                }
+
+                                if (arr.length() > 0) {
+                                    JSObject pl = new JSObject();
+                                    pl.put("id", "ext-pl-apple-" + plId);
+                                    pl.put("title", plTitle);
+                                    pl.put("creator", "Apple Music");
+                                    pl.put("coverUrl", plCover);
+                                    pl.put("source", "apple");
+                                    pl.put("sourceUrl", rawUrl);
+                                    JSObject ret = new JSObject();
+                                    ret.put("ok", true);
+                                    ret.put("kind", "playlist");
+                                    ret.put("playlist", pl);
+                                    ret.put("tracks", arr);
+                                    call.resolve(ret);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Spotify: track / playlist / album via embed __NEXT_DATA__ (no CORS inside Java)
+                if (host.contains("open.spotify.com")) {
+                    Matcher spM = Pattern.compile("^/(?:intl-[a-z-]+/)?(track|playlist|album)/([a-zA-Z0-9]+)", Pattern.CASE_INSENSITIVE).matcher(path);
+                    if (spM.find()) {
+                        String spKind = spM.group(1).toLowerCase(Locale.ROOT);
+                        String spId = spM.group(2);
+                        String embedUrl = "https://open.spotify.com/embed/" + spKind + "/" + spId;
+                        String html = httpGet(embedUrl, headers, 5000, 8500);
+                        if (html != null && !html.isEmpty()) {
+                            Matcher nd = Pattern.compile("<script[^>]*id=[\"']__NEXT_DATA__[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE).matcher(html);
+                            if (nd.find()) {
+                                JSONObject root = new JSONObject(nd.group(1));
+                                JSONObject ent = root.optJSONObject("props");
+                                if (ent != null) ent = ent.optJSONObject("pageProps");
+                                if (ent != null) ent = ent.optJSONObject("state");
+                                if (ent != null) ent = ent.optJSONObject("data");
+                                if (ent != null) ent = ent.optJSONObject("entity");
+
+                                if (ent != null && "track".equals(spKind)) {
+                                    String title = ent.optString("name", ent.optString("title", "")).trim();
+                                    StringBuilder artistSb = new StringBuilder();
+                                    JSONArray arts = ent.optJSONArray("artists");
+                                    if (arts != null) {
+                                        for (int i = 0; i < arts.length(); i++) {
+                                            JSONObject a = arts.optJSONObject(i);
+                                            String an = a != null ? a.optString("name", "").trim() : "";
+                                            if (!an.isEmpty()) {
+                                                if (artistSb.length() > 0) artistSb.append(", ");
+                                                artistSb.append(an);
+                                            }
+                                        }
+                                    }
+                                    if (!title.isEmpty()) {
+                                        String cover = extractSpotifyCoverUrl(ent);
+                                        String artist = artistSb.length() > 0 ? artistSb.toString() : "Spotify";
+                                        int durSec = Math.max(1, (int) Math.round(ent.optLong("duration", 0L) / 1000.0));
+                                        String canonicalTrackUrl = "https://open.spotify.com/track/" + spId;
+                                        JSObject tr = new JSObject();
+                                        tr.put("id", "ext-spotify-" + spId);
+                                        tr.put("title", title);
+                                        tr.put("artistName", artist);
+                                        tr.put("album", "Spotify");
+                                        tr.put("coverUrl", cover);
+                                        tr.put("durationSec", durSec > 0 ? durSec : 180);
+                                        tr.put("explicit", ent.optBoolean("isExplicit", false));
+                                        tr.put("pageUrl", canonicalTrackUrl);
+                                        tr.put("source", "spotify");
+
+                                        JSArray arr = new JSArray();
+                                        arr.put(tr);
+                                        JSObject pl = new JSObject();
+                                        pl.put("id", "ext-pl-spotify-" + spId);
+                                        pl.put("title", title);
+                                        pl.put("creator", artist);
+                                        pl.put("coverUrl", cover);
+                                        pl.put("source", "spotify");
+                                        pl.put("sourceUrl", canonicalTrackUrl);
+
+                                        JSObject ret = new JSObject();
+                                        ret.put("ok", true);
+                                        ret.put("kind", "track");
+                                        ret.put("playlist", pl);
+                                        ret.put("tracks", arr);
+                                        call.resolve(ret);
+                                        return;
+                                    }
+                                } else if (ent != null) {
+                                    String plTitle = ent.optString("name", "Spotify Playlist").trim();
+                                    String plCreator = ent.optString("subtitle", "Spotify").trim();
+                                    String plCover = extractSpotifyCoverUrl(ent);
+                                    JSONArray tList = ent.optJSONArray("trackList");
+                                    JSArray arr = new JSArray();
+                                    if (tList != null) {
+                                        for (int i = 0; i < tList.length() && arr.length() < 80; i++) {
+                                            JSONObject ti = tList.optJSONObject(i);
+                                            if (ti == null) continue;
+                                            String tTitle = ti.optString("title", "").trim();
+                                            String tArtist = ti.optString("subtitle", "").trim();
+                                            String uri = ti.optString("uri", "").trim();
+                                            if (tTitle.isEmpty()) continue;
+                                            String tid = uri.startsWith("spotify:track:") ? uri.substring("spotify:track:".length()) : (spId + "-" + i);
+                                            int durSec = Math.max(1, (int) Math.round(ti.optLong("duration", 0L) / 1000.0));
+                                            JSObject tr = new JSObject();
+                                            tr.put("id", "ext-spotify-" + tid);
+                                            tr.put("title", tTitle);
+                                            tr.put("artistName", tArtist.isEmpty() ? plCreator : tArtist);
+                                            tr.put("album", plTitle);
+                                            tr.put("coverUrl", plCover);
+                                            tr.put("durationSec", durSec > 0 ? durSec : 180);
+                                            tr.put("explicit", ti.optBoolean("isExplicit", false));
+                                            tr.put("pageUrl", "https://open.spotify.com/track/" + tid);
+                                            tr.put("source", "spotify");
+                                            arr.put(tr);
+                                        }
+                                    }
+                                    if (arr.length() > 0) {
+                                        String canonicalUrl = "https://open.spotify.com/" + spKind + "/" + spId;
+                                        JSObject pl = new JSObject();
+                                        pl.put("id", "ext-pl-spotify-" + spId);
+                                        pl.put("title", plTitle);
+                                        pl.put("creator", plCreator.isEmpty() ? "Spotify" : plCreator);
+                                        pl.put("coverUrl", plCover);
+                                        pl.put("source", "spotify");
+                                        pl.put("sourceUrl", canonicalUrl);
+
+                                        JSObject ret = new JSObject();
+                                        ret.put("ok", true);
+                                        ret.put("kind", "playlist");
+                                        ret.put("playlist", pl);
+                                        ret.put("tracks", arr);
+                                        call.resolve(ret);
+                                        return;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            JSObject fail = new JSObject();
+            fail.put("ok", false);
+            call.resolve(fail);
         });
     }
 }

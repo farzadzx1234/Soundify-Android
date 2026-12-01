@@ -33,16 +33,16 @@ describe("v1.1.27 regression fixes: verified artist scan, SoundCloud playback, h
     expect(src).toContain('lower.contains("soundcloud.com")');
   });
 
-  it("SoundifyMediaService sets HLS MimeType, requests audio focus, and reports honest nativePlayer.isPlaying()", () => {
+  it("SoundifyMediaService sets HLS MimeType, keeps ExoPlayer as sole AudioFocus owner, and preserves STATE_READY intent", () => {
     const servicePath = path.resolve(
       process.cwd(),
       "android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java",
     );
     const src = fs.readFileSync(servicePath, "utf8");
     expect(src).toContain(".setMimeType(MimeTypes.APPLICATION_M3U8)");
-    expect(src).toContain("requestAudioFocus();");
+    expect(src).not.toMatch(/^\s*requestAudioFocus\(\);/m);
     expect(src).toContain("nativePlayer.getPlaybackSuppressionReason()");
-    expect(src).toContain(": nativePlayer.isPlaying();");
+    expect(src).toContain("boolean isReadyIntent =");
     expect(src).toContain(".setReadTimeoutMs(60_000)");
   });
 

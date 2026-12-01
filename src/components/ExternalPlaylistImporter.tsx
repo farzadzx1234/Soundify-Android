@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AppleLogoIcon,
   ArrowDownIcon,
   BookmarkSimpleIcon,
   CheckIcon,
@@ -96,8 +97,8 @@ export function ExternalPlaylistImporter({
     if (!detectExternalMediaLink(clean)) {
       setErrorMsg(
         pickText(
-          "Please paste a valid YouTube, Spotify, or SoundCloud playlist or track URL.",
-          "لطفاً لینک معتبر پلی‌لیست یا ترک یوتیوب، اسپاتیفای یا ساندکلود را وارد کنید.",
+          "Please paste a valid YouTube, Spotify, SoundCloud, or Apple Music playlist or track URL.",
+          "لطفاً لینک معتبر پلی‌لیست یا ترک یوتیوب، اسپاتیفای، ساندکلود یا اپل موزیک را وارد کنید.",
         ),
       );
       return;
@@ -377,11 +378,17 @@ export function ExternalPlaylistImporter({
             icon: <SoundcloudLogoIcon size={14} weight="fill" className="text-orange-500" aria-hidden="true" />,
             cls: "bg-orange-500/12 text-orange-500 border-orange-500/25",
           }
-        : {
-            label: pickText("Spotify", "اسپاتیفای"),
-            icon: <SpotifyLogoIcon size={14} weight="fill" className="text-emerald-500" aria-hidden="true" />,
-            cls: "bg-emerald-500/12 text-emerald-500 border-emerald-500/25",
-          };
+        : loadedPlaylist?.source === "apple"
+          ? {
+              label: pickText("Apple Music", "اپل موزیک"),
+              icon: <AppleLogoIcon size={14} weight="fill" className="text-rose-500" aria-hidden="true" />,
+              cls: "bg-rose-500/12 text-rose-500 border-rose-500/25",
+            }
+          : {
+              label: pickText("Spotify", "اسپاتیفای"),
+              icon: <SpotifyLogoIcon size={14} weight="fill" className="text-emerald-500" aria-hidden="true" />,
+              cls: "bg-emerald-500/12 text-emerald-500 border-emerald-500/25",
+            };
 
   return (
     <div className="space-y-4">
@@ -398,14 +405,14 @@ export function ExternalPlaylistImporter({
                 </h3>
                 <p className="text-[11px] text-[var(--sf-muted)]">
                   {pickText(
-                    "Paste a YouTube, Spotify, or SoundCloud playlist or single track URL to play, download, or save",
-                    "لینک پلی‌لیست یا آهنگ تکی یوتیوب، اسپاتیفای یا ساندکلود را وارد کنید تا دقیقاً باز و پخش شود",
+                    "Paste a YouTube, Spotify, SoundCloud, or Apple Music playlist or single track URL to play, download, or save",
+                    "لینک پلی‌لیست یا آهنگ تکی یوتیوب، اسپاتیفای، ساندکلود یا اپل موزیک را وارد کنید تا دقیقاً باز و پخش شود",
                   )}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 text-[10px] font-bold">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold flex-wrap">
               <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-red-500/10 text-red-500">
                 <YoutubeLogoIcon size={12} weight="fill" aria-hidden="true" /> YouTube
               </span>
@@ -414,6 +421,9 @@ export function ExternalPlaylistImporter({
               </span>
               <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-orange-500/10 text-orange-500">
                 <SoundcloudLogoIcon size={12} weight="fill" aria-hidden="true" /> SoundCloud
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-rose-500/10 text-rose-500">
+                <AppleLogoIcon size={12} weight="fill" aria-hidden="true" /> Apple Music
               </span>
             </div>
           </div>
@@ -424,7 +434,7 @@ export function ExternalPlaylistImporter({
                 type="url"
                 dir="ltr"
                 aria-label={pickText("Playlist or Track URL", "لینک پلی‌لیست یا ترک")}
-                placeholder="https://open.spotify.com/playlist/... | track/... | youtube.com/watch?v=... | soundcloud.com/..."
+                placeholder="https://open.spotify.com/... | music.apple.com/... | youtube.com/watch?v=... | soundcloud.com/..."
                 value={urlInput}
                 onValueChange={setUrlInput}
               />

@@ -77,12 +77,15 @@ import {
 } from "./mobileCrypto";
 import { getCachedUserSync, queueOfflineLike } from "./mobileSync";
 import { isNativeAudioAvailable } from "./nativeAudioBridge";
-import { resolveTrackCoversBatch } from "./motionArtwork";
+import { detectExternalMediaLink } from "./externalPlaylist";
+import { resolveExternalLinkNative, resolveTrackCoversBatch } from "./motionArtwork";
 import {
   clearGlobalAccessCache,
   isYouTubeDirectAvailable,
   normalizeYouTubeDirectItemToTrack,
+  resolveSoundCloudLinkDirect,
   resolveYouTubeStreamDirect,
+  searchSoundCloudDirect,
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
 } from "./youtubeDirect";
@@ -471,7 +474,7 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
  * If the track metadata is synthetic or generic, queries Spotify oEmbed to discover real track name and artwork.
  */
 export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
-  if (track.source !== "spotify") return track;
+  if (track.source !== "spotify" && track.source !== "apple") return track;
 
   // Check in-memory stream resolution cache
   const cachedStream = streamResolutionCache.get(track.id);
@@ -494,7 +497,7 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
 }
 
 async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
-  if (track.source !== "spotify") return track;
+  if (track.source !== "spotify" && track.source !== "apple") return track;
 
   // Check in-memory stream resolution cache
   const cachedStream = streamResolutionCache.get(track.id);
@@ -510,7 +513,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
   }
 
   let effectiveTitle = track.title;
-  const effectiveArtist = track.artistName;
+  let effectiveArtist = track.artistName;
   let effectiveCover = track.coverUrl;
 
   const isInitiallyGenericTitle =
@@ -523,13 +526,14 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
     effectiveTitle.startsWith("spotify-");
   const isInitiallyGenericArtist =
     !effectiveArtist ||
-    /^(?:spotify|spotify\s*artist|artist|youtube|soundcloud)$/i.test(effectiveArtist.trim());
+    /^(?:spotify|spotify\s*artist|apple|apple\s*music|artist|youtube|soundcloud)$/i.test(effectiveArtist.trim());
 
-  // Try extracting Spotify track URL to query Spotify oEmbed
+  // Try extracting Spotify or Apple track URL metadata natively first (includes exact artistName without CORS),
+  // then fall back to Spotify oEmbed if native embed metadata is unavailable.
   let spotifyTrackUrl = "";
-  if (track.pageUrl && track.pageUrl.includes("open.spotify.com/track/")) {
+  if (track.pageUrl && (track.pageUrl.includes("open.spotify.com/track/") || track.pageUrl.includes("music.apple.com/"))) {
     spotifyTrackUrl = track.pageUrl;
-  } else {
+  } else if (track.source === "spotify") {
     const rawId = track.id.replace(/^(?:ext-)?(?:spotify-)?/, "");
     if (/^[a-zA-Z0-9]{16,32}$/.test(rawId)) {
       spotifyTrackUrl = `https://open.spotify.com/track/${rawId}`;
@@ -538,23 +542,39 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
 
   let foundOembedTitle = false;
   if (spotifyTrackUrl && (isInitiallyGenericTitle || isInitiallyGenericArtist)) {
-    try {
-      const oembedRes = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(spotifyTrackUrl)}`);
-      if (oembedRes.ok) {
-        const odata = (await oembedRes.json()) as { title?: string; thumbnail_url?: string };
-        if (odata.title) {
-          effectiveTitle = odata.title;
-          foundOembedTitle = true;
-          if (odata.thumbnail_url) {
-            effectiveCover = odata.thumbnail_url;
+    const nativeResolved = await resolveExternalLinkNative(spotifyTrackUrl);
+    const nativeFirst = nativeResolved?.tracks?.[0];
+    if (nativeFirst?.title) {
+      effectiveTitle = nativeFirst.title;
+      foundOembedTitle = true;
+      if (nativeFirst.artistName && isInitiallyGenericArtist) {
+        effectiveArtist = nativeFirst.artistName;
+      }
+      if (nativeFirst.coverUrl) {
+        effectiveCover = nativeFirst.coverUrl;
+      }
+    } else if (spotifyTrackUrl.includes("open.spotify.com/")) {
+      try {
+        const oembedRes = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(spotifyTrackUrl)}`);
+        if (oembedRes.ok) {
+          const odata = (await oembedRes.json()) as { title?: string; thumbnail_url?: string };
+          if (odata.title) {
+            effectiveTitle = odata.title;
+            foundOembedTitle = true;
+            if (odata.thumbnail_url) {
+              effectiveCover = odata.thumbnail_url;
+            }
           }
         }
-      }
-    } catch {}
+      } catch {}
+    }
   }
 
+  const stillGenericArtist =
+    !effectiveArtist ||
+    /^(?:spotify|spotify\s*artist|apple|apple\s*music|artist|youtube|soundcloud)$/i.test(effectiveArtist.trim());
   const queryParts = [
-    effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : "",
+    effectiveArtist && !stillGenericArtist ? effectiveArtist : "",
     effectiveTitle && (!isInitiallyGenericTitle || foundOembedTitle) ? effectiveTitle : "",
   ].filter(Boolean);
   const query = queryParts.join(" ").replace(/Spotify\s*Stream/i, "").trim() || effectiveTitle;
@@ -574,10 +594,16 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
         candidates = searchRes.results;
       }
     }
+    if (candidates.length === 0) {
+      const scDirect = await searchSoundCloudDirect(query, 6);
+      if (scDirect && scDirect.length > 0) {
+        candidates = scDirect;
+      }
+    }
 
     if (candidates.length > 0) {
       const hasKnownTitle = Boolean(effectiveTitle) && (!isInitiallyGenericTitle || foundOembedTitle);
-      const cleanArtist = effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : "";
+      const cleanArtist = effectiveArtist && !stillGenericArtist ? effectiveArtist : "";
       let bestMatch: Track | undefined;
 
       if (hasKnownTitle) {
@@ -634,7 +660,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
         return track;
       }
       const finalTitle = foundOembedTitle || !isInitiallyGenericTitle ? effectiveTitle : bestMatch.title;
-      const finalArtist = effectiveArtist && !isInitiallyGenericArtist ? effectiveArtist : bestMatch.artistName;
+      const finalArtist = effectiveArtist && !stillGenericArtist ? effectiveArtist : bestMatch.artistName;
       // Do NOT await remote cover search on the critical playback path; use existing artwork
       // or YouTube match thumbnail immediately so audio starts without network cover stalls.
       const cleanExistingCover =
@@ -2032,13 +2058,18 @@ export const api = {
   ): Promise<ExternalPlaylistResponse> {
     const cleanUrl = url.trim();
     const useNativeAudio = isNativeAudioAvailable();
+    const detected = detectExternalMediaLink(cleanUrl);
+
+    if (detected && isYouTubeDirectAvailable()) {
+      const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), options?.forceRefresh === true);
+      if (!allowed) {
+        throw new ApiError("دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.", 403, "GLOBAL_SEARCH_ACCESS_REQUIRED");
+      }
+    }
+
     if (isYouTubeDirectAvailable() && !/[?&]list=/i.test(cleanUrl)) {
       const ytId = extractYouTubeIdClient(cleanUrl);
       if (ytId) {
-        const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), options?.forceRefresh === true);
-        if (!allowed) {
-          throw new ApiError("دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.", 403, "GLOBAL_SEARCH_ACCESS_REQUIRED");
-        }
         const direct = await resolveYouTubeStreamDirect(ytId, options?.forceRefresh === true);
         if (direct && direct.title) {
           const track = normalizeTrack(
@@ -2074,6 +2105,101 @@ export const api = {
             total: safeTracks.length,
           };
         }
+      }
+    }
+
+    // Native on-device resolution for SoundCloud track/playlist/short links
+    if (detected?.source === "soundcloud" && isYouTubeDirectAvailable()) {
+      const scResolved = await resolveSoundCloudLinkDirect(detected.normalizedUrl);
+      if (scResolved && scResolved.tracks.length > 0) {
+        const safeTracks = filterSensitiveTracks(scResolved.tracks.map(normalizeTrack));
+        safeTracks.forEach((tr) => externalTracksCache.set(tr.id, tr));
+        const covers = safeTracks.map((t) => resolveMediaUrl(t.coverUrl)).filter(Boolean).slice(0, 4);
+        return {
+          playlist: {
+            id: scResolved.playlist.id,
+            title: scResolved.playlist.title,
+            titleFa: scResolved.playlist.title,
+            description: scResolved.playlist.creator,
+            descriptionFa: scResolved.playlist.creator,
+            creator: scResolved.playlist.creator,
+            source: "soundcloud",
+            sourceUrl: scResolved.playlist.sourceUrl,
+            coverUrl: resolveMediaUrl(scResolved.playlist.coverUrl || covers[0] || ""),
+            coverUrls: covers,
+            accentColor: "#F97316",
+            trackCount: safeTracks.length,
+          },
+          tracks: safeTracks,
+          total: safeTracks.length,
+        };
+      }
+    }
+
+    // Native & iTunes CORS resolution for Apple Music (song / album / playlist) and native Spotify fast-path
+    if (detected?.source === "apple" || (detected?.source === "spotify" && isYouTubeDirectAvailable())) {
+      const resolvedLink = await resolveExternalLinkNative(detected.normalizedUrl);
+      if (resolvedLink && resolvedLink.tracks.length > 0) {
+        const isApple = resolvedLink.playlist.source === "apple";
+        const accent = isApple ? "#FA243C" : "#1DB954";
+        const mapped = resolvedLink.tracks.map((tr, idx) =>
+          normalizeTrack({
+            id: tr.id || `ext-${resolvedLink.playlist.source}-${idx}`,
+            title: tr.title,
+            titleFa: tr.title,
+            artistId: `ext-artist-${resolvedLink.playlist.source}`,
+            artistName: tr.artistName,
+            artistNameFa: tr.artistName,
+            artistAvatarColor: accent,
+            album: tr.album || resolvedLink.playlist.title,
+            albumFa: tr.album || resolvedLink.playlist.title,
+            genre: isApple ? "Apple Music" : "Spotify",
+            mood: "Energetic",
+            durationSec: tr.durationSec || 180,
+            accentColor: accent,
+            waveform: [],
+            hasLyrics: false,
+            lyricsSource: "none",
+            playsCount: 0,
+            likesCount: 0,
+            repostsCount: 0,
+            likedByMe: false,
+            repostedByMe: false,
+            audioUrl: `/api/stream/external?url=${encodeURIComponent(tr.pageUrl || detected.normalizedUrl)}&id=${encodeURIComponent(tr.id)}&title=${encodeURIComponent(tr.title)}&artist=${encodeURIComponent(tr.artistName)}`,
+            coverUrl: tr.coverUrl || resolvedLink.playlist.coverUrl || "/covers/track-01.jpg",
+            pageUrl: tr.pageUrl || detected.normalizedUrl,
+            releaseDate: tr.releaseDate,
+            isExplicit: tr.explicit,
+            explicit: tr.explicit,
+            source: resolvedLink.playlist.source,
+            qualityLabel: isApple ? "Apple Music HQ" : "Spotify High",
+          }),
+        );
+        const safeTracks = filterSensitiveTracks(mapped);
+        safeTracks.forEach((tr) => externalTracksCache.set(tr.id, tr));
+        const covers = Array.from(new Set(safeTracks.map((t) => resolveMediaUrl(t.coverUrl)).filter(Boolean))).slice(0, 4);
+        const mainCover = resolveMediaUrl(resolvedLink.playlist.coverUrl || covers[0] || "");
+        return {
+          playlist: {
+            id: resolvedLink.playlist.id,
+            title: resolvedLink.playlist.title,
+            titleFa: resolvedLink.playlist.title,
+            description: resolvedLink.playlist.creator,
+            descriptionFa: resolvedLink.playlist.creator,
+            creator: resolvedLink.playlist.creator,
+            source: resolvedLink.playlist.source,
+            sourceUrl: resolvedLink.playlist.sourceUrl,
+            coverUrl: mainCover,
+            coverUrls: mainCover ? [mainCover, ...covers.filter((c) => c !== mainCover)].slice(0, 4) : covers,
+            accentColor: accent,
+            trackCount: safeTracks.length,
+          },
+          tracks: safeTracks,
+          total: safeTracks.length,
+        };
+      }
+      if (detected.source === "apple") {
+        throw new ApiError("اطلاعات این لینک اپل موزیک قابل دریافت نبود؛ لینک آهنگ، آلبوم یا پلی‌لیست عمومی را بررسی کنید.", 404);
       }
     }
 

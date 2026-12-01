@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.27";
-    private static final String APP_VERSION_HEADER = "1.1.27";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.28";
+    private static final String APP_VERSION_HEADER = "1.1.28";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -694,11 +694,11 @@ public class SoundifyMediaService extends Service {
                     if (!isCrossfading && currentNativeVolume > 0.01f && nativePlayer.getVolume() <= 0.01f) {
                         nativePlayer.setVolume(currentNativeVolume);
                     }
-                    if (nativePlayer.getPlayWhenReady()
-                        && nativePlayer.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                        requestAudioFocus();
-                    }
-                    updatePlaybackState(nativePlayer.isPlaying(), currentPositionSec, currentDurationSec, currentPlaybackRate);
+                    // Keep ExoPlayer (handleAudioFocus = true) as sole AudioFocus owner; do NOT invoke
+                    // manual requestAudioFocus() here or MIUI/HyperOS fires AUDIOFOCUS_LOSS immediately.
+                    boolean hasSuppression = nativePlayer.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
+                    boolean readyPlaying = nativePlayer.isPlaying() || (nativePlayer.getPlayWhenReady() && !hasSuppression);
+                    updatePlaybackState(readyPlaying, currentPositionSec, currentDurationSec, currentPlaybackRate);
                     emitNativeState("ready", null);
                 } else if (playbackState == Player.STATE_ENDED) {
                     if (isCrossfading) {
@@ -1824,6 +1824,11 @@ public class SoundifyMediaService extends Service {
     private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = new AudioManager.OnAudioFocusChangeListener() {
         @Override
         public void onAudioFocusChange(int focusChange) {
+            if (nativeAudioActive) {
+                // ExoPlayer natively owns AudioFocus when handleAudioFocus = true; ignore
+                // legacy WebView focus listener callbacks so MIUI/Android never force-pause.
+                return;
+            }
             JSObject data = new JSObject();
             switch (focusChange) {
                 case AudioManager.AUDIOFOCUS_GAIN:
@@ -2778,9 +2783,10 @@ public class SoundifyMediaService extends Service {
                 }
                 boolean isBufferingState = (state == Player.STATE_BUFFERING);
                 boolean hasSuppression = nativePlayer.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
-                boolean effectivePlaying = isBufferingState
-                    ? (nativePlayer.getPlayWhenReady() && !hasSuppression)
-                    : nativePlayer.isPlaying();
+                boolean isReadyIntent = (state == Player.STATE_READY && nativePlayer.getPlayWhenReady() && !hasSuppression);
+                boolean effectivePlaying = (isBufferingState && nativePlayer.getPlayWhenReady() && !hasSuppression)
+                    || isReadyIntent
+                    || nativePlayer.isPlaying();
                 double posSec = posMs / 1000.0;
                 float spd = nativePlayer.getPlaybackParameters().speed;
 
@@ -2862,7 +2868,6 @@ public class SoundifyMediaService extends Service {
             nativeSnapshotDurSec = currentDurationSec;
             nativeSnapshotSpeed = (float) currentPlaybackRate;
             acquireWakeLock();
-            requestAudioFocus();
             ensureForegroundNotification();
 
             if (nativePlayer != null) {
@@ -3303,7 +3308,6 @@ public class SoundifyMediaService extends Service {
         mainHandler.post(() -> {
             if (nativeAudioActive && nativePlayer != null) {
                 acquireWakeLock();
-                requestAudioFocus();
                 if (nativeDeckDsp != null) {
                     nativeDeckDsp.stopSampleAccurateAutoMix();
                     nativeDeckDsp.setHighPassHz(0.0f);
@@ -3703,7 +3707,6 @@ public class SoundifyMediaService extends Service {
         }
         isPlaying = true;
         acquireWakeLock();
-        requestAudioFocus();
         ensureForegroundNotification();
         if (nativePlayer != null) {
             isSwitchingNativeTrack = true;

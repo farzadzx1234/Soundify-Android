@@ -4,9 +4,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { isAndroidNative } from "./androidBridge";
 import {
   isYouTubeDirectAvailable,
+  resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
+  searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
 } from "./youtubeDirect";
+import { isMatchingExternalFallback } from "./externalFallbackMatcher";
 import { triggerHapticFeedback } from "./hapticFeedback";
 import { parseLrc } from "./lrc";
 import {
@@ -136,6 +139,53 @@ const canonicalSnapshotCache = new Map<string, TrackDownloadState>();
 const EMPTY_SNAPSHOT: TrackDownloadState = Object.freeze({ trackId: "", status: "idle", progress: 0 });
 let initialized = false;
 let initPromise: Promise<void> | null = null;
+
+function isProgressiveDownloadableAudio(url?: string | null, mime?: string | null, protocol?: string | null): boolean {
+  const cleanUrl = (url || "").trim().toLowerCase();
+  if (!cleanUrl.startsWith("http")) return false;
+  if (cleanUrl.includes(".m3u8")) return false;
+  const cleanMime = (mime || "").toLowerCase();
+  if (cleanMime.includes("mpegurl")) return false;
+  const cleanProto = (protocol || "").toLowerCase();
+  if (cleanProto.includes("hls") || cleanProto.includes("encrypted") || cleanProto.includes("drm")) return false;
+  return true;
+}
+
+async function resolveProgressiveDownloadFallback(
+  track: Track,
+): Promise<{ url: string; userAgent: string; durationSec?: number } | null> {
+  if (!isYouTubeDirectAvailable()) return null;
+  const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
+  const query = `${cleanA || track.artistName || ""} ${cleanT || track.title || ""}`.trim();
+  if (query.length < 2) return null;
+  try {
+    const candidates = await searchYouTubeDirect(query, 8);
+    if (!candidates || candidates.length === 0) return null;
+    const matched =
+      candidates.find((c) =>
+        isMatchingExternalFallback(
+          cleanT || track.title,
+          cleanA || track.artistName,
+          c.title,
+          c.artistName,
+          track.durationSec,
+          c.durationSec,
+        ),
+      ) ||
+      candidates.find((c) => c.durationSec <= 0 || (c.durationSec >= 25 && c.durationSec <= 660));
+    const matchedYtId = matched ? extractYouTubeIdClient(matched.pageUrl || matched.audioUrl || matched.id) : null;
+    if (!matchedYtId) return null;
+    const resolved = await resolveYouTubeStreamDirect(matchedYtId);
+    if (resolved?.url && isProgressiveDownloadableAudio(resolved.url, resolved.mimeType)) {
+      return {
+        url: resolved.url,
+        userAgent: resolved.userAgent || "",
+        durationSec: resolved.durationSec,
+      };
+    }
+  } catch {}
+  return null;
+}
 
 function normalizeCanonicalDownloadPageUrl(rawUrl?: string): string {
   if (!rawUrl || typeof rawUrl !== "string") return "";
@@ -847,9 +897,13 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
 
     let workingTrack = track;
     if (
-      workingTrack.source === "spotify" &&
-      (!workingTrack.audioUrl ||
+      (workingTrack.source === "spotify" || workingTrack.source === "apple") &&
+      (!extractYouTubeIdClient(workingTrack.pageUrl || workingTrack.audioUrl || workingTrack.id) ||
+        !workingTrack.audioUrl ||
         workingTrack.audioUrl.includes("open.spotify.com") ||
+        workingTrack.audioUrl.includes("music.apple.com") ||
+        workingTrack.audioUrl.includes("ext-spotify-") ||
+        workingTrack.audioUrl.includes("ext-apple-") ||
         workingTrack.audioUrl.includes("fallback-preview.mp3"))
     ) {
       try {
@@ -924,16 +978,47 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       const directYtId = isYouTubeDirectAvailable()
         ? extractYouTubeIdClient(trackToSave.pageUrl || rawAudioUrl || trackToSave.id)
         : null;
+      const canonicalScUrl = !directYtId
+        ? extractCanonicalExternalUrl(trackToSave.pageUrl || rawAudioUrl, trackToSave.id)
+        : null;
+      const isSoundCloudDownload = Boolean(
+        canonicalScUrl && (canonicalScUrl.includes("soundcloud.com/") || canonicalScUrl.includes("soundcloud.cloud/")),
+      );
+
       if (directYtId) {
         try {
           const allowed = await verifyGlobalSearchAccessFromServer(() => api.me());
           if (allowed) {
             const directYt = await resolveYouTubeStreamDirect(directYtId);
-            if (directYt?.url) {
+            if (directYt?.url && isProgressiveDownloadableAudio(directYt.url, directYt.mimeType)) {
               nativeUrl = directYt.url;
               nativeUserAgent = directYt.userAgent || "";
               if (directYt.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
                 trackToSave = { ...trackToSave, durationSec: directYt.durationSec };
+              }
+            }
+          }
+        } catch {}
+      } else if (isSoundCloudDownload && canonicalScUrl && isYouTubeDirectAvailable()) {
+        try {
+          const allowed = await verifyGlobalSearchAccessFromServer(() => api.me());
+          if (allowed) {
+            const directSc = await resolveSoundCloudStreamDirect(canonicalScUrl).catch(() => null);
+            if (directSc?.url && isProgressiveDownloadableAudio(directSc.url, directSc.mimeType, directSc.protocol)) {
+              nativeUrl = directSc.url;
+              nativeUserAgent = directSc.userAgent || "";
+              if (directSc.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
+                trackToSave = { ...trackToSave, durationSec: directSc.durationSec };
+              }
+            } else {
+              // SoundCloud track only offers HLS (.m3u8) or encrypted Go+; resolve downloadable progressive mirror
+              const mirror = await resolveProgressiveDownloadFallback(trackToSave);
+              if (mirror?.url) {
+                nativeUrl = mirror.url;
+                nativeUserAgent = mirror.userAgent;
+                if (mirror.durationSec && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
+                  trackToSave = { ...trackToSave, durationSec: mirror.durationSec };
+                }
               }
             }
           }
@@ -1012,6 +1097,32 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
             }).catch(() => null);
           }
         } catch {}
+      }
+
+      if (!nativeRes && isExternalTrack(trackToSave)) {
+        const progressiveFallback = await resolveProgressiveDownloadFallback(trackToSave);
+        if (progressiveFallback?.url) {
+          nativeUrl = progressiveFallback.url;
+          nativeUserAgent = progressiveFallback.userAgent;
+          nativeRes = await downloadTrackAudioDirectNative({
+            url: nativeUrl,
+            track: trackToSave,
+            coverUrl: coverHttpUrl,
+            authToken: token,
+            userAgent: nativeUserAgent,
+            appVersion: APP_VERSION,
+            lyricsText: "",
+            onProgress: (ev) => {
+              const cur = activeDownloads.get(trackId);
+              if (cur) {
+                cur.progress = ev.progress;
+                cur.bytesDownloaded = ev.bytesDownloaded;
+                cur.totalBytes = ev.totalBytes;
+                notifyListeners();
+              }
+            },
+          }).catch(() => null);
+        }
       }
 
       await Promise.race([
@@ -1114,12 +1225,12 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       }
       // If it's an external track (YouTube / SoundCloud / Spotify) and initial fetch failed, attempt refreshing the stream token
       const isExternal =
-        isExternalTrack(track) ||
+        isExternalTrack(workingTrack) ||
         rawAudioUrl.includes("/api/stream/external");
 
       if (isExternal) {
         try {
-          const refreshRes = await api.refreshStreamUrl(track.id, track.pageUrl || rawAudioUrl);
+          const refreshRes = await api.refreshStreamUrl(workingTrack.id, workingTrack.pageUrl || rawAudioUrl);
           if (refreshRes && refreshRes.ok && refreshRes.audioUrl) {
             const refreshedMediaUrl = resolveMediaUrl(refreshRes.audioUrl);
             audioRes = await fetch(refreshedMediaUrl, {

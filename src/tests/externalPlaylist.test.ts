@@ -47,6 +47,33 @@ describe("Android External Playlist Importer", () => {
       kind: "track",
       normalizedUrl: "https://soundcloud.com/godpoori/be-zendegi-etebar-ni",
     });
+
+    const amSong = detectExternalMediaLink("https://music.apple.com/us/album/passo-bem-solto-single/1794436423?i=1794436425");
+    expect(amSong).toEqual({
+      source: "apple",
+      kind: "track",
+      normalizedUrl: "https://music.apple.com/us/album/passo-bem-solto-single/1794436423?i=1794436425",
+    });
+
+    const amPlaylist = detectPlaylistLink("https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb");
+    expect(amPlaylist).toEqual({
+      source: "apple",
+      normalizedUrl: "https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb",
+    });
+
+    const spIntlTrack = detectExternalMediaLink("https://open.spotify.com/intl-de/track/4cOdK2wGLETKBW3PvgPWqT?si=abc");
+    expect(spIntlTrack).toEqual({
+      source: "spotify",
+      kind: "track",
+      normalizedUrl: "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+    });
+
+    const scShort = detectExternalMediaLink("https://on.soundcloud.com/abc123XYZ");
+    expect(scShort).toEqual({
+      source: "soundcloud",
+      kind: "track",
+      normalizedUrl: "https://on.soundcloud.com/abc123XYZ",
+    });
   });
 
   it("wires ExternalPlaylistImporter cleanly in Search, Library, and API client", () => {

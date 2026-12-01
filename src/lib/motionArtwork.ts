@@ -135,6 +135,30 @@ interface MotionArtworkNativePlugin {
     ok?: boolean;
     covers?: Record<string, string>;
   }>;
+  resolveExternalLink?: (options: { url: string }) => Promise<{
+    ok?: boolean;
+    kind?: "track" | "playlist";
+    playlist?: {
+      id?: string;
+      title?: string;
+      creator?: string;
+      coverUrl?: string;
+      source?: string;
+      sourceUrl?: string;
+    };
+    tracks?: Array<{
+      id?: string;
+      title?: string;
+      artistName?: string;
+      album?: string;
+      coverUrl?: string;
+      durationSec?: number;
+      releaseDate?: string;
+      explicit?: boolean;
+      pageUrl?: string;
+      source?: string;
+    }>;
+  }>;
 }
 
 const LRU_LIMIT = 64;
@@ -524,4 +548,191 @@ export async function resolveTrackCoversBatch(
   } catch {}
 
   return out;
+}
+
+export interface NativeExternalLinkResolution {
+  ok: boolean;
+  kind: "track" | "playlist";
+  playlist: {
+    id: string;
+    title: string;
+    creator: string;
+    coverUrl: string;
+    source: "apple" | "spotify";
+    sourceUrl: string;
+  };
+  tracks: Array<{
+    id: string;
+    title: string;
+    artistName: string;
+    album: string;
+    coverUrl: string;
+    durationSec: number;
+    releaseDate?: string;
+    explicit?: boolean;
+    pageUrl: string;
+    source: "apple" | "spotify";
+  }>;
+}
+
+/**
+ * Resolves an Apple Music or Spotify link natively via `MotionArtworkPlugin` (zero WebView CORS),
+ * with a browser CORS fallback for Apple Music song/album iTunes Lookup (`itunes.apple.com/lookup`).
+ */
+export async function resolveExternalLinkNative(rawUrl: string): Promise<NativeExternalLinkResolution | null> {
+  const cleanUrl = (rawUrl || "").trim();
+  if (!cleanUrl) return null;
+
+  const plugin = getMotionArtworkNativePlugin();
+  if (plugin?.resolveExternalLink) {
+    try {
+      const res = await Promise.race([
+        plugin.resolveExternalLink({ url: cleanUrl }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+      ]);
+      if (res?.ok && Array.isArray(res.tracks) && res.tracks.length > 0 && res.playlist?.title) {
+        const src: "apple" | "spotify" = res.playlist.source === "apple" ? "apple" : "spotify";
+        const mappedTracks = res.tracks
+          .filter((t) => Boolean(t?.title))
+          .map((t, idx) => ({
+            id: String(t.id || `ext-${src}-${idx}`).trim(),
+            title: String(t.title || "").trim(),
+            artistName: String(t.artistName || res.playlist?.creator || (src === "apple" ? "Apple Music" : "Spotify")).trim(),
+            album: String(t.album || res.playlist?.title || (src === "apple" ? "Apple Music" : "Spotify")).trim(),
+            coverUrl: String(t.coverUrl || res.playlist?.coverUrl || "").trim(),
+            durationSec: typeof t.durationSec === "number" && t.durationSec > 0 ? Math.round(t.durationSec) : 180,
+            releaseDate: t.releaseDate ? String(t.releaseDate).trim() : undefined,
+            explicit: Boolean(t.explicit),
+            pageUrl: String(t.pageUrl || cleanUrl).trim(),
+            source: (t.source === "apple" ? "apple" : "spotify") as "apple" | "spotify",
+          }));
+        if (mappedTracks.length > 0) {
+          return {
+            ok: true,
+            kind: res.kind === "playlist" ? "playlist" : "track",
+            playlist: {
+              id: String(res.playlist.id || `ext-pl-${src}`).trim(),
+              title: String(res.playlist.title).trim(),
+              creator: String(res.playlist.creator || (src === "apple" ? "Apple Music" : "Spotify")).trim(),
+              coverUrl: String(res.playlist.coverUrl || mappedTracks[0].coverUrl || "").trim(),
+              source: src,
+              sourceUrl: String(res.playlist.sourceUrl || cleanUrl).trim(),
+            },
+            tracks: mappedTracks,
+          };
+        }
+      }
+    } catch {}
+  }
+
+  // Web / non-Android CORS fallback for Apple Music song or album URLs
+  try {
+    const parsed = new URL(cleanUrl);
+    if (parsed.hostname.replace(/^www\./i, "").toLowerCase() === "music.apple.com") {
+      const iParam = (parsed.searchParams.get("i") || "").trim();
+      const songM = parsed.pathname.match(/\/song\/(?:[^/]+\/)?(\d+)/i);
+      const albumM = parsed.pathname.match(/\/album\/(?:[^/]+\/)?(\d+)/i);
+      const trackId = /^\d+$/.test(iParam) ? iParam : songM?.[1] || "";
+
+      if (trackId) {
+        const res = await fetch(`https://itunes.apple.com/lookup?id=${trackId}`);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            results?: Array<{
+              trackName?: string;
+              artistName?: string;
+              collectionName?: string;
+              artworkUrl100?: string;
+              trackTimeMillis?: number;
+              releaseDate?: string;
+              trackExplicitness?: string;
+            }>;
+          };
+          const item = data.results?.find((r) => Boolean(r.trackName));
+          if (item?.trackName) {
+            const cover = (item.artworkUrl100 || "").replace(/\d+x\d+bb/, "600x600bb");
+            const artist = item.artistName || "Apple Music";
+            return {
+              ok: true,
+              kind: "track",
+              playlist: {
+                id: `ext-pl-apple-${trackId}`,
+                title: item.trackName,
+                creator: artist,
+                coverUrl: cover,
+                source: "apple",
+                sourceUrl: cleanUrl,
+              },
+              tracks: [
+                {
+                  id: `ext-apple-${trackId}`,
+                  title: item.trackName,
+                  artistName: artist,
+                  album: item.collectionName || "Apple Music",
+                  coverUrl: cover,
+                  durationSec: Math.max(1, Math.round((item.trackTimeMillis || 180_000) / 1000)),
+                  releaseDate: item.releaseDate ? item.releaseDate.slice(0, 10) : undefined,
+                  explicit: item.trackExplicitness === "explicit",
+                  pageUrl: cleanUrl,
+                  source: "apple",
+                },
+              ],
+            };
+          }
+        }
+      } else if (albumM?.[1]) {
+        const albumId = albumM[1];
+        const res = await fetch(`https://itunes.apple.com/lookup?id=${albumId}&entity=song&limit=100`);
+        if (res.ok) {
+          const data = (await res.json()) as {
+            results?: Array<{
+              wrapperType?: string;
+              trackId?: number;
+              trackName?: string;
+              artistName?: string;
+              collectionName?: string;
+              artworkUrl100?: string;
+              trackTimeMillis?: number;
+              releaseDate?: string;
+              trackExplicitness?: string;
+              trackViewUrl?: string;
+            }>;
+          };
+          const col = data.results?.find((r) => r.wrapperType === "collection");
+          const songs = (data.results || []).filter((r) => r.wrapperType === "track" && r.trackId && r.trackName);
+          if (songs.length > 0) {
+            const colCover = (col?.artworkUrl100 || "").replace(/\d+x\d+bb/, "600x600bb");
+            const colTitle = col?.collectionName || songs[0]?.collectionName || "Apple Music Album";
+            const colArtist = col?.artistName || songs[0]?.artistName || "Apple Music";
+            return {
+              ok: true,
+              kind: "playlist",
+              playlist: {
+                id: `ext-pl-apple-al-${albumId}`,
+                title: colTitle,
+                creator: colArtist,
+                coverUrl: colCover,
+                source: "apple",
+                sourceUrl: cleanUrl,
+              },
+              tracks: songs.map((s) => ({
+                id: `ext-apple-${s.trackId}`,
+                title: s.trackName!,
+                artistName: s.artistName || colArtist,
+                album: colTitle,
+                coverUrl: (s.artworkUrl100 || "").replace(/\d+x\d+bb/, "600x600bb") || colCover,
+                durationSec: Math.max(1, Math.round((s.trackTimeMillis || 180_000) / 1000)),
+                releaseDate: s.releaseDate ? s.releaseDate.slice(0, 10) : undefined,
+                explicit: s.trackExplicitness === "explicit",
+                pageUrl: s.trackViewUrl || cleanUrl,
+                source: "apple",
+              })),
+            };
+          }
+        }
+      }
+    }
+  } catch {}
+
+  return null;
 }

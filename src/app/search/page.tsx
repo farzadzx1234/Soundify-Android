@@ -1088,7 +1088,7 @@ function SearchPageInner() {
               <span>
                 {playlistImporterOpen
                   ? pickText("Hide Link Importer", "بستن بارگذار لینک")
-                  : pickText("Load YouTube / Spotify / SoundCloud Link", "بارگذاری با لینک پلی‌لیست یا ترک (یوتیوب / اسپاتیفای / ساندکلود)")}
+                  : pickText("Load YouTube / Spotify / SoundCloud / Apple Music Link", "بارگذاری لینک (یوتیوب / اسپاتیفای / ساندکلود / اپل موزیک)")}
               </span>
             </button>
           </div>

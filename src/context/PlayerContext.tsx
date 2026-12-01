@@ -724,8 +724,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           isSettingSourceRef.current = false;
         }
 
-        // Proactively resolve Spotify tracks to YouTube streams in background for instant playback start
-        if (track.source === "spotify" && (!track.pageUrl || !track.pageUrl.includes("youtube"))) {
+        // Proactively resolve Spotify / Apple Music tracks to YouTube streams in background for instant playback start
+        if ((track.source === "spotify" || track.source === "apple") && (!track.pageUrl || !track.pageUrl.includes("youtube"))) {
           void resolveSpotifyTrackStream(track).then((resolved) => {
             if (resolved && currentTrackRef.current?.id === track.id) {
               currentTrackRef.current = resolved;
@@ -1252,8 +1252,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               const localDeviceInUri = resolveLocalDeviceAudioUri(resolvedNext);
               if (
                 !localDeviceInUri &&
-                resolvedNext.source === "spotify" &&
-                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com"))
+                (resolvedNext.source === "spotify" || resolvedNext.source === "apple") &&
+                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com"))
               ) {
                 try {
                   resolvedNext = await resolveSpotifyTrackStream(resolvedNext);
@@ -1380,8 +1380,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               }
             } else {
               if (
-                resolvedNext.source === "spotify" &&
-                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com"))
+                (resolvedNext.source === "spotify" || resolvedNext.source === "apple") &&
+                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com"))
               ) {
                 try {
                   resolvedNext = await resolveSpotifyTrackStream(resolvedNext);
@@ -2611,7 +2611,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             trackToPlay.audioUrl.includes("soundcloud.cloud")),
         );
         const needsSpotifyResolution =
-          trackToPlay.source === "spotify" && !existingYtId && !hasDirectCdnAudio;
+          (trackToPlay.source === "spotify" || trackToPlay.source === "apple") && !existingYtId && !hasDirectCdnAudio;
         if (needsSpotifyResolution) {
           try {
             trackToPlay = await resolveSpotifyTrackStream(trackToPlay);
@@ -2695,9 +2695,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (isStalePlay()) return;
           }
 
-          const isExplicitDirectUrl =
-            Boolean(ytId) ||
-            Boolean(canonical && (canonical.includes("soundcloud.com/") || canonical.includes("api.soundcloud.com/tracks/")));
+          const isExplicitDirectUrl = Boolean(ytId) || Boolean(directAudioSource);
           if (!directAudioSource && !isExplicitDirectUrl) {
             try {
               if (!directAllowed) {
@@ -2756,7 +2754,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               (nextCanonical.includes("soundcloud.com/") || nextCanonical.includes("api.soundcloud.com/tracks/"))
             ) {
               void prefetchExternalStreamDirect({ soundcloudUrl: nextCanonical });
-            } else if (nextTrack.source === "spotify") {
+            } else if (nextTrack.source === "spotify" || nextTrack.source === "apple") {
               void resolveSpotifyTrackStream(nextTrack)
                 .then((resolvedNext) => {
                   const resolvedYt = extractYouTubeIdClient(
@@ -3315,7 +3313,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       !isPlayingRef.current &&
       !isRetryingPlayRef.current;
     if (shouldStartPlaying) {
-      if (curr.source === "spotify" && !isDownloadedSync && (!curr.pageUrl || !curr.pageUrl.includes("youtube"))) {
+      if ((curr.source === "spotify" || curr.source === "apple") && !isDownloadedSync && (!curr.pageUrl || !curr.pageUrl.includes("youtube"))) {
         try {
           const resolved = await resolveSpotifyTrackStream(curr);
           if (resolved) {
@@ -4636,6 +4634,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
           if (isExplicitUserLink) {
             try {
+              if (skipYtId && isYouTubeDirectAvailable()) {
+                const refreshedYt = await resolveYouTubeStreamDirect(skipYtId, true).catch(() => null);
+                if (isStaleFallback()) return false;
+                if (refreshedYt?.url) {
+                  await startNativeStreamForTrack(curr, refreshedYt.url, resumePosSec, fallbackSeq);
+                  if (isStaleFallback()) return false;
+                  setIsPlaying(true);
+                  isPlayingRef.current = true;
+                  broadcastLeaderState();
+                  broadcastCurrentState();
+                  noticeTypeRef.current = null;
+                  setOfflineNotice(null);
+                  return true;
+                }
+              }
               const refreshedExact = await api.refreshStreamUrl(
                 curr.id,
                 canonical || curr.pageUrl || curr.audioUrl || curr.id,

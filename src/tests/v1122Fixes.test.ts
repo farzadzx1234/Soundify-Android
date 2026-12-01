@@ -73,7 +73,7 @@ describe("v1.1.22 Fixes: Verified Artist Playlists, Polished Playlist Importer &
       "utf8",
     );
     expect(playerCtx).toContain("resolveDirectMirrorOnDevice");
-    expect(playerCtx).toContain("trackToPlay.source === \"spotify\" && !existingYtId && !hasDirectCdnAudio");
+    expect(playerCtx).toContain('(trackToPlay.source === "spotify" || trackToPlay.source === "apple") && !existingYtId && !hasDirectCdnAudio');
     expect(playerCtx).toContain("currentTimeRef.current < 0.4");
     expect(playerCtx).toContain("12_000");
   });

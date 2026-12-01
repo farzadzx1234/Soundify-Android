@@ -85,6 +85,28 @@ interface YouTubeDirectNativePlugin {
       source: "soundcloud";
     }>;
   }>;
+  resolveSoundCloudLink?: (options: { url: string }) => Promise<{
+    ok?: boolean;
+    kind?: "track" | "playlist";
+    playlist?: {
+      id?: string;
+      title?: string;
+      creator?: string;
+      coverUrl?: string;
+      source?: string;
+      sourceUrl?: string;
+    };
+    tracks?: Array<{
+      id: string;
+      title: string;
+      artistName: string;
+      durationSec: number;
+      coverUrl: string;
+      pageUrl: string;
+      releaseDate?: string;
+      source?: string;
+    }>;
+  }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -489,6 +511,89 @@ export async function searchSoundCloudDirect(query: string, limit = 6): Promise<
           qualityLabel: "SoundCloud High",
         };
       });
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveSoundCloudLinkDirect(rawUrl: string): Promise<{
+  kind: "track" | "playlist";
+  playlist: {
+    id: string;
+    title: string;
+    creator: string;
+    coverUrl: string;
+    source: "soundcloud";
+    sourceUrl: string;
+  };
+  tracks: Track[];
+} | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.resolveSoundCloudLink) return null;
+  const cleanUrl = (rawUrl || "").trim();
+  if (!cleanUrl) return null;
+
+  try {
+    const res = await Promise.race([
+      plugin.resolveSoundCloudLink({ url: cleanUrl }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+    ]);
+    if (!res?.ok || !Array.isArray(res.tracks) || res.tracks.length === 0) return null;
+
+    const mapped: Track[] = res.tracks
+      .filter((item) => Boolean(item?.title && item?.pageUrl))
+      .map((item) => {
+        const cleanId = item.id || `ext-sc-${Date.now()}`;
+        const title = item.title.trim();
+        const artist = (item.artistName || res.playlist?.creator || "SoundCloud").trim();
+        const canonicalUrl = item.pageUrl.trim();
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-sc-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "soundcloud"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#F97316",
+          album: res.playlist?.title || "SoundCloud",
+          albumFa: res.playlist?.title || "ساندکلود",
+          genre: "SoundCloud Stream",
+          mood: "SoundCloud",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+          coverUrl: item.coverUrl || res.playlist?.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#F97316",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "soundcloud",
+          createdAt: item.releaseDate || new Date().toISOString(),
+          releaseDate: item.releaseDate,
+          source: "soundcloud",
+          pageUrl: canonicalUrl,
+          qualityLabel: "SoundCloud High",
+        };
+      });
+
+    if (mapped.length === 0) return null;
+    const plCover = res.playlist?.coverUrl || mapped[0].coverUrl || "";
+    return {
+      kind: res.kind === "playlist" ? "playlist" : "track",
+      playlist: {
+        id: res.playlist?.id || `ext-pl-sc-${Date.now()}`,
+        title: res.playlist?.title || mapped[0].title,
+        creator: res.playlist?.creator || mapped[0].artistName || "SoundCloud",
+        coverUrl: plCover,
+        source: "soundcloud",
+        sourceUrl: res.playlist?.sourceUrl || cleanUrl,
+      },
+      tracks: mapped,
+    };
   } catch {
     return null;
   }

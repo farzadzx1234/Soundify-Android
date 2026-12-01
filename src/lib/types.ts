@@ -59,7 +59,7 @@ export interface ExternalPlaylistMetadata {
   description: string;
   descriptionFa: string;
   creator: string;
-  source: "youtube" | "soundcloud" | "spotify";
+  source: "youtube" | "soundcloud" | "spotify" | "apple";
   sourceUrl: string;
   coverUrl: string;
   coverUrls: string[];

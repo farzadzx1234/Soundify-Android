@@ -33,10 +33,12 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -134,10 +136,31 @@ public class YouTubeDirectPlugin extends Plugin {
         }
     }
 
+    private static final class PendingResolve<T> {
+        final CountDownLatch latch = new CountDownLatch(1);
+        volatile T result = null;
+
+        void complete(T value) {
+            this.result = value;
+            latch.countDown();
+        }
+
+        T await(long timeoutMs) {
+            try {
+                latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return result;
+        }
+    }
+
     private static final ConcurrentHashMap<String, CachedStream> STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, CachedSoundCloudStream> SC_STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, String> STREAM_UA_BY_URL = new ConcurrentHashMap<>();
     private static final Set<String> INFLIGHT_PREFETCH = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentHashMap<String, PendingResolve<CachedStream>> INFLIGHT_YT_RESOLVES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, PendingResolve<CachedSoundCloudStream>> INFLIGHT_SC_RESOLVES = new ConcurrentHashMap<>();
 
     private static volatile String cachedVisitorData = null;
     private static volatile long visitorDataFetchedAtMs = 0L;
@@ -847,52 +870,68 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
 
-        // Probe all profiles in parallel on PROBE_EXECUTOR (never IO_EXECUTOR, which outer callers occupy).
-        // Do not block resolveYouTubeInternal on a cold visitorData fetch; IOS works without it and
-        // warm cache populates asynchronously.
-        final String visitorData = cachedVisitorData;
-        if (visitorData == null || visitorData.isEmpty()) {
-            PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(ctx, false));
-        }
-        CachedStream resolved = null;
-        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
-        List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
-
-        for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
-            futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
-        }
-
-        try {
-            long deadlineMs = System.currentTimeMillis() + 5000L;
-            for (int i = 0; i < PLAYER_PROFILES.length; i++) {
-                long remainingMs = Math.max(250L, deadlineMs - System.currentTimeMillis());
-                try {
-                    Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-                    if (finished == null) {
-                        break;
-                    }
-                    CachedStream attempt = finished.get();
-                    if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
-                        resolved = attempt;
-                        break;
-                    }
-                } catch (Throwable ignored) {}
+        PendingResolve<CachedStream> mine = new PendingResolve<>();
+        if (!forceRefresh) {
+            PendingResolve<CachedStream> existing = INFLIGHT_YT_RESOLVES.putIfAbsent(videoId, mine);
+            if (existing != null) {
+                CachedStream joined = existing.await(5200L);
+                if (joined != null) return joined;
             }
-        } finally {
-            for (Future<CachedStream> f : futures) {
-                if (!f.isDone()) {
-                    f.cancel(true);
+        } else {
+            INFLIGHT_YT_RESOLVES.put(videoId, mine);
+        }
+
+        CachedStream resolved = null;
+        try {
+            // Probe all profiles in parallel on PROBE_EXECUTOR (never IO_EXECUTOR, which outer callers occupy).
+            // Do not block resolveYouTubeInternal on a cold visitorData fetch; IOS works without it and
+            // warm cache populates asynchronously.
+            final String visitorData = cachedVisitorData;
+            if (visitorData == null || visitorData.isEmpty()) {
+                PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(ctx, false));
+            }
+            CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
+
+            for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
+                futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
+            }
+
+            try {
+                long deadlineMs = System.currentTimeMillis() + 4500L;
+                for (int i = 0; i < PLAYER_PROFILES.length; i++) {
+                    long remainingMs = Math.max(200L, deadlineMs - System.currentTimeMillis());
+                    try {
+                        Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        if (finished == null) {
+                            break;
+                        }
+                        CachedStream attempt = finished.get();
+                        if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
+                            resolved = attempt;
+                            break;
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            } finally {
+                for (Future<CachedStream> f : futures) {
+                    if (!f.isDone()) {
+                        f.cancel(true);
+                    }
                 }
             }
-        }
 
-        if (resolved != null) {
-            STREAM_CACHE.put(videoId, resolved);
-            if (resolved.userAgent != null && !resolved.userAgent.isEmpty()) {
-                STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
+            if (resolved != null) {
+                STREAM_CACHE.put(videoId, resolved);
+                if (resolved.userAgent != null && !resolved.userAgent.isEmpty()) {
+                    STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
+                }
             }
+            return resolved;
+        } finally {
+            mine.complete(resolved);
+            INFLIGHT_YT_RESOLVES.remove(videoId, mine);
         }
-        return resolved;
     }
 
     private static synchronized String getSoundCloudClientId(Context ctx, boolean forceRefresh) {
@@ -961,6 +1000,19 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
 
+        PendingResolve<CachedSoundCloudStream> mine = new PendingResolve<>();
+        if (!forceRefresh) {
+            PendingResolve<CachedSoundCloudStream> existing = INFLIGHT_SC_RESOLVES.putIfAbsent(cleanUrl, mine);
+            if (existing != null) {
+                CachedSoundCloudStream joined = existing.await(5200L);
+                if (joined != null) return joined;
+            }
+        } else {
+            INFLIGHT_SC_RESOLVES.put(cleanUrl, mine);
+        }
+
+        CachedSoundCloudStream resolvedResult = null;
+        try {
         String clientId = getSoundCloudClientId(ctx, false);
         if (clientId == null || clientId.isEmpty()) {
             clientId = getSoundCloudClientId(ctx, true);
@@ -982,7 +1034,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
                 String metaRaw;
                 try {
-                    metaRaw = getText(apiUrl, WEB_USER_AGENT, null, 5000, 7000);
+                    metaRaw = getText(apiUrl, WEB_USER_AGENT, null, 4000, 5000);
                 } catch (Exception e) {
                     String msg = e.getMessage() != null ? e.getMessage() : "";
                     if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
@@ -1049,7 +1101,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 String streamReqUrl = transcodingUrl + sep + "client_id=" + URLEncoder.encode(clientId, "UTF-8");
                 String streamJsonRaw;
                 try {
-                    streamJsonRaw = getText(streamReqUrl, WEB_USER_AGENT, null, 5000, 7000);
+                    streamJsonRaw = getText(streamReqUrl, WEB_USER_AGENT, null, 4000, 5000);
                 } catch (Exception streamErr) {
                     String sMsg = streamErr.getMessage() != null ? streamErr.getMessage() : "";
                     if (attempt == 0 && (sMsg.contains("HTTP_401") || sMsg.contains("HTTP_403"))) {
@@ -1074,10 +1126,15 @@ public class YouTubeDirectPlugin extends Plugin {
                 );
                 SC_STREAM_CACHE.put(cleanUrl, resolved);
                 STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
+                resolvedResult = resolved;
                 return resolved;
             } catch (Throwable ignored) {}
         }
         return null;
+        } finally {
+            mine.complete(resolvedResult);
+            INFLIGHT_SC_RESOLVES.remove(cleanUrl, mine);
+        }
     }
 
     @PluginMethod

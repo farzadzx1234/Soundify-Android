@@ -40,7 +40,9 @@ public class ChunkedDataSource implements DataSource {
         }
     }
 
-    private static final long INITIAL_SLICE_BYTES = 96L * 1024L;
+    // Stream enough initial audio (640 KB ≈ 20–40s including M4A moov / ID3 art) on the first HTTP socket
+    // so ExoPlayer never starves on a chunk boundary at 2–3s while TCP streams packet #1 at full speed.
+    private static final long INITIAL_SLICE_BYTES = 640L * 1024L;
 
     private final DataSource upstream;
     private final long chunkBytes;
@@ -126,7 +128,10 @@ public class ChunkedDataSource implements DataSource {
             chunkRemaining = 0L;
             return;
         }
-        long targetChunk = (position == 0L) ? Math.min(INITIAL_SLICE_BYTES, chunkBytes) : chunkBytes;
+        boolean isBoundedSingleChunk = (baseSpec.length != C.LENGTH_UNSET && baseSpec.length <= chunkBytes);
+        long targetChunk = (position == 0L && !isBoundedSingleChunk)
+            ? Math.min(INITIAL_SLICE_BYTES, chunkBytes)
+            : chunkBytes;
         long reqLen = Math.min(targetChunk, bytesRemaining);
         DataSpec chunkSpec = baseSpec.buildUpon()
             .setPosition(position)

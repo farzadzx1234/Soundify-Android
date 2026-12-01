@@ -44,7 +44,7 @@ export const TrackCard = memo(function TrackCard({
 }: TrackCardProps) {
   const { user, openAuthDialog } = useAuth();
   const { pickText, formatNum, t } = useI18n();
-  const { currentTrack, isPlaying, isBuffering, playTrack, updateTrackInQueue, setExpanded } = usePlayer();
+  const { currentTrack, isPlaying, isBuffering, playTrack, togglePlay, updateTrackInQueue, setExpanded } = usePlayer();
   const [prevTrack, setPrevTrack] = useState(track);
   const [localTrack, setLocalTrack] = useState(track);
   const [toast, setToast] = useState("");
@@ -188,8 +188,13 @@ export const TrackCard = memo(function TrackCard({
           {isCurrent && isBuffering ? (
             <button
               type="button"
-              aria-label={pickText("Buffering...", "در حال بارگذاری...")}
-              className="sf-press flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-full text-white bg-black/82 shadow-[0_6px_18px_rgba(0,0,0,0.4)] border border-white/[0.14] cursor-wait"
+              aria-label={pickText("Cancel loading", "لغو بارگذاری")}
+              onClick={(e) => {
+                e.stopPropagation();
+                void triggerHapticFeedback("playPause");
+                togglePlay();
+              }}
+              className="sf-press flex h-9 w-9 sm:h-11 sm:w-11 items-center justify-center rounded-full text-white bg-black/82 hover:bg-black/90 shadow-[0_6px_18px_rgba(0,0,0,0.4)] border border-white/[0.14] cursor-pointer"
             >
               <CircleNotchIcon size={18} className="animate-spin text-white" aria-hidden="true" />
             </button>

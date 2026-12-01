@@ -108,10 +108,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
 
   const handlePlayButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isCurrentBuffering) {
-      return;
-    }
-    if (isCurrentPlaying) {
+    if (isCurrentBuffering || isCurrentPlaying) {
       togglePlay();
       return;
     }
@@ -268,7 +265,13 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
         <button
           type="button"
           onClick={handlePlayButtonClick}
-          aria-label={isCurrentPlaying ? t("pause") : t("play")}
+          aria-label={
+            isCurrentBuffering
+              ? pickText("Cancel loading", "لغو بارگذاری")
+              : isCurrentPlaying
+                ? t("pause")
+                : t("play")
+          }
           className={`sf-press flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-full shadow-sm cursor-pointer transition-transform ${
             compact && !isCurrent
               ? "bg-black/[0.06] dark:bg-white/[0.1] text-slate-800 dark:text-white border border-black/[0.08] dark:border-white/[0.14]"

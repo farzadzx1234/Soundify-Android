@@ -42,7 +42,7 @@ describe("v1.1.23 Fixes: WebView HTTP Cache Purge, Official Track Covers for Pla
     expect(apiSrc).toContain("resolveTrackCoversBatch");
   });
 
-  it("3. Prioritizes IOS client, shrinks ChunkedDataSource slice to 96KB, and eliminates blocking api.me() & proxy jumps", () => {
+  it("3. Prioritizes IOS client, uses 640KB ChunkedDataSource initial slice to prevent 2-3s stalls, and eliminates blocking api.me() & proxy jumps", () => {
     const ytJava = fs.readFileSync(
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/YouTubeDirectPlugin.java"),
       "utf8",
@@ -56,7 +56,8 @@ describe("v1.1.23 Fixes: WebView HTTP Cache Purge, Official Track Covers for Pla
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/ChunkedDataSource.java"),
       "utf8",
     );
-    expect(chunkedJava).toContain("96L * 1024L");
+    expect(chunkedJava).toContain("640L * 1024L");
+    expect(chunkedJava).toContain("isBoundedSingleChunk");
 
     const playerCtx = fs.readFileSync(
       path.resolve(__dirname, "../context/PlayerContext.tsx"),

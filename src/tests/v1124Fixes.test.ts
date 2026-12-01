@@ -41,13 +41,13 @@ describe("v1.1.24 Fixes: Instant Single-Tap Imported Playlist Playback & Zero Ol
     expect(playerCtx).toContain("!st.isBuffering");
   });
 
-  it("3. ExternalTrackCard and ExternalPlaylistImporter show loading state and never cancel in-flight starts on double-tap", () => {
+  it("3. ExternalTrackCard and ExternalPlaylistImporter show loading state and allow clean cancellation on tap", () => {
     const cardSrc = fs.readFileSync(
       path.resolve(__dirname, "../components/ExternalTrackCard.tsx"),
       "utf8",
     );
     expect(cardSrc).toContain("const isCurrentBuffering = isCurrent && isBuffering;");
-    expect(cardSrc).toContain("if (isCurrentBuffering) {");
+    expect(cardSrc).toContain("if (isCurrentBuffering || isCurrentPlaying) {");
     expect(cardSrc).toContain("if (!isCurrentPlaying && !isCurrentBuffering)");
     expect(cardSrc).toContain("isCurrentBuffering ? (");
 
@@ -55,7 +55,7 @@ describe("v1.1.24 Fixes: Instant Single-Tap Imported Playlist Playback & Zero Ol
       path.resolve(__dirname, "../components/ExternalPlaylistImporter.tsx"),
       "utf8",
     );
-    expect(importerSrc).toContain("if (isPlaylistPlaying && isBuffering) {");
+    expect(importerSrc).toContain("if (isPlaylistPlaying && isBuffering) {\n      togglePlay();");
   });
 
   it("4. SoundifyMediaService clears transient focus state, sets playWhenReady(false), and clears stale track metadata on pause/stop", () => {

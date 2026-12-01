@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.29";
-    private static final String APP_VERSION_HEADER = "1.1.29";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.30";
+    private static final String APP_VERSION_HEADER = "1.1.30";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -703,7 +703,12 @@ public class SoundifyMediaService extends Service {
                 currentPositionSec = posMs / 1000.0;
 
                 if (playbackState == Player.STATE_BUFFERING) {
-                    emitNativeState("buffering", null);
+                    if (nativePlayer.getPlayWhenReady()) {
+                        emitNativeState("buffering", null);
+                    } else {
+                        nativeSnapshotBuffering = false;
+                        emitNativeState("state", null);
+                    }
                 } else if (playbackState == Player.STATE_READY) {
                     if (!isCrossfading && currentNativeVolume > 0.01f && nativePlayer.getVolume() <= 0.01f) {
                         nativePlayer.setVolume(currentNativeVolume);
@@ -2780,7 +2785,7 @@ public class SoundifyMediaService extends Service {
 
     private DefaultLoadControl buildLoadControl() {
         return new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 180_000, 350, 1_000)
+            .setBufferDurationsMs(25_000, 180_000, 600, 1_200)
             .setBackBuffer(180_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
@@ -2804,7 +2809,7 @@ public class SoundifyMediaService extends Service {
         return new ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(buildLoadControl())
             .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2L * 1024L * 1024L),
+                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 1536L * 1024L),
                 buildExtractorsFactory()
             ))
             .build();
@@ -2911,10 +2916,12 @@ public class SoundifyMediaService extends Service {
                 }
                 boolean isBufferingState = (state == Player.STATE_BUFFERING);
                 boolean hasSuppression = nativePlayer.getPlaybackSuppressionReason() != Player.PLAYBACK_SUPPRESSION_REASON_NONE;
-                boolean isReadyIntent = (state == Player.STATE_READY && nativePlayer.getPlayWhenReady() && !hasSuppression);
-                boolean effectivePlaying = (isBufferingState && nativePlayer.getPlayWhenReady() && !hasSuppression)
+                boolean playWhenReady = nativePlayer.getPlayWhenReady();
+                boolean isReadyIntent = (state == Player.STATE_READY && playWhenReady && !hasSuppression);
+                boolean effectivePlaying = (isBufferingState && playWhenReady && !hasSuppression)
                     || isReadyIntent
                     || nativePlayer.isPlaying();
+                boolean activeBuffering = isBufferingState && playWhenReady && !hasSuppression;
                 double posSec = posMs / 1000.0;
                 float spd = nativePlayer.getPlaybackParameters().speed;
 
@@ -2925,7 +2932,7 @@ public class SoundifyMediaService extends Service {
                 nativeSnapshotSpeed = spd;
 
                 obj.put("isPlaying", effectivePlaying);
-                obj.put("isBuffering", isBufferingState);
+                obj.put("isBuffering", activeBuffering);
                 obj.put("position", posSec);
                 obj.put("duration", durSec);
                 obj.put("playbackRate", spd);
@@ -2995,9 +3002,6 @@ public class SoundifyMediaService extends Service {
             nativeSnapshotPosSec = currentPositionSec;
             nativeSnapshotDurSec = currentDurationSec;
             nativeSnapshotSpeed = (float) currentPlaybackRate;
-            acquireWakeLock();
-            ensureForegroundNotification();
-
             if (nativePlayer != null) {
                 isSwitchingNativeTrack = true;
                 try {
@@ -3015,6 +3019,8 @@ public class SoundifyMediaService extends Service {
                     isSwitchingNativeTrack = false;
                 }
             }
+            acquireWakeLock();
+            ensureForegroundNotification();
             emitNativeState("buffering", null);
         });
     }
@@ -3469,6 +3475,7 @@ public class SoundifyMediaService extends Service {
     }
 
     public void nativePause() {
+        nativeStreamEpoch.incrementAndGet();
         mainHandler.post(() -> {
             mainHandler.removeCallbacks(nativeProgressTicker);
             wasPlayingBeforeTransientLoss = false;
@@ -3477,8 +3484,18 @@ public class SoundifyMediaService extends Service {
             nativeSnapshotBuffering = false;
             cancelCrossfadeOnMainThread();
             if (nativeAudioActive && nativePlayer != null) {
+                int pbState = nativePlayer.getPlaybackState();
+                long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
                 nativePlayer.setPlayWhenReady(false);
                 nativePlayer.pause();
+                // If user cancels/pauses while still buffering before audible start, stop the
+                // active loader socket immediately while retaining lastNativeStreamUrl for resume.
+                if (pbState == Player.STATE_BUFFERING && posMs <= 500L) {
+                    try {
+                        nativePlayer.stop();
+                        nativePlayer.clearMediaItems();
+                    } catch (Exception ignored) {}
+                }
             }
             releaseWakeLock();
             updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);

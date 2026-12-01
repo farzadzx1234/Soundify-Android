@@ -19,8 +19,16 @@ import {
   XIcon,
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
-import { api, ApiError, externalTracksCache, getPlaylistDetailHref } from "@/lib/api";
+import {
+  api,
+  ApiError,
+  externalTracksCache,
+  extractYouTubeIdClient,
+  getPlaylistDetailHref,
+  resolveSpotifyTrackStream,
+} from "@/lib/api";
 import { detectExternalMediaLink } from "@/lib/externalPlaylist";
+import { isYouTubeDirectAvailable, prefetchExternalStreamDirect } from "@/lib/youtubeDirect";
 import { createCustomPlaylist, linkCloudPlaylistToCustom } from "@/lib/customPlaylists";
 import { resolveTrackCoversBatch } from "@/lib/motionArtwork";
 import {
@@ -127,6 +135,18 @@ export function ExternalPlaylistImporter({
           ),
         );
       } else {
+        // Warm up the first track's stream URL immediately so Play / Play All starts faster
+        const firstTrack = safeTracks[0];
+        if (firstTrack && isYouTubeDirectAvailable()) {
+          const firstYt = extractYouTubeIdClient(firstTrack.pageUrl || firstTrack.audioUrl || firstTrack.id);
+          if (firstYt) {
+            void prefetchExternalStreamDirect({ videoId: firstYt });
+          } else if (firstTrack.pageUrl && firstTrack.pageUrl.includes("soundcloud.com/")) {
+            void prefetchExternalStreamDirect({ soundcloudUrl: firstTrack.pageUrl });
+          } else if (firstTrack.source === "spotify" || firstTrack.source === "apple") {
+            void resolveSpotifyTrackStream(firstTrack).catch(() => {});
+          }
+        }
         // Detect if the playlist stamped a single shared cover across multiple tracks
         const playlistCoverKey = canonicalizeCoverUrlForCompare(res.playlist?.coverUrl);
         const coverFreq = new Map<string, number>();
@@ -275,6 +295,7 @@ export function ExternalPlaylistImporter({
     if (loadedTracks.length === 0) return;
     void triggerHapticFeedback("playPause");
     if (isPlaylistPlaying && isBuffering) {
+      togglePlay();
       return;
     }
     if (isPlaylistPlaying) {
@@ -571,7 +592,9 @@ export function ExternalPlaylistImporter({
                   onClick={handlePlayAll}
                   className="sf-press w-full h-11 min-h-[44px] rounded-full px-4 bg-slate-950 text-white dark:bg-white dark:text-slate-950 inline-flex items-center justify-center gap-2 text-xs font-bold shadow-md cursor-pointer"
                 >
-                  {isPlaylistPlaying ? (
+                  {isPlaylistPlaying && isBuffering ? (
+                    <CircleNotchIcon size={16} className="animate-spin shrink-0" aria-hidden="true" />
+                  ) : isPlaylistPlaying ? (
                     <PauseIcon size={16} weight="fill" className="shrink-0" aria-hidden="true" />
                   ) : (
                     <PlayIcon size={16} weight="fill" className="shrink-0" aria-hidden="true" />

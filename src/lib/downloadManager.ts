@@ -497,6 +497,10 @@ export async function resolveDownloadedTrackIdAsync(
   }
   const cachedMatch = resolveDownloadedTrackId(track);
   if (cachedMatch) return cachedMatch;
+  // Once initialized, downloadedTrackIds holds every stored IDB/device track; skip redundant disk reads on online plays.
+  if (initialized) {
+    return null;
+  }
   if (track.id) {
     try {
       if (await isTrackDownloaded(track.id)) {

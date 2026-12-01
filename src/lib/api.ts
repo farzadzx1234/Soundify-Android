@@ -83,6 +83,7 @@ import {
   clearGlobalAccessCache,
   isYouTubeDirectAvailable,
   normalizeYouTubeDirectItemToTrack,
+  prefetchExternalStreamDirect,
   resolveSoundCloudLinkDirect,
   resolveYouTubeStreamDirect,
   searchSoundCloudDirect,
@@ -692,6 +693,15 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
       };
       externalTracksCache.set(track.id, resolved);
       streamResolutionCache.set(track.id, { track: resolved, resolvedAt: Date.now() });
+      // Speculatively pre-resolve the underlying direct CDN stream URL so playTrack starts faster.
+      if (isYouTubeDirectAvailable()) {
+        const bestYt = extractYouTubeIdClient(bestMatch.pageUrl || bestMatch.audioUrl || bestMatch.id);
+        if (bestYt) {
+          void prefetchExternalStreamDirect({ videoId: bestYt });
+        } else if (bestMatch.pageUrl && bestMatch.pageUrl.includes("soundcloud.com/")) {
+          void prefetchExternalStreamDirect({ soundcloudUrl: bestMatch.pageUrl });
+        }
+      }
       if (!cleanExistingCover) {
         // Hydrate crisp square cover asynchronously without blocking audio startup.
         void resolveTrackCoversBatch([{ id: track.id, title: finalTitle, artistName: finalArtist }])

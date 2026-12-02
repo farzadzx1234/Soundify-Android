@@ -544,6 +544,48 @@ public class YouTubeDirectPlugin extends Plugin {
         return cachedVisitorData;
     }
 
+    private static List<JSONObject> executeYouTubeSearchRequest(
+        String clientName,
+        String clientVersion,
+        String userAgent,
+        String query,
+        int maxRenderers
+    ) {
+        List<JSONObject> renderers = new ArrayList<>();
+        try {
+            JSONObject client = new JSONObject();
+            client.put("clientName", clientName);
+            client.put("clientVersion", clientVersion);
+            client.put("hl", "en");
+            client.put("gl", "US");
+
+            JSONObject context = new JSONObject();
+            context.put("client", client);
+
+            JSONObject body = new JSONObject();
+            body.put("context", context);
+            body.put("query", query);
+            body.put("params", "EgIQAQ%3D%3D");
+
+            Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("Origin", "https://www.youtube.com");
+            headers.put("Referer", "https://www.youtube.com/");
+
+            String raw = postJson(
+                "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+                body,
+                userAgent,
+                headers,
+                5500,
+                7500
+            );
+
+            JSONObject json = new JSONObject(raw);
+            collectVideoRenderers(json.optJSONObject("contents"), renderers, maxRenderers);
+        } catch (Throwable ignored) {}
+        return renderers;
+    }
+
     @PluginMethod
     public void search(PluginCall call) {
         String query = call.getString("query", "");
@@ -561,36 +603,10 @@ public class YouTubeDirectPlugin extends Plugin {
 
         IO_EXECUTOR.execute(() -> {
             try {
-                JSONObject client = new JSONObject();
-                client.put("clientName", "WEB");
-                client.put("clientVersion", "2.20241126.01.00");
-                client.put("hl", "en");
-                client.put("gl", "US");
-
-                JSONObject context = new JSONObject();
-                context.put("client", client);
-
-                JSONObject body = new JSONObject();
-                body.put("context", context);
-                body.put("query", cleanQuery);
-                body.put("params", "EgIQAQ%3D%3D");
-
-                Map<String, String> headers = new java.util.HashMap<>();
-                headers.put("Origin", "https://www.youtube.com");
-                headers.put("Referer", "https://www.youtube.com/");
-
-                String raw = postJson(
-                    "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-                    body,
-                    WEB_USER_AGENT,
-                    headers,
-                    4000,
-                    6000
-                );
-
-                JSONObject json = new JSONObject(raw);
-                List<JSONObject> renderers = new ArrayList<>();
-                collectVideoRenderers(json.optJSONObject("contents"), renderers, limit * 2);
+                List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
+                if (renderers.isEmpty()) {
+                    renderers = executeYouTubeSearchRequest("MWEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
+                }
 
                 JSArray results = new JSArray();
                 for (JSONObject vr : renderers) {
@@ -786,8 +802,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 profile.userAgent,
                 headers,
-                4000,
-                5500
+                5000,
+                6500
             );
             JSONObject json = new JSONObject(raw);
             JSONObject playability = json.optJSONObject("playabilityStatus");
@@ -834,6 +850,10 @@ public class YouTubeDirectPlugin extends Plugin {
             if (streamUrl.isEmpty() || !streamUrl.startsWith("http")) {
                 return null;
             }
+            boolean isHlsStream = mimeType.toLowerCase(Locale.ROOT).contains("mpegurl") || streamUrl.contains(".m3u8");
+            if (!probePlayableUrl(streamUrl, profile.userAgent, isHlsStream)) {
+                return null;
+            }
 
             JSONObject videoDetails = json.optJSONObject("videoDetails");
             String title = videoDetails != null ? videoDetails.optString("title", "") : "";
@@ -859,6 +879,49 @@ public class YouTubeDirectPlugin extends Plugin {
         return null;
     }
 
+    private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls) {
+        HttpURLConnection conn = null;
+        try {
+            URL u = new URL(streamUrl);
+            conn = (HttpURLConnection) u.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(3500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("Accept", "*/*");
+            if (userAgent != null && !userAgent.isEmpty()) {
+                conn.setRequestProperty("User-Agent", userAgent);
+            }
+            if (!isHls) {
+                conn.setRequestProperty("Range", "bytes=0-1023");
+            }
+            int code = conn.getResponseCode();
+            if (isHls) {
+                if (code < 200 || code >= 300) return false;
+            } else {
+                if (code != 200 && code != 206) return false;
+            }
+            String ctype = conn.getContentType();
+            if (ctype != null) {
+                String lower = ctype.toLowerCase(Locale.ROOT);
+                if (lower.contains("text/html") || lower.contains("application/json")) {
+                    return false;
+                }
+            }
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[64];
+                int n = is.read(buf);
+                return n > 0;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
     private static CachedStream resolveYouTubeInternal(Context ctx, String videoId, boolean forceRefresh) {
         if (!forceRefresh) {
             CachedStream cached = STREAM_CACHE.get(videoId);
@@ -874,14 +937,16 @@ public class YouTubeDirectPlugin extends Plugin {
         if (!forceRefresh) {
             PendingResolve<CachedStream> existing = INFLIGHT_YT_RESOLVES.putIfAbsent(videoId, mine);
             if (existing != null) {
-                CachedStream joined = existing.await(5200L);
+                CachedStream joined = existing.await(8000L);
                 if (joined != null) return joined;
             }
         } else {
+            STREAM_CACHE.remove(videoId);
             INFLIGHT_YT_RESOLVES.put(videoId, mine);
         }
 
         CachedStream resolved = null;
+        CachedStream hlsFallback = null;
         try {
             // Probe all profiles in parallel on PROBE_EXECUTOR (never IO_EXECUTOR, which outer callers occupy).
             // Do not block resolveYouTubeInternal on a cold visitorData fetch; IOS works without it and
@@ -898,9 +963,11 @@ public class YouTubeDirectPlugin extends Plugin {
             }
 
             try {
-                long deadlineMs = System.currentTimeMillis() + 4500L;
+                long deadlineMs = System.currentTimeMillis() + 7500L;
                 for (int i = 0; i < PLAYER_PROFILES.length; i++) {
-                    long remainingMs = Math.max(200L, deadlineMs - System.currentTimeMillis());
+                    long remainingMs = hlsFallback != null
+                        ? Math.min(1200L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
+                        : Math.max(250L, deadlineMs - System.currentTimeMillis());
                     try {
                         Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
                         if (finished == null) {
@@ -908,8 +975,15 @@ public class YouTubeDirectPlugin extends Plugin {
                         }
                         CachedStream attempt = finished.get();
                         if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
-                            resolved = attempt;
-                            break;
+                            boolean isAttemptHls = attempt.mimeType != null
+                                && attempt.mimeType.toLowerCase(Locale.ROOT).contains("mpegurl");
+                            if (!isAttemptHls) {
+                                resolved = attempt;
+                                break;
+                            }
+                            if (hlsFallback == null) {
+                                hlsFallback = attempt;
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -919,6 +993,10 @@ public class YouTubeDirectPlugin extends Plugin {
                         f.cancel(true);
                     }
                 }
+            }
+
+            if (resolved == null && hlsFallback != null) {
+                resolved = hlsFallback;
             }
 
             if (resolved != null) {
@@ -1189,6 +1267,23 @@ public class YouTubeDirectPlugin extends Plugin {
             ret.put("coverUrl", resolved.coverUrl);
             call.resolve(ret);
         });
+    }
+
+    @PluginMethod
+    public void invalidateStream(PluginCall call) {
+        String videoId = call.getString("videoId", "").trim();
+        String soundcloudUrl = call.getString("soundcloudUrl", "").trim();
+        if (!videoId.isEmpty()) {
+            STREAM_CACHE.remove(videoId);
+            INFLIGHT_YT_RESOLVES.remove(videoId);
+        }
+        if (!soundcloudUrl.isEmpty()) {
+            SC_STREAM_CACHE.remove(soundcloudUrl);
+            INFLIGHT_SC_RESOLVES.remove(soundcloudUrl);
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 
     @PluginMethod

@@ -229,7 +229,8 @@ describe("v1.1.26 regression fixes: thread pools, collab covers, metadata & star
     };
 
     const promise = searchYouTubeDirect("CAPE MONTAGEM RUGADA", 5);
-    await vi.advanceTimersByTimeAsync(4600);
+    // Timeout raised to 9500ms in v1.1.31 so WEB->MWEB InnerTube search fallback completes over mobile VPNs.
+    await vi.advanceTimersByTimeAsync(9600);
     const res = await promise;
     expect(res).toBeNull();
     vi.useRealTimers();

@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.30";
-    private static final String APP_VERSION_HEADER = "1.1.30";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.31";
+    private static final String APP_VERSION_HEADER = "1.1.31";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -170,6 +170,19 @@ public class SoundifyMediaService extends Service {
     private Bitmap cachedArtworkBitmap = null;
     private final AtomicInteger artworkRequestSeq = new AtomicInteger(0);
     private final AtomicLong nativeStreamEpoch = new AtomicLong(0L);
+    private static final AtomicLong GLOBAL_STREAM_EPOCH = new AtomicLong(0L);
+
+    public static long nextStaticStreamEpoch() {
+        return GLOBAL_STREAM_EPOCH.incrementAndGet();
+    }
+
+    public static void bumpStaticStreamEpochForCancel() {
+        GLOBAL_STREAM_EPOCH.incrementAndGet();
+    }
+
+    public static boolean isStaticStreamEpochStale(long epoch) {
+        return epoch >= 0L && epoch != GLOBAL_STREAM_EPOCH.get();
+    }
 
     private ExoPlayer nativePlayer = null;
     private ExoPlayer nextDeckPlayer = null;
@@ -782,11 +795,22 @@ public class SoundifyMediaService extends Service {
                 if ((isCrossfading || isSwitchingNativeTrack) && !playing) {
                     return;
                 }
-                if (!playing && nativePlayer.getPlayWhenReady() && nativePlayer.getPlaybackState() == Player.STATE_BUFFERING) {
-                    isPlaying = true;
-                    acquireWakeLock();
-                    emitNativeState("buffering", null);
-                    return;
+                if (!playing && nativePlayer.getPlayWhenReady()) {
+                    int pbState = nativePlayer.getPlaybackState();
+                    if (pbState == Player.STATE_BUFFERING) {
+                        isPlaying = true;
+                        acquireWakeLock();
+                        emitNativeState("buffering", null);
+                        return;
+                    }
+                    // Transient decoder/seek pause in READY with playWhenReady=true and no focus suppression
+                    // must not briefly flip UI to Paused while audio resumes immediately.
+                    if (
+                        pbState == Player.STATE_READY &&
+                        nativePlayer.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                    ) {
+                        return;
+                    }
                 }
                 isPlaying = playing;
                 long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
@@ -1401,19 +1425,11 @@ public class SoundifyMediaService extends Service {
                 double playRate = intent.getDoubleExtra("playbackRate", currentPlaybackRate);
                 currentPlaybackRate = playRate > 0 ? playRate : 1.0;
                 if (nativeAudioActive && nativePlayer != null) {
-                    mainHandler.post(() -> {
-                        if (nativePlayer != null) {
-                            acquireWakeLock();
-                            if (hasExplicitPlayPos) {
-                                nativePlayer.seekTo((long) (explicitPlayPos * 1000.0));
-                            }
-                            if (nativePlayer.getPlaybackState() == Player.STATE_ENDED) {
-                                nativeReplayOnMainThread();
-                            } else {
-                                nativePlayer.play();
-                            }
-                        }
-                    });
+                    if (hasExplicitPlayPos) {
+                        nativeSeek(explicitPlayPos);
+                    }
+                    nativePlay();
+                    MediaSessionPlugin.sendMediaAction("play", null);
                 } else {
                     currentPositionSec = explicitPlayPos;
                     acquireWakeLock();
@@ -1451,14 +1467,12 @@ public class SoundifyMediaService extends Service {
                 break;
 
             case ACTION_PAUSE:
-                isPlaying = false;
-                releaseWakeLock();
                 if (nativeAudioActive && nativePlayer != null) {
-                    mainHandler.post(() -> {
-                        cancelCrossfadeOnMainThread();
-                        if (nativePlayer != null) nativePlayer.pause();
-                    });
+                    nativePause();
+                    MediaSessionPlugin.sendMediaAction("pause", null);
                 } else {
+                    isPlaying = false;
+                    releaseWakeLock();
                     updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
                     MediaSessionPlugin.sendMediaAction("pause", null);
                 }
@@ -1468,14 +1482,15 @@ public class SoundifyMediaService extends Service {
                 if (nativeAudioActive && nativePlayer != null) {
                     mainHandler.post(() -> {
                         if (nativePlayer != null) {
-                            if (nativePlayer.isPlaying()) {
-                                cancelCrossfadeOnMainThread();
-                                nativePlayer.pause();
-                            } else if (nativePlayer.getPlaybackState() == Player.STATE_ENDED) {
+                            if (nativePlayer.getPlaybackState() == Player.STATE_ENDED) {
                                 nativeReplayOnMainThread();
+                                MediaSessionPlugin.sendMediaAction("play", null);
+                            } else if (nativePlayer.getPlayWhenReady() || nativePlayer.isPlaying() || isCrossfading) {
+                                nativePause();
+                                MediaSessionPlugin.sendMediaAction("pause", null);
                             } else {
-                                acquireWakeLock();
-                                nativePlayer.play();
+                                nativePlay();
+                                MediaSessionPlugin.sendMediaAction("play", null);
                             }
                         }
                     });
@@ -1527,8 +1542,12 @@ public class SoundifyMediaService extends Service {
 
             case ACTION_PLAY_NATIVE_STREAM:
                 String streamUrl = intent.getStringExtra("url");
+                long intentStreamEpoch = intent.getLongExtra("streamEpoch", -1L);
+                if (intentStreamEpoch >= 0L && isStaticStreamEpochStale(intentStreamEpoch)) {
+                    break;
+                }
                 if (streamUrl != null && !streamUrl.isEmpty()) {
-                    playNativeStream(
+                    playNativeStreamWithEpoch(
                         streamUrl,
                         intent.getStringExtra("authToken"),
                         intent.getDoubleExtra("startSec", 0.0),
@@ -1539,7 +1558,8 @@ public class SoundifyMediaService extends Service {
                         intent.getStringExtra("album"),
                         intent.getStringExtra("coverUrl"),
                         intent.getDoubleExtra("duration", 0.0),
-                        intent.getStringExtra("trackId")
+                        intent.getStringExtra("trackId"),
+                        intentStreamEpoch
                     );
                 }
                 break;
@@ -2926,7 +2946,7 @@ public class SoundifyMediaService extends Service {
                 float spd = nativePlayer.getPlaybackParameters().speed;
 
                 nativeSnapshotPlaying = effectivePlaying;
-                nativeSnapshotBuffering = isBufferingState;
+                nativeSnapshotBuffering = activeBuffering;
                 nativeSnapshotPosSec = posSec;
                 nativeSnapshotDurSec = durSec;
                 nativeSnapshotSpeed = spd;
@@ -2968,9 +2988,45 @@ public class SoundifyMediaService extends Service {
         final double durationSec,
         final String trackId
     ) {
+        playNativeStreamWithEpoch(
+            url,
+            authToken,
+            startSec,
+            playbackRate,
+            volume,
+            title,
+            artist,
+            album,
+            coverUrl,
+            durationSec,
+            trackId,
+            nextStaticStreamEpoch()
+        );
+    }
+
+    public void playNativeStreamWithEpoch(
+        final String url,
+        final String authToken,
+        final double startSec,
+        final float playbackRate,
+        final float volume,
+        final String title,
+        final String artist,
+        final String album,
+        final String coverUrl,
+        final double durationSec,
+        final String trackId,
+        final long staticEpoch
+    ) {
+        if (staticEpoch >= 0L && isStaticStreamEpochStale(staticEpoch)) {
+            return;
+        }
         final long myEpoch = nativeStreamEpoch.incrementAndGet();
         mainHandler.post(() -> {
             if (nativeStreamEpoch.get() != myEpoch) {
+                return;
+            }
+            if (staticEpoch >= 0L && isStaticStreamEpochStale(staticEpoch)) {
                 return;
             }
             if (url == null || url.trim().isEmpty()) {
@@ -3475,6 +3531,7 @@ public class SoundifyMediaService extends Service {
     }
 
     public void nativePause() {
+        bumpStaticStreamEpochForCancel();
         nativeStreamEpoch.incrementAndGet();
         mainHandler.post(() -> {
             mainHandler.removeCallbacks(nativeProgressTicker);
@@ -3483,7 +3540,7 @@ public class SoundifyMediaService extends Service {
             nativeSnapshotPlaying = false;
             nativeSnapshotBuffering = false;
             cancelCrossfadeOnMainThread();
-            if (nativeAudioActive && nativePlayer != null) {
+            if (nativePlayer != null) {
                 int pbState = nativePlayer.getPlaybackState();
                 long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
                 nativePlayer.setPlayWhenReady(false);
@@ -3506,6 +3563,7 @@ public class SoundifyMediaService extends Service {
     }
 
     public void nativeStop() {
+        bumpStaticStreamEpochForCancel();
         nativeStreamEpoch.incrementAndGet();
         nativeAudioActive = false;
         wasPlayingBeforeTransientLoss = false;

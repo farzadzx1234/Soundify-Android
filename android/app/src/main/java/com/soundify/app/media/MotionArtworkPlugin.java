@@ -2806,6 +2806,53 @@ public class MotionArtworkPlugin extends Plugin {
                                 }
                             }
                         }
+                        // Fallback when Spotify embed HTML throttles / omits __NEXT_DATA__ on single tracks
+                        if ("track".equals(spKind)) {
+                            String canonicalTrackUrl = "https://open.spotify.com/track/" + spId;
+                            try {
+                                String oembedRaw = httpGet(
+                                    "https://open.spotify.com/oembed?url=" + java.net.URLEncoder.encode(canonicalTrackUrl, "UTF-8"),
+                                    headers,
+                                    4500,
+                                    6000
+                                );
+                                if (oembedRaw != null && !oembedRaw.isEmpty()) {
+                                    JSONObject odata = new JSONObject(oembedRaw);
+                                    String oeTitle = odata.optString("title", "").trim();
+                                    String oeCover = odata.optString("thumbnail_url", "").trim();
+                                    if (!oeTitle.isEmpty()) {
+                                        JSObject tr = new JSObject();
+                                        tr.put("id", "ext-spotify-" + spId);
+                                        tr.put("title", oeTitle);
+                                        tr.put("artistName", "Spotify");
+                                        tr.put("album", "Spotify");
+                                        tr.put("coverUrl", oeCover);
+                                        tr.put("durationSec", 180);
+                                        tr.put("explicit", false);
+                                        tr.put("pageUrl", canonicalTrackUrl);
+                                        tr.put("source", "spotify");
+
+                                        JSArray arr = new JSArray();
+                                        arr.put(tr);
+                                        JSObject pl = new JSObject();
+                                        pl.put("id", "ext-pl-spotify-" + spId);
+                                        pl.put("title", oeTitle);
+                                        pl.put("creator", "Spotify");
+                                        pl.put("coverUrl", oeCover);
+                                        pl.put("source", "spotify");
+                                        pl.put("sourceUrl", canonicalTrackUrl);
+
+                                        JSObject ret = new JSObject();
+                                        ret.put("ok", true);
+                                        ret.put("kind", "track");
+                                        ret.put("playlist", pl);
+                                        ret.put("tracks", arr);
+                                        call.resolve(ret);
+                                        return;
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
                     }
                 }
             } catch (Throwable ignored) {}

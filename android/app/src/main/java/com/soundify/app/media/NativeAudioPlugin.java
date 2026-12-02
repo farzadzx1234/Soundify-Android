@@ -278,9 +278,10 @@ public class NativeAudioPlugin extends Plugin {
         double safeDuration = duration != null && duration > 0 ? duration : 0.0;
 
         try {
+            long streamEpoch = SoundifyMediaService.nextStaticStreamEpoch();
             SoundifyMediaService service = SoundifyMediaService.getInstance();
             if (service != null) {
-                service.playNativeStream(
+                service.playNativeStreamWithEpoch(
                     url.trim(),
                     authToken != null ? authToken : "",
                     safeStart,
@@ -291,7 +292,8 @@ public class NativeAudioPlugin extends Plugin {
                     album != null ? album : "",
                     coverUrl != null ? coverUrl : "",
                     safeDuration,
-                    trackId != null ? trackId : ""
+                    trackId != null ? trackId : "",
+                    streamEpoch
                 );
             } else {
                 Intent intent = new Intent(getContext(), SoundifyMediaService.class);
@@ -307,6 +309,7 @@ public class NativeAudioPlugin extends Plugin {
                 intent.putExtra("coverUrl", coverUrl != null ? coverUrl : "");
                 intent.putExtra("duration", safeDuration);
                 intent.putExtra("trackId", trackId != null ? trackId : "");
+                intent.putExtra("streamEpoch", streamEpoch);
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         getContext().startForegroundService(intent);
@@ -336,6 +339,7 @@ public class NativeAudioPlugin extends Plugin {
 
     @PluginMethod
     public void pause(PluginCall call) {
+        SoundifyMediaService.bumpStaticStreamEpochForCancel();
         SoundifyMediaService service = SoundifyMediaService.getInstance();
         if (service != null) {
             service.nativePause();
@@ -345,6 +349,7 @@ public class NativeAudioPlugin extends Plugin {
 
     @PluginMethod
     public void stop(PluginCall call) {
+        SoundifyMediaService.bumpStaticStreamEpochForCancel();
         SoundifyMediaService service = SoundifyMediaService.getInstance();
         if (service != null) {
             service.nativeStop();

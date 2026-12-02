@@ -61,6 +61,7 @@ interface YouTubeDirectNativePlugin {
     }>;
   }>;
   resolveStream?: (options: { videoId: string; forceRefresh?: boolean }) => Promise<YouTubeDirectStreamResult>;
+  invalidateStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   searchYouTubeArtistTracks?: (options: { artist: string; limit?: number }) => Promise<{
@@ -296,7 +297,7 @@ export async function searchYouTubeDirect(query: string, limit = 24): Promise<Tr
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 4500);
+      setTimeout(() => resolve(null), 9500);
     });
     const res = await Promise.race([
       plugin.search({ query: cleanQ, limit }),
@@ -311,6 +312,17 @@ export async function searchYouTubeDirect(query: string, limit = 24): Promise<Tr
   }
 }
 
+export async function invalidateYouTubeStreamCache(options: {
+  videoId?: string;
+  soundcloudUrl?: string;
+}): Promise<void> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.invalidateStream) return;
+  try {
+    await plugin.invalidateStream(options);
+  } catch {}
+}
+
 export async function resolveYouTubeStreamDirect(
   videoId: string,
   forceRefresh = false,
@@ -322,7 +334,7 @@ export async function resolveYouTubeStreamDirect(
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), forceRefresh ? 5500 : 4800);
+      setTimeout(() => resolve(null), forceRefresh ? 10000 : 9000);
     });
     const res = await Promise.race([
       plugin.resolveStream({ videoId: cleanId, forceRefresh }),
@@ -350,7 +362,7 @@ export async function resolveSoundCloudStreamDirect(
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 4500);
+      setTimeout(() => resolve(null), 9000);
     });
     const res = await Promise.race([
       plugin.resolveSoundCloudStream({ url: cleanUrl, forceRefresh }),

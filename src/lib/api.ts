@@ -471,6 +471,14 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
 }
 
 /**
+ * Evicts a cached Spotify/Apple match entry so retries resolve a fresh mirror candidate.
+ */
+export function invalidateSpotifyStreamCache(trackId: string | null | undefined): void {
+  if (!trackId) return;
+  streamResolutionCache.delete(trackId);
+}
+
+/**
  * Resolves a Spotify track to a playable stream by mapping title & artist to a matching YouTube stream.
  * If the track metadata is synthetic or generic, queries Spotify oEmbed to discover real track name and artwork.
  */
@@ -605,56 +613,94 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
     if (candidates.length > 0) {
       const hasKnownTitle = Boolean(effectiveTitle) && (!isInitiallyGenericTitle || foundOembedTitle);
       const cleanArtist = effectiveArtist && !stillGenericArtist ? effectiveArtist : "";
-      let bestMatch: Track | undefined;
+      const rankedCandidates: Track[] = [];
+      const seenCandidateIds = new Set<string>();
+      const pushCandidate = (c: Track | undefined) => {
+        if (!c || !c.id || seenCandidateIds.has(c.id)) return;
+        seenCandidateIds.add(c.id);
+        rankedCandidates.push(c);
+      };
 
       if (hasKnownTitle) {
         // Tier 1: strict title + artist + duration match
-        bestMatch = candidates.find((c) =>
-          isMatchingExternalFallback(
-            effectiveTitle,
-            cleanArtist,
-            c.title,
-            c.artistName,
-            isInitiallyGenericTitle ? undefined : track.durationSec,
-            c.durationSec,
-          ),
-        );
+        for (const c of candidates) {
+          if (
+            isMatchingExternalFallback(
+              effectiveTitle,
+              cleanArtist,
+              c.title,
+              c.artistName,
+              isInitiallyGenericTitle ? undefined : track.durationSec,
+              c.durationSec,
+            )
+          ) {
+            pushCandidate(c);
+          }
+        }
 
         // Tier 2: relaxed duration/word match so legitimate uploads with slight metadata differences still play
-        if (!bestMatch) {
-          const coreTokens = effectiveTitle
-            .toLowerCase()
-            .replace(/[^\p{L}\p{N}\s]/gu, " ")
-            .split(/\s+/)
-            .filter((w) => w.length >= 2);
-          const artistFirst = cleanArtist.toLowerCase().split(/[,&]|feat|ft/i)[0]?.trim() || "";
-          bestMatch = candidates.find((c) => {
-            if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 90) {
-              return false;
-            }
-            const cHay = `${c.title} ${c.artistName}`.toLowerCase();
-            const hasTitleHit = coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok));
-            const hasArtistHit = !artistFirst || artistFirst.length < 2 || cHay.includes(artistFirst);
-            return hasTitleHit && hasArtistHit;
-          });
+        const coreTokens = effectiveTitle
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}\s]/gu, " ")
+          .split(/\s+/)
+          .filter((w) => w.length >= 2);
+        const artistFirst = cleanArtist.toLowerCase().split(/[,&]|feat|ft/i)[0]?.trim() || "";
+        for (const c of candidates) {
+          if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 90) {
+            continue;
+          }
+          const cHay = `${c.title} ${c.artistName}`.toLowerCase();
+          const hasTitleHit = coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok));
+          const hasArtistHit = !artistFirst || artistFirst.length < 2 || cHay.includes(artistFirst);
+          if (hasTitleHit && hasArtistHit) {
+            pushCandidate(c);
+          }
         }
 
-        // Tier 3: best playable non-short, non-hour-mix video containing a title token (or top candidate)
-        if (!bestMatch) {
-          const coreTokens = effectiveTitle
-            .toLowerCase()
-            .replace(/[^\p{L}\p{N}\s]/gu, " ")
-            .split(/\s+/)
-            .filter((w) => w.length >= 2);
-          bestMatch =
-            candidates.find(
-              (c) =>
-                (c.durationSec <= 0 || (c.durationSec >= 30 && c.durationSec <= 660)) &&
-                (coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok))),
-            ) || candidates[0];
+        // Tier 3: playable non-short, non-hour-mix video containing a title token (or top candidate)
+        for (const c of candidates) {
+          if (
+            (c.durationSec <= 0 || (c.durationSec >= 30 && c.durationSec <= 660)) &&
+            (coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok)))
+          ) {
+            pushCandidate(c);
+          }
         }
+        pushCandidate(candidates[0]);
       } else {
-        bestMatch = candidates[0];
+        for (const c of candidates.slice(0, 3)) {
+          pushCandidate(c);
+        }
+      }
+
+      let bestMatch: Track | undefined = rankedCandidates[0];
+      if (isYouTubeDirectAvailable() && rankedCandidates.length > 0) {
+        // Probe up to top 3 candidates to confirm an actual non-403 playable stream URL before caching.
+        let verifiedMatch: Track | undefined;
+        for (const cand of rankedCandidates.slice(0, 3)) {
+          const candYtId = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+          if (candYtId) {
+            const probed = await resolveYouTubeStreamDirect(candYtId).catch(() => null);
+            if (probed?.url) {
+              verifiedMatch = {
+                ...cand,
+                durationSec: probed.durationSec > 0 ? probed.durationSec : cand.durationSec,
+              };
+              break;
+            }
+          }
+        }
+        if (!verifiedMatch && candidates[0]?.source !== "soundcloud") {
+          try {
+            const scMirrors = await searchSoundCloudDirect(query, 4);
+            if (scMirrors && scMirrors.length > 0) {
+              verifiedMatch = scMirrors[0];
+            }
+          } catch {}
+        }
+        if (verifiedMatch) {
+          bestMatch = verifiedMatch;
+        }
       }
 
       if (!bestMatch) {

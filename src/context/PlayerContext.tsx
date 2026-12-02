@@ -8,6 +8,7 @@ import {
   externalTracksCache,
   getApiToken,
   getApiTokenAsync,
+  invalidateSpotifyStreamCache,
   isExternalTrack,
   normalizeTrack,
   resolveMediaUrl,
@@ -92,6 +93,7 @@ import {
 } from "@/lib/nativeAudioBridge";
 import {
   hasGlobalSearchPrivilege,
+  invalidateYouTubeStreamCache,
   isYouTubeDirectAvailable,
   prefetchExternalStreamDirect,
   resolveSoundCloudStreamDirect,
@@ -513,6 +515,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const isSettingSourceRef = useRef(false);
   const isRetryingPlayRef = useRef(false);
   const userPausedIntentRef = useRef(false);
+  const lastUserPauseAtRef = useRef(0);
   const playRequestIdRef = useRef(0);
   const inFlightPlayTrackIdRef = useRef<string | null>(null);
   const inFlightPlayStartedAtRef = useRef<number>(0);
@@ -2034,6 +2037,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         duration: targetTrack.durationSec || durationRef.current || 0,
         trackId: targetTrack.id,
       });
+      if (expectedReqId !== undefined && (playRequestIdRef.current !== expectedReqId || userPausedIntentRef.current)) {
+        void nativeAudioPause();
+      }
     },
     [],
   );
@@ -2399,6 +2405,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const pauseActivePlayback = useCallback(() => {
     userPausedIntentRef.current = true;
+    lastUserPauseAtRef.current = Date.now();
     inFlightPlayTrackIdRef.current = null;
     cancelAutoMixRef.current();
     playRequestIdRef.current += 1;
@@ -2413,14 +2420,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       stallProbeTimerRef.current = null;
     }
     clearPreservedPlaybackIntent();
-    if (nativeAudioActiveRef.current) {
+    if (isNativeAudioAvailable()) {
       void nativeAudioPause();
     }
     const currentAudio = getSingletonAudio();
     if (currentAudio) {
-      if (!currentAudio.paused) {
+      try {
         currentAudio.pause();
-      }
+      } catch {}
       if (
         !nativeAudioActiveRef.current &&
         currentAudio.currentTime <= 0.1 &&
@@ -4701,6 +4708,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // Step 1 (First recovery attempt): For explicit pasted YouTube/SoundCloud links, retry/refresh
         // the EXACT canonical URL first before considering any alternate mirror.
         if (attempts === 0) {
+          if (curr.source === "spotify" || curr.source === "apple") {
+            invalidateSpotifyStreamCache(curr.id);
+          }
           const skipYtId = extractYouTubeIdClient(canonical || curr.pageUrl || curr.audioUrl || curr.id);
           const isExplicitUserLink =
             (curr.source === "youtube" && Boolean(skipYtId)) ||
@@ -4709,6 +4719,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (isExplicitUserLink) {
             try {
               if (skipYtId && isYouTubeDirectAvailable()) {
+                await invalidateYouTubeStreamCache({ videoId: skipYtId });
                 const refreshedYt = await resolveYouTubeStreamDirect(skipYtId, true).catch(() => null);
                 if (isStaleFallback()) return false;
                 if (refreshedYt?.url) {
@@ -5741,6 +5752,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // Never call togglePlay() if playback is already active or retrying/buffering,
         // otherwise togglePlay() would enter its pause branch and kill playback.
         if (isPausedNow && !isPlayingRef.current && !isRetryingPlayRef.current) {
+          userPausedIntentRef.current = false;
           void (handlersRef.current?.togglePlay?.() ?? mediaActionsRef.current.togglePlay());
         }
       },
@@ -5858,6 +5870,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!isNativeAudioAvailable()) return;
     const unsub = subscribeNativeAudioState((state) => {
       if (!nativeAudioActiveRef.current) {
+        if (userPausedIntentRef.current && state.isPlaying && Date.now() - lastUserPauseAtRef.current < 4_500) {
+          void nativeAudioPause();
+          return;
+        }
         if (state.active && (state.isPlaying || state.isBuffering || state.trackId)) {
           hydrateFromNativeAudioState(state);
         }
@@ -6038,6 +6054,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           isBufferingRef.current = true;
         }
       } else if (state.event === "ready") {
+        if (userPausedIntentRef.current && Date.now() - lastUserPauseAtRef.current < 4_500) {
+          void nativeAudioPause();
+          setIsBuffering(false);
+          isBufferingRef.current = false;
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          return;
+        }
         setIsBuffering(false);
         isBufferingRef.current = false;
         reportNetworkSuccess();
@@ -6054,9 +6078,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             isBufferingRef.current = nextBuffering;
           }
         }
-        if (typeof state.isPlaying === "boolean" && isPlayingRef.current !== state.isPlaying) {
-          setIsPlaying(state.isPlaying);
-          isPlayingRef.current = state.isPlaying;
+        if (typeof state.isPlaying === "boolean") {
+          if (userPausedIntentRef.current && state.isPlaying) {
+            if (Date.now() - lastUserPauseAtRef.current < 4_500) {
+              void nativeAudioPause();
+              return;
+            }
+            userPausedIntentRef.current = false;
+          }
+          if (isPlayingRef.current !== state.isPlaying) {
+            setIsPlaying(state.isPlaying);
+            isPlayingRef.current = state.isPlaying;
+          }
         }
       } else if (state.event === "ended") {
         if (autoMixStartedRef.current) return;

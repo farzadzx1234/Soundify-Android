@@ -39,8 +39,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -275,98 +277,136 @@ public class MediaStorePlugin extends Plugin {
                     || currentUrl.contains("mzstatic.com")
                     || currentUrl.contains("scdn.co")
                     || (customUserAgent != null && !customUserAgent.trim().isEmpty());
+                String resolvedStreamUa = YouTubeDirectPlugin.isExternalCdnUrl(currentUrl)
+                    ? YouTubeDirectPlugin.getUserAgentForStreamUrl(currentUrl)
+                    : "";
                 String effectiveUa = (customUserAgent != null && !customUserAgent.trim().isEmpty())
                     ? customUserAgent.trim()
-                    : (isDirectCdn
-                        ? "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                        : "SoundifyAndroid/" + appVersion);
+                    : (!resolvedStreamUa.isEmpty()
+                        ? resolvedStreamUa
+                        : (isDirectCdn
+                            ? "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                            : "SoundifyAndroid/" + appVersion));
 
                 long lastNotifyAt = 0L;
-                final long CHUNK_SIZE = 2L * 1024L * 1024L;
+                final long CHUNK_SIZE = 768L * 1024L;
                 byte[] buf = new byte[128 * 1024];
 
                 if (currentUrl.contains("googlevideo.com")) {
-                    // Range-chunked direct CDN download avoids YouTube CDN bandwidth throttling
-                    try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
+                    // Range-chunked direct CDN download with per-chunk retry & RandomAccessFile seek guard
+                    try (RandomAccessFile raf = new RandomAccessFile(tempRaw, "rw")) {
                         long offset = 0L;
                         boolean done = false;
                         while (!done) {
-                            HttpURLConnection conn = null;
-                            try {
-                                URL u = new URL(currentUrl);
-                                conn = (HttpURLConnection) u.openConnection();
-                                conn.setConnectTimeout(12000);
-                                conn.setReadTimeout(30000);
-                                conn.setInstanceFollowRedirects(true);
-                                conn.setRequestProperty("Accept", "*/*");
-                                conn.setRequestProperty("User-Agent", effectiveUa);
-                                conn.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + CHUNK_SIZE - 1L));
+                            long chunkRead = 0L;
+                            int lastStatus = 0;
+                            String lastErrMsg = "CDN download error";
+                            boolean chunkSucceeded = false;
 
-                                int status = conn.getResponseCode();
-                                if (status < 200 || status >= 300) {
-                                    String msg = conn.getResponseMessage();
-                                    call.reject("HTTP_" + status + ": " + (msg != null ? msg : "CDN download error"));
-                                    return;
-                                }
-
-                                String hdrType = conn.getContentType();
-                                if (hdrType != null && !hdrType.trim().isEmpty()) {
-                                    String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
-                                    if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
-                                        conn.disconnect();
-                                        call.reject("Unsupported non-audio response: " + hdrType);
+                            for (int attempt = 0; attempt < 3; attempt++) {
+                                if (attempt > 0) {
+                                    try {
+                                        Thread.sleep(attempt == 1 ? 350L : 850L);
+                                    } catch (InterruptedException ie) {
+                                        Thread.currentThread().interrupt();
+                                        call.reject("Download interrupted");
                                         return;
                                     }
-                                    contentType = hdrType;
                                 }
+                                HttpURLConnection conn = null;
+                                chunkRead = 0L;
+                                try {
+                                    raf.seek(offset);
+                                    URL u = new URL(currentUrl);
+                                    conn = (HttpURLConnection) u.openConnection();
+                                    conn.setConnectTimeout(14000);
+                                    conn.setReadTimeout(35000);
+                                    conn.setInstanceFollowRedirects(true);
+                                    conn.setRequestProperty("Accept", "*/*");
+                                    conn.setRequestProperty("User-Agent", effectiveUa);
+                                    conn.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + CHUNK_SIZE - 1L));
 
-                                String contentRange = conn.getHeaderField("Content-Range");
-                                if (contentRange != null && contentRange.contains("/")) {
-                                    String totalStr = contentRange.substring(contentRange.indexOf("/") + 1).trim();
-                                    try {
-                                        long parsedTotal = Long.parseLong(totalStr);
-                                        if (parsedTotal > 0L) totalBytes = parsedTotal;
-                                    } catch (NumberFormatException ignored) {}
-                                } else if (totalBytes <= 0L) {
-                                    long cl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-                                        ? conn.getContentLengthLong()
-                                        : conn.getContentLength();
-                                    if (status == 200 && cl > 0L) {
-                                        totalBytes = cl;
+                                    int status = conn.getResponseCode();
+                                    lastStatus = status;
+                                    if (status < 200 || status >= 300) {
+                                        String msg = conn.getResponseMessage();
+                                        lastErrMsg = msg != null ? msg : "CDN download error";
+                                        if (status == 401 || status == 403 || status == 404 || status == 410) {
+                                            call.reject("HTTP_" + status + ": " + lastErrMsg);
+                                            return;
+                                        }
+                                        continue;
                                     }
-                                }
 
-                                long chunkRead = 0L;
-                                try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024)) {
-                                    int n;
-                                    while ((n = is.read(buf)) > 0) {
-                                        bos.write(buf, 0, n);
-                                        chunkRead += n;
-                                        receivedBytes += n;
-                                        long now = System.currentTimeMillis();
-                                        if (now - lastNotifyAt >= 200L) {
-                                            lastNotifyAt = now;
-                                            JSObject ev = new JSObject();
-                                            ev.put("trackId", trackId);
-                                            ev.put("bytesDownloaded", receivedBytes);
-                                            ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
-                                            int pct = totalBytes > 0L
-                                                ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
-                                                : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
-                                            ev.put("progress", pct);
-                                            notifyListeners("downloadProgress", ev);
+                                    String hdrType = conn.getContentType();
+                                    if (hdrType != null && !hdrType.trim().isEmpty()) {
+                                        String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
+                                        if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
+                                            conn.disconnect();
+                                            call.reject("Unsupported non-audio response: " + hdrType);
+                                            return;
+                                        }
+                                        contentType = hdrType;
+                                    }
+
+                                    String contentRange = conn.getHeaderField("Content-Range");
+                                    if (contentRange != null && contentRange.contains("/")) {
+                                        String totalStr = contentRange.substring(contentRange.indexOf("/") + 1).trim();
+                                        try {
+                                            long parsedTotal = Long.parseLong(totalStr);
+                                            if (parsedTotal > 0L) totalBytes = parsedTotal;
+                                        } catch (NumberFormatException ignored) {}
+                                    } else if (totalBytes <= 0L) {
+                                        long cl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                                            ? conn.getContentLengthLong()
+                                            : conn.getContentLength();
+                                        if (status == 200 && cl > 0L) {
+                                            totalBytes = cl;
                                         }
                                     }
+
+                                    try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024)) {
+                                        int n;
+                                        while ((n = is.read(buf)) > 0) {
+                                            raf.write(buf, 0, n);
+                                            chunkRead += n;
+                                            long curTotalReceived = offset + chunkRead;
+                                            receivedBytes = Math.max(receivedBytes, curTotalReceived);
+                                            long now = System.currentTimeMillis();
+                                            if (now - lastNotifyAt >= 200L) {
+                                                lastNotifyAt = now;
+                                                JSObject ev = new JSObject();
+                                                ev.put("trackId", trackId);
+                                                ev.put("bytesDownloaded", curTotalReceived);
+                                                ev.put("totalBytes", totalBytes > 0L ? totalBytes : curTotalReceived);
+                                                int pct = totalBytes > 0L
+                                                    ? Math.min(94, Math.max(1, (int) Math.round((curTotalReceived * 90.0) / totalBytes)))
+                                                    : Math.min(90, Math.max(5, (int) Math.round(curTotalReceived / 65536.0)));
+                                                ev.put("progress", pct);
+                                                notifyListeners("downloadProgress", ev);
+                                            }
+                                        }
+                                    }
+                                    offset += chunkRead;
+                                    receivedBytes = offset;
+                                    raf.setLength(offset);
+                                    if (status == 200 || chunkRead == 0L || (totalBytes > 0L && offset >= totalBytes)) {
+                                        done = true;
+                                    }
+                                    chunkSucceeded = true;
+                                    break;
+                                } catch (IOException ioEx) {
+                                    lastErrMsg = ioEx.getMessage() != null ? ioEx.getMessage() : "Chunk I/O error";
+                                } finally {
+                                    if (conn != null) conn.disconnect();
                                 }
-                                offset += chunkRead;
-                                if (status == 200 || chunkRead == 0L || (totalBytes > 0L && receivedBytes >= totalBytes)) {
-                                    done = true;
-                                }
-                            } finally {
-                                if (conn != null) conn.disconnect();
+                            }
+
+                            if (!chunkSucceeded) {
+                                call.reject("HTTP_" + lastStatus + ": " + lastErrMsg);
+                                return;
                             }
                         }
-                        bos.flush();
                     }
                 } else {
                     HttpURLConnection conn = null;

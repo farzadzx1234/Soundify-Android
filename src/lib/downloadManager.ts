@@ -3,9 +3,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isAndroidNative } from "./androidBridge";
 import {
+  invalidateYouTubeStreamCache,
   isYouTubeDirectAvailable,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
+  searchSoundCloudDirect,
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
 } from "./youtubeDirect";
@@ -34,6 +36,7 @@ import {
   extractCanonicalExternalUrl,
   extractYouTubeIdClient,
   getApiToken,
+  invalidateSpotifyStreamCache,
   isExternalTrack,
   resolveMediaUrl,
   resolveSpotifyTrackStream,
@@ -159,10 +162,16 @@ async function resolveProgressiveDownloadFallback(
   const query = `${cleanA || track.artistName || ""} ${cleanT || track.title || ""}`.trim();
   if (query.length < 2) return null;
   try {
-    const candidates = await searchYouTubeDirect(query, 8);
-    if (!candidates || candidates.length === 0) return null;
-    const matched =
-      candidates.find((c) =>
+    const candidates = (await searchYouTubeDirect(query, 8)) || [];
+    const ordered: Track[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (c: Track) => {
+      if (!c?.id || seen.has(c.id)) return;
+      seen.add(c.id);
+      ordered.push(c);
+    };
+    for (const c of candidates) {
+      if (
         isMatchingExternalFallback(
           cleanT || track.title,
           cleanA || track.artistName,
@@ -170,18 +179,41 @@ async function resolveProgressiveDownloadFallback(
           c.artistName,
           track.durationSec,
           c.durationSec,
-        ),
-      ) ||
-      candidates.find((c) => c.durationSec <= 0 || (c.durationSec >= 25 && c.durationSec <= 660));
-    const matchedYtId = matched ? extractYouTubeIdClient(matched.pageUrl || matched.audioUrl || matched.id) : null;
-    if (!matchedYtId) return null;
-    const resolved = await resolveYouTubeStreamDirect(matchedYtId);
-    if (resolved?.url && isProgressiveDownloadableAudio(resolved.url, resolved.mimeType)) {
-      return {
-        url: resolved.url,
-        userAgent: resolved.userAgent || "",
-        durationSec: resolved.durationSec,
-      };
+        )
+      ) {
+        addCandidate(c);
+      }
+    }
+    for (const c of candidates) {
+      if (c.durationSec <= 0 || (c.durationSec >= 25 && c.durationSec <= 660)) {
+        addCandidate(c);
+      }
+    }
+    for (const cand of ordered.slice(0, 3)) {
+      const matchedYtId = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+      if (!matchedYtId) continue;
+      const resolved = await resolveYouTubeStreamDirect(matchedYtId, true).catch(() => null);
+      if (resolved?.url && isProgressiveDownloadableAudio(resolved.url, resolved.mimeType)) {
+        return {
+          url: resolved.url,
+          userAgent: resolved.userAgent || "",
+          durationSec: resolved.durationSec,
+        };
+      }
+    }
+    // If all YouTube candidates failed or only returned HLS, rescue via SoundCloud progressive stream.
+    const scCandidates = (await searchSoundCloudDirect(query, 6).catch(() => null)) || [];
+    for (const sc of scCandidates.slice(0, 3)) {
+      const scUrl = extractCanonicalExternalUrl(sc.pageUrl || sc.audioUrl, sc.id);
+      if (!scUrl) continue;
+      const directSc = await resolveSoundCloudStreamDirect(scUrl, true).catch(() => null);
+      if (directSc?.url && isProgressiveDownloadableAudio(directSc.url, directSc.mimeType, directSc.protocol)) {
+        return {
+          url: directSc.url,
+          userAgent: directSc.userAgent || "",
+          durationSec: directSc.durationSec || sc.durationSec,
+        };
+      }
     }
   } catch {}
   return null;
@@ -1048,11 +1080,12 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         },
       }).catch(() => null);
 
-      if (!nativeRes && nativeUserAgent && directYtId) {
-        // Retry once via refreshed direct YouTube resolution or fallback server stream
+      if (!nativeRes && directYtId) {
+        // Evict stale cache and retry once via refreshed direct YouTube resolution
         try {
+          await invalidateYouTubeStreamCache({ videoId: directYtId });
           const refreshedDirect = await resolveYouTubeStreamDirect(directYtId, true);
-          if (refreshedDirect?.url) {
+          if (refreshedDirect?.url && isProgressiveDownloadableAudio(refreshedDirect.url, refreshedDirect.mimeType)) {
             nativeUrl = refreshedDirect.url;
             nativeUserAgent = refreshedDirect.userAgent || "";
             nativeRes = await downloadTrackAudioDirectNative({
@@ -1075,6 +1108,10 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
             }).catch(() => null);
           }
         } catch {}
+      }
+
+      if (!nativeRes && (trackToSave.source === "spotify" || trackToSave.source === "apple")) {
+        invalidateSpotifyStreamCache(trackToSave.id);
       }
 
       if (!nativeRes && (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))) {

@@ -270,17 +270,20 @@ export function DevicePickerPopover() {
     try {
       if (targetId === deviceId) {
         await transferToThisDevice(
-          syncState?.trackId || currentTrack?.id
+          syncState?.trackId || syncState?.track?.id || currentTrack?.id
             ? {
-                trackId: syncState?.trackId || currentTrack?.id,
+                trackId: syncState?.trackId || syncState?.track?.id || currentTrack?.id,
+                track: (isRemotePlaybackActive ? syncState?.track : currentTrack) ?? undefined,
                 currentTime: isRemotePlaybackActive ? syncState?.currentTime : getCurrentTime(),
                 isPlaying: isRemotePlaybackActive ? syncState?.isPlaying ?? true : isLocalPlaying,
               }
             : undefined,
         );
       } else {
+        const activeTrack = !isRemotePlaybackActive ? currentTrack : (syncState?.track ?? currentTrack);
         await transferToDevice(targetId, {
-          trackId: currentTrack?.id || syncState?.trackId || undefined,
+          trackId: activeTrack?.id || syncState?.trackId || undefined,
+          track: activeTrack || undefined,
           currentTime: !isRemotePlaybackActive ? getCurrentTime() : syncState?.currentTime,
           isPlaying: !isRemotePlaybackActive ? isLocalPlaying : syncState?.isPlaying ?? true,
         });
@@ -296,9 +299,10 @@ export function DevicePickerPopover() {
     setTransferringId(deviceId);
     try {
       await transferToThisDevice(
-        syncState?.trackId || currentTrack?.id
+        syncState?.trackId || syncState?.track?.id || currentTrack?.id
           ? {
-              trackId: syncState?.trackId || currentTrack?.id,
+              trackId: syncState?.trackId || syncState?.track?.id || currentTrack?.id,
+              track: (isRemotePlaybackActive ? syncState?.track : currentTrack) ?? undefined,
               currentTime: isRemotePlaybackActive ? syncState?.currentTime : getCurrentTime(),
               isPlaying: true,
             }

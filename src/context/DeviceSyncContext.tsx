@@ -43,11 +43,12 @@ export interface DeviceSyncContextValue {
   toggleSyncEnabled: () => void;
   refreshDevices: () => Promise<void>;
   claimThisDevice: (playback?: ClaimDevicePlaybackPayload) => Promise<void>;
-  transferToThisDevice: (payload?: { currentTime?: number; trackId?: string; isPlaying?: boolean }) => Promise<void>;
-  transferToDevice: (targetDeviceId: string, payload?: { currentTime?: number; trackId?: string; isPlaying?: boolean }) => Promise<void>;
+  transferToThisDevice: (payload?: { currentTime?: number; trackId?: string; track?: Partial<Track> | null; isPlaying?: boolean }) => Promise<void>;
+  transferToDevice: (targetDeviceId: string, payload?: { currentTime?: number; trackId?: string; track?: Partial<Track> | null; isPlaying?: boolean }) => Promise<void>;
   sendRemoteCommand: (command: string, payload?: unknown) => Promise<void>;
   broadcastLocalState: (stateUpdate: {
     trackId?: string | null;
+    track?: Partial<Track> | null;
     isPlaying?: boolean;
     currentTime?: number;
     duration?: number;
@@ -186,7 +187,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       activeDeviceId?: string | null;
       state?: PlaybackStateSync | null;
     }) => {
-      if (Array.isArray(patch.devices) && patch.devices.length > 0) {
+      if (Array.isArray(patch.devices)) {
         const seen = new Set<string>();
         const uniqueDevices: DeviceInfo[] = [];
         for (const d of patch.devices) {
@@ -352,20 +353,23 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     // Fast initial registration
     void doRegister();
 
-    // Periodic heartbeat every 18s following Section 7.2 #4
+    // Periodic heartbeat every 18s (continues in background while this device is the active playing device
+    // so ExoPlayer foreground playback doesn't expire last_active after 3 minutes)
     let heartbeatTick = 0;
     const doHeartbeat = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      const isLocalActive = activeDeviceIdRef.current === deviceId;
+      const curState = syncStateRef.current;
+      const isHidden = typeof document !== "undefined" && document.hidden;
+      if (isHidden && !(isLocalActive && curState?.isPlaying)) return;
       heartbeatTick++;
-      if (heartbeatTick % 2 === 0) {
+      if (!isHidden && heartbeatTick % 2 === 0) {
         void doRegister();
       }
       try {
-        const isLocalActive = activeDeviceIdRef.current === deviceId;
-        const curState = syncStateRef.current;
         const res = await api.mobileHeartbeat({
           deviceId,
           trackId: isLocalActive ? (curState?.trackId ?? null) : null,
+          track: isLocalActive ? (curState?.track ?? null) : null,
           isPlaying: isLocalActive ? Boolean(curState?.isPlaying) : false,
           currentTime: isLocalActive ? (curState?.currentTime ?? 0) : 0,
         }).catch(() => null);
@@ -504,8 +508,12 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           }
           if (data.targetDeviceId && data.targetDeviceId !== deviceId) {
             localOwnershipUntilRef.current = 0;
+            remoteOwnershipTargetRef.current = data.targetDeviceId;
+            remoteOwnershipUntilRef.current = Date.now() + 8000;
           } else if (data.targetDeviceId === deviceId) {
             localOwnershipUntilRef.current = Date.now() + 8000;
+            remoteOwnershipTargetRef.current = null;
+            remoteOwnershipUntilRef.current = 0;
           }
           applyServerSnapshot({
             activeDeviceId: data.targetDeviceId ?? undefined,
@@ -559,7 +567,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
 
     const cancelDeferred = runAfterInitialPaint(() => {
       setupEventSource();
-    }, 1200);
+    }, 150);
 
     // Instant SSE recovery as soon as NetworkResilience detects VPN/internet restoration
     const unsubscribeNetwork = subscribeNetworkResilience((event) => {
@@ -617,7 +625,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
 
   // Transfer playback to specified device (Soundify Connect handover)
   const transferToDevice = useCallback(
-    async (targetDeviceId: string, payload?: { currentTime?: number; trackId?: string; isPlaying?: boolean }) => {
+    async (targetDeviceId: string, payload?: { currentTime?: number; trackId?: string; track?: Partial<Track> | null; isPlaying?: boolean }) => {
       if (!deviceId || !isSyncEnabled) return;
       const claimingLocally = targetDeviceId === deviceId;
       if (claimingLocally) {
@@ -651,6 +659,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         }
         // Immediate local handover: whether this device is receiving or yielding playback,
         // actuate audio immediately without waiting for network SSE round-trip
+        const fallbackTrack = (payload?.track as Track | null) ?? syncState?.track ?? null;
         for (const handler of commandHandlersRef.current) {
           handler("TRANSFER", {
             targetDeviceId,
@@ -658,11 +667,17 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
             state: res.state ?? {
               activeDeviceId: targetDeviceId,
               trackId: payload?.trackId ?? syncState?.trackId ?? null,
-              track: syncState?.track ?? null,
+              track: fallbackTrack,
               currentTime: payload?.currentTime ?? syncState?.currentTime ?? 0,
+              duration: fallbackTrack?.durationSec ?? syncState?.duration ?? 0,
+              volume: syncState?.volume ?? 1,
+              repeat: syncState?.repeat ?? "off",
+              shuffle: syncState?.shuffle ?? false,
               isPlaying: payload?.isPlaying ?? syncState?.isPlaying ?? true,
               updatedAt: Date.now(),
             },
+            trackId: payload?.trackId ?? res.state?.trackId ?? syncState?.trackId ?? undefined,
+            track: res.state?.track ?? fallbackTrack ?? undefined,
             devices: Array.isArray(res.devices) && res.devices.length > 0 ? res.devices : undefined,
           });
         }
@@ -711,6 +726,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
               fromDeviceId: deviceId,
               payload: {
                 trackId: resolvedTrackId ?? undefined,
+                track: playback?.track ?? undefined,
                 currentTime: playback?.currentTime ?? 0,
                 isPlaying: playback?.isPlaying ?? true,
               },
@@ -721,6 +737,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           api.updatePlaybackState({
             deviceId,
             trackId: resolvedTrackId,
+            track: playback?.track ?? undefined,
             isPlaying: playback?.isPlaying ?? true,
             currentTime: playback?.currentTime ?? 0,
             duration: playback?.duration ?? playback?.track?.durationSec,
@@ -739,7 +756,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
   );
 
   const transferToThisDevice = useCallback(
-    async (payload?: { currentTime?: number; trackId?: string; isPlaying?: boolean }) => {
+    async (payload?: { currentTime?: number; trackId?: string; track?: Partial<Track> | null; isPlaying?: boolean }) => {
       if (!deviceId) return;
       await transferToDevice(deviceId, payload);
     },
@@ -755,7 +772,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           command,
           payload,
           fromDeviceId: deviceId,
-          targetDeviceId: activeDeviceId || undefined,
+          targetDeviceId: activeDeviceIdRef.current || undefined,
         });
         if (res.state) {
           setSyncState(res.state);
@@ -764,13 +781,14 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         // handled gracefully
       }
     },
-    [deviceId, activeDeviceId, isSyncEnabled],
+    [deviceId, isSyncEnabled],
   );
 
   // Broadcast state from the active player device
   const broadcastLocalState = useCallback(
     async (stateUpdate: {
       trackId?: string | null;
+      track?: Partial<Track> | null;
       isPlaying?: boolean;
       currentTime?: number;
       duration?: number;

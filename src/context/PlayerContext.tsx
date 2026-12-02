@@ -864,10 +864,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (nativeAudioActiveRef.current && isPlayingRef.current) return false;
     const activeId = activeDeviceIdRef.current;
     if (!activeId || activeId === deviceId) return false;
-    if (syncStateRef.current === null) return false;
-    return devicesRef.current.some(
-      (d) => d.id === activeId && (d.isActive || d.id !== deviceId),
-    );
+    return true;
   }, [deviceId]);
 
   const shouldActAsRemoteControllerRef = useRef(shouldActAsRemoteController);
@@ -886,6 +883,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!isThisDeviceActiveRef.current || !currentTrackRef.current) return;
     void broadcastLocalState({
       trackId: currentTrackRef.current.id,
+      track: currentTrackRef.current,
       isPlaying: isPlayingRef.current,
       currentTime: currentTimeRef.current,
       duration: durationRef.current,
@@ -3740,10 +3738,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         });
       } else {
         broadcastLeaderState();
+        broadcastCurrentState();
       }
       return nextS;
     });
-  }, [broadcastLeaderState, getTabId, isThisDeviceActive, sendRemoteCommand, syncNativeQueueSnapshot]);
+  }, [broadcastCurrentState, broadcastLeaderState, getTabId, isThisDeviceActive, sendRemoteCommand, syncNativeQueueSnapshot]);
 
   const cycleRepeat = useCallback(() => {
     setRepeat((r) => {
@@ -3765,10 +3764,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         });
       } else {
         broadcastLeaderState();
+        broadcastCurrentState();
       }
       return nextR;
     });
-  }, [broadcastLeaderState, getTabId, isThisDeviceActive, sendRemoteCommand, syncNativeQueueSnapshot]);
+  }, [broadcastCurrentState, broadcastLeaderState, getTabId, isThisDeviceActive, sendRemoteCommand, syncNativeQueueSnapshot]);
 
   const setPlaybackRate = useCallback(
     (rate: number) => {
@@ -4197,46 +4197,96 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       const audio = getSingletonAudio();
 
+      const resolveAndPlayRemoteTrack = (
+        candidateTrack: Track | undefined,
+        candidateTrackId: string | undefined,
+        candidateQueue: Track[] | undefined,
+        resumeSec: number,
+        shouldPlay: boolean,
+      ) => {
+        const directMatch =
+          candidateTrack && (!candidateTrackId || candidateTrack.id === candidateTrackId)
+            ? candidateTrack
+            : undefined;
+        if (directMatch) {
+          playTrack(directMatch, candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          return;
+        }
+        const resolvedId = candidateTrackId || candidateTrack?.id;
+        if (!resolvedId) {
+          if (currentTrackRef.current) {
+            playTrack(currentTrackRef.current, candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          }
+          return;
+        }
+        const inQueue = queueRef.current.find((t) => t.id === resolvedId);
+        const cachedExt = externalTracksCache.get(resolvedId);
+        if (inQueue) {
+          playTrack(inQueue, candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          return;
+        }
+        void api.getTrack(resolvedId).then((res) => {
+          if (res?.track) {
+            playTrack(res.track, candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+            return;
+          }
+          if (cachedExt) {
+            playTrack(cachedExt, candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          } else if (isExternalTrack(resolvedId)) {
+            playTrack(synthesizeExternalTrack(resolvedId, candidateTrack), candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          }
+        }).catch(() => {
+          if (cachedExt) {
+            playTrack(cachedExt, candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          } else if (isExternalTrack(resolvedId)) {
+            playTrack(synthesizeExternalTrack(resolvedId, candidateTrack), candidateQueue, resumeSec, shouldPlay, playbackContextIdRef.current);
+          }
+        });
+      };
+
+      const stopOrPauseLocalAudio = () => {
+        userPausedIntentRef.current = true;
+        lastUserPauseAtRef.current = Date.now();
+        inFlightPlayTrackIdRef.current = null;
+        playRequestIdRef.current += 1;
+        isSettingSourceRef.current = false;
+        isRetryingPlayRef.current = false;
+        clearPreservedPlaybackIntent();
+        if (nativeAudioActiveRef.current || isNativeAudioAvailable()) {
+          void nativeAudioPause();
+        }
+        if (audio && !audio.paused) {
+          audio.pause();
+        }
+        if (audioCtxRef.current?.state === "running") {
+          void audioCtxRef.current.suspend().catch(() => {});
+        }
+        setIsBuffering(false);
+        isBufferingRef.current = false;
+        setIsPlaying(false);
+        isPlayingRef.current = false;
+      };
+
       if (parsedCmd.type === "TRANSFER") {
         if (parsedCmd.targetDeviceId === deviceId) {
           localSessionStartedRef.current = true;
-          const targetTrack = parsedCmd.state?.track || parsedCmd.track || currentTrackRef.current;
+          isThisDeviceActiveRef.current = true;
           const targetTrackId = parsedCmd.state?.trackId || parsedCmd.state?.track?.id || parsedCmd.trackId;
+          const sameAsCurrent = !targetTrackId || targetTrackId === currentTrackRef.current?.id;
+          const targetTrack =
+            parsedCmd.state?.track ||
+            parsedCmd.track ||
+            (sameAsCurrent ? (currentTrackRef.current ?? undefined) : undefined);
           const resumeTime = typeof parsedCmd.state?.currentTime === "number" ? parsedCmd.state.currentTime : 0;
           const shouldPlay = parsedCmd.state?.isPlaying ?? true;
-          if (targetTrack) {
-            playTrack(targetTrack, undefined, resumeTime, shouldPlay);
-          } else if (targetTrackId) {
-            const inQueue = queueRef.current.find((t) => t.id === targetTrackId);
-            const cachedExt = externalTracksCache.get(targetTrackId);
-            if (inQueue) {
-              playTrack(inQueue, undefined, resumeTime, shouldPlay);
-            } else if (cachedExt) {
-              playTrack(cachedExt, undefined, resumeTime, shouldPlay);
-            } else if (isExternalTrack(targetTrackId)) {
-              const synth = synthesizeExternalTrack(targetTrackId);
-              playTrack(synth, undefined, resumeTime, shouldPlay);
-            } else {
-              void api.getTrack(targetTrackId).then((res) => {
-                if (res?.track) playTrack(res.track, undefined, resumeTime, shouldPlay);
-              }).catch(() => {});
-            }
-          }
+          resolveAndPlayRemoteTrack(targetTrack, targetTrackId, undefined, resumeTime, shouldPlay);
         } else {
           localSessionStartedRef.current = false;
-          userPausedIntentRef.current = true;
-          playRequestIdRef.current += 1;
-          isSettingSourceRef.current = false;
-          isRetryingPlayRef.current = false;
-          clearPreservedPlaybackIntent();
-          if (audio && !audio.paused) {
-            audio.pause();
-          }
-          if (audioCtxRef.current?.state === "running") {
-            void audioCtxRef.current.suspend().catch(() => {});
-          }
-          setIsPlaying(false);
-          isPlayingRef.current = false;
+          isThisDeviceActiveRef.current = false;
+          nativeAudioActiveRef.current = false;
+          nativeLoadedTrackIdRef.current = null;
+          lastNativeStreamUrlRef.current = "";
+          stopOrPauseLocalAudio();
         }
         return;
       }
@@ -4250,23 +4300,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       switch (parsedCmd.type) {
         case "PAUSE":
-          userPausedIntentRef.current = true;
-          playRequestIdRef.current += 1;
-          isSettingSourceRef.current = false;
-          isRetryingPlayRef.current = false;
-          clearPreservedPlaybackIntent();
-          if (audio && !audio.paused) {
-            audio.pause();
-          }
-          setIsPlaying(false);
-          isPlayingRef.current = false;
+          stopOrPauseLocalAudio();
           break;
         case "PLAY":
           userPausedIntentRef.current = false;
-          if (audio && audio.paused) {
-            audio.play().catch(() => {});
+          if (
+            nativeAudioActiveRef.current &&
+            nativeLoadedTrackIdRef.current &&
+            lastNativeStreamUrlRef.current
+          ) {
             setIsPlaying(true);
             isPlayingRef.current = true;
+            void nativeAudioPlay();
+          } else if (audio && audio.src) {
+            if (audio.paused) {
+              audio.play().catch(() => {});
+            }
+            setIsPlaying(true);
+            isPlayingRef.current = true;
+          } else if (currentTrackRef.current) {
+            playTrack(currentTrackRef.current, undefined, currentTimeRef.current || 0, true, playbackContextIdRef.current);
           }
           break;
         case "TOGGLE_PLAY":
@@ -4293,31 +4346,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           shuffleRef.current = parsedCmd.shuffle;
           break;
         case "PLAY_TRACK":
-          if (parsedCmd.track) {
-            playTrack(parsedCmd.track, parsedCmd.queue, 0, true);
-          } else if (parsedCmd.trackId) {
-            if (currentTrackRef.current?.id === parsedCmd.trackId) {
-              if (audio && audio.paused) {
+          if (parsedCmd.trackId && currentTrackRef.current?.id === parsedCmd.trackId) {
+            if (
+              nativeAudioActiveRef.current &&
+              nativeLoadedTrackIdRef.current === parsedCmd.trackId &&
+              lastNativeStreamUrlRef.current
+            ) {
+              userPausedIntentRef.current = false;
+              setIsPlaying(true);
+              isPlayingRef.current = true;
+              void nativeAudioPlay();
+            } else if (audio && audio.src) {
+              userPausedIntentRef.current = false;
+              if (audio.paused) {
                 audio.play().catch(() => {});
-                setIsPlaying(true);
-                isPlayingRef.current = true;
               }
+              setIsPlaying(true);
+              isPlayingRef.current = true;
             } else {
-              const inQueue = queueRef.current.find((t) => t.id === parsedCmd.trackId);
-              const cachedExt = externalTracksCache.get(parsedCmd.trackId);
-              if (inQueue) {
-                playTrack(inQueue, undefined, 0, true);
-              } else if (cachedExt) {
-                playTrack(cachedExt, undefined, 0, true);
-              } else if (isExternalTrack(parsedCmd.trackId)) {
-                const synth = synthesizeExternalTrack(parsedCmd.trackId);
-                playTrack(synth, undefined, 0, true);
-              } else {
-                void api.getTrack(parsedCmd.trackId).then((res) => {
-                  if (res?.track) playTrack(res.track, undefined, 0, true);
-                }).catch(() => {});
-              }
+              resolveAndPlayRemoteTrack(parsedCmd.track, parsedCmd.trackId, parsedCmd.queue, 0, true);
             }
+          } else {
+            resolveAndPlayRemoteTrack(parsedCmd.track, parsedCmd.trackId, parsedCmd.queue, 0, true);
           }
           break;
         default:
@@ -4340,7 +4390,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const audio = getSingletonAudio();
-    if ((audio && !audio.paused) || nativeAudioActiveRef.current) return;
+    if ((audio && !audio.paused) || (nativeAudioActiveRef.current && isPlayingRef.current)) return;
     if (syncState.activeDeviceId && activeDeviceId && syncState.activeDeviceId !== activeDeviceId) {
       return;
     }
@@ -6046,6 +6096,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             durationRef.current || curr.durationSec || 0,
           );
         }
+        if (isThisDeviceActiveRef.current && isPlayingRef.current && curr) {
+          const nowMs = performance.now();
+          if (nowMs - lastBroadcastTimeRef.current >= 4000) {
+            lastBroadcastTimeRef.current = nowMs;
+            broadcastCurrentState();
+          }
+        }
       }
 
       if (state.event === "buffering") {
@@ -6070,6 +6127,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setIsPlaying(state.isPlaying);
           isPlayingRef.current = state.isPlaying;
         }
+        if (isThisDeviceActiveRef.current) {
+          lastBroadcastTimeRef.current = performance.now();
+          broadcastCurrentState();
+        }
       } else if (state.event === "state") {
         if (typeof state.isBuffering === "boolean") {
           const nextBuffering = userPausedIntentRef.current ? false : state.isBuffering;
@@ -6089,6 +6150,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (isPlayingRef.current !== state.isPlaying) {
             setIsPlaying(state.isPlaying);
             isPlayingRef.current = state.isPlaying;
+            if (isThisDeviceActiveRef.current) {
+              lastBroadcastTimeRef.current = performance.now();
+              broadcastCurrentState();
+            }
           }
         }
       } else if (state.event === "ended") {

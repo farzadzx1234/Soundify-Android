@@ -152,6 +152,65 @@ export type RemotePlaybackCommand =
       track?: Track;
     };
 
+function parseConnectTrack(raw: unknown): Track | undefined {
+  if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id.trim()) return undefined;
+  if (isTrack(raw)) return raw;
+  if (typeof raw.title !== "string" && typeof raw.artistName !== "string") return undefined;
+  return {
+    id: raw.id,
+    title: typeof raw.title === "string" && raw.title ? raw.title : "Track",
+    titleFa: typeof raw.titleFa === "string" && raw.titleFa ? raw.titleFa : (typeof raw.title === "string" ? raw.title : "Track"),
+    artistId: typeof raw.artistId === "string" ? raw.artistId : "ext-artist",
+    artistName: typeof raw.artistName === "string" && raw.artistName ? raw.artistName : "Artist",
+    artistNameFa: typeof raw.artistNameFa === "string" && raw.artistNameFa ? raw.artistNameFa : (typeof raw.artistName === "string" ? raw.artistName : "هنرمند"),
+    artistAvatarColor: typeof raw.artistAvatarColor === "string" ? raw.artistAvatarColor : "#6366f1",
+    album: typeof raw.album === "string" ? raw.album : "",
+    albumFa: typeof raw.albumFa === "string" ? raw.albumFa : "",
+    genre: typeof raw.genre === "string" ? raw.genre : "Music",
+    mood: typeof raw.mood === "string" ? raw.mood : "Chill",
+    durationSec: typeof raw.durationSec === "number" && Number.isFinite(raw.durationSec) ? raw.durationSec : 0,
+    audioUrl: typeof raw.audioUrl === "string" ? raw.audioUrl : "",
+    coverUrl: typeof raw.coverUrl === "string" ? raw.coverUrl : "",
+    accentColor: typeof raw.accentColor === "string" ? raw.accentColor : "#6366f1",
+    waveform: Array.isArray(raw.waveform) ? raw.waveform.filter((n): n is number => typeof n === "number") : [],
+    hasLyrics: Boolean(raw.hasLyrics),
+    lyricsSource: typeof raw.lyricsSource === "string" ? raw.lyricsSource : "none",
+    playsCount: typeof raw.playsCount === "number" ? raw.playsCount : 0,
+    likesCount: typeof raw.likesCount === "number" ? raw.likesCount : 0,
+    repostsCount: typeof raw.repostsCount === "number" ? raw.repostsCount : 0,
+    likedByMe: Boolean(raw.likedByMe),
+    repostedByMe: Boolean(raw.repostedByMe),
+    uploadedBy: typeof raw.uploadedBy === "string" ? raw.uploadedBy : null,
+    createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date(0).toISOString(),
+    source: typeof raw.source === "string" ? raw.source : undefined,
+    pageUrl: typeof raw.pageUrl === "string" ? raw.pageUrl : undefined,
+  };
+}
+
+function parseConnectState(raw: unknown): PlaybackStateSync | undefined {
+  if (isPlaybackStateSync(raw)) return raw;
+  if (!isRecord(raw)) return undefined;
+  const track = parseConnectTrack(raw.track) ?? null;
+  const trackId =
+    typeof raw.trackId === "string" ? raw.trackId : track?.id ?? null;
+  if (raw.activeDeviceId === undefined && trackId === null && track === null && typeof raw.isPlaying !== "boolean") {
+    return undefined;
+  }
+  const rep = raw.repeat;
+  return {
+    activeDeviceId: typeof raw.activeDeviceId === "string" ? raw.activeDeviceId : null,
+    trackId,
+    track,
+    isPlaying: typeof raw.isPlaying === "boolean" ? raw.isPlaying : true,
+    currentTime: typeof raw.currentTime === "number" && Number.isFinite(raw.currentTime) ? raw.currentTime : 0,
+    duration: typeof raw.duration === "number" && Number.isFinite(raw.duration) ? raw.duration : (track?.durationSec ?? 0),
+    volume: typeof raw.volume === "number" && Number.isFinite(raw.volume) ? Math.max(0, Math.min(1, raw.volume)) : 1,
+    repeat: rep === "all" || rep === "one" ? rep : "off",
+    shuffle: Boolean(raw.shuffle),
+    updatedAt: typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt) ? raw.updatedAt : Date.now(),
+  };
+}
+
 /**
  * Safe parser for incoming remote commands with discriminated union validation.
  */
@@ -162,11 +221,11 @@ export function parseRemoteCommand(
   const normalized = rawType.toUpperCase().trim();
   switch (normalized) {
     case "PLAY": {
-      const track = isTrack(rawPayload?.track) ? rawPayload.track : undefined;
+      const track = parseConnectTrack(rawPayload?.track);
       const trackId = typeof rawPayload?.trackId === "string" ? rawPayload.trackId : track?.id;
       if (track || trackId) {
         const queue = Array.isArray(rawPayload?.queue)
-          ? rawPayload.queue.filter(isTrack)
+          ? rawPayload.queue.map(parseConnectTrack).filter((t): t is Track => Boolean(t))
           : undefined;
         return { type: "PLAY_TRACK", track, trackId, queue };
       }
@@ -194,29 +253,31 @@ export function parseRemoteCommand(
       const vol = Number(rawPayload?.volume ?? 1);
       return { type: "SET_VOLUME", volume: Math.max(0, Math.min(1, vol)) };
     }
+    case "REPEAT":
     case "SET_REPEAT": {
       const rep = rawPayload?.repeat;
       const validRepeat = rep === "all" || rep === "one" ? rep : "off";
       return { type: "SET_REPEAT", repeat: validRepeat };
     }
+    case "SHUFFLE":
     case "SET_SHUFFLE":
       return { type: "SET_SHUFFLE", shuffle: Boolean(rawPayload?.shuffle) };
     case "PLAY_TRACK": {
-      const track = isTrack(rawPayload?.track) ? rawPayload.track : undefined;
+      const track = parseConnectTrack(rawPayload?.track);
       const trackId = typeof rawPayload?.trackId === "string" ? rawPayload.trackId : track?.id;
       if (!track && !trackId) return null;
       const queue = Array.isArray(rawPayload?.queue)
-        ? rawPayload.queue.filter(isTrack)
+        ? rawPayload.queue.map(parseConnectTrack).filter((t): t is Track => Boolean(t))
         : undefined;
       return { type: "PLAY_TRACK", track, trackId, queue };
     }
     case "TRANSFER":
     case "TRANSFER_PLAYBACK": {
-      const state = isPlaybackStateSync(rawPayload?.state) ? rawPayload.state : undefined;
-      const track = isTrack(rawPayload?.track) ? rawPayload.track : undefined;
+      const state = parseConnectState(rawPayload?.state);
+      const track = parseConnectTrack(rawPayload?.track);
       const targetDeviceId = typeof rawPayload?.targetDeviceId === "string" ? rawPayload.targetDeviceId : undefined;
       const fromDeviceId = typeof rawPayload?.fromDeviceId === "string" ? rawPayload.fromDeviceId : undefined;
-      const trackId = typeof rawPayload?.trackId === "string" ? rawPayload.trackId : undefined;
+      const trackId = typeof rawPayload?.trackId === "string" ? rawPayload.trackId : track?.id;
       return {
         type: "TRANSFER",
         targetDeviceId,

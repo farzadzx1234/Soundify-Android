@@ -1154,6 +1154,31 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return promise;
 }
 
+export function compactConnectTrackMetadata(track?: Partial<Track> | null) {
+  if (!track || !track.id) return undefined;
+  const cover =
+    track.coverUrl &&
+    !track.coverUrl.startsWith("blob:") &&
+    !track.coverUrl.startsWith("data:") &&
+    !track.coverUrl.startsWith("file:") &&
+    !track.coverUrl.startsWith("content:")
+      ? track.coverUrl.slice(0, 1200)
+      : undefined;
+  return {
+    id: track.id,
+    title: track.title,
+    titleFa: track.titleFa,
+    artistName: track.artistName,
+    artistNameFa: track.artistNameFa,
+    album: track.album,
+    albumFa: track.albumFa,
+    durationSec: typeof track.durationSec === "number" && Number.isFinite(track.durationSec) ? track.durationSec : 0,
+    coverUrl: cover,
+    pageUrl: track.pageUrl,
+    source: track.source,
+  };
+}
+
 export function normalizeTrack(track: Track): Track {
   if (!track || typeof track !== "object") return track;
   const explicitFlag =
@@ -2748,6 +2773,7 @@ export const api = {
   async updatePlaybackState(payload: {
     deviceId: string;
     trackId?: string | null;
+    track?: Partial<Track> | null;
     isPlaying?: boolean;
     currentTime?: number;
     duration?: number;
@@ -2756,10 +2782,12 @@ export const api = {
     shuffle?: boolean;
     takeover?: boolean;
   }) {
+    const compactedTrack = compactConnectTrackMetadata(payload.track);
     const body = {
       deviceId: payload.deviceId,
       activeDeviceId: payload.deviceId,
       trackId: payload.trackId,
+      ...(compactedTrack ? { track: compactedTrack } : {}),
       isPlaying: payload.isPlaying,
       currentTime: payload.currentTime,
       duration: payload.duration,
@@ -2804,8 +2832,10 @@ export const api = {
       ? { ...(payload.payload as Record<string, unknown>) }
       : { value: payload.payload }) as Record<string, unknown>;
 
+    const compactedTrack = compactConnectTrackMetadata(rawParams.track as Partial<Track> | undefined);
     const params: Record<string, unknown> = {
       ...rawParams,
+      ...(compactedTrack ? { track: compactedTrack } : {}),
       fromDeviceId: payload.fromDeviceId,
     };
 
@@ -3028,22 +3058,29 @@ export const api = {
   async mobileHeartbeat(payload: {
     deviceId: string;
     trackId?: string | null;
+    track?: Partial<Track> | null;
     isPlaying?: boolean;
     currentTime?: number;
+    takeover?: boolean;
   }) {
+    const compactedTrack = compactConnectTrackMetadata(payload.track);
+    const body = {
+      ...payload,
+      ...(compactedTrack ? { track: compactedTrack } : {}),
+    };
     try {
       const res = await apiFetch<{ ok: boolean; isActivePlayer?: boolean; activeDeviceId?: string | null; timestamp: number }>(
         "/api/mobile/v1/connect/heartbeat",
         {
           method: "POST",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(body),
         },
       ).catch(() =>
         apiFetch<{ ok: boolean; isActivePlayer?: boolean; activeDeviceId?: string | null; timestamp: number }>(
           "/api/mobile/v1/devices/heartbeat",
           {
             method: "POST",
-            body: JSON.stringify(payload),
+            body: JSON.stringify(body),
           },
         )
       );
@@ -3051,7 +3088,7 @@ export const api = {
     } catch {
       const res = await apiFetch<{ ok: boolean; timestamp: number }>("/api/mobile/devices/heartbeat", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
       return { ok: res.ok, timestamp: res.timestamp };
     }

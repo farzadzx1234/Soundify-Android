@@ -24,6 +24,7 @@ import {
   getExportFileName,
   getLocalDeviceCoverDataUrl,
   listDeviceSoundifyAudioFiles,
+  saveLocalDeviceCover,
   unmarkTrackAsExported,
   type DeviceSoundifyAudioFile,
 } from "./mediaExport";
@@ -44,9 +45,11 @@ import {
 } from "./api";
 import { extractCleanTitleAndArtist, normalizePersianChars } from "./lyricsCleaner";
 import { cacheCoverImage } from "./coverCacheManager";
+import { resolveTrackCoversBatch } from "./motionArtwork";
 import {
   isCorruptedTrackTitle,
   isGenericArtistName,
+  isMissingOrFallbackCover,
   needsSmartMetadataRepair,
   resolveSmartTrackMetadata,
   sanitizeTrackTitleAndArtist,
@@ -579,6 +582,7 @@ export function useDownloadIndexVersion(): number {
 export function registerLocalDeviceCoverUri(
   track: Pick<Track, "id" | "title" | "artistName">,
   coverUri: string,
+  notifyStore = true,
 ): void {
   if (!track || !coverUri) return;
   if (track.id) {
@@ -587,7 +591,9 @@ export function registerLocalDeviceCoverUri(
   for (const fp of computeTrackDownloadFingerprints(track)) {
     deviceCoverUriByFingerprint.set(fp, coverUri);
   }
-  notifyStoreChangeListeners();
+  if (notifyStore) {
+    notifyStoreChangeListeners();
+  }
 }
 
 /**
@@ -2086,6 +2092,62 @@ export function useTrackDownload(track: Track | null | undefined) {
   };
 }
 
+const attemptedBackgroundRepairs = new Set<string>();
+
+function extractDeviceCoverSearchParts(track: Track): { queryTitle: string; queryArtist: string; query: string } {
+  const cleaned = extractCleanTitleAndArtist(track.title || "", track.artistName || "");
+  let queryTitle = (cleaned.title || track.title || "").trim();
+  let queryArtist = isGenericArtistName(cleaned.artist || track.artistName) ? "" : (cleaned.artist || track.artistName || "").trim();
+  // Filenames often follow "ActualArtist - ActualTitle" under a SoundCloud reposter artist tag
+  if (queryTitle.includes(" - ")) {
+    const split = extractCleanTitleAndArtist(queryTitle, "");
+    if (split.title && split.artist && !isGenericArtistName(split.artist)) {
+      queryTitle = split.title.trim();
+      queryArtist = split.artist.trim();
+    }
+  }
+  const query = `${queryArtist ? `${queryArtist} ` : ""}${queryTitle}`.trim();
+  return { queryTitle, queryArtist, query };
+}
+
+function titleSharesCoreWords(expectedTitle: string, candidateTitle: string): boolean {
+  const normTokens = (s: string) =>
+    foldDownloadKeyPart(s)
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+  const exp = normTokens(expectedTitle);
+  const candSet = new Set(normTokens(candidateTitle));
+  if (exp.length === 0 || candSet.size === 0) return false;
+  let hits = 0;
+  for (const tok of exp) {
+    if (candSet.has(tok)) hits++;
+  }
+  return hits >= Math.max(1, Math.ceil(exp.length * 0.5));
+}
+
+async function recoverMissingCoverOnline(track: Track): Promise<string | null> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
+  if (!isYouTubeDirectAvailable()) return null;
+  const { queryTitle, query } = extractDeviceCoverSearchParts(track);
+  if (query.length < 2 || isCorruptedTrackTitle(queryTitle)) return null;
+
+  try {
+    const scList = (await searchSoundCloudDirect(query, 4).catch(() => null)) || [];
+    for (const sc of scList) {
+      if (sc?.coverUrl && sc.coverUrl.startsWith("http") && titleSharesCoreWords(queryTitle, sc.title)) {
+        return sc.coverUrl;
+      }
+    }
+    const ytList = (await searchYouTubeDirect(query, 4).catch(() => null)) || [];
+    for (const yt of ytList) {
+      if (yt?.coverUrl && yt.coverUrl.startsWith("http") && titleSharesCoreWords(queryTitle, yt.title)) {
+        return yt.coverUrl;
+      }
+    }
+  } catch {}
+  return null;
+}
+
 /**
  * Hook to access all downloaded tracks and storage metrics for the Library tab and Settings.
  */
@@ -2162,7 +2224,14 @@ export function useDownloadedTracks() {
           albumFa: "آفلاین ساندیفای",
           genre: "Offline",
           mood: "Offline",
-          coverUrl: df.coverUri || "",
+          coverUrl:
+            resolveLocalDeviceCoverUri({
+              id: meta.canonicalId,
+              title: meta.title,
+              artistName: meta.artist,
+            }) ||
+            df.coverUri ||
+            "",
           audioUrl: df.uri,
           durationSec: df.durationSec || 0,
           waveform: [],
@@ -2251,23 +2320,84 @@ export function useDownloadedTracks() {
       setStorageEstimate(estimate);
       setStorageBudgetInfo(budget);
 
-      // Non-blocking background auto-repair for downloaded tracks with numeric/broken titles, generic "Artist", or missing covers
-      const brokenRecs = enriched.filter((rec) => needsSmartMetadataRepair(rec.track)).slice(0, 12);
+      // Non-blocking background auto-repair for downloaded tracks (IDB + reinstalled Music/Soundify files)
+      const brokenRecs = enriched
+        .filter(
+          (rec) =>
+            !attemptedBackgroundRepairs.has(rec.trackId) &&
+            (needsSmartMetadataRepair(rec.track) || isMissingOrFallbackCover(rec.track.coverUrl)),
+        )
+        .slice(0, 48);
       if (brokenRecs.length > 0) {
+        for (const rec of brokenRecs) {
+          attemptedBackgroundRepairs.add(rec.trackId);
+        }
         void (async () => {
-          let changedAny = false;
+          const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
           const patchedById = new Map<string, Track>();
+          const batchCovers: Record<string, string> = {};
+
+          if (isOnline) {
+            const missingCoverItems = brokenRecs
+              .filter((rec) => isMissingOrFallbackCover(rec.track.coverUrl))
+              .map((rec) => {
+                const { queryTitle, queryArtist } = extractDeviceCoverSearchParts(rec.track);
+                return { id: rec.trackId, title: queryTitle, artistName: queryArtist };
+              })
+              .filter((item) => item.title && !isCorruptedTrackTitle(item.title));
+
+            for (let i = 0; i < missingCoverItems.length; i += 24) {
+              try {
+                const chunkRes = await resolveTrackCoversBatch(missingCoverItems.slice(i, i + 24));
+                Object.assign(batchCovers, chunkRes);
+              } catch {}
+            }
+          }
+
+          const flushUiPatches = () => {
+            if (patchedById.size === 0) return;
+            persistDownloadedIndexToLocalStorage();
+            const snapshot = new Map(patchedById);
+            setTracks((prev) =>
+              prev.map((item) => {
+                const updated = snapshot.get(item.trackId);
+                return updated ? { ...item, track: { ...item.track, ...updated } } : item;
+              }),
+            );
+          };
+
+          let repairedSinceFlush = 0;
           for (const rec of brokenRecs) {
             try {
-              const repaired = await resolveSmartTrackMetadata(rec.track);
+              let workingTrack = rec.track;
+              const batchCoverUrl = batchCovers[rec.trackId];
+              if (batchCoverUrl && isMissingOrFallbackCover(workingTrack.coverUrl)) {
+                workingTrack = { ...workingTrack, coverUrl: batchCoverUrl };
+              }
+
+              let repaired = needsSmartMetadataRepair(workingTrack)
+                ? await resolveSmartTrackMetadata(workingTrack)
+                : workingTrack;
+
+              if (isMissingOrFallbackCover(repaired.coverUrl)) {
+                const directCoverUrl = await recoverMissingCoverOnline(repaired);
+                if (directCoverUrl) {
+                  repaired = { ...repaired, coverUrl: directCoverUrl };
+                }
+              }
+
               const changed =
                 repaired.title !== rec.track.title ||
                 repaired.artistName !== rec.track.artistName ||
                 repaired.coverUrl !== rec.track.coverUrl;
+
               if (changed) {
-                changedAny = true;
                 patchedById.set(rec.trackId, repaired);
                 registerDownloadedTrackIndex(repaired);
+                if (repaired.coverUrl && !isMissingOrFallbackCover(repaired.coverUrl)) {
+                  registerLocalDeviceCoverUri(repaired, repaired.coverUrl, false);
+                }
+
                 let newCoverBlob: Blob | undefined;
                 if (!rec.coverBlob && repaired.coverUrl && repaired.coverUrl.startsWith("http")) {
                   try {
@@ -2280,6 +2410,12 @@ export function useDownloadedTracks() {
                     }
                   } catch {}
                 }
+
+                if (newCoverBlob) {
+                  void cacheCoverImage(repaired.coverUrl, newCoverBlob).catch(() => {});
+                  await saveLocalDeviceCover(rec.trackId, newCoverBlob).catch(() => null);
+                }
+
                 await updateDownloadedTrackMetadata(
                   rec.trackId,
                   {
@@ -2292,18 +2428,16 @@ export function useDownloadedTracks() {
                   },
                   newCoverBlob,
                 );
+
+                repairedSinceFlush++;
+                if (repairedSinceFlush >= 3) {
+                  repairedSinceFlush = 0;
+                  flushUiPatches();
+                }
               }
             } catch {}
           }
-          if (changedAny) {
-            persistDownloadedIndexToLocalStorage();
-            setTracks((prev) =>
-              prev.map((item) => {
-                const updated = patchedById.get(item.trackId);
-                return updated ? { ...item, track: { ...item.track, ...updated } } : item;
-              }),
-            );
-          }
+          flushUiPatches();
         })();
       }
     } catch {

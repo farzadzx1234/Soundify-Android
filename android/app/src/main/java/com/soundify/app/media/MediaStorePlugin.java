@@ -9,6 +9,7 @@ import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -16,6 +17,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.util.Size;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
@@ -1217,50 +1219,78 @@ public class MediaStorePlugin extends Plugin {
 
     @PluginMethod
     public void getLocalCoverDataUrl(PluginCall call) {
-        String trackId = call.getString("trackId", "");
-        String audioUri = call.getString("audioUri", "");
-        Context context = getContext();
+        final String trackId = call.getString("trackId", "");
+        final String audioUri = call.getString("audioUri", "");
+        final Context context = getContext();
 
-        try {
-            if (trackId != null && !trackId.trim().isEmpty()) {
-                File coverFile = new File(getPrivateOfflineDir(context), sanitizeIdForFile(trackId) + ".jpg");
-                byte[] coverBytes = readAllBytesLimited(coverFile, 2 * 1024 * 1024);
-                if (coverBytes != null && coverBytes.length > 0) {
-                    JSObject ret = new JSObject();
-                    ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(coverBytes, Base64.NO_WRAP));
-                    call.resolve(ret);
-                    return;
-                }
-            }
-
-            if (audioUri != null && !audioUri.trim().isEmpty()) {
-                MediaMetadataRetriever retriever = new MediaMetadataRetriever();
-                try {
-                    if (audioUri.startsWith("content://")) {
-                        retriever.setDataSource(context, Uri.parse(audioUri));
-                    } else if (audioUri.startsWith("file://")) {
-                        retriever.setDataSource(Uri.parse(audioUri).getPath());
-                    } else {
-                        retriever.setDataSource(audioUri);
-                    }
-                    byte[] art = retriever.getEmbeddedPicture();
-                    if (art != null && art.length > 0 && art.length <= 2 * 1024 * 1024) {
+        ioExecutor.execute(() -> {
+            try {
+                if (trackId != null && !trackId.trim().isEmpty()) {
+                    File coverFile = new File(getPrivateOfflineDir(context), sanitizeIdForFile(trackId) + ".jpg");
+                    byte[] coverBytes = readAllBytesLimited(coverFile, 2 * 1024 * 1024);
+                    if (coverBytes != null && coverBytes.length > 0) {
                         JSObject ret = new JSObject();
-                        ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(art, Base64.NO_WRAP));
+                        ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(coverBytes, Base64.NO_WRAP));
                         call.resolve(ret);
                         return;
                     }
-                } finally {
-                    try {
-                        retriever.release();
-                    } catch (Exception ignored) {}
                 }
-            }
-        } catch (Exception ignored) {}
 
-        JSObject empty = new JSObject();
-        empty.put("dataUrl", JSONObject.NULL);
-        call.resolve(empty);
+                if (audioUri != null && !audioUri.trim().isEmpty()) {
+                    MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                    try {
+                        if (audioUri.startsWith("content://")) {
+                            retriever.setDataSource(context, Uri.parse(audioUri));
+                        } else if (audioUri.startsWith("file://")) {
+                            retriever.setDataSource(Uri.parse(audioUri).getPath());
+                        } else {
+                            retriever.setDataSource(audioUri);
+                        }
+                        byte[] art = retriever.getEmbeddedPicture();
+                        if (art != null && art.length > 0 && art.length <= 2 * 1024 * 1024) {
+                            JSObject ret = new JSObject();
+                            ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(art, Base64.NO_WRAP));
+                            call.resolve(ret);
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        try {
+                            retriever.release();
+                        } catch (Exception ignored) {}
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && audioUri.startsWith("content://")) {
+                        try {
+                            Bitmap thumb = context.getContentResolver().loadThumbnail(
+                                Uri.parse(audioUri),
+                                new Size(512, 512),
+                                null
+                            );
+                            if (thumb != null) {
+                                try {
+                                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                    thumb.compress(Bitmap.CompressFormat.JPEG, 88, bos);
+                                    byte[] thumbBytes = bos.toByteArray();
+                                    if (thumbBytes.length > 0 && thumbBytes.length <= 2 * 1024 * 1024) {
+                                        JSObject ret = new JSObject();
+                                        ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(thumbBytes, Base64.NO_WRAP));
+                                        call.resolve(ret);
+                                        return;
+                                    }
+                                } finally {
+                                    thumb.recycle();
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            JSObject empty = new JSObject();
+            empty.put("dataUrl", JSONObject.NULL);
+            call.resolve(empty);
+        });
     }
 
     @PluginMethod

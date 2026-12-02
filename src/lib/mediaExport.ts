@@ -306,7 +306,18 @@ export async function saveLocalDeviceCover(
     const coverBase64 = await blobToBase64(coverBlob);
     if (!coverBase64) return null;
     const res = await plugin.saveLocalCover({ trackId, coverBase64 });
-    return res?.success && res.coverUri ? res.coverUri : null;
+    if (res?.success) {
+      const normalizedDataUrl = coverBase64.startsWith("data:image/")
+        ? coverBase64
+        : `data:image/jpeg;base64,${coverBase64}`;
+      if (localCoverDataUrlCache.size >= MAX_LOCAL_COVER_DATA_URLS) {
+        const oldest = localCoverDataUrlCache.keys().next().value;
+        if (oldest) localCoverDataUrlCache.delete(oldest);
+      }
+      localCoverDataUrlCache.set(trackId, normalizedDataUrl);
+      return res.coverUri || normalizedDataUrl;
+    }
+    return null;
   } catch {
     return null;
   }

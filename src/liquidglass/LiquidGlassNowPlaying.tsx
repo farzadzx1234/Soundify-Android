@@ -51,7 +51,7 @@ import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { api, getTrackDetailHref, getTrackShareUrl, isExternalTrack } from "@/lib/api";
 import { buildPaletteFromHex, extractCoverPalette, type CoverPalette } from "@/lib/coverPalette";
 import { getCustomPlaylists } from "@/lib/customPlaylists";
-import { startTrackDownload, useTrackDownload } from "@/lib/downloadManager";
+import { cancelTrackDownload, startTrackDownload, useTrackDownload } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
@@ -2551,7 +2551,7 @@ export function LiquidGlassNowPlaying() {
                   </button>
                 </div>
 
-                <div className="py-1">
+                <div className="py-1 select-none">
                   <button
                     type="button"
                     onClick={() => {
@@ -2559,7 +2559,7 @@ export function LiquidGlassNowPlaying() {
                       void triggerHapticFeedback("selection");
                       openPlaylistPicker(currentTrack);
                     }}
-                    className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
+                    className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start select-none"
                   >
                     <ListPlusIcon size={19} aria-hidden="true" />
                     <span>{t("addToPlaylist")}</span>
@@ -2570,11 +2570,17 @@ export function LiquidGlassNowPlaying() {
                     onClick={() => {
                       setContextMenuOpen(false);
                       void triggerHapticFeedback("selection");
-                      if (downloadStatus !== "downloaded") {
+                      if (
+                        downloadStatus === "downloading" ||
+                        downloadStatus === "queued" ||
+                        downloadStatus === "paused"
+                      ) {
+                        cancelTrackDownload(currentTrack.id);
+                      } else if (downloadStatus !== "downloaded") {
                         void startTrackDownload(currentTrack);
                       }
                     }}
-                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start select-none"
                   >
                     <span className="flex items-center gap-3">
                       <DownloadSimpleIcon size={19} aria-hidden="true" />
@@ -2582,12 +2588,23 @@ export function LiquidGlassNowPlaying() {
                         {downloadStatus === "downloaded"
                           ? t("downloaded")
                           : downloadStatus === "downloading"
-                            ? `${t("downloading")} ${downloadProgress}%`
-                            : t("downloadTrack")}
+                            ? lang === "fa"
+                              ? `لغو دانلود (${downloadProgress}%)`
+                              : `Cancel Download (${downloadProgress}%)`
+                            : downloadStatus === "queued" || downloadStatus === "paused"
+                              ? lang === "fa"
+                                ? "لغو دانلود"
+                                : "Cancel Download"
+                              : t("downloadTrack")}
                       </span>
                     </span>
                     {downloadStatus === "downloaded" && (
                       <CheckIcon size={16} weight="bold" className="text-emerald-400" aria-hidden="true" />
+                    )}
+                    {(downloadStatus === "downloading" ||
+                      downloadStatus === "queued" ||
+                      downloadStatus === "paused") && (
+                      <XIcon size={16} weight="bold" className="text-rose-400" aria-hidden="true" />
                     )}
                   </button>
 

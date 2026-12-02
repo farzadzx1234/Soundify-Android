@@ -55,6 +55,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Capacitor Plugin allowing Soundify to save, discover, index, and read audio + artwork files
@@ -77,8 +78,10 @@ public class MediaStorePlugin extends Plugin {
     private ActivityResultLauncher<IntentSenderRequest> deleteRequestLauncher;
     private PluginCall pendingDeleteCall;
     private final ExecutorService ioExecutor = Executors.newFixedThreadPool(2);
-    private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
+    private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(3);
     private final Map<String, File> pendingChunkUploads = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, AtomicBoolean> ACTIVE_DOWNLOAD_CANCEL_FLAGS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, HttpURLConnection> ACTIVE_DOWNLOAD_CONNS = new ConcurrentHashMap<>();
 
     @Override
     public void load() {
@@ -238,6 +241,28 @@ public class MediaStorePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void cancelAudioDownload(PluginCall call) {
+        final String trackId = call.getString("trackId", "").trim();
+        if (!trackId.isEmpty()) {
+            AtomicBoolean flag = ACTIVE_DOWNLOAD_CANCEL_FLAGS.remove(trackId);
+            if (flag != null) {
+                flag.set(true);
+            }
+            final HttpURLConnection activeConn = ACTIVE_DOWNLOAD_CONNS.remove(trackId);
+            if (activeConn != null) {
+                ioExecutor.execute(() -> {
+                    try {
+                        activeConn.disconnect();
+                    } catch (Throwable ignored) {}
+                });
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void downloadAudioDirect(PluginCall call) {
         String urlStr = call.getString("url", "");
         String trackId = call.getString("trackId", "");
@@ -257,9 +282,28 @@ public class MediaStorePlugin extends Plugin {
             return;
         }
 
+        final String cleanTrackKey = trackId != null ? trackId.trim() : "";
+        final AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        if (!cleanTrackKey.isEmpty()) {
+            AtomicBoolean prevFlag = ACTIVE_DOWNLOAD_CANCEL_FLAGS.put(cleanTrackKey, cancelFlag);
+            if (prevFlag != null) {
+                prevFlag.set(true);
+            }
+            HttpURLConnection prevConn = ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey);
+            if (prevConn != null) {
+                ioExecutor.execute(() -> {
+                    try { prevConn.disconnect(); } catch (Throwable ignored) {}
+                });
+            }
+        }
+
         downloadExecutor.execute(() -> {
             File tempRaw = null;
             try {
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                    call.reject("Download cancelled");
+                    return;
+                }
                 File cacheDir = new File(getContext().getCacheDir(), "soundify_chunks");
                 if (!cacheDir.exists()) {
                     //noinspection ResultOfMethodCallIgnored
@@ -298,18 +342,30 @@ public class MediaStorePlugin extends Plugin {
                         long offset = 0L;
                         boolean done = false;
                         while (!done) {
+                            if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                call.reject("Download cancelled");
+                                return;
+                            }
                             long chunkRead = 0L;
                             int lastStatus = 0;
                             String lastErrMsg = "CDN download error";
                             boolean chunkSucceeded = false;
 
                             for (int attempt = 0; attempt < 3; attempt++) {
+                                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                    call.reject("Download cancelled");
+                                    return;
+                                }
                                 if (attempt > 0) {
                                     try {
                                         Thread.sleep(attempt == 1 ? 350L : 850L);
                                     } catch (InterruptedException ie) {
                                         Thread.currentThread().interrupt();
                                         call.reject("Download interrupted");
+                                        return;
+                                    }
+                                    if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                        call.reject("Download cancelled");
                                         return;
                                     }
                                 }
@@ -319,15 +375,22 @@ public class MediaStorePlugin extends Plugin {
                                     raf.seek(offset);
                                     URL u = new URL(currentUrl);
                                     conn = (HttpURLConnection) u.openConnection();
-                                    conn.setConnectTimeout(14000);
-                                    conn.setReadTimeout(35000);
+                                    conn.setConnectTimeout(10000);
+                                    conn.setReadTimeout(20000);
                                     conn.setInstanceFollowRedirects(true);
                                     conn.setRequestProperty("Accept", "*/*");
                                     conn.setRequestProperty("User-Agent", effectiveUa);
                                     conn.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + CHUNK_SIZE - 1L));
+                                    if (!cleanTrackKey.isEmpty()) {
+                                        ACTIVE_DOWNLOAD_CONNS.put(cleanTrackKey, conn);
+                                    }
 
                                     int status = conn.getResponseCode();
                                     lastStatus = status;
+                                    if (cancelFlag.get()) {
+                                        call.reject("Download cancelled");
+                                        return;
+                                    }
                                     if (status < 200 || status >= 300) {
                                         String msg = conn.getResponseMessage();
                                         lastErrMsg = msg != null ? msg : "CDN download error";
@@ -368,6 +431,10 @@ public class MediaStorePlugin extends Plugin {
                                     try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024)) {
                                         int n;
                                         while ((n = is.read(buf)) > 0) {
+                                            if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                                call.reject("Download cancelled");
+                                                return;
+                                            }
                                             raf.write(buf, 0, n);
                                             chunkRead += n;
                                             long curTotalReceived = offset + chunkRead;
@@ -396,8 +463,15 @@ public class MediaStorePlugin extends Plugin {
                                     chunkSucceeded = true;
                                     break;
                                 } catch (IOException ioEx) {
+                                    if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                        call.reject("Download cancelled");
+                                        return;
+                                    }
                                     lastErrMsg = ioEx.getMessage() != null ? ioEx.getMessage() : "Chunk I/O error";
                                 } finally {
+                                    if (!cleanTrackKey.isEmpty() && conn != null) {
+                                        ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                                    }
                                     if (conn != null) conn.disconnect();
                                 }
                             }
@@ -411,10 +485,14 @@ public class MediaStorePlugin extends Plugin {
                 } else {
                     HttpURLConnection conn = null;
                     for (int hop = 0; hop < 6; hop++) {
+                        if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                            call.reject("Download cancelled");
+                            return;
+                        }
                         URL u = new URL(currentUrl);
                         conn = (HttpURLConnection) u.openConnection();
-                        conn.setConnectTimeout(15000);
-                        conn.setReadTimeout(45000);
+                        conn.setConnectTimeout(12000);
+                        conn.setReadTimeout(25000);
                         conn.setInstanceFollowRedirects(false);
                         conn.setRequestProperty("Accept", "audio/*, */*");
                         conn.setRequestProperty("User-Agent", effectiveUa);
@@ -426,9 +504,15 @@ public class MediaStorePlugin extends Plugin {
                                 conn.setRequestProperty("Authorization", "Bearer " + authToken);
                             }
                         }
+                        if (!cleanTrackKey.isEmpty()) {
+                            ACTIVE_DOWNLOAD_CONNS.put(cleanTrackKey, conn);
+                        }
                         int code = conn.getResponseCode();
                         if (code >= 300 && code < 400) {
                             String loc = conn.getHeaderField("Location");
+                            if (!cleanTrackKey.isEmpty()) {
+                                ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                            }
                             conn.disconnect();
                             if (loc == null || loc.isEmpty()) break;
                             currentUrl = new URL(u, loc).toString();
@@ -443,6 +527,15 @@ public class MediaStorePlugin extends Plugin {
                         break;
                     }
 
+                    if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                        if (conn != null) {
+                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                            conn.disconnect();
+                        }
+                        call.reject("Download cancelled");
+                        return;
+                    }
+
                     if (conn == null) {
                         call.reject("HTTP_0: Connection failed");
                         return;
@@ -450,6 +543,7 @@ public class MediaStorePlugin extends Plugin {
                     int status = conn.getResponseCode();
                     if (status < 200 || status >= 300) {
                         String statusMsg = conn.getResponseMessage();
+                        if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
                         conn.disconnect();
                         call.reject("HTTP_" + status + ": " + (statusMsg != null ? statusMsg : "Download error"));
                         return;
@@ -459,6 +553,7 @@ public class MediaStorePlugin extends Plugin {
                     if (hdrType != null && !hdrType.trim().isEmpty()) {
                         String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
                         if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
+                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
                             conn.disconnect();
                             call.reject("Unsupported non-audio response: " + hdrType);
                             return;
@@ -475,6 +570,10 @@ public class MediaStorePlugin extends Plugin {
                          BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
                         int n;
                         while ((n = is.read(buf)) > 0) {
+                            if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                call.reject("Download cancelled");
+                                return;
+                            }
                             bos.write(buf, 0, n);
                             receivedBytes += n;
                             long now = System.currentTimeMillis();
@@ -493,8 +592,14 @@ public class MediaStorePlugin extends Plugin {
                         }
                         bos.flush();
                     } finally {
+                        if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
                         conn.disconnect();
                     }
+                }
+
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                    call.reject("Download cancelled");
+                    return;
                 }
 
                 if (receivedBytes <= 1024L || !tempRaw.exists()) {
@@ -505,9 +610,19 @@ public class MediaStorePlugin extends Plugin {
                 int probedDuration = probeFileDurationSec(tempRaw);
                 int effectiveDuration = probedDuration > 0 ? probedDuration : passedDuration;
 
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                    call.reject("Download cancelled");
+                    return;
+                }
+
                 byte[] downloadedCoverBytes = null;
                 if (coverUrl != null && (coverUrl.startsWith("http://") || coverUrl.startsWith("https://"))) {
                     downloadedCoverBytes = fetchSmallImageBytes(coverUrl, authToken, 1_500_000);
+                }
+
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                    call.reject("Download cancelled");
+                    return;
                 }
 
                 JSObject result = persistAudioFileFromSource(
@@ -529,6 +644,10 @@ public class MediaStorePlugin extends Plugin {
             } catch (Throwable e) {
                 call.reject("Failed to download audio natively: " + e.getMessage());
             } finally {
+                if (!cleanTrackKey.isEmpty()) {
+                    ACTIVE_DOWNLOAD_CANCEL_FLAGS.remove(cleanTrackKey, cancelFlag);
+                    ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey);
+                }
                 if (tempRaw != null) {
                     //noinspection ResultOfMethodCallIgnored
                     tempRaw.delete();

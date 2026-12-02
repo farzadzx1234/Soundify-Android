@@ -104,6 +104,7 @@ function getMediaStorePluginNative(): {
     sizeBytes?: number;
     durationSec?: number;
   }>;
+  cancelAudioDownload?: (options: { trackId: string }) => Promise<{ ok?: boolean }>;
   addListener?: (
     eventName: string,
     listenerFunc: (data: { trackId?: string; progress?: number; bytesDownloaded?: number; totalBytes?: number }) => void,
@@ -124,6 +125,16 @@ const MAX_LOCAL_COVER_DATA_URLS = 180;
 export function getCachedLocalDeviceCoverDataUrl(trackId?: string): string | null {
   if (!trackId) return null;
   return localCoverDataUrlCache.get(trackId) || null;
+}
+
+export async function cancelTrackAudioDownloadNative(trackId: string): Promise<void> {
+  if (!trackId) return;
+  try {
+    const plugin = getMediaStorePluginNative();
+    if (plugin?.cancelAudioDownload) {
+      await plugin.cancelAudioDownload({ trackId });
+    }
+  } catch {}
 }
 
 export async function downloadTrackAudioDirectNative(options: {

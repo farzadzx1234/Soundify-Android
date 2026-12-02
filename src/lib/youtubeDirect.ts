@@ -60,7 +60,11 @@ interface YouTubeDirectNativePlugin {
       source: "soundcloud";
     }>;
   }>;
-  resolveStream?: (options: { videoId: string; forceRefresh?: boolean }) => Promise<YouTubeDirectStreamResult>;
+  resolveStream?: (options: {
+    videoId: string;
+    forceRefresh?: boolean;
+    preferProgressive?: boolean;
+  }) => Promise<YouTubeDirectStreamResult>;
   invalidateStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
@@ -326,6 +330,7 @@ export async function invalidateYouTubeStreamCache(options: {
 export async function resolveYouTubeStreamDirect(
   videoId: string,
   forceRefresh = false,
+  preferProgressive = false,
 ): Promise<YouTubeDirectStreamResult | null> {
   const plugin = getYouTubeDirectNativePlugin();
   if (!plugin?.resolveStream) return null;
@@ -337,7 +342,11 @@ export async function resolveYouTubeStreamDirect(
       setTimeout(() => resolve(null), forceRefresh ? 10000 : 9000);
     });
     const res = await Promise.race([
-      plugin.resolveStream({ videoId: cleanId, forceRefresh }),
+      plugin.resolveStream({
+        videoId: cleanId,
+        forceRefresh,
+        ...(preferProgressive ? { preferProgressive: true } : {}),
+      }),
       timeoutPromise,
     ]);
     if (res && res.ok && res.url && res.url.startsWith("http")) {

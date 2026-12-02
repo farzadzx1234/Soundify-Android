@@ -156,6 +156,7 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static final ConcurrentHashMap<String, CachedStream> STREAM_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, CachedStream> PROGRESSIVE_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, CachedSoundCloudStream> SC_STREAM_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, String> STREAM_UA_BY_URL = new ConcurrentHashMap<>();
     private static final Set<String> INFLIGHT_PREFETCH = ConcurrentHashMap.newKeySet();
@@ -922,10 +923,35 @@ public class YouTubeDirectPlugin extends Plugin {
         }
     }
 
+    private static boolean isHlsStreamEntry(CachedStream s) {
+        if (s == null || s.url == null) return false;
+        String lowerUrl = s.url.toLowerCase(Locale.ROOT);
+        String lowerMime = s.mimeType != null ? s.mimeType.toLowerCase(Locale.ROOT) : "";
+        return lowerUrl.contains(".m3u8") || lowerMime.contains("mpegurl");
+    }
+
     private static CachedStream resolveYouTubeInternal(Context ctx, String videoId, boolean forceRefresh) {
+        return resolveYouTubeInternal(ctx, videoId, forceRefresh, false);
+    }
+
+    private static CachedStream resolveYouTubeInternal(
+        Context ctx,
+        String videoId,
+        boolean forceRefresh,
+        boolean preferProgressive
+    ) {
         if (!forceRefresh) {
+            if (preferProgressive) {
+                CachedStream progCached = PROGRESSIVE_CACHE.get(videoId);
+                if (progCached != null && System.currentTimeMillis() < progCached.expiresAtMs && !isHlsStreamEntry(progCached)) {
+                    if (progCached.userAgent != null && !progCached.userAgent.isEmpty()) {
+                        STREAM_UA_BY_URL.put(progCached.url, progCached.userAgent);
+                    }
+                    return progCached;
+                }
+            }
             CachedStream cached = STREAM_CACHE.get(videoId);
-            if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+            if (cached != null && System.currentTimeMillis() < cached.expiresAtMs && (!preferProgressive || !isHlsStreamEntry(cached))) {
                 if (cached.userAgent != null && !cached.userAgent.isEmpty()) {
                     STREAM_UA_BY_URL.put(cached.url, cached.userAgent);
                 }
@@ -933,16 +959,20 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
 
+        final String inflightKey = preferProgressive ? (videoId + "#prog") : videoId;
         PendingResolve<CachedStream> mine = new PendingResolve<>();
         if (!forceRefresh) {
-            PendingResolve<CachedStream> existing = INFLIGHT_YT_RESOLVES.putIfAbsent(videoId, mine);
+            PendingResolve<CachedStream> existing = INFLIGHT_YT_RESOLVES.putIfAbsent(inflightKey, mine);
             if (existing != null) {
                 CachedStream joined = existing.await(8000L);
-                if (joined != null) return joined;
+                if (joined != null && (!preferProgressive || !isHlsStreamEntry(joined))) return joined;
             }
         } else {
             STREAM_CACHE.remove(videoId);
-            INFLIGHT_YT_RESOLVES.put(videoId, mine);
+            if (preferProgressive) {
+                PROGRESSIVE_CACHE.remove(videoId);
+            }
+            INFLIGHT_YT_RESOLVES.put(inflightKey, mine);
         }
 
         CachedStream resolved = null;
@@ -965,8 +995,8 @@ public class YouTubeDirectPlugin extends Plugin {
             try {
                 long deadlineMs = System.currentTimeMillis() + 7500L;
                 for (int i = 0; i < PLAYER_PROFILES.length; i++) {
-                    long remainingMs = hlsFallback != null
-                        ? Math.min(1200L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
+                    long remainingMs = (!preferProgressive && hlsFallback != null)
+                        ? Math.min(2600L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
                         : Math.max(250L, deadlineMs - System.currentTimeMillis());
                     try {
                         Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -975,8 +1005,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         }
                         CachedStream attempt = finished.get();
                         if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
-                            boolean isAttemptHls = attempt.mimeType != null
-                                && attempt.mimeType.toLowerCase(Locale.ROOT).contains("mpegurl");
+                            boolean isAttemptHls = isHlsStreamEntry(attempt);
                             if (!isAttemptHls) {
                                 resolved = attempt;
                                 break;
@@ -1001,6 +1030,9 @@ public class YouTubeDirectPlugin extends Plugin {
 
             if (resolved != null) {
                 STREAM_CACHE.put(videoId, resolved);
+                if (!isHlsStreamEntry(resolved)) {
+                    PROGRESSIVE_CACHE.put(videoId, resolved);
+                }
                 if (resolved.userAgent != null && !resolved.userAgent.isEmpty()) {
                     STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
                 }
@@ -1008,7 +1040,7 @@ public class YouTubeDirectPlugin extends Plugin {
             return resolved;
         } finally {
             mine.complete(resolved);
-            INFLIGHT_YT_RESOLVES.remove(videoId, mine);
+            INFLIGHT_YT_RESOLVES.remove(inflightKey, mine);
         }
     }
 
@@ -1219,14 +1251,21 @@ public class YouTubeDirectPlugin extends Plugin {
     public void resolveStream(PluginCall call) {
         final String videoId = call.getString("videoId", "").trim();
         final boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
+        final boolean preferProgressive = Boolean.TRUE.equals(call.getBoolean("preferProgressive", false));
         if (!videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
             call.reject("Invalid videoId");
             return;
         }
 
         if (!forceRefresh) {
-            CachedStream cached = STREAM_CACHE.get(videoId);
-            if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
+            CachedStream cached = preferProgressive ? PROGRESSIVE_CACHE.get(videoId) : STREAM_CACHE.get(videoId);
+            if (cached == null && preferProgressive) {
+                CachedStream anyCached = STREAM_CACHE.get(videoId);
+                if (anyCached != null && !isHlsStreamEntry(anyCached)) {
+                    cached = anyCached;
+                }
+            }
+            if (cached != null && System.currentTimeMillis() < cached.expiresAtMs && (!preferProgressive || !isHlsStreamEntry(cached))) {
                 if (cached.userAgent != null && !cached.userAgent.isEmpty()) {
                     STREAM_UA_BY_URL.put(cached.url, cached.userAgent);
                 }
@@ -1248,7 +1287,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         IO_EXECUTOR.execute(() -> {
-            CachedStream resolved = resolveYouTubeInternal(appCtx, videoId, forceRefresh);
+            CachedStream resolved = resolveYouTubeInternal(appCtx, videoId, forceRefresh, preferProgressive);
             if (resolved == null) {
                 call.reject("YT_DIRECT_RESOLVE_FAILED: No playable audio format");
                 return;
@@ -1275,7 +1314,9 @@ public class YouTubeDirectPlugin extends Plugin {
         String soundcloudUrl = call.getString("soundcloudUrl", "").trim();
         if (!videoId.isEmpty()) {
             STREAM_CACHE.remove(videoId);
+            PROGRESSIVE_CACHE.remove(videoId);
             INFLIGHT_YT_RESOLVES.remove(videoId);
+            INFLIGHT_YT_RESOLVES.remove(videoId + "#prog");
         }
         if (!soundcloudUrl.isEmpty()) {
             SC_STREAM_CACHE.remove(soundcloudUrl);

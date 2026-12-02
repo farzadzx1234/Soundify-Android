@@ -6,8 +6,8 @@ import {
   CheckIcon,
   ClockIcon,
   DownloadSimpleIcon,
-  PauseIcon,
   PlayIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { useTrackDownload } from "@/lib/downloadManager";
 import { useI18n } from "@/context/I18nContext";
@@ -50,7 +50,6 @@ export const DownloadButton = memo(function DownloadButton({
     isFailed,
     error,
     download,
-    pause,
     resume,
     retry,
     remove,
@@ -70,17 +69,17 @@ export const DownloadButton = memo(function DownloadButton({
     e.preventDefault();
 
     void triggerHapticFeedback("tap");
-    if (busy || downloadLockRef.current) return;
 
-    if (isDownloading) {
-      pause();
-      return;
-    }
-
-    if (isQueued) {
+    // Must run before busy/downloadLockRef guard because download() awaits until completion
+    // and would otherwise disable canceling the active or queued download.
+    if (isDownloading || isQueued) {
+      downloadLockRef.current = false;
+      setBusy(false);
       cancel();
       return;
     }
+
+    if (busy || downloadLockRef.current) return;
 
     if (isPaused) {
       downloadLockRef.current = true;
@@ -217,9 +216,8 @@ export const DownloadButton = memo(function DownloadButton({
         onClick={handleClick}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        disabled={busy}
-        aria-label={`${trackTitle} - ${t("downloading")} ${formatNum(progress)}% - ${t("pauseDownload")}`}
-        title={`${t("downloading")} (${formatNum(progress)}%) - ${t("pauseDownload")}`}
+        aria-label={`${trackTitle} - ${t("downloading")} ${formatNum(progress)}% - ${t("cancelSelect")}`}
+        title={`${t("downloading")} (${formatNum(progress)}%) - ${t("cancelSelect")}`}
         className={`sf-btn relative inline-flex items-center justify-center rounded-full transition-all active:scale-95 cursor-pointer select-none ${downloadingClasses} ${sizeClasses} ${className}`}
       >
         <svg
@@ -252,7 +250,7 @@ export const DownloadButton = memo(function DownloadButton({
         </svg>
 
         {hovered ? (
-          <PauseIcon
+          <XIcon
             size={Math.max(12, Math.round(iconSize * 0.72))}
             weight="bold"
             className="text-current sf-spring-pop z-10"
@@ -269,7 +267,7 @@ export const DownloadButton = memo(function DownloadButton({
 
         {showLabel && (
           <span className="ms-2 font-bold text-xs whitespace-nowrap z-10">
-            {hovered ? t("pauseDownload") : `${t("downloading")} ${formatNum(progress)}%`}
+            {hovered ? t("cancelSelect") : `${t("downloading")} ${formatNum(progress)}%`}
           </span>
         )}
       </button>
@@ -284,8 +282,7 @@ export const DownloadButton = memo(function DownloadButton({
         onClick={handleClick}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        disabled={busy}
-        aria-label={`${trackTitle} - ${t("downloadQueued")}`}
+        aria-label={`${trackTitle} - ${t("downloadQueued")} - ${t("cancelSelect")}`}
         title={`${t("downloadQueued")} - ${t("cancelSelect")}`}
         className={`sf-btn relative inline-flex items-center justify-center rounded-full transition-all active:scale-95 cursor-pointer text-amber-500 dark:text-amber-400 bg-amber-500/15 ${sizeClasses} ${className}`}
       >

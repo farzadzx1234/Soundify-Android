@@ -203,6 +203,8 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static final String DEFAULT_VR_USER_AGENT =
         "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+    private static final String DEFAULT_IOS_USER_AGENT =
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
     private static final String[] INVIDIOUS_BRIDGE_HOSTS = new String[] {
         "https://yt.chocolatemoo53.com",
@@ -211,13 +213,49 @@ public class YouTubeDirectPlugin extends Plugin {
         "https://invidious.tiekoetter.com",
     };
 
+    private static final String[] PIPED_BRIDGE_HOSTS = new String[] {
+        "https://pipedapi.kavin.rocks",
+        "https://pipedapi.leptons.xyz",
+        "https://pipedapi-libre.kavin.rocks",
+    };
+
+    public static boolean isSoundifyBackendUrl(String url) {
+        if (url == null) return true;
+        String trimmed = url.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("/")) return true;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return true;
+        try {
+            URL parsed = new URL(trimmed);
+            String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
+            String path = parsed.getPath() != null ? parsed.getPath().toLowerCase(Locale.ROOT) : "";
+            if (host.equals("localhost")
+                || host.equals("127.0.0.1")
+                || host.equals("10.0.2.2")
+                || host.startsWith("192.168.")
+                || host.startsWith("10.")
+                || host.equals("soundify.ir")
+                || host.endsWith(".soundify.ir")
+                || host.equals("mashhad-ix.ir")
+                || host.endsWith(".mashhad-ix.ir")) {
+                return true;
+            }
+            if (path.startsWith("/api/stream/") || path.startsWith("/api/mobile/v1/") || path.startsWith("/uploads/")) {
+                return true;
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return lower.contains("mashhad-ix.ir") || lower.contains("soundify.ir") || lower.contains("/api/stream/");
+        }
+    }
+
     public static boolean isExternalCdnUrl(String url) {
-        if (url == null || url.isEmpty()) return false;
-        String lower = url.toLowerCase(Locale.ROOT);
-        return lower.contains("googlevideo.com")
-            || lower.contains("sndcdn.com")
-            || lower.contains("soundcloud.cloud")
-            || lower.contains("soundcloud.com");
+        if (url == null) return false;
+        String trimmed = url.trim();
+        if (trimmed.isEmpty()) return false;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        return !isSoundifyBackendUrl(trimmed);
     }
 
     public static String getUserAgentForStreamUrl(String url) {
@@ -225,10 +263,16 @@ public class YouTubeDirectPlugin extends Plugin {
         String ua = STREAM_UA_BY_URL.get(url);
         if (ua != null && !ua.isEmpty()) return ua;
         String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.contains("manifest.googlevideo.com/api/manifest/hls_")) {
+            return DEFAULT_IOS_USER_AGENT;
+        }
+        if (lower.contains("googlevideo.com")) {
+            return DEFAULT_VR_USER_AGENT;
+        }
         if (lower.contains("sndcdn.com") || lower.contains("soundcloud.cloud") || lower.contains("soundcloud.com")) {
             return WEB_USER_AGENT;
         }
-        return DEFAULT_VR_USER_AGENT;
+        return WEB_USER_AGENT;
     }
 
     private static final class InnerTubeClientProfile {
@@ -1031,7 +1075,9 @@ public class YouTubeDirectPlugin extends Plugin {
             JSONObject playability = json.optJSONObject("playabilityStatus");
             String status = playability != null ? playability.optString("status", "").trim() : "";
 
-            if ("LOGIN_REQUIRED".equalsIgnoreCase(status) && attempt == 0) {
+            boolean needsVisitorRetry = "LOGIN_REQUIRED".equalsIgnoreCase(status)
+                || ((visitorData == null || visitorData.isEmpty()) && !status.isEmpty() && !"OK".equalsIgnoreCase(status));
+            if (needsVisitorRetry && attempt == 0) {
                 String refreshed = getYouTubeVisitorData(ctx, true);
                 if (refreshed != null && !refreshed.isEmpty() && !refreshed.equals(visitorData)) {
                     visitorData = refreshed;
@@ -1193,6 +1239,95 @@ public class YouTubeDirectPlugin extends Plugin {
         return null;
     }
 
+    private static CachedStream resolveWithPipedBridge(String videoId) {
+        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+        List<Future<CachedStream>> futures = new ArrayList<>(PIPED_BRIDGE_HOSTS.length);
+        for (final String host : PIPED_BRIDGE_HOSTS) {
+            futures.add(ecs.submit(() -> {
+                try {
+                    String endpoint = host + "/streams/" + URLEncoder.encode(videoId, "UTF-8");
+                    String raw = getText(endpoint, WEB_USER_AGENT, null, 4000, 5000);
+                    JSONObject json = new JSONObject(raw);
+                    JSONArray audioStreams = json.optJSONArray("audioStreams");
+                    String bestUrl = "";
+                    String bestMime = "audio/mp4";
+                    int bestBitrate = 128000;
+                    long bestCl = 0L;
+                    int bestScore = Integer.MIN_VALUE;
+
+                    if (audioStreams != null) {
+                        for (int i = 0; i < audioStreams.length(); i++) {
+                            JSONObject fmt = audioStreams.optJSONObject(i);
+                            if (fmt == null) continue;
+                            String rawUrl = fmt.optString("url", "").trim();
+                            if (rawUrl.isEmpty() || !rawUrl.startsWith("http")) continue;
+                            String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                            if (!mime.isEmpty() && !mime.startsWith("audio/")) continue;
+                            int bitrate = fmt.optInt("bitrate", 128000);
+                            int score = bitrate / 1000;
+                            if (mime.contains("audio/mp4") || mime.contains("m4a")) score += 18000;
+                            else if (mime.contains("webm") || mime.contains("opus")) score += 11000;
+                            if (!rawUrl.contains("googlevideo.com")) score += 4000;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestUrl = rawUrl;
+                                bestMime = mime.contains(";") ? mime.substring(0, mime.indexOf(";")).trim() : (mime.isEmpty() ? "audio/mp4" : mime);
+                                bestBitrate = bitrate;
+                                bestCl = fmt.optLong("contentLength", 0L);
+                            }
+                        }
+                    }
+                    boolean isHls = false;
+                    if (bestUrl.isEmpty()) {
+                        String hls = json.optString("hls", "").trim();
+                        if (hls.startsWith("http")) {
+                            bestUrl = hls;
+                            bestMime = "application/x-mpegURL";
+                            isHls = true;
+                        }
+                    }
+                    if (!bestUrl.isEmpty() && probePlayableUrl(bestUrl, WEB_USER_AGENT, isHls)) {
+                        String title = json.optString("title", "");
+                        String author = json.optString("uploader", "");
+                        int durSec = json.optInt("duration", 0);
+                        String cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+                        return new CachedStream(
+                            bestUrl,
+                            bestMime,
+                            bestBitrate,
+                            bestCl,
+                            durSec,
+                            WEB_USER_AGENT,
+                            title,
+                            author,
+                            cover
+                        );
+                    }
+                } catch (Throwable ignored) {}
+                return null;
+            }));
+        }
+        try {
+            long deadline = System.currentTimeMillis() + 3400L;
+            for (int i = 0; i < futures.size(); i++) {
+                long rem = Math.max(150L, deadline - System.currentTimeMillis());
+                try {
+                    Future<CachedStream> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
+                    if (f == null) break;
+                    CachedStream hit = f.get();
+                    if (hit != null && hit.url != null && !hit.url.isEmpty()) {
+                        return hit;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } finally {
+            for (Future<CachedStream> f : futures) {
+                if (!f.isDone()) f.cancel(true);
+            }
+        }
+        return null;
+    }
+
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls) {
         return probePlayableUrl(streamUrl, userAgent, isHls, 0);
     }
@@ -1201,6 +1336,8 @@ public class YouTubeDirectPlugin extends Plugin {
         HttpURLConnection conn = null;
         try {
             URL u = new URL(streamUrl);
+            String lowerReq = streamUrl.toLowerCase(Locale.ROOT);
+            boolean hasPathOrQueryRange = lowerReq.contains("/range/") || lowerReq.contains("range=");
             conn = (HttpURLConnection) u.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(3800);
@@ -1210,7 +1347,7 @@ public class YouTubeDirectPlugin extends Plugin {
             if (userAgent != null && !userAgent.isEmpty()) {
                 conn.setRequestProperty("User-Agent", userAgent);
             }
-            if (!isHls) {
+            if (!isHls && !hasPathOrQueryRange) {
                 conn.setRequestProperty("Range", "bytes=0-1023");
             }
             int code = conn.getResponseCode();
@@ -1244,28 +1381,43 @@ public class YouTubeDirectPlugin extends Plugin {
                 if (playlist.trim().isEmpty()) return false;
                 // Verify at least one underlying HLS variant or media segment is actually readable (prevents 403 manifest traps)
                 if (hlsDepth < 2) {
-                    String firstUri = null;
+                    String audioMediaUri = null;
+                    String segmentOrVariantUri = null;
+                    String initMapUri = null;
                     for (String rawLine : playlist.split("\\r?\\n")) {
                         String line = rawLine.trim();
                         if (line.isEmpty()) continue;
-                        if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-MAP:")) {
+                        if (line.startsWith("#EXT-X-MEDIA:") && line.toUpperCase(Locale.ROOT).contains("TYPE=AUDIO")) {
                             int uriIdx = line.indexOf("URI=\"");
                             if (uriIdx >= 0) {
                                 int endIdx = line.indexOf('"', uriIdx + 5);
                                 if (endIdx > uriIdx + 5) {
-                                    firstUri = line.substring(uriIdx + 5, endIdx).trim();
+                                    audioMediaUri = line.substring(uriIdx + 5, endIdx).trim();
                                     break;
                                 }
                             }
                             continue;
                         }
+                        if (line.startsWith("#EXT-X-MAP:") && initMapUri == null) {
+                            int uriIdx = line.indexOf("URI=\"");
+                            if (uriIdx >= 0) {
+                                int endIdx = line.indexOf('"', uriIdx + 5);
+                                if (endIdx > uriIdx + 5) {
+                                    initMapUri = line.substring(uriIdx + 5, endIdx).trim();
+                                }
+                            }
+                            continue;
+                        }
                         if (line.startsWith("#")) continue;
-                        firstUri = line;
-                        break;
+                        if (segmentOrVariantUri == null) {
+                            segmentOrVariantUri = line;
+                        }
                     }
+                    String firstUri = audioMediaUri != null ? audioMediaUri : (segmentOrVariantUri != null ? segmentOrVariantUri : initMapUri);
                     if (firstUri != null && !firstUri.isEmpty()) {
                         String resolvedChild = new URL(u, firstUri).toString();
-                        boolean childIsHls = resolvedChild.toLowerCase(Locale.ROOT).contains(".m3u8");
+                        boolean childIsHls = resolvedChild.toLowerCase(Locale.ROOT).contains(".m3u8")
+                            || resolvedChild.toLowerCase(Locale.ROOT).contains("/playlist/index.m3u8");
                         return probePlayableUrl(resolvedChild, userAgent, childIsHls, hlsDepth + 1);
                     }
                 }
@@ -1343,13 +1495,14 @@ public class YouTubeDirectPlugin extends Plugin {
                 PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(ctx, false));
             }
             CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
-            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length + 1);
+            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length + 2);
 
             for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
                 futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
             }
-            // Race Invidious bridge concurrently so bot-checked videos start under ~1s instead of waiting 7.5s
+            // Race Invidious & Piped bridges concurrently so bot-checked videos start under ~1s instead of waiting 7.5s
             futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithInvidiousBridge(videoId)));
+            futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithPipedBridge(videoId)));
 
             try {
                 long deadlineMs = System.currentTimeMillis() + 7500L;

@@ -25,16 +25,16 @@ describe("v1.1.28 regression fixes: auto-pause root cause, 4-platform links & do
     expect(serviceSrc).toContain(".setReadTimeoutMs(60_000)");
   });
 
-  it("MediaStorePlugin strips auth headers for SoundCloud/Apple/Spotify CDNs and rejects HTML/M3U8 manifests", () => {
+  it("MediaStorePlugin strips auth headers for external CDNs, handles M3U8 HLS natively, and rejects HTML/JSON", () => {
     const storeSrc = fs.readFileSync(
       path.resolve(process.cwd(), "android/app/src/main/java/com/soundify/app/media/MediaStorePlugin.java"),
       "utf8",
     );
+    expect(storeSrc).toContain("YouTubeDirectPlugin.isSoundifyBackendUrl(currentUrl)");
     expect(storeSrc).toContain('currentUrl.contains("sndcdn.com")');
     expect(storeSrc).toContain('currentUrl.contains("soundcloud.cloud")');
-    expect(storeSrc).toContain('currentUrl.contains("mzstatic.com")');
-    expect(storeSrc).toContain('currentUrl.contains("scdn.co")');
-    expect(storeSrc).toContain('lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html")');
+    expect(storeSrc).toContain("downloadHlsAudioPlaylistToFile(");
+    expect(storeSrc).toContain('lowerHdr.contains("text/html") || lowerHdr.contains("application/json")');
     expect(storeSrc).toContain("Unsupported non-audio response:");
   });
 

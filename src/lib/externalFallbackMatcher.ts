@@ -82,6 +82,11 @@ const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
   { key: "lofi", re: /\blo-?fi\b/i },
   { key: "unplugged", re: /\bunplugged\b/i },
   { key: "acapella", re: /\ba\s*capp?ella\b|آکاپلا/i },
+  { key: "demo", re: /\bdemo(?:\s+version|\s+track)?\b|\(\s*demo\s*\)|\[\s*demo\s*\]/i },
+  { key: "freestyle", re: /\bfreestyle\b/i },
+  { key: "snippet", re: /\b(?:snippet|preview|teaser|trailer|ringtone)\b|دمو|تیزر/i },
+  { key: "bassboost", re: /\bbass\s*boost(?:ed)?\b|بیس\s*بوست/i },
+  { key: "tiktok", re: /\btik\s*tok\s*(?:version|edit|remix|sound)\b/i },
 ];
 
 function normalizeForVersionDetection(title: string | null | undefined): string {
@@ -243,9 +248,13 @@ export function isMatchingExternalFallback(
     }
     const longTokens = Array.from(artistTokens).filter((t) => t.length >= 3);
     const tokensToCheck = longTokens.length > 0 ? longTokens : Array.from(artistTokens);
+    const candidateTokensSet = new Set(candidateIdentityHaystack.split(/\s+/).filter(Boolean));
     const matchesArtist =
-      expectedArtistPhrases.some((p) => candidateCompact.includes(p.replace(/\s+/g, ""))) ||
-      tokensToCheck.some((tok) => candidateIdentityHaystack.includes(tok));
+      expectedArtistPhrases.some((p) => {
+        const compactP = p.replace(/\s+/g, "");
+        return compactP.length >= 5 && candidateCompact.includes(compactP);
+      }) ||
+      tokensToCheck.some((tok) => candidateTokensSet.has(tok));
     if (!matchesArtist) {
       return false;
     }

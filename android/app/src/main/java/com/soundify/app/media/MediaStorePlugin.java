@@ -58,6 +58,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Capacitor Plugin allowing Soundify to save, discover, index, and read audio + artwork files
@@ -317,12 +319,9 @@ public class MediaStorePlugin extends Plugin {
                 long receivedBytes = 0L;
                 String contentType = "audio/mpeg";
                 String currentUrl = urlStr.trim();
-                boolean isDirectCdn = currentUrl.contains("googlevideo.com")
+                boolean isExternal = !YouTubeDirectPlugin.isSoundifyBackendUrl(currentUrl)
                     || currentUrl.contains("sndcdn.com")
-                    || currentUrl.contains("soundcloud.cloud")
-                    || currentUrl.contains("mzstatic.com")
-                    || currentUrl.contains("scdn.co")
-                    || (customUserAgent != null && !customUserAgent.trim().isEmpty());
+                    || currentUrl.contains("soundcloud.cloud");
                 String resolvedStreamUa = YouTubeDirectPlugin.isExternalCdnUrl(currentUrl)
                     ? YouTubeDirectPlugin.getUserAgentForStreamUrl(currentUrl)
                     : "";
@@ -330,16 +329,31 @@ public class MediaStorePlugin extends Plugin {
                     ? customUserAgent.trim()
                     : (!resolvedStreamUa.isEmpty()
                         ? resolvedStreamUa
-                        : (isDirectCdn
-                            ? "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                        : (isExternal
+                            ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                             : "SoundifyAndroid/" + appVersion));
 
                 long lastNotifyAt = 0L;
                 final long CHUNK_SIZE = 768L * 1024L;
                 byte[] buf = new byte[128 * 1024];
 
-                if (currentUrl.contains("googlevideo.com")) {
+                if (isLikelyHlsUrl(currentUrl)) {
+                    HlsDownloadResult hlsRes = downloadHlsAudioPlaylistToFile(
+                        currentUrl,
+                        tempRaw,
+                        effectiveUa,
+                        authToken,
+                        appVersion,
+                        cleanTrackKey,
+                        cancelFlag,
+                        trackId
+                    );
+                    receivedBytes = hlsRes.totalBytes;
+                    totalBytes = hlsRes.totalBytes;
+                    contentType = hlsRes.mimeType;
+                } else if (currentUrl.contains("googlevideo.com") && !currentUrl.toLowerCase(Locale.ROOT).contains("/range/")) {
                     // Range-chunked direct CDN download with per-chunk retry & RandomAccessFile seek guard
+                    boolean switchedToHls = false;
                     try (RandomAccessFile raf = new RandomAccessFile(tempRaw, "rw")) {
                         long offset = 0L;
                         boolean done = false;
@@ -406,7 +420,15 @@ public class MediaStorePlugin extends Plugin {
                                     String hdrType = conn.getContentType();
                                     if (hdrType != null && !hdrType.trim().isEmpty()) {
                                         String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
-                                        if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
+                                        if (lowerHdr.contains("mpegurl")) {
+                                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                                            conn.disconnect();
+                                            switchedToHls = true;
+                                            chunkSucceeded = true;
+                                            done = true;
+                                            break;
+                                        }
+                                        if (lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
                                             conn.disconnect();
                                             call.reject("Unsupported non-audio response: " + hdrType);
                                             return;
@@ -484,8 +506,24 @@ public class MediaStorePlugin extends Plugin {
                             }
                         }
                     }
+                    if (switchedToHls) {
+                        HlsDownloadResult hlsRes = downloadHlsAudioPlaylistToFile(
+                            currentUrl,
+                            tempRaw,
+                            effectiveUa,
+                            authToken,
+                            appVersion,
+                            cleanTrackKey,
+                            cancelFlag,
+                            trackId
+                        );
+                        receivedBytes = hlsRes.totalBytes;
+                        totalBytes = hlsRes.totalBytes;
+                        contentType = hlsRes.mimeType;
+                    }
                 } else {
                     HttpURLConnection conn = null;
+                    boolean redirectedToHls = false;
                     for (int hop = 0; hop < 6; hop++) {
                         if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
                             call.reject("Download cancelled");
@@ -498,7 +536,7 @@ public class MediaStorePlugin extends Plugin {
                         conn.setInstanceFollowRedirects(false);
                         conn.setRequestProperty("Accept", "audio/*, */*");
                         conn.setRequestProperty("User-Agent", effectiveUa);
-                        if (!isDirectCdn) {
+                        if (!isExternal) {
                             if (appVersion != null && !appVersion.isEmpty()) {
                                 conn.setRequestProperty("X-App-Version", appVersion);
                             }
@@ -518,12 +556,12 @@ public class MediaStorePlugin extends Plugin {
                             conn.disconnect();
                             if (loc == null || loc.isEmpty()) break;
                             currentUrl = new URL(u, loc).toString();
-                            isDirectCdn = isDirectCdn
-                                || currentUrl.contains("googlevideo.com")
-                                || currentUrl.contains("sndcdn.com")
-                                || currentUrl.contains("soundcloud.cloud")
-                                || currentUrl.contains("mzstatic.com")
-                                || currentUrl.contains("scdn.co");
+                            isExternal = !YouTubeDirectPlugin.isSoundifyBackendUrl(currentUrl);
+                            if (isLikelyHlsUrl(currentUrl)) {
+                                redirectedToHls = true;
+                                conn = null;
+                                break;
+                            }
                             continue;
                         }
                         break;
@@ -538,64 +576,103 @@ public class MediaStorePlugin extends Plugin {
                         return;
                     }
 
-                    if (conn == null) {
-                        call.reject("HTTP_0: Connection failed");
-                        return;
-                    }
-                    int status = conn.getResponseCode();
-                    if (status < 200 || status >= 300) {
-                        String statusMsg = conn.getResponseMessage();
-                        if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
-                        conn.disconnect();
-                        call.reject("HTTP_" + status + ": " + (statusMsg != null ? statusMsg : "Download error"));
-                        return;
-                    }
-
-                    String hdrType = conn.getContentType();
-                    if (hdrType != null && !hdrType.trim().isEmpty()) {
-                        String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
-                        if (lowerHdr.contains("mpegurl") || lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
-                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
-                            conn.disconnect();
-                            call.reject("Unsupported non-audio response: " + hdrType);
+                    if (redirectedToHls) {
+                        HlsDownloadResult hlsRes = downloadHlsAudioPlaylistToFile(
+                            currentUrl,
+                            tempRaw,
+                            effectiveUa,
+                            authToken,
+                            appVersion,
+                            cleanTrackKey,
+                            cancelFlag,
+                            trackId
+                        );
+                        receivedBytes = hlsRes.totalBytes;
+                        totalBytes = hlsRes.totalBytes;
+                        contentType = hlsRes.mimeType;
+                    } else {
+                        if (conn == null) {
+                            call.reject("HTTP_0: Connection failed");
                             return;
                         }
-                        contentType = hdrType;
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        totalBytes = conn.getContentLengthLong();
-                    } else {
-                        totalBytes = conn.getContentLength();
-                    }
+                        int status = conn.getResponseCode();
+                        if (status < 200 || status >= 300) {
+                            String statusMsg = conn.getResponseMessage();
+                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                            conn.disconnect();
+                            call.reject("HTTP_" + status + ": " + (statusMsg != null ? statusMsg : "Download error"));
+                            return;
+                        }
 
-                    try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
-                         BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
-                        int n;
-                        while ((n = is.read(buf)) > 0) {
-                            if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
-                                call.reject("Download cancelled");
+                        String hdrType = conn.getContentType();
+                        boolean bodyIsHls = false;
+                        if (hdrType != null && !hdrType.trim().isEmpty()) {
+                            String lowerHdr = hdrType.toLowerCase(java.util.Locale.ROOT);
+                            if (lowerHdr.contains("mpegurl")) {
+                                bodyIsHls = true;
+                            } else if (lowerHdr.contains("text/html") || lowerHdr.contains("application/json")) {
+                                if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                                conn.disconnect();
+                                call.reject("Unsupported non-audio response: " + hdrType);
                                 return;
-                            }
-                            bos.write(buf, 0, n);
-                            receivedBytes += n;
-                            long now = System.currentTimeMillis();
-                            if (now - lastNotifyAt >= 200L) {
-                                lastNotifyAt = now;
-                                JSObject ev = new JSObject();
-                                ev.put("trackId", trackId);
-                                ev.put("bytesDownloaded", receivedBytes);
-                                ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
-                                int pct = totalBytes > 0L
-                                    ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
-                                    : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
-                                ev.put("progress", pct);
-                                notifyListeners("downloadProgress", ev);
+                            } else {
+                                contentType = hdrType;
                             }
                         }
-                        bos.flush();
-                    } finally {
-                        if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
-                        conn.disconnect();
+
+                        if (bodyIsHls) {
+                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                            conn.disconnect();
+                            HlsDownloadResult hlsRes = downloadHlsAudioPlaylistToFile(
+                                currentUrl,
+                                tempRaw,
+                                effectiveUa,
+                                authToken,
+                                appVersion,
+                                cleanTrackKey,
+                                cancelFlag,
+                                trackId
+                            );
+                            receivedBytes = hlsRes.totalBytes;
+                            totalBytes = hlsRes.totalBytes;
+                            contentType = hlsRes.mimeType;
+                        } else {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                totalBytes = conn.getContentLengthLong();
+                            } else {
+                                totalBytes = conn.getContentLength();
+                            }
+
+                            try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
+                                 BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
+                                int n;
+                                while ((n = is.read(buf)) > 0) {
+                                    if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                                        call.reject("Download cancelled");
+                                        return;
+                                    }
+                                    bos.write(buf, 0, n);
+                                    receivedBytes += n;
+                                    long now = System.currentTimeMillis();
+                                    if (now - lastNotifyAt >= 200L) {
+                                        lastNotifyAt = now;
+                                        JSObject ev = new JSObject();
+                                        ev.put("trackId", trackId);
+                                        ev.put("bytesDownloaded", receivedBytes);
+                                        ev.put("totalBytes", totalBytes > 0L ? totalBytes : receivedBytes);
+                                        int pct = totalBytes > 0L
+                                            ? Math.min(94, Math.max(1, (int) Math.round((receivedBytes * 90.0) / totalBytes)))
+                                            : Math.min(90, Math.max(5, (int) Math.round(receivedBytes / 65536.0)));
+                                        ev.put("progress", pct);
+                                        notifyListeners("downloadProgress", ev);
+                                    }
+                                }
+                                bos.flush();
+                            } finally {
+                                if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                                conn.disconnect();
+                            }
+                        }
                     }
                 }
 
@@ -788,7 +865,10 @@ public class MediaStorePlugin extends Plugin {
         }
         String audioExt = ".mp3";
         String resolvedMime = "audio/mpeg";
-        if (lowerMime.contains("mp4") || lowerMime.contains("m4a") || lowerMime.contains("aac")) {
+        if (lowerMime.equals("audio/aac") || lowerMime.equals("audio/aacp") || lowerMime.equals("audio/adts")) {
+            audioExt = ".aac";
+            resolvedMime = "audio/aac";
+        } else if (lowerMime.contains("mp4") || lowerMime.contains("m4a") || lowerMime.contains("aac")) {
             audioExt = ".m4a";
             resolvedMime = "audio/mp4";
         } else if (lowerMime.contains("webm")) {
@@ -1980,5 +2060,453 @@ public class MediaStorePlugin extends Plugin {
             ret.put("playlistsJson", resultJson != null ? resultJson : "");
             call.resolve(ret);
         });
+    }
+
+    private static boolean isLikelyHlsUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        String lower = url.trim().toLowerCase(Locale.ROOT);
+        return lower.contains(".m3u8")
+            || lower.contains("/manifest/hls_")
+            || lower.contains("cf-hls-media.sndcdn.com")
+            || lower.contains("cf-hls-opus-media.sndcdn.com")
+            || lower.contains("format=hls");
+    }
+
+    private static final class HlsDownloadResult {
+        final long totalBytes;
+        final String mimeType;
+
+        HlsDownloadResult(long totalBytes, String mimeType) {
+            this.totalBytes = totalBytes;
+            this.mimeType = mimeType;
+        }
+    }
+
+    private static final class HlsSegmentSpec {
+        final String url;
+        final String byteRangeHeader;
+
+        HlsSegmentSpec(String url, String byteRangeHeader) {
+            this.url = url;
+            this.byteRangeHeader = byteRangeHeader;
+        }
+    }
+
+    private static String extractHlsAttrUri(String line) {
+        int idx = line.indexOf("URI=\"");
+        if (idx < 0) return null;
+        int end = line.indexOf('"', idx + 5);
+        if (end <= idx + 5) return null;
+        return line.substring(idx + 5, end).trim();
+    }
+
+    private static String parseHlsByteRangeSpec(String rawRange, long[] runningOffsetRef) {
+        if (rawRange == null || rawRange.trim().isEmpty()) return null;
+        String clean = rawRange.trim().replace("\"", "");
+        int atIdx = clean.indexOf('@');
+        try {
+            long len = Long.parseLong(atIdx >= 0 ? clean.substring(0, atIdx).trim() : clean);
+            if (len <= 0L) return null;
+            long off = atIdx >= 0 ? Long.parseLong(clean.substring(atIdx + 1).trim()) : runningOffsetRef[0];
+            runningOffsetRef[0] = off + len;
+            return "bytes=" + off + "-" + (off + len - 1L);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private byte[] fetchHlsBinaryWithRetry(
+        String urlStr,
+        String userAgent,
+        String authToken,
+        String appVersion,
+        String rangeHeader,
+        String cleanTrackKey,
+        AtomicBoolean cancelFlag
+    ) throws IOException {
+        IOException lastErr = null;
+        boolean skipRange = rangeHeader == null
+            || rangeHeader.isEmpty()
+            || urlStr.toLowerCase(Locale.ROOT).contains("/range/");
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                throw new IOException("Download cancelled");
+            }
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(attempt == 1 ? 300L : 800L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Download interrupted");
+                }
+            }
+            HttpURLConnection conn = null;
+            try {
+                URL u = new URL(urlStr);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(20000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("Accept", "*/*");
+                if (userAgent != null && !userAgent.isEmpty()) {
+                    conn.setRequestProperty("User-Agent", userAgent);
+                }
+                if (YouTubeDirectPlugin.isSoundifyBackendUrl(urlStr)) {
+                    if (appVersion != null && !appVersion.isEmpty()) {
+                        conn.setRequestProperty("X-App-Version", appVersion);
+                    }
+                    if (authToken != null && !authToken.isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                    }
+                }
+                if (!skipRange) {
+                    conn.setRequestProperty("Range", rangeHeader);
+                }
+                if (!cleanTrackKey.isEmpty()) {
+                    ACTIVE_DOWNLOAD_CONNS.put(cleanTrackKey, conn);
+                }
+                int code = conn.getResponseCode();
+                if (code == 401 || code == 403 || code == 404 || code == 410) {
+                    throw new IOException("HTTP_" + code + ": " + conn.getResponseMessage());
+                }
+                if (code < 200 || code >= 300) {
+                    lastErr = new IOException("HTTP_" + code);
+                    continue;
+                }
+                try (InputStream is = new BufferedInputStream(conn.getInputStream(), 64 * 1024);
+                     ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                    byte[] buf = new byte[32 * 1024];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                            throw new IOException("Download cancelled");
+                        }
+                        bos.write(buf, 0, n);
+                    }
+                    return bos.toByteArray();
+                }
+            } catch (IOException ioEx) {
+                lastErr = ioEx;
+                if (ioEx.getMessage() != null && (ioEx.getMessage().contains("Download cancelled") || ioEx.getMessage().startsWith("HTTP_4"))) {
+                    throw ioEx;
+                }
+            } finally {
+                if (!cleanTrackKey.isEmpty() && conn != null) {
+                    ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                }
+                if (conn != null) conn.disconnect();
+            }
+        }
+        throw lastErr != null ? lastErr : new IOException("HLS segment fetch failed");
+    }
+
+    private HlsDownloadResult downloadHlsAudioPlaylistToFile(
+        String initialPlaylistUrl,
+        File destFile,
+        String userAgent,
+        String authToken,
+        String appVersion,
+        String cleanTrackKey,
+        AtomicBoolean cancelFlag,
+        String trackId
+    ) throws IOException {
+        String currentPlaylistUrl = initialPlaylistUrl;
+        String playlistText = "";
+        for (int depth = 0; depth < 3; depth++) {
+            byte[] rawManifest = fetchHlsBinaryWithRetry(
+                currentPlaylistUrl,
+                userAgent,
+                authToken,
+                appVersion,
+                null,
+                cleanTrackKey,
+                cancelFlag
+            );
+            playlistText = new String(rawManifest, StandardCharsets.UTF_8);
+            if (!playlistText.contains("#EXT-X-STREAM-INF") && !playlistText.contains("#EXT-X-MEDIA:")) {
+                break;
+            }
+            if (playlistText.contains("#EXTINF:")) {
+                break;
+            }
+            // Master playlist: select best audio rendition or variant playlist
+            String bestAudioUri = null;
+            int bestAudioScore = Integer.MIN_VALUE;
+            String bestVariantUri = null;
+            int bestVariantScore = Integer.MIN_VALUE;
+            String[] lines = playlistText.split("\\r?\\n");
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (line.isEmpty()) continue;
+                String upper = line.toUpperCase(Locale.ROOT);
+                if (line.startsWith("#EXT-X-MEDIA:") && upper.contains("TYPE=AUDIO")) {
+                    String uri = extractHlsAttrUri(line);
+                    if (uri != null && !uri.isEmpty()) {
+                        int score = 100;
+                        if (upper.contains("DEFAULT=YES")) score += 50;
+                        if (upper.contains("AUTOSELECT=YES")) score += 20;
+                        String lowerUri = uri.toLowerCase(Locale.ROOT);
+                        if (lowerUri.contains("mp4a") || lowerUri.contains("aac") || lowerUri.contains("mp3")) score += 40;
+                        if (lowerUri.contains("opus")) score -= 60;
+                        if (score > bestAudioScore) {
+                            bestAudioScore = score;
+                            bestAudioUri = uri;
+                        }
+                    }
+                } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                    String nextUri = null;
+                    for (int j = i + 1; j < lines.length; j++) {
+                        String cand = lines[j].trim();
+                        if (cand.isEmpty() || cand.startsWith("#")) continue;
+                        nextUri = cand;
+                        i = j;
+                        break;
+                    }
+                    if (nextUri != null) {
+                        int bw = 0;
+                        Matcher m = Pattern.compile("BANDWIDTH=(\\d+)").matcher(upper);
+                        if (m.find()) {
+                            try { bw = Integer.parseInt(m.group(1)); } catch (NumberFormatException ignored) {}
+                        }
+                        int score = bw / 1000;
+                        if (!upper.contains("RESOLUTION=")) score += 50000;
+                        if (upper.contains("MP4A") || upper.contains("AAC") || upper.contains("MP3")) score += 2000;
+                        if (score > bestVariantScore) {
+                            bestVariantScore = score;
+                            bestVariantUri = nextUri;
+                        }
+                    }
+                }
+            }
+            String chosen = bestAudioUri != null ? bestAudioUri : bestVariantUri;
+            if (chosen == null || chosen.isEmpty()) break;
+            currentPlaylistUrl = new URL(new URL(currentPlaylistUrl), chosen).toString();
+        }
+
+        if (playlistText.trim().isEmpty()) {
+            throw new IOException("Empty HLS playlist");
+        }
+
+        URL baseMediaUrl = new URL(currentPlaylistUrl);
+        HlsSegmentSpec initMapSpec = null;
+        List<HlsSegmentSpec> segments = new ArrayList<>();
+        long[] initOffsetRef = new long[] { 0L };
+        long[] segOffsetRef = new long[] { 0L };
+        String pendingSegRange = null;
+
+        for (String rawLine : playlistText.split("\\r?\\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("#EXT-X-KEY:")) {
+                String upper = line.toUpperCase(Locale.ROOT);
+                if (upper.contains("METHOD=") && !upper.contains("METHOD=NONE")) {
+                    throw new IOException("Encrypted HLS stream is not downloadable");
+                }
+                continue;
+            }
+            if (line.startsWith("#EXT-X-MAP:")) {
+                String mapUri = extractHlsAttrUri(line);
+                if (mapUri != null && !mapUri.isEmpty()) {
+                    String resolvedMap = new URL(baseMediaUrl, mapUri).toString();
+                    String mapRange = null;
+                    Matcher bm = Pattern.compile("BYTERANGE=\"([^\"]+)\"").matcher(line);
+                    if (bm.find()) {
+                        mapRange = parseHlsByteRangeSpec(bm.group(1), initOffsetRef);
+                    }
+                    initMapSpec = new HlsSegmentSpec(resolvedMap, mapRange);
+                }
+                continue;
+            }
+            if (line.startsWith("#EXT-X-BYTERANGE:")) {
+                pendingSegRange = parseHlsByteRangeSpec(line.substring("#EXT-X-BYTERANGE:".length()), segOffsetRef);
+                continue;
+            }
+            if (line.startsWith("#")) continue;
+
+            String resolvedSeg = new URL(baseMediaUrl, line).toString();
+            segments.add(new HlsSegmentSpec(resolvedSeg, pendingSegRange));
+            pendingSegRange = null;
+        }
+
+        if (segments.isEmpty()) {
+            throw new IOException("HLS playlist has no media segments");
+        }
+
+        long writtenBytes = 0L;
+        long lastNotifyAt = 0L;
+        boolean hasInitMap = (initMapSpec != null);
+        boolean isMpegTs = false;
+        String detectedMime = hasInitMap ? "audio/mp4" : "audio/mpeg";
+        int totalSegments = segments.size();
+
+        try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFile), 128 * 1024)) {
+            if (initMapSpec != null) {
+                byte[] initBytes = fetchHlsBinaryWithRetry(
+                    initMapSpec.url,
+                    userAgent,
+                    authToken,
+                    appVersion,
+                    initMapSpec.byteRangeHeader,
+                    cleanTrackKey,
+                    cancelFlag
+                );
+                if (initBytes.length > 0) {
+                    bos.write(initBytes);
+                    writtenBytes += initBytes.length;
+                }
+            }
+
+            for (int i = 0; i < totalSegments; i++) {
+                if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
+                    throw new IOException("Download cancelled");
+                }
+                HlsSegmentSpec seg = segments.get(i);
+                byte[] segBytes = fetchHlsBinaryWithRetry(
+                    seg.url,
+                    userAgent,
+                    authToken,
+                    appVersion,
+                    seg.byteRangeHeader,
+                    cleanTrackKey,
+                    cancelFlag
+                );
+                if (segBytes.length == 0) continue;
+
+                if (i == 0 && !hasInitMap) {
+                    if (segBytes.length >= 188
+                        && (segBytes[0] & 0xFF) == 0x47
+                        && (segBytes.length < 376 || (segBytes[188] & 0xFF) == 0x47)) {
+                        isMpegTs = true;
+                        ByteArrayOutputStream probeOut = new ByteArrayOutputStream();
+                        extractElementaryAudioFromMpegTs(segBytes, probeOut);
+                        byte[] es = probeOut.toByteArray();
+                        if (es.length >= 2 && (es[0] & 0xFF) == 0xFF && ((es[1] & 0xF6) == 0xF0)) {
+                            detectedMime = "audio/aac";
+                        } else {
+                            detectedMime = "audio/mpeg";
+                        }
+                        if (es.length > 0) {
+                            bos.write(es);
+                            writtenBytes += es.length;
+                        }
+                        continue;
+                    } else if (segBytes.length >= 8
+                        && segBytes[4] == 'f' && segBytes[5] == 't' && segBytes[6] == 'y' && segBytes[7] == 'p') {
+                        detectedMime = "audio/mp4";
+                    } else if (segBytes.length >= 8
+                        && segBytes[4] == 's' && segBytes[5] == 't' && segBytes[6] == 'y' && segBytes[7] == 'p') {
+                        detectedMime = "audio/mp4";
+                    } else if (segBytes.length >= 8
+                        && segBytes[4] == 'm' && segBytes[5] == 'o' && segBytes[6] == 'o' && segBytes[7] == 'f') {
+                        detectedMime = "audio/mp4";
+                    } else {
+                        detectedMime = "audio/mpeg";
+                    }
+                }
+
+                if (isMpegTs) {
+                    writtenBytes += extractElementaryAudioFromMpegTs(segBytes, bos);
+                } else {
+                    bos.write(segBytes);
+                    writtenBytes += segBytes.length;
+                }
+
+                long now = System.currentTimeMillis();
+                if (now - lastNotifyAt >= 180L || i == totalSegments - 1) {
+                    lastNotifyAt = now;
+                    int pct = Math.min(95, Math.max(1, (int) Math.round(((i + 1) * 94.0) / totalSegments)));
+                    long estTotal = Math.round(writtenBytes * ((double) totalSegments / (i + 1)));
+                    JSObject ev = new JSObject();
+                    ev.put("trackId", trackId);
+                    ev.put("bytesDownloaded", writtenBytes);
+                    ev.put("totalBytes", Math.max(writtenBytes, estTotal));
+                    ev.put("progress", pct);
+                    notifyListeners("downloadProgress", ev);
+                }
+            }
+            bos.flush();
+        }
+
+        if (writtenBytes <= 1024L) {
+            throw new IOException("Downloaded HLS audio stream is empty");
+        }
+        return new HlsDownloadResult(writtenBytes, detectedMime);
+    }
+
+    private static long extractElementaryAudioFromMpegTs(byte[] tsData, OutputStream out) throws IOException {
+        if (tsData == null || tsData.length < 188) return 0L;
+        int start = -1;
+        for (int i = 0; i <= tsData.length - 188; i++) {
+            if ((tsData[i] & 0xFF) == 0x47 && (i + 188 >= tsData.length || (tsData[i + 188] & 0xFF) == 0x47)) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) return 0L;
+
+        int pmtPid = -1;
+        long totalWritten = 0L;
+        for (int pos = start; pos + 188 <= tsData.length; pos += 188) {
+            if ((tsData[pos] & 0xFF) != 0x47) continue;
+            boolean pusi = (tsData[pos + 1] & 0x40) != 0;
+            int pid = ((tsData[pos + 1] & 0x1F) << 8) | (tsData[pos + 2] & 0xFF);
+            int afc = (tsData[pos + 3] & 0x30) >>> 4;
+            if (afc == 0 || afc == 2) continue;
+
+            int payloadIdx = pos + 4;
+            if (afc == 3) {
+                int afLen = tsData[payloadIdx] & 0xFF;
+                payloadIdx += 1 + afLen;
+            }
+            int packetEnd = pos + 188;
+            if (payloadIdx >= packetEnd) continue;
+
+            if (pid == 0x0000) {
+                if (pusi) {
+                    int pointer = tsData[payloadIdx] & 0xFF;
+                    int tableStart = payloadIdx + 1 + pointer;
+                    if (tableStart + 12 < packetEnd && (tsData[tableStart] & 0xFF) == 0x00) {
+                        int secLen = ((tsData[tableStart + 1] & 0x0F) << 8) | (tsData[tableStart + 2] & 0xFF);
+                        int entryStart = tableStart + 8;
+                        int entryEnd = Math.min(packetEnd - 4, tableStart + 3 + secLen - 4);
+                        for (int p = entryStart; p + 4 <= entryEnd; p += 4) {
+                            int progNum = ((tsData[p] & 0xFF) << 8) | (tsData[p + 1] & 0xFF);
+                            int candidatePid = ((tsData[p + 2] & 0x1F) << 8) | (tsData[p + 3] & 0xFF);
+                            if (progNum != 0) {
+                                pmtPid = candidatePid;
+                                break;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if (pid == 0x0001 || pid == 0x0002 || pid == 0x0011 || pid == 0x1FFF || (pmtPid != -1 && pid == pmtPid)) {
+                continue;
+            }
+
+            if (pusi) {
+                if (payloadIdx + 9 <= packetEnd
+                    && tsData[payloadIdx] == 0x00
+                    && tsData[payloadIdx + 1] == 0x00
+                    && tsData[payloadIdx + 2] == 0x01) {
+                    int streamId = tsData[payloadIdx + 3] & 0xFF;
+                    // MPEG/AAC audio PES streams have stream_id 0xC0..0xDF
+                    if ((streamId & 0xE0) != 0xC0) {
+                        continue;
+                    }
+                    int pesHeaderDataLen = tsData[payloadIdx + 8] & 0xFF;
+                    payloadIdx += 9 + pesHeaderDataLen;
+                    if (payloadIdx >= packetEnd) continue;
+                }
+            }
+
+            int len = packetEnd - payloadIdx;
+            if (len > 0) {
+                out.write(tsData, payloadIdx, len);
+                totalWritten += len;
+            }
+        }
+        return totalWritten;
     }
 }

@@ -24,7 +24,7 @@ describe("v1.1.43 direct playback mirror matching & Spotify-style playlist artwo
     expect(playerSrc).toContain("function buildPrimaryMirrorSearchQuery");
     expect(playerSrc).toContain("function pickCrossScriptMirrorCandidates");
     expect(playerSrc).toContain("filter((w) => w.length >= 2)");
-    expect(playerSrc).toContain("hasPersianScript || isMetadataCatalogTrack");
+    expect(playerSrc).toContain("hasPersianScript ? tryResolveDirectPortalsPipeline()");
     expect(playerSrc).toContain("}, 13500);");
   });
 

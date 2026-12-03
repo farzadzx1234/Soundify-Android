@@ -614,8 +614,9 @@ export function Menu({
               left: menuPos.left,
               transformOrigin: menuPos.origin,
               maxWidth: "min(230px, calc(100vw - 24px))",
+              willChange: "transform, opacity",
             }}
-            className="sf-glass-chrome sf-lg-menu-glass sf-popover-in z-[115] min-w-[180px] rounded-2xl p-1.5 shadow-2xl bg-white/95 dark:bg-[#0e101c]/95 border border-black/[0.08] dark:border-white/12 dark:shadow-[0_16px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-2xl"
+            className="sf-glass-chrome sf-lg-menu-glass sf-popover-in z-[115] min-w-[184px] rounded-2xl p-1.5 shadow-2xl bg-white/97 dark:bg-[#111420]/97 border border-black/[0.08] dark:border-white/12 dark:shadow-[0_16px_40px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.1)]"
           >
             {items.map((item, idx) =>
               item === "separator" ? (

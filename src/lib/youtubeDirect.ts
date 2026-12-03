@@ -18,6 +18,7 @@ export interface YouTubeDirectSearchItem {
   coverUrl: string;
   pageUrl: string;
   source: "youtube";
+  releaseDate?: string;
   isExplicit?: boolean;
 }
 
@@ -332,7 +333,8 @@ export function normalizeYouTubeDirectItemToTrack(item: YouTubeDirectSearchItem)
     likedByMe: false,
     repostedByMe: false,
     uploadedBy: "youtube",
-    createdAt: new Date().toISOString(),
+    createdAt: item.releaseDate || new Date().toISOString(),
+    ...(item.releaseDate ? { releaseDate: item.releaseDate } : {}),
     source: "youtube",
     pageUrl: canonicalUrl,
     qualityLabel: "YouTube High",

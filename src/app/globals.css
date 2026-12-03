@@ -1469,11 +1469,20 @@ dialog.sf-now-playing-dialog::backdrop {
 @keyframes sf-sheet-up {
   from {
     opacity: 0;
-    transform: translate3d(0, 100%, 0);
+    transform: translate3d(0, 28px, 0) scale3d(0.985, 0.985, 1);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes sf-backdrop-in {
+  from {
+    background: rgba(4, 6, 12, 0);
+  }
+  to {
+    background: rgba(4, 6, 12, 0.68);
   }
 }
 
@@ -1813,9 +1822,15 @@ dialog.sf-picker-dialog[open] {
 }
 
 dialog.sf-picker-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.65);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: rgba(4, 6, 12, 0.68);
+  animation: sf-backdrop-in 0.2s ease-out both;
+}
+
+.sf-picker-sheet {
+  animation: sf-sheet-up 0.23s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+  contain: layout style paint;
+  backface-visibility: hidden;
 }
 
 @media (max-width: 768px), (pointer: coarse) {

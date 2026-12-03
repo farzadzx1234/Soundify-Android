@@ -129,7 +129,11 @@ export function extractTrackReleaseInfo(
     }
   }
 
-  if (track.createdAt) {
+  const isExternalSource =
+    Boolean(track.id?.startsWith("ext-")) ||
+    (Boolean(track.source) && track.source !== "local" && track.source !== "soundify");
+
+  if (!isExternalSource && track.createdAt) {
     const createdMs = parseReleaseTimestampMs(track.createdAt);
     if (createdMs !== null && createdMs < referenceNowMs - 5 * 60 * 1000) {
       return {

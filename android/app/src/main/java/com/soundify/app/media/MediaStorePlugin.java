@@ -1850,4 +1850,135 @@ public class MediaStorePlugin extends Plugin {
             call.resolve(ret);
         });
     }
+
+    private static final String PLAYLISTS_BACKUP_PREFS = "soundify_custom_playlists_vault";
+    private static final String PLAYLISTS_BACKUP_PREF_KEY = "playlists_json";
+    private static final String PLAYLISTS_BACKUP_FILE = "soundify-playlists-backup.json";
+
+    @PluginMethod
+    public void saveCustomPlaylistsBackup(PluginCall call) {
+        String rawJson = call.getString("playlistsJson", "");
+        if (rawJson == null || rawJson.trim().isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+        final Context ctx = getContext();
+        ioExecutor.execute(() -> {
+            boolean saved = false;
+            try {
+                if (ctx != null) {
+                    ctx.getSharedPreferences(PLAYLISTS_BACKUP_PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(PLAYLISTS_BACKUP_PREF_KEY, rawJson)
+                        .apply();
+                    saved = true;
+
+                    // Mirror to public Downloads/Soundify backup JSON so playlists also survive sideloaded APK reinstall
+                    byte[] bytes = rawJson.getBytes(StandardCharsets.UTF_8);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentResolver resolver = ctx.getContentResolver();
+                        Uri dlCollection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                        String sel = MediaStore.Downloads.DISPLAY_NAME + "=? AND " + MediaStore.Downloads.RELATIVE_PATH + " LIKE ?";
+                        String[] selArgs = new String[]{ PLAYLISTS_BACKUP_FILE, "%Soundify%" };
+                        try (Cursor c = resolver.query(dlCollection, new String[]{ MediaStore.Downloads._ID }, sel, selArgs, null)) {
+                            if (c != null && c.moveToFirst()) {
+                                Uri existingUri = ContentUris.withAppendedId(dlCollection, c.getLong(0));
+                                try (OutputStream os = resolver.openOutputStream(existingUri, "wt")) {
+                                    if (os != null) {
+                                        os.write(bytes);
+                                        os.flush();
+                                    }
+                                }
+                            } else {
+                                ContentValues cv = new ContentValues();
+                                cv.put(MediaStore.Downloads.DISPLAY_NAME, PLAYLISTS_BACKUP_FILE);
+                                cv.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                                cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Soundify");
+                                cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                                Uri itemUri = resolver.insert(dlCollection, cv);
+                                if (itemUri != null) {
+                                    try (OutputStream os = resolver.openOutputStream(itemUri)) {
+                                        if (os != null) {
+                                            os.write(bytes);
+                                            os.flush();
+                                        }
+                                    }
+                                    cv.clear();
+                                    cv.put(MediaStore.Downloads.IS_PENDING, 0);
+                                    resolver.update(itemUri, cv, null, null);
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    } else {
+                        File dlDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Soundify");
+                        if (!dlDir.exists()) dlDir.mkdirs();
+                        File backupFile = new File(dlDir, PLAYLISTS_BACKUP_FILE);
+                        try (FileOutputStream fos = new FileOutputStream(backupFile)) {
+                            fos.write(bytes);
+                            fos.flush();
+                        } catch (Exception ignored) {}
+                    }
+                }
+            } catch (Exception ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("ok", saved);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void getCustomPlaylistsBackup(PluginCall call) {
+        final Context ctx = getContext();
+        ioExecutor.execute(() -> {
+            String resultJson = "";
+            try {
+                if (ctx != null) {
+                    resultJson = ctx.getSharedPreferences(PLAYLISTS_BACKUP_PREFS, Context.MODE_PRIVATE)
+                        .getString(PLAYLISTS_BACKUP_PREF_KEY, "");
+                    if (resultJson == null || resultJson.trim().isEmpty()) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ContentResolver resolver = ctx.getContentResolver();
+                            Uri dlCollection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                            String sel = MediaStore.Downloads.DISPLAY_NAME + "=? AND " + MediaStore.Downloads.RELATIVE_PATH + " LIKE ?";
+                            String[] selArgs = new String[]{ PLAYLISTS_BACKUP_FILE, "%Soundify%" };
+                            try (Cursor c = resolver.query(dlCollection, new String[]{ MediaStore.Downloads._ID }, sel, selArgs, null)) {
+                                if (c != null && c.moveToFirst()) {
+                                    Uri itemUri = ContentUris.withAppendedId(dlCollection, c.getLong(0));
+                                    try (InputStream is = resolver.openInputStream(itemUri)) {
+                                        if (is != null) {
+                                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                            byte[] buf = new byte[4096];
+                                            int n;
+                                            int total = 0;
+                                            while (total < 4 * 1024 * 1024 && (n = is.read(buf)) != -1) {
+                                                baos.write(buf, 0, n);
+                                                total += n;
+                                            }
+                                            resultJson = baos.toString(StandardCharsets.UTF_8.name());
+                                        }
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                        if (resultJson == null || resultJson.trim().isEmpty()) {
+                            File dlFile = new File(
+                                new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Soundify"),
+                                PLAYLISTS_BACKUP_FILE
+                            );
+                            byte[] bytes = readAllBytesLimited(dlFile, 4 * 1024 * 1024);
+                            if (bytes != null && bytes.length > 0) {
+                                resultJson = new String(bytes, StandardCharsets.UTF_8);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("ok", resultJson != null && !resultJson.trim().isEmpty());
+            ret.put("playlistsJson", resultJson != null ? resultJson : "");
+            call.resolve(ret);
+        });
+    }
 }

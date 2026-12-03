@@ -209,7 +209,7 @@ function isRelaxedMirrorMatch(
 }
 
 const MIRROR_NOISE_RE =
-  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slowed|reverb|8d|sped\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer|remix|rmx|mash\s*-?\s*up|bootleg|rework|cover|vip|lo-?fi|unplugged|live|concert)\b|کارائوکه|کاور|تور|پشت\s*صحنه|ریمیکس|رمیکس|مشاپ|اجرای\s*زنده/i;
+  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slow(?:ed)?\s*(?:[\+&/,_-]\s*reverb|down|version)?|reverb|0\.\d+x|1\.\d+x|chopped|screwed|bass\s*boost(?:ed)?|8d|sped\s*up|speed\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer|remix|rmx|mash\s*-?\s*up|bootleg|rework|cover|vip|lo-?fi|unplugged|live|concert)\b|\(\s*slow\s*\)|\[\s*slow\s*\]|کارائوکه|کاور|تور|پشت\s*صحنه|ریمیکس|رمیکس|مشاپ|اجرای\s*زنده|اسلو|ریورب|اسپید/i;
 
 function pickCrossScriptMirrorCandidates<
   T extends { title: string; artistName?: string; durationSec?: number },
@@ -277,7 +277,7 @@ async function resolveDirectMirrorOnDevice(
         isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
       );
     }
-    if (matchedSc.length === 0) {
+    if (matchedSc.length === 0 && hasPersianScript) {
       matchedSc = pickCrossScriptMirrorCandidates(
         scList.filter((cand) => Boolean(cand.pageUrl)),
         track.title,
@@ -320,7 +320,7 @@ async function resolveDirectMirrorOnDevice(
         return isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec);
       });
     }
-    if (matchedYt.length === 0) {
+    if (matchedYt.length === 0 && hasPersianScript) {
       const validIds = ytList.filter((cand) => {
         const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
         return Boolean(cid) && !(skipYtId && cid === skipYtId);
@@ -3068,22 +3068,41 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             } catch {}
           }
           if (!directAudioSource && ytId && directAllowed) {
+            // Try server-side exact videoId resolution before searching for an alternate mirror video,
+            // so original official tracks never silently swap to a slowed/cover upload on transient device 403s.
             try {
-              const ytMirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
+              const exactRefreshed = await api.refreshStreamUrl(
+                trackToPlay.id,
+                canonical || trackToPlay.pageUrl || trackToPlay.id,
+                trackTitleParam,
+                trackArtistParam,
+              ).catch(() => null);
               if (isStalePlay()) return;
-              if (ytMirror?.url) {
-                directAudioSource = ytMirror.url;
-                trackToPlay = {
-                  ...trackToPlay,
-                  source: ytMirror.source,
-                  pageUrl: ytMirror.pageUrl || trackToPlay.pageUrl,
-                  durationSec:
-                    ytMirror.durationSec && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)
-                      ? ytMirror.durationSec
-                      : trackToPlay.durationSec,
-                };
+              if (exactRefreshed?.ok && (exactRefreshed.streamUrl || exactRefreshed.audioUrl)) {
+                const candidateDirect = exactRefreshed.streamUrl || resolveMediaUrl(exactRefreshed.audioUrl);
+                if (candidateDirect && (candidateDirect.startsWith("http://") || candidateDirect.startsWith("https://"))) {
+                  directAudioSource = stripFastStartParam(candidateDirect);
+                }
               }
             } catch {}
+            if (!directAudioSource) {
+              try {
+                const ytMirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
+                if (isStalePlay()) return;
+                if (ytMirror?.url) {
+                  directAudioSource = ytMirror.url;
+                  trackToPlay = {
+                    ...trackToPlay,
+                    source: ytMirror.source,
+                    pageUrl: ytMirror.pageUrl || trackToPlay.pageUrl,
+                    durationSec:
+                      ytMirror.durationSec && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)
+                        ? ytMirror.durationSec
+                        : trackToPlay.durationSec,
+                  };
+                }
+              } catch {}
+            }
           }
 
           if (!directAudioSource) {
@@ -6764,11 +6783,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
                 setIsPlaying(false);
                 isPlayingRef.current = false;
+                const offlineAfterRetry = typeof navigator !== "undefined" && navigator.onLine === false;
                 noticeTypeRef.current = "stream";
                 setOfflineNotice(
-                  lang === "fa"
-                    ? "ارتباط قطع شد — با اتصال مجدد از ادامه پخش می‌شود"
-                    : "Playback interrupted — tap play or reconnect to resume",
+                  offlineAfterRetry
+                    ? lang === "fa"
+                      ? "ارتباط اینترنت قطع شد — پس از اتصال از ادامه پخش می‌شود"
+                      : "Connection lost — playback will resume when back online"
+                    : lang === "fa"
+                      ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
+                      : "Stream unavailable right now — try another result or retry",
                 );
               }
             });
@@ -6778,11 +6802,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(false);
         isPlayingRef.current = false;
         if (curr && isExternalTrack(curr)) {
+          const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
           noticeTypeRef.current = "stream";
           setOfflineNotice(
-            lang === "fa"
-              ? "ارتباط قطع شد — با اتصال مجدد از ادامه پخش می‌شود"
-              : "Playback interrupted — tap play or reconnect to resume",
+            offlineNow
+              ? lang === "fa"
+                ? "ارتباط اینترنت قطع شد — پس از اتصال از ادامه پخش می‌شود"
+                : "Connection lost — playback will resume when back online"
+              : lang === "fa"
+                ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
+                : "Stream unavailable right now — try another result or retry",
           );
         }
       }

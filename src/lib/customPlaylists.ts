@@ -8,6 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api, extractYouTubeIdClient } from "./api";
+import { readNativePlaylistsBackupJson, saveNativePlaylistsBackupJson } from "./mediaExport";
 import { areTracksSameIdentity, type TrackIdentityLike } from "./trackIdentity";
 import type { Playlist, Track } from "./types";
 import type { PersonalizedMix } from "./listeningPersonalization";
@@ -125,6 +126,77 @@ function readCustomPlaylists(): CustomPlaylistRecord[] {
   }
 }
 
+let cloudBackupTimer: ReturnType<typeof setTimeout> | null = null;
+let cloudSyncAuthorized = false;
+
+export function sanitizeCustomPlaylistArray(raw: unknown): CustomPlaylistRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const validRecords: CustomPlaylistRecord[] = [];
+  for (const p of raw) {
+    if (
+      !p ||
+      typeof p !== "object" ||
+      typeof (p as CustomPlaylistRecord).id !== "string" ||
+      typeof (p as CustomPlaylistRecord).title !== "string" ||
+      !Array.isArray((p as CustomPlaylistRecord).tracks)
+    ) {
+      continue;
+    }
+    const rec = p as CustomPlaylistRecord;
+    const healedTracks = rec.tracks.map((tr: Track) => {
+      if (tr && typeof tr === "object" && isCorruptedOrBlobCover(tr.id, tr.coverUrl)) {
+        const fixedCover = sanitizeStoredCoverUrl(tr);
+        return fixedCover !== tr.coverUrl ? { ...tr, coverUrl: fixedCover } : tr;
+      }
+      return tr;
+    });
+    validRecords.push({ ...rec, tracks: healedTracks });
+  }
+  return validRecords;
+}
+
+export function mergeCustomPlaylistLists(
+  baseList: CustomPlaylistRecord[],
+  incomingList: CustomPlaylistRecord[],
+): CustomPlaylistRecord[] {
+  const map = new Map<string, CustomPlaylistRecord>();
+  for (const pl of baseList) {
+    map.set(pl.id, pl);
+  }
+  for (const inc of incomingList) {
+    const existing = map.get(inc.id);
+    if (!existing) {
+      map.set(inc.id, inc);
+      continue;
+    }
+    const baseMs = Date.parse(existing.updatedAt || existing.createdAt || "") || 0;
+    const incMs = Date.parse(inc.updatedAt || inc.createdAt || "") || 0;
+    const primary = incMs >= baseMs ? inc : existing;
+    const secondary = incMs >= baseMs ? existing : inc;
+    const mergedTracks: Track[] = [...primary.tracks];
+    for (const tr of secondary.tracks) {
+      if (!tr || !tr.id || mergedTracks.some((u) => areTracksSameIdentity(u, tr))) continue;
+      mergedTracks.push(tr);
+    }
+    map.set(inc.id, { ...primary, tracks: mergedTracks });
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    const tA = Date.parse(a.updatedAt || a.createdAt || "") || 0;
+    const tB = Date.parse(b.updatedAt || b.createdAt || "") || 0;
+    return tB - tA;
+  });
+}
+
+function scheduleCustomPlaylistsMirror(serialized: string, list: CustomPlaylistRecord[]): void {
+  void saveNativePlaylistsBackupJson(serialized);
+  if (!cloudSyncAuthorized) return;
+  if (cloudBackupTimer) clearTimeout(cloudBackupTimer);
+  cloudBackupTimer = setTimeout(() => {
+    cloudBackupTimer = null;
+    void api.saveCustomPlaylistsBackup(list).catch(() => {});
+  }, 450);
+}
+
 function writeCustomPlaylists(list: CustomPlaylistRecord[]): void {
   if (typeof window === "undefined") return;
   try {
@@ -133,9 +205,79 @@ function writeCustomPlaylists(list: CustomPlaylistRecord[]): void {
     cachedRawJson = serialized;
     cachedParsedList = list;
     window.dispatchEvent(new Event(CUSTOM_PLAYLISTS_EVENT));
+    scheduleCustomPlaylistsMirror(serialized, list);
   } catch {
     notifyChange();
   }
+}
+
+export function importCustomPlaylistsBackupJson(rawJson: string): { restoredCount: number; totalCount: number } {
+  try {
+    const parsed = JSON.parse(rawJson);
+    const incomingRaw = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as { playlists?: unknown[] }).playlists)
+        ? (parsed as { playlists: unknown[] }).playlists
+        : [];
+    const incoming = sanitizeCustomPlaylistArray(incomingRaw);
+    if (incoming.length === 0) return { restoredCount: 0, totalCount: readCustomPlaylists().length };
+    const current = readCustomPlaylists();
+    const merged = mergeCustomPlaylistLists(current, incoming);
+    writeCustomPlaylists(merged);
+    return { restoredCount: incoming.length, totalCount: merged.length };
+  } catch {
+    return { restoredCount: 0, totalCount: readCustomPlaylists().length };
+  }
+}
+
+export async function syncAndRestoreCustomPlaylists(isAuthenticated = false): Promise<CustomPlaylistRecord[]> {
+  cloudSyncAuthorized = isAuthenticated;
+  const localList = readCustomPlaylists();
+  let merged = localList;
+  let changed = false;
+
+  try {
+    const nativeRaw = await readNativePlaylistsBackupJson();
+    if (nativeRaw) {
+      const nativeParsed = sanitizeCustomPlaylistArray(JSON.parse(nativeRaw));
+      if (nativeParsed.length > 0) {
+        const next = mergeCustomPlaylistLists(merged, nativeParsed);
+        if (JSON.stringify(next) !== JSON.stringify(merged)) {
+          merged = next;
+          changed = true;
+        }
+      }
+    }
+  } catch {}
+
+  if (isAuthenticated) {
+    try {
+      const remote = await api.getCustomPlaylistsBackup().catch(() => null);
+      if (remote?.ok && Array.isArray(remote.playlists)) {
+        const remoteParsed = sanitizeCustomPlaylistArray(remote.playlists);
+        if (remoteParsed.length > 0) {
+          const next = mergeCustomPlaylistLists(merged, remoteParsed);
+          if (JSON.stringify(next) !== JSON.stringify(merged)) {
+            merged = next;
+            changed = true;
+          }
+        }
+        // Push local/device-restored playlists up to server if server didn't have them yet
+        if (merged.length > remoteParsed.length || changed) {
+          void api.saveCustomPlaylistsBackup(merged).catch(() => {});
+        }
+      }
+    } catch {}
+  }
+
+  if (changed) {
+    writeCustomPlaylists(merged);
+  } else if (merged.length > 0) {
+    try {
+      void saveNativePlaylistsBackupJson(JSON.stringify(merged));
+    } catch {}
+  }
+  return merged;
 }
 
 export function subscribeCustomPlaylists(onStoreChange: () => void): () => void {

@@ -289,6 +289,39 @@ public class YouTubeDirectPlugin extends Plugin {
             "32"
         ),
         new InnerTubeClientProfile(
+            "ANDROID_MUSIC",
+            "21",
+            "7.29.52",
+            "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
+            "Android",
+            "14",
+            "Google",
+            "Pixel 8",
+            "34"
+        ),
+        new InnerTubeClientProfile(
+            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            "85",
+            "2.0",
+            "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36",
+            "Tizen",
+            "7.0",
+            "Samsung",
+            "SmartTV",
+            null
+        ),
+        new InnerTubeClientProfile(
+            "ANDROID",
+            "3",
+            "20.10.38",
+            "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
+            "Android",
+            "14",
+            "Google",
+            "Pixel 8",
+            "34"
+        ),
+        new InnerTubeClientProfile(
             "ANDROID_VR",
             "28",
             "1.43.32",
@@ -331,6 +364,37 @@ public class YouTubeDirectPlugin extends Plugin {
         } catch (NumberFormatException ignored) {
             return 0;
         }
+    }
+
+    private static String deriveReleaseDateFromRelativeText(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        String lower = normalizeDigits(raw).toLowerCase(Locale.ROOT).trim();
+        Matcher m = Pattern.compile("(\\d+)\\s+(year|month|week|day|hour|minute)s?\\s+ago").matcher(lower);
+        if (!m.find()) return "";
+        int amount;
+        try {
+            amount = Integer.parseInt(m.group(1));
+        } catch (NumberFormatException ignored) {
+            return "";
+        }
+        String unit = m.group(2);
+        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        if ("year".equals(unit)) {
+            cal.add(java.util.Calendar.YEAR, -amount);
+        } else if ("month".equals(unit)) {
+            cal.add(java.util.Calendar.MONTH, -amount);
+        } else if ("week".equals(unit)) {
+            cal.add(java.util.Calendar.WEEK_OF_YEAR, -amount);
+        } else if ("day".equals(unit)) {
+            cal.add(java.util.Calendar.DAY_OF_YEAR, -amount);
+        }
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(java.util.Calendar.YEAR),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH)
+        );
     }
 
     private static String extractTextField(JSONObject obj) {
@@ -811,10 +875,10 @@ public class YouTubeDirectPlugin extends Plugin {
                             String tooltip = mbr.optString("tooltip", "");
                             JSONObject iconObj = mbr.optJSONObject("icon");
                             String iconType = iconObj != null ? iconObj.optString("iconType", "") : "";
-                            if (style.contains("EXPLICIT")
+                            if ("BADGE_STYLE_TYPE_EXPLICIT".equals(style)
                                 || iconType.contains("EXPLICIT")
-                                || "Explicit".equalsIgnoreCase(label)
-                                || tooltip.toLowerCase(Locale.ROOT).contains("explicit")) {
+                                || "Explicit".equalsIgnoreCase(label.trim())
+                                || "Explicit".equalsIgnoreCase(tooltip.trim())) {
                                 isExplicit = true;
                                 break;
                             }
@@ -822,10 +886,13 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                     if (!isExplicit) {
                         String lowerTitle = title.toLowerCase(Locale.ROOT);
-                        if (lowerTitle.contains("[explicit]") || lowerTitle.contains("(explicit)") || lowerTitle.contains("[e]")) {
+                        if (lowerTitle.contains("[explicit]") || lowerTitle.contains("(explicit)")) {
                             isExplicit = true;
                         }
                     }
+
+                    String publishedText = extractTextField(vr.optJSONObject("publishedTimeText"));
+                    String derivedReleaseDate = deriveReleaseDateFromRelativeText(publishedText);
 
                     JSObject item = new JSObject();
                     item.put("id", "ext-youtube-" + videoId);
@@ -835,6 +902,9 @@ public class YouTubeDirectPlugin extends Plugin {
                     item.put("durationSec", durationSec);
                     item.put("coverUrl", coverUrl);
                     item.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+                    if (!derivedReleaseDate.isEmpty()) {
+                        item.put("releaseDate", derivedReleaseDate);
+                    }
                     item.put("source", "youtube");
                     item.put("isExplicit", isExplicit);
                     results.put(item);
@@ -930,6 +1000,11 @@ public class YouTubeDirectPlugin extends Plugin {
 
             JSONObject context = new JSONObject();
             context.put("client", client);
+            if (profile.clientName.startsWith("TVHTML5")) {
+                JSONObject thirdParty = new JSONObject();
+                thirdParty.put("embedUrl", "https://www.youtube.com/watch?v=" + videoId);
+                context.put("thirdParty", thirdParty);
+            }
 
             JSONObject body = new JSONObject();
             body.put("context", context);
@@ -1119,6 +1194,10 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls) {
+        return probePlayableUrl(streamUrl, userAgent, isHls, 0);
+    }
+
+    private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls, int hlsDepth) {
         HttpURLConnection conn = null;
         try {
             URL u = new URL(streamUrl);
@@ -1148,9 +1227,49 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
             try (InputStream is = conn.getInputStream()) {
-                byte[] buf = new byte[64];
-                int n = is.read(buf);
-                return n > 0;
+                if (!isHls) {
+                    byte[] buf = new byte[64];
+                    int n = is.read(buf);
+                    return n > 0;
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[1024];
+                int total = 0;
+                int n;
+                while (total < 16384 && (n = is.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                    total += n;
+                }
+                String playlist = baos.toString(StandardCharsets.UTF_8.name());
+                if (playlist.trim().isEmpty()) return false;
+                // Verify at least one underlying HLS variant or media segment is actually readable (prevents 403 manifest traps)
+                if (hlsDepth < 2) {
+                    String firstUri = null;
+                    for (String rawLine : playlist.split("\\r?\\n")) {
+                        String line = rawLine.trim();
+                        if (line.isEmpty()) continue;
+                        if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-MAP:")) {
+                            int uriIdx = line.indexOf("URI=\"");
+                            if (uriIdx >= 0) {
+                                int endIdx = line.indexOf('"', uriIdx + 5);
+                                if (endIdx > uriIdx + 5) {
+                                    firstUri = line.substring(uriIdx + 5, endIdx).trim();
+                                    break;
+                                }
+                            }
+                            continue;
+                        }
+                        if (line.startsWith("#")) continue;
+                        firstUri = line;
+                        break;
+                    }
+                    if (firstUri != null && !firstUri.isEmpty()) {
+                        String resolvedChild = new URL(u, firstUri).toString();
+                        boolean childIsHls = resolvedChild.toLowerCase(Locale.ROOT).contains(".m3u8");
+                        return probePlayableUrl(resolvedChild, userAgent, childIsHls, hlsDepth + 1);
+                    }
+                }
+                return true;
             }
         } catch (Throwable ignored) {
             return false;
@@ -2488,6 +2607,9 @@ public class YouTubeDirectPlugin extends Plugin {
                         int durSec = Math.max(1, r.optInt("duration", 180));
                         String pageUrl = r.optString("link", "https://www.deezer.com/track/" + tid).trim();
 
+                        boolean isExplicitDeezer = r.has("explicit_content_lyrics")
+                            ? (r.optInt("explicit_content_lyrics", 0) == 1 || r.optInt("explicit_content_lyrics", 0) == 4)
+                            : r.optBoolean("explicit_lyrics", false);
                         JSObject tr = new JSObject();
                         tr.put("id", "ext-deezer-" + tid);
                         tr.put("title", title);
@@ -2496,7 +2618,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         tr.put("durationSec", durSec);
                         tr.put("coverUrl", cover);
                         tr.put("pageUrl", pageUrl);
-                        tr.put("isExplicit", r.optBoolean("explicit_lyrics", false));
+                        tr.put("isExplicit", isExplicitDeezer);
                         tr.put("source", "deezer");
                         out.put(tr);
                     }

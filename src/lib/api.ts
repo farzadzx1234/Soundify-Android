@@ -2511,6 +2511,20 @@ export const api = {
       },
     );
   },
+  getCustomPlaylistsBackup() {
+    return apiFetch<{ ok: boolean; playlists: unknown[]; updatedAt: string | null }>(
+      "/api/mobile/v1/playlists/custom-backup",
+    );
+  },
+  saveCustomPlaylistsBackup(playlists: unknown[]) {
+    return apiFetch<{ ok: boolean; count: number; updatedAt: string }>(
+      "/api/mobile/v1/playlists/custom-backup",
+      {
+        method: "PUT",
+        body: JSON.stringify({ playlists }),
+      },
+    );
+  },
   async fetchExternalPlaylist(
     url: string,
     options?: { limit?: number; forceRefresh?: boolean },
@@ -3506,10 +3520,12 @@ export const api = {
     lines: string[];
     targetLang: "fa" | "en";
     sourceLang?: string;
+    title?: string;
+    artist?: string;
   }): Promise<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }> {
     const cleanLines = (lines: string[]): string[] =>
-      lines.map((line) =>
-        (typeof line === "string" ? line : "")
+      lines.map((line) => {
+        let out = (typeof line === "string" ? line : "")
           .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
           .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
           .replace(/&quot;/g, '"')
@@ -3517,8 +3533,26 @@ export const api = {
           .replace(/&amp;/g, "&")
           .replace(/\[\[\s*(?:L|S)?\d+\s*\]\]/gi, "")
           .replace(/§§§+/g, "")
-          .trim(),
-      );
+          .trim();
+        if (payload.targetLang === "fa" && out) {
+          out = out
+            .replace(/(?<![آ-ی\u200c])تو را(?![آ-ی\u200c])/g, "تورو")
+            .replace(/(?<![آ-ی\u200c])مرا(?![آ-ی\u200c])/g, "منو")
+            .replace(/(?<![آ-ی\u200c])او را(?![آ-ی\u200c])/g, "اونو")
+            .replace(/(?<![آ-ی\u200c])آن(?:\u200c)?ها را(?![آ-ی\u200c])/g, "اونارو")
+            .replace(/(?<![آ-ی\u200c])آن(?:\u200c)?ها(?![آ-ی\u200c])/g, "اونا")
+            .replace(/(?<![آ-ی\u200c])بدون کلاه(?![آ-ی\u200c])/g, "واقعاً")
+            .replace(/(?<![آ-ی\u200c])بیایید برویم(?![آ-ی\u200c])/g, "بیا بریم")
+            .replace(/(?<![آ-ی\u200c])می(?:\u200c|\s)?باشم(?![آ-ی\u200c])/g, "هستم")
+            .replace(/(?<![آ-ی\u200c])می(?:\u200c|\s)?باشی(?![آ-ی\u200c])/g, "هستی")
+            .replace(/(?<![آ-ی\u200c])می(?:\u200c|\s)?باشد(?![آ-ی\u200c])/g, "هست")
+            .replace(/(?<![آ-ی\u200c])خواهد شد(?![آ-ی\u200c])/g, "می‌شه")
+            .replace(/(?<![آ-ی\u200c])نخواهد شد(?![آ-ی\u200c])/g, "نمی‌شه")
+            .replace(/\s{2,}/g, " ")
+            .trim();
+        }
+        return out;
+      });
     try {
       const res = await apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
         "/api/mobile/v1/lyrics/translate",

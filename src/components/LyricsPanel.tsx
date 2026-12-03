@@ -251,7 +251,12 @@ export function LyricsPanel({
       if (active) setTranslatingLyrics(true);
     });
     void api
-      .translateLyrics({ lines: rawLines, targetLang: translateTarget })
+      .translateLyrics({
+        lines: rawLines,
+        targetLang: translateTarget,
+        title: currentTrack.title,
+        artist: currentTrack.artistName,
+      })
       .then((res) => {
         if (!active) return;
         if (Array.isArray(res?.translatedLines) && res.translatedLines.length === rawLines.length) {
@@ -267,7 +272,7 @@ export function LyricsPanel({
     return () => {
       active = false;
     };
-  }, [currentTrack?.id, lyrics, translateTarget]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artistName, lyrics, translateTarget]);
 
   useEffect(() => {
     hasInitialScrolledRef.current = false;

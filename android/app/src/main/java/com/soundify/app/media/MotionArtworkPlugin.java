@@ -1750,6 +1750,17 @@ public class MotionArtworkPlugin extends Plugin {
         });
     }
 
+    private static boolean isDeezerTrackExplicit(JSONObject obj) {
+        if (obj == null) return false;
+        if (obj.has("explicit_content_lyrics")) {
+            int ecl = obj.optInt("explicit_content_lyrics", -1);
+            if (ecl >= 0) {
+                return ecl == 1 || ecl == 4;
+            }
+        }
+        return obj.optBoolean("explicit_lyrics", false);
+    }
+
     private static boolean isValidArtistPortraitUrl(String url) {
         if (url == null) return false;
         String trimmed = url.trim();
@@ -2089,7 +2100,7 @@ public class MotionArtworkPlugin extends Plugin {
                                         entry.put("coverUrl", cover);
                                         entry.put("releaseDate", releaseDate);
                                         entry.put("recordType", recordType);
-                                        entry.put("explicit", item.optBoolean("explicit_lyrics", false));
+                                        entry.put("explicit", isDeezerTrackExplicit(item));
                                         entry.put("source", "deezer");
                                         albumList.add(entry);
                                     }
@@ -2146,6 +2157,11 @@ public class MotionArtworkPlugin extends Plugin {
                                             if (trCover.isEmpty()) trCover = albObj.optString("cover_big", "");
                                         }
 
+                                        String trRel = tr.optString("release_date", "").trim();
+                                        if (trRel.isEmpty() && albObj != null) {
+                                            trRel = albObj.optString("release_date", "").trim();
+                                        }
+
                                         JSONObject entry = new JSONObject();
                                         entry.put("id", "ext-spotify-dz-" + trId);
                                         entry.put("title", title);
@@ -2153,7 +2169,8 @@ public class MotionArtworkPlugin extends Plugin {
                                         entry.put("album", trAlbum.isEmpty() ? "Spotify" : trAlbum);
                                         entry.put("coverUrl", trCover);
                                         entry.put("durationSec", durSec);
-                                        entry.put("explicit", tr.optBoolean("explicit_lyrics", false));
+                                        if (!trRel.isEmpty()) entry.put("releaseDate", trRel);
+                                        entry.put("explicit", isDeezerTrackExplicit(tr));
                                         entry.put("source", "spotify");
                                         deezerTrackEntries.add(entry);
                                     }
@@ -2446,7 +2463,7 @@ public class MotionArtworkPlugin extends Plugin {
                             item.put("album", trAlbum);
                             item.put("coverUrl", trCover);
                             item.put("durationSec", tr.optInt("duration", 0));
-                            item.put("explicit", tr.optBoolean("explicit_lyrics", false));
+                            item.put("explicit", isDeezerTrackExplicit(tr));
                             if (fallbackReleaseDate != null && !fallbackReleaseDate.isEmpty()) {
                                 item.put("releaseDate", fallbackReleaseDate);
                             }

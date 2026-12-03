@@ -62,8 +62,11 @@ function stripFallbackDecorators(title: string): string {
 }
 
 const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
-  { key: "slowed", re: /\bslowed\b|\bslowed\s*\+?\s*reverb\b/i },
-  { key: "spedup", re: /\bsped\s*up\b|\bnightcore\b/i },
+  {
+    key: "slowed",
+    re: /\b(?:slowed(?:\s*[\+&/,_-]\s*reverb|\s+down|\s+version)?|slow\s*(?:[\+&/,_-]\s*reverb|\s+down|\s+version|\s+edit|\s+mix)|reverb|0\.[5-9]\d*x|chopped(?:\s*(?:&|and)\s*screwed)?|screwed|pitch\s*(?:down|shifted))\b|\(\s*slow\s*\)|\[\s*slow\s*\]|s\s+l\s+o\s+w(?:\s+e\s+d)?|اسلو|ریورب/i,
+  },
+  { key: "spedup", re: /\b(?:sped\s*up|speed\s*up|nightcore|1\.[1-9]\d*x|chipmunk)\b|اسپید\s*آپ/i },
   { key: "instrumental", re: /\binstrumental\b|\bkaraoke\b|بی\s*کلام|بیکلام|کارائوکه/i },
   { key: "8d", re: /\b8d\b/i },
   { key: "acoustic", re: /\bacoustic\b|آکوستیک|اکوستیک/i },
@@ -81,9 +84,18 @@ const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
   { key: "acapella", re: /\ba\s*capp?ella\b|آکاپلا/i },
 ];
 
+function normalizeForVersionDetection(title: string | null | undefined): string {
+  return (title || "")
+    .normalize("NFKC")
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[\u064A\u0649]/g, "ی")
+    .replace(/\u0643/g, "ک")
+    .replace(/[\u0622\u0623\u0625]/g, "ا");
+}
+
 export function extractTrackVersionTag(title: string | null | undefined): string {
-  const norm = normalizePersianChars(title || "");
-  if (!norm) return "";
+  const norm = normalizeForVersionDetection(title);
+  if (!norm.trim()) return "";
   const keys: string[] = [];
   for (const { key, re } of VERSION_QUALIFIER_PATTERNS) {
     if (re.test(norm)) {
@@ -94,8 +106,8 @@ export function extractTrackVersionTag(title: string | null | undefined): string
 }
 
 export function hasMismatchedVersionQualifier(targetTitle: string, candidateTitle: string): boolean {
-  const t = normalizePersianChars(targetTitle || "");
-  const c = normalizePersianChars(candidateTitle || "");
+  const t = normalizeForVersionDetection(targetTitle);
+  const c = normalizeForVersionDetection(candidateTitle);
   for (const { re } of VERSION_QUALIFIER_PATTERNS) {
     if (re.test(t) !== re.test(c)) {
       return true;

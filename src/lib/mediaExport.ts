@@ -105,6 +105,8 @@ function getMediaStorePluginNative(): {
     durationSec?: number;
   }>;
   cancelAudioDownload?: (options: { trackId: string }) => Promise<{ ok?: boolean }>;
+  saveCustomPlaylistsBackup?: (options: { playlistsJson: string }) => Promise<{ ok?: boolean }>;
+  getCustomPlaylistsBackup?: () => Promise<{ ok?: boolean; playlistsJson?: string }>;
   addListener?: (
     eventName: string,
     listenerFunc: (data: { trackId?: string; progress?: number; bytesDownloaded?: number; totalBytes?: number }) => void,
@@ -741,4 +743,30 @@ export async function exportTrackToDeviceStorage(
     method: "web-download",
     error: "Browser blocked or failed file download",
   };
+}
+
+export async function saveNativePlaylistsBackupJson(playlistsJson: string): Promise<boolean> {
+  if (!playlistsJson) return false;
+  try {
+    const plugin = getMediaStorePluginNative();
+    if (!plugin?.saveCustomPlaylistsBackup) return false;
+    const res = await plugin.saveCustomPlaylistsBackup({ playlistsJson });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function readNativePlaylistsBackupJson(): Promise<string | null> {
+  try {
+    const plugin = getMediaStorePluginNative();
+    if (!plugin?.getCustomPlaylistsBackup) return null;
+    const res = await plugin.getCustomPlaylistsBackup();
+    if (res?.ok && typeof res.playlistsJson === "string" && res.playlistsJson.trim()) {
+      return res.playlistsJson;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

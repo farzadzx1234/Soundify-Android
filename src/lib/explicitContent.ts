@@ -8,11 +8,13 @@
 
 import type { LyricLine, Track } from "./types";
 
-const CLEAN_OVERRIDE_REGEX = /\b(?:clean\s*(?:version|edit|mix)?|radio\s*edit|censored|edited\s*version)\b/i;
-const EXPLICIT_MARKER_REGEX = /(?:\[\s*e\s*\]|\(\s*explicit(?:\s+version|\s+lyrics)?\s*\)|\[\s*explicit(?:\s+version|\s+lyrics)?\s*\]|\bexplicit\s+(?:version|lyrics|mix)\b|\bparental\s+advisory\b|\buncensored\b)/i;
+const CLEAN_OVERRIDE_REGEX =
+  /\b(?:clean\s*(?:version|edit|mix|radio)?|radio\s*edit|censored|edited\s*version|kidz\s*bop)\b/i;
+const EXPLICIT_MARKER_REGEX =
+  /(?:\(\s*explicit(?:\s+(?:version|lyrics|mix|edition|audio))?\s*\)|\[\s*explicit(?:\s+(?:version|lyrics|mix|edition|audio))?\s*\]|\bexplicit\s+(?:version|lyrics|mix|edition|audio)\b|\bparental\s+advisory\b|\buncensored\b)/i;
 
 const EN_PROFANITY_REGEX =
-  /\b(?:fuck(?:ing|ed|er|ers|s)?|motherfuck(?:er|ers|ing|in)?|shit(?:ty|ting|s)?|bullshit|bitch(?:es|ing|y)?|nigga(?:s|z)?|nigger(?:s)?|asshole(?:s)?|pussy|pussies|cunt(?:s)?|whore(?:s)?|slut(?:s)?|dickhead(?:s)?|cocksucker(?:s)?)\b/i;
+  /\b(?:fuck(?:ing|ed|er|ers|s)?|motherfuck(?:er|ers|ing|in)?|bullshit|shit(?:ty|ting|s)?|bitch(?:es|ing|y)?|nigga(?:s|z)?|nigger(?:s)?|asshole(?:s)?|pussy|pussies|cunt(?:s)?|whore(?:s)?|slut(?:s)?|dickhead(?:s)?|cocksucker(?:s)?)\b/i;
 
 const FA_PROFANITY_REGEX =
   /(?:^|[\s،,.!?()\[\]"'«»])(?:کص(?:کش|خل|شعر|ننه|مادر|لیس)?|کس(?:کش|خل|شعر|ننه|مادر)?|کیر(?:م|ت|ش|ی|خر)?|جنده|کونی|مادرجنده|خارکص(?:ده)?|گایید(?:م|مت|ن|نش|ه)?|بگام|بگا|تخمی|حرومزاده|لاشی|پدرسگ|جاکش|دیوث)(?=$|[\s،,.!?()\[\]"'«»])/i;
@@ -32,8 +34,11 @@ export function detectTrackExplicit(
     return true;
   }
 
-  const meta = `${combinedTitle} ${track.album || ""} ${track.genre || ""}`;
-  if (EXPLICIT_MARKER_REGEX.test(meta)) {
+  // Respect explicit non-explicit classification from authoritative stores (Apple/Spotify/Deezer)
+  // unless the track title itself declares an explicit edition or overt profanity.
+  const explicitlyCleanFromSource = track.isExplicit === false || track.explicit === false;
+
+  if (EXPLICIT_MARKER_REGEX.test(combinedTitle)) {
     return true;
   }
 
@@ -41,7 +46,7 @@ export function detectTrackExplicit(
     return true;
   }
 
-  if (lyrics) {
+  if (lyrics && !explicitlyCleanFromSource) {
     const lyricText = Array.isArray(lyrics)
       ? lyrics.map((l) => l.text || "").join("\n")
       : String(lyrics);

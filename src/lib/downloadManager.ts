@@ -11,7 +11,11 @@ import {
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
 } from "./youtubeDirect";
-import { isMatchingExternalFallback } from "./externalFallbackMatcher";
+import {
+  extractTrackVersionTag,
+  hasMismatchedVersionQualifier,
+  isMatchingExternalFallback,
+} from "./externalFallbackMatcher";
 import { triggerHapticFeedback } from "./hapticFeedback";
 import { parseLrc } from "./lrc";
 import {
@@ -166,6 +170,9 @@ async function resolveProgressiveDownloadFallback(
   const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
   const query = `${cleanA || track.artistName || ""} ${cleanT || track.title || ""}`.trim();
   if (query.length < 2) return null;
+  const targetTitleForMatch = track.title || cleanT;
+  const targetArtistForMatch = cleanA || track.artistName || "";
+  const isCrossScriptTarget = /[\u0600-\u06FF]/.test(`${targetTitleForMatch} ${targetArtistForMatch}`);
   try {
     const candidates = (await searchYouTubeDirect(query, 8)) || [];
     const ordered: Track[] = [];
@@ -176,10 +183,11 @@ async function resolveProgressiveDownloadFallback(
       ordered.push(c);
     };
     for (const c of candidates) {
+      if (hasMismatchedVersionQualifier(targetTitleForMatch, c.title)) continue;
       if (
         isMatchingExternalFallback(
-          cleanT || track.title,
-          cleanA || track.artistName,
+          targetTitleForMatch,
+          targetArtistForMatch,
           c.title,
           c.artistName,
           track.durationSec,
@@ -189,9 +197,21 @@ async function resolveProgressiveDownloadFallback(
         addCandidate(c);
       }
     }
-    for (const c of candidates) {
-      if (c.durationSec <= 0 || (c.durationSec >= 25 && c.durationSec <= 660)) {
-        addCandidate(c);
+    // Only allow cross-script (e.g. Persian/Latin transliteration) fallback when strict matcher found nothing,
+    // and NEVER accept a remix/cover/mashup/live/slowed edition mismatch or large duration divergence.
+    if (ordered.length === 0 && isCrossScriptTarget) {
+      for (const c of candidates) {
+        if (hasMismatchedVersionQualifier(targetTitleForMatch, c.title)) continue;
+        if (
+          track.durationSec > 20 &&
+          c.durationSec > 20 &&
+          Math.abs(track.durationSec - c.durationSec) > 45
+        ) {
+          continue;
+        }
+        if (c.durationSec <= 0 || (c.durationSec >= 35 && c.durationSec <= 600)) {
+          addCandidate(c);
+        }
       }
     }
     for (const cand of ordered.slice(0, 3)) {
@@ -206,9 +226,40 @@ async function resolveProgressiveDownloadFallback(
         };
       }
     }
-    // If all YouTube candidates failed or only returned HLS, rescue via SoundCloud progressive stream.
-    const scCandidates = (await searchSoundCloudDirect(query, 6).catch(() => null)) || [];
-    for (const sc of scCandidates.slice(0, 3)) {
+    // If all YouTube candidates failed or only returned HLS, rescue via SoundCloud progressive stream (strictly matched only).
+    const scRawCandidates = (await searchSoundCloudDirect(query, 8).catch(() => null)) || [];
+    const scMatched: Track[] = [];
+    for (const sc of scRawCandidates) {
+      if (hasMismatchedVersionQualifier(targetTitleForMatch, sc.title)) continue;
+      if (
+        isMatchingExternalFallback(
+          targetTitleForMatch,
+          targetArtistForMatch,
+          sc.title,
+          sc.artistName,
+          track.durationSec,
+          sc.durationSec,
+        )
+      ) {
+        scMatched.push(sc);
+      }
+    }
+    if (scMatched.length === 0 && isCrossScriptTarget) {
+      for (const sc of scRawCandidates) {
+        if (hasMismatchedVersionQualifier(targetTitleForMatch, sc.title)) continue;
+        if (
+          track.durationSec > 20 &&
+          sc.durationSec > 20 &&
+          Math.abs(track.durationSec - sc.durationSec) > 45
+        ) {
+          continue;
+        }
+        if (sc.durationSec <= 0 || (sc.durationSec >= 35 && sc.durationSec <= 600)) {
+          scMatched.push(sc);
+        }
+      }
+    }
+    for (const sc of scMatched.slice(0, 3)) {
       const scUrl = extractCanonicalExternalUrl(sc.pageUrl || sc.audioUrl, sc.id);
       if (!scUrl) continue;
       const directSc = await resolveSoundCloudStreamDirect(scUrl, true).catch(() => null);
@@ -254,12 +305,14 @@ export function computeTrackDownloadFingerprints(
   track: Pick<Track, "title" | "artistName"> | null | undefined,
 ): string[] {
   if (!track) return [];
+  const versionTag = extractTrackVersionTag(track.title);
+  const versionSuffix = versionTag ? `#v:${versionTag}` : "";
   const results = new Set<string>();
   const addPair = (a: string, t: string) => {
     const normA = foldDownloadKeyPart(a);
     const normT = foldDownloadKeyPart(t);
     if (normA.length >= 2 && normT.length >= 2) {
-      results.add(`${normA}::${normT}`);
+      results.add(`${normA}::${normT}${versionSuffix}`);
     }
   };
   const primary = extractCleanTitleAndArtist(track.title || "", track.artistName || "");

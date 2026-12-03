@@ -41,6 +41,10 @@ describe("Soundify v1.0.19 Bug Fixes & UI Regression Suite", () => {
 
       expect(
         isMatchingExternalFallback("منم بلدم", "شایان یو", "شایان یو - منم بلدم (ریمیکس)", "SoundCloud"),
+      ).toBe(false);
+
+      expect(
+        isMatchingExternalFallback("منم بلدم (ریمیکس)", "شایان یو", "شایان یو - منم بلدم (ریمیکس)", "SoundCloud"),
       ).toBe(true);
     });
   });

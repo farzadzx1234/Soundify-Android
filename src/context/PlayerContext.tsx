@@ -30,7 +30,10 @@ import {
 } from "@/lib/networkResilience";
 import { findActiveLyricIndex, parseLrc } from "@/lib/lrc";
 import { convertPlainLyricsToLines, extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
-import { isMatchingExternalFallback } from "@/lib/externalFallbackMatcher";
+import {
+  hasMismatchedVersionQualifier,
+  isMatchingExternalFallback,
+} from "@/lib/externalFallbackMatcher";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
@@ -169,6 +172,9 @@ function isRelaxedMirrorMatch(
   targetDurationSec?: number,
   candidateDurationSec?: number,
 ): boolean {
+  if (hasMismatchedVersionQualifier(targetTitle, candidateTitle)) {
+    return false;
+  }
   if (isMatchingExternalFallback(targetTitle, targetArtist, candidateTitle, candidateArtist, targetDurationSec, candidateDurationSec)) {
     return true;
   }
@@ -203,7 +209,7 @@ function isRelaxedMirrorMatch(
 }
 
 const MIRROR_NOISE_RE =
-  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slowed|reverb|8d|sped\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer)\b|کارائوکه|کاور|تور|پشت\s*صحنه/i;
+  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slowed|reverb|8d|sped\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer|remix|rmx|mash\s*-?\s*up|bootleg|rework|cover|vip|lo-?fi|unplugged|live|concert)\b|کارائوکه|کاور|تور|پشت\s*صحنه|ریمیکس|رمیکس|مشاپ|اجرای\s*زنده/i;
 
 function pickCrossScriptMirrorCandidates<
   T extends { title: string; artistName?: string; durationSec?: number },
@@ -212,6 +218,7 @@ function pickCrossScriptMirrorCandidates<
   return candidates
     .filter((cand) => {
       if (!cand?.title) return false;
+      if (hasMismatchedVersionQualifier(targetTitle, cand.title)) return false;
       if (!allowNoise && MIRROR_NOISE_RE.test(cand.title)) return false;
       if (typeof cand.durationSec === "number" && cand.durationSec > 0) {
         if (cand.durationSec < 45 || cand.durationSec > 600) return false;

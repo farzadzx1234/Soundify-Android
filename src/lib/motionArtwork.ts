@@ -16,8 +16,11 @@ export const MOTION_ARTWORK_CHANGED_EVENT = "soundify-motion-artwork-changed";
 export interface MotionArtworkResult {
   found: boolean;
   url?: string;
+  fallbackUrl?: string;
+  portraitUrl?: string;
   source?: "tidal" | "apple" | "community";
   isHls?: boolean;
+  withAlbum?: boolean;
 }
 
 export interface ArtistReleaseItem {
@@ -60,6 +63,8 @@ interface MotionArtworkNativePlugin {
     ok?: boolean;
     found?: boolean;
     url?: string;
+    fallbackUrl?: string;
+    portraitUrl?: string;
     source?: "tidal" | "apple" | "community";
     isHls?: boolean;
   }>;
@@ -241,9 +246,10 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
     return { found: false };
   }
 
+  const hasAlbum = Boolean(track.album?.trim());
   const key = track.id || `${track.title.trim().toLowerCase()}|${track.artistName.trim().toLowerCase()}`;
   const cached = motionLruCache.get(key);
-  if (cached) {
+  if (cached && (cached.found || cached.withAlbum || !hasAlbum)) {
     setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, cached);
     return cached;
   }
@@ -268,10 +274,13 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
         ? {
             found: true,
             url: res.url,
+            fallbackUrl: res.fallbackUrl || undefined,
+            portraitUrl: res.portraitUrl || undefined,
             source: res.source === "apple" ? "apple" : res.source === "community" ? "community" : "tidal",
             isHls: Boolean(res.isHls),
+            withAlbum: hasAlbum,
           }
-        : { found: false };
+        : { found: false, withAlbum: hasAlbum };
     setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, normalized);
     return normalized;
   } catch {

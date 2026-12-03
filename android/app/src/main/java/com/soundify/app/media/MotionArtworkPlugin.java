@@ -30,6 +30,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -69,6 +70,8 @@ public class MotionArtworkPlugin extends Plugin {
     private static final String APPLE_WEB_BROWSE = "https://music.apple.com/us/browse";
     private static final String APPLE_WEB_NEW = "https://music.apple.com/us/new";
     private static final String APPLE_AMP_URL = "https://amp-api.music.apple.com/v1/catalog";
+    private static final String TIDAL_SEARCH_URL = "https://api.tidal.com/v1/search";
+    private static final String TIDAL_EMBED_TOKEN = "vNVdglQOjFJJGG2U";
     private static final String DEEZER_API_URL = "https://api.deezer.com";
     private static final String COMMUNITY_MANIFEST_URL = "https://vivimusicanvas.mkmdevilmi.workers.dev/canvas.json";
     private static final String ITUNES_SEARCH_URL = "https://itunes.apple.com/search";
@@ -79,7 +82,7 @@ public class MotionArtworkPlugin extends Plugin {
     private static final long TOKEN_RETRY_BACKOFF_MS = 30_000L;
     private static final long COMMUNITY_TTL_MS = 30L * 60L * 1000L;
     private static final long COMMUNITY_FAIL_RETRY_MS = 60_000L;
-    private static final int MIN_APPLE_SCORE = 12;
+    private static final int MIN_APPLE_SCORE = 20;
     private static final int CACHE_CAPACITY = 64;
     private static final int ARTIST_CACHE_CAPACITY = 32;
     private static final int ARTIST_PROFILE_CACHE_CAPACITY = 32;
@@ -111,6 +114,10 @@ public class MotionArtworkPlugin extends Plugin {
         "(?:motionArtistSquare1x1|motionArtistWide16x9|motionArtistFullscreen16x9).{0,600}?(https://[^\"\\\\\\s]+\\.m3u8)",
         Pattern.DOTALL
     );
+    private static final Pattern STRICT_EDITION_PATTERN = Pattern.compile(
+        "\\b(?:remix|rmx|cover|slowed|sped\\s*up|nightcore|8d|instrumental|karaoke|acoustic|live|concert|mashup|bootleg|rework|vip|lo-?fi|unplugged|acapella)\\b|ریمیکس|رمیکس|کاور|اکوستیک|کارائوکه|اجرای\\s*زنده",
+        Pattern.CASE_INSENSITIVE
+    );
 
     private static final String[] EDITION_WORDS = new String[] {
         "deluxe", "expanded", "remastered", "remix", "version", "edit", "mix", "bonus"
@@ -121,6 +128,9 @@ public class MotionArtworkPlugin extends Plugin {
     };
     private static final String[] TRACK_VIDEO_KEYS = new String[] {
         "motionDetailSquare", "motionSquareVideo1x1", "motionDetailRaw", "motionDetailTall", "motionTallVideo3x4"
+    };
+    private static final String[] TRACK_PORTRAIT_KEYS = new String[] {
+        "motionDetailTall", "motionTallVideo3x4", "motionDetailSquare", "motionSquareVideo1x1"
     };
     private static final String[] ARTIST_VIDEO_KEYS = new String[] {
         "motionArtistSquare1x1",
@@ -134,14 +144,30 @@ public class MotionArtworkPlugin extends Plugin {
     private static final class CacheEntry {
         final boolean found;
         final String url;
+        final String fallbackUrl;
+        final String portraitUrl;
         final String source;
         final boolean isHls;
         final boolean withAlbum;
 
         CacheEntry(boolean found, String url, String source, boolean isHls, boolean withAlbum) {
+            this(found, url, "", "", source, isHls, withAlbum);
+        }
+
+        CacheEntry(
+            boolean found,
+            String url,
+            String fallbackUrl,
+            String portraitUrl,
+            String source,
+            boolean isHls,
+            boolean withAlbum
+        ) {
             this.found = found;
-            this.url = url;
-            this.source = source;
+            this.url = url != null ? url : "";
+            this.fallbackUrl = fallbackUrl != null ? fallbackUrl : "";
+            this.portraitUrl = portraitUrl != null ? portraitUrl : "";
+            this.source = source != null ? source : "";
             this.isHls = isHls;
             this.withAlbum = withAlbum;
         }
@@ -429,10 +455,90 @@ public class MotionArtworkPlugin extends Plugin {
 
     private static String normalizeForMatch(String raw) {
         if (raw == null) return "";
-        String s = cleanQueryNoise(raw).toLowerCase(Locale.ROOT);
-        s = s.replace('\u200c', ' ');
-        s = s.replaceAll("[^\\p{L}\\p{Nd}\\s]", " ");
+        String cleaned = cleanQueryNoise(raw)
+            .replace('\u200c', ' ')
+            .replace('\u064A', '\u06CC')
+            .replace('\u0649', '\u06CC')
+            .replace('\u0643', '\u06A9')
+            .replace('\u0622', '\u0627')
+            .replace('\u0623', '\u0627')
+            .replace('\u0625', '\u0627')
+            .replace('\u0131', 'i')
+            .replace('\u0130', 'i')
+            .replace('\u015F', 's')
+            .replace('\u015E', 's')
+            .replace('\u011F', 'g')
+            .replace('\u011E', 'g')
+            .replace('\u00FC', 'u')
+            .replace('\u00DC', 'u')
+            .replace('\u00F6', 'o')
+            .replace('\u00D6', 'o')
+            .replace('\u00E7', 'c')
+            .replace('\u00C7', 'c');
+        String decomposed = Normalizer.normalize(cleaned, Normalizer.Form.NFD)
+            .replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        String s = decomposed.toLowerCase(Locale.ROOT)
+            .replaceAll("[^\\p{L}\\p{Nd}\\s]", " ");
         return s.replaceAll("\\s+", " ").trim();
+    }
+
+    private static boolean hasMismatchedStrictEdition(String wantTitle, String gotTitle) {
+        if (wantTitle == null || gotTitle == null) return false;
+        Matcher mw = STRICT_EDITION_PATTERN.matcher(wantTitle);
+        Matcher mg = STRICT_EDITION_PATTERN.matcher(gotTitle);
+        Set<String> wantTags = new HashSet<>();
+        while (mw.find()) wantTags.add(mw.group().toLowerCase(Locale.ROOT).trim());
+        Set<String> gotTags = new HashSet<>();
+        while (mg.find()) gotTags.add(mg.group().toLowerCase(Locale.ROOT).trim());
+        return !wantTags.equals(gotTags);
+    }
+
+    private static boolean isGenericAlbumLabel(String album) {
+        String norm = normalizeForMatch(album);
+        return norm.isEmpty()
+            || norm.equals("single")
+            || norm.equals("album")
+            || norm.equals("youtube audio")
+            || norm.equals("soundcloud")
+            || norm.equals("apple music")
+            || norm.equals("deezer")
+            || norm.equals("تک اهنگ")
+            || norm.equals("تکآهنگ");
+    }
+
+    private static boolean matchesStrictCanvasTrack(
+        String wantTitle,
+        String wantArtist,
+        String wantAlbum,
+        String gotTitle,
+        String gotArtist,
+        String gotAlbum
+    ) {
+        if (gotTitle == null || gotTitle.trim().isEmpty() || wantTitle == null || wantTitle.trim().isEmpty()) {
+            return false;
+        }
+        if (hasMismatchedStrictEdition(wantTitle, gotTitle)) {
+            return false;
+        }
+        String wtNorm = normalizeForMatch(stripLeadingArtist(wantTitle, wantArtist));
+        String gtNorm = normalizeForMatch(stripLeadingArtist(gotTitle, wantArtist));
+        if (wtNorm.isEmpty() || !wtNorm.equals(gtNorm)) {
+            return false;
+        }
+        if (wantArtist != null && !wantArtist.trim().isEmpty()) {
+            if (gotArtist == null || gotArtist.trim().isEmpty()) return false;
+            if (!isArtistMatchWithTitleFallback(wantArtist, splitArtists(gotArtist), gotTitle)) {
+                return false;
+            }
+        }
+        if (!isGenericAlbumLabel(wantAlbum) && !isGenericAlbumLabel(gotAlbum)) {
+            String wa = normalizeForMatch(wantAlbum);
+            String ga = normalizeForMatch(gotAlbum);
+            if (!wa.equals(ga) && !ga.startsWith(wa + " deluxe") && !wa.startsWith(ga + " deluxe")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<String> splitArtists(String rawArtist) {
@@ -529,6 +635,7 @@ public class MotionArtworkPlugin extends Plugin {
         String hitAlbum = albumIsSelf ? hitName : attrs.optString("albumName", "");
 
         if (isCompilation(hitName) || isCompilation(hitAlbum)) return null;
+        if (hasMismatchedStrictEdition(wantTitle, hitName)) return null;
 
         List<String> credited = splitArtists(hitArtist);
         if (!isArtistMatchWithTitleFallback(wantArtist, credited, hitName)) return null;
@@ -918,6 +1025,7 @@ public class MotionArtworkPlugin extends Plugin {
             }
             if (variantBody == null || variantBody.isEmpty()) return null;
 
+            boolean hasByteRange = variantBody.contains("#EXT-X-BYTERANGE:");
             String initUrl = null;
             Matcher mapM = HLS_MAP_URI_PATTERN.matcher(variantBody);
             if (mapM.find()) {
@@ -944,16 +1052,17 @@ public class MotionArtworkPlugin extends Plugin {
                 return null;
             }
 
-            // Fast path: Apple Music CMAF editorialVideo almost always ships as a single self-contained progressive `.mp4`
-            // referenced via byte-ranges. Returning the direct HTTPS `.mp4` URL lets WebView <video> stream immediately!
+            // Fast path ONLY when the segment itself is a standalone self-contained .mp4
+            // (no separate init.mp4 #EXT-X-MAP or initUrl points to the same self-contained .mp4).
             if (uniqueMediaUrls.size() == 1) {
                 String singleUrl = uniqueMediaUrls.iterator().next();
-                if (singleUrl.toLowerCase(Locale.ROOT).contains(".mp4")) {
+                if (singleUrl.toLowerCase(Locale.ROOT).contains(".mp4")
+                    && (initUrl == null || initUrl.equals(singleUrl))) {
                     return singleUrl;
                 }
             }
 
-            if (ctx == null) return null;
+            if (ctx == null || hasByteRange) return null;
             File motionDir = new File(ctx.getCacheDir(), "motion_art");
             if (!motionDir.exists() && !motionDir.mkdirs()) {
                 return null;
@@ -1031,9 +1140,23 @@ public class MotionArtworkPlugin extends Plugin {
         return null;
     }
 
+    private static String resolveValidStorefront(boolean fallbackUs) {
+        if (fallbackUs) return "us";
+        try {
+            String cc = Locale.getDefault().getCountry();
+            if (cc != null && cc.length() == 2 && !cc.equalsIgnoreCase("IR")) {
+                return cc.toLowerCase(Locale.ROOT);
+            }
+        } catch (Throwable ignored) {}
+        return "us";
+    }
+
     private static CacheEntry searchAppleMusic(Context ctx, String title, String artist, String album, boolean[] anyProviderResponded) {
         String bearer = getAppleWebToken(ctx);
         if (bearer == null || bearer.isEmpty()) return null;
+
+        String primarySf = resolveValidStorefront(false);
+        String[] storefronts = "us".equals(primarySf) ? new String[] { "us" } : new String[] { primarySf, "us" };
 
         try {
             StringBuilder term = new StringBuilder();
@@ -1045,94 +1168,182 @@ public class MotionArtworkPlugin extends Plugin {
                 term.append(' ').append(album.trim());
             }
 
-            String url = APPLE_AMP_URL + "/us/search"
-                + "?term=" + URLEncoder.encode(term.toString().trim(), "UTF-8")
-                + "&types=songs&limit=10&extend=editorialVideo&include=albums";
-
             Map<String, String> headers = new HashMap<>();
             headers.put("Authorization", "Bearer " + bearer);
             headers.put("Origin", "https://music.apple.com");
             headers.put("Referer", "https://music.apple.com/");
             headers.put("User-Agent", CANVAS_UA);
 
-            String body;
-            try {
-                body = httpGet(url, headers, 5000, 8000);
-            } catch (Exception e) {
-                if ("HTTP_401".equals(e.getMessage())) {
-                    synchronized (MotionArtworkPlugin.class) {
-                        rejectedAppleTokens.add(bearer);
-                        if (bearer.equals(cachedAppleToken)) {
-                            cachedAppleToken = null;
-                            appleTokenExpiresAtMs = 0L;
-                            clearAppleJwtInPrefs(ctx);
+            boolean hasAlbum = album != null && !album.trim().isEmpty();
+
+            for (String sf : storefronts) {
+                String url = APPLE_AMP_URL + "/" + sf + "/search"
+                    + "?term=" + URLEncoder.encode(term.toString().trim(), "UTF-8")
+                    + "&types=songs&limit=10&extend=editorialVideo&include=albums";
+
+                String body;
+                try {
+                    body = httpGet(url, headers, 5000, 8000);
+                } catch (Exception e) {
+                    if ("HTTP_401".equals(e.getMessage())) {
+                        synchronized (MotionArtworkPlugin.class) {
+                            rejectedAppleTokens.add(bearer);
+                            if (bearer.equals(cachedAppleToken)) {
+                                cachedAppleToken = null;
+                                appleTokenExpiresAtMs = 0L;
+                                clearAppleJwtInPrefs(ctx);
+                            }
                         }
+                        return null;
+                    }
+                    continue;
+                }
+                if (body == null || body.isEmpty()) continue;
+                anyProviderResponded[0] = true;
+
+                JSONObject root = new JSONObject(body);
+                JSONObject results = root.optJSONObject("results");
+                JSONObject songs = results != null ? results.optJSONObject("songs") : null;
+                JSONArray data = songs != null ? songs.optJSONArray("data") : null;
+                if (data == null || data.length() == 0) continue;
+
+                List<Map.Entry<Integer, JSONObject>> ranked = new ArrayList<>();
+                for (int i = 0; i < data.length(); i++) {
+                    JSONObject song = data.optJSONObject(i);
+                    if (song == null) continue;
+                    Integer sc = scoreAppleHit(song, title, artist, album, false);
+                    if (sc != null) {
+                        ranked.add(new HashMap.SimpleEntry<>(sc, song));
                     }
                 }
-                return null;
+                ranked.sort((a, b) -> Integer.compare(b.getKey(), a.getKey()));
+
+                Set<String> triedAlbums = new HashSet<>();
+                for (Map.Entry<Integer, JSONObject> cand : ranked) {
+                    if (cand.getKey() < MIN_APPLE_SCORE) break;
+                    JSONObject song = cand.getValue();
+                    JSONObject attrs = song.optJSONObject("attributes");
+                    if (attrs == null) continue;
+
+                    String hitName = attrs.optString("name", "");
+                    String hitArtist = attrs.optString("artistName", "");
+                    String hitAlbum = attrs.optString("albumName", "");
+                    if (!matchesStrictCanvasTrack(title, artist, album, hitName, hitArtist, hitAlbum)) {
+                        continue;
+                    }
+
+                    JSONObject inlineVideo = attrs.optJSONObject("editorialVideo");
+                    String directVideo = extractEditorialVideoUrl(inlineVideo, TRACK_VIDEO_KEYS);
+                    if (directVideo != null) {
+                        String resolvedMp4 = assembleAppleHlsToLocalMp4(ctx, directVideo);
+                        if (resolvedMp4 != null) {
+                            String tallRaw = extractEditorialVideoUrl(inlineVideo, TRACK_PORTRAIT_KEYS);
+                            String tallMp4 = (tallRaw != null && !tallRaw.equals(directVideo))
+                                ? assembleAppleHlsToLocalMp4(ctx, tallRaw)
+                                : "";
+                            if (tallMp4 == null) tallMp4 = "";
+                            String fallbackMp4 = !tallMp4.isEmpty() ? tallMp4 : "";
+                            return new CacheEntry(true, resolvedMp4, fallbackMp4, tallMp4, "apple", false, hasAlbum);
+                        }
+                    }
+
+                    String albumId = extractAlbumId(song);
+                    if (albumId == null || !triedAlbums.add(albumId)) continue;
+                    if (triedAlbums.size() > 3) break;
+
+                    try {
+                        String albumUrl = APPLE_AMP_URL + "/" + sf + "/albums/" + albumId + "?extend=editorialVideo";
+                        String albumBody = httpGet(albumUrl, headers, 5000, 8000);
+                        if (albumBody == null || albumBody.isEmpty()) continue;
+                        JSONObject albRoot = new JSONObject(albumBody);
+                        JSONArray albArr = albRoot.optJSONArray("data");
+                        JSONObject albObj = (albArr != null && albArr.length() > 0) ? albArr.optJSONObject(0) : null;
+                        JSONObject albAttrs = albObj != null ? albObj.optJSONObject("attributes") : null;
+                        String albumName = albAttrs != null ? albAttrs.optString("name", "") : "";
+                        if (isCompilation(albumName)) continue;
+
+                        JSONObject albVideo = albAttrs != null ? albAttrs.optJSONObject("editorialVideo") : null;
+                        String videoUrl = extractEditorialVideoUrl(albVideo, TRACK_VIDEO_KEYS);
+                        if (videoUrl != null) {
+                            String resolvedMp4 = assembleAppleHlsToLocalMp4(ctx, videoUrl);
+                            if (resolvedMp4 != null) {
+                                String tallRaw = extractEditorialVideoUrl(albVideo, TRACK_PORTRAIT_KEYS);
+                                String tallMp4 = (tallRaw != null && !tallRaw.equals(videoUrl))
+                                    ? assembleAppleHlsToLocalMp4(ctx, tallRaw)
+                                    : "";
+                                if (tallMp4 == null) tallMp4 = "";
+                                String fallbackMp4 = !tallMp4.isEmpty() ? tallMp4 : "";
+                                return new CacheEntry(true, resolvedMp4, fallbackMp4, tallMp4, "apple", false, hasAlbum);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
             }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static CacheEntry searchTidal(String title, String artist, String album, boolean[] anyProviderResponded) {
+        try {
+            String cc = resolveValidStorefront(false).toUpperCase(Locale.US);
+            StringBuilder q = new StringBuilder();
+            if (album != null && !album.trim().isEmpty() && !isGenericAlbumLabel(album)) {
+                q.append(album.trim()).append(' ');
+            }
+            q.append(artist).append(' ').append(title);
+
+            String url = TIDAL_SEARCH_URL
+                + "?query=" + URLEncoder.encode(q.toString().trim(), "UTF-8")
+                + "&limit=10&types=TRACKS&countryCode=" + URLEncoder.encode(cc, "UTF-8");
+
+            Map<String, String> headers = new HashMap<>();
+            headers.put("X-Tidal-Token", TIDAL_EMBED_TOKEN);
+            headers.put("User-Agent", CANVAS_UA);
+
+            String body = httpGet(url, headers, 4500, 6500);
             if (body == null || body.isEmpty()) return null;
             anyProviderResponded[0] = true;
 
             JSONObject root = new JSONObject(body);
-            JSONObject results = root.optJSONObject("results");
-            JSONObject songs = results != null ? results.optJSONObject("songs") : null;
-            JSONArray data = songs != null ? songs.optJSONArray("data") : null;
-            if (data == null || data.length() == 0) return null;
-
-            List<Map.Entry<Integer, JSONObject>> ranked = new ArrayList<>();
-            for (int i = 0; i < data.length(); i++) {
-                JSONObject song = data.optJSONObject(i);
-                if (song == null) continue;
-                Integer sc = scoreAppleHit(song, title, artist, album, false);
-                if (sc != null) {
-                    ranked.add(new HashMap.SimpleEntry<>(sc, song));
-                }
-            }
-            ranked.sort((a, b) -> Integer.compare(b.getKey(), a.getKey()));
+            JSONObject tracksObj = root.optJSONObject("tracks");
+            JSONArray items = tracksObj != null ? tracksObj.optJSONArray("items") : null;
+            if (items == null || items.length() == 0) return null;
 
             boolean hasAlbum = album != null && !album.trim().isEmpty();
-            Set<String> triedAlbums = new HashSet<>();
-            for (Map.Entry<Integer, JSONObject> cand : ranked) {
-                if (cand.getKey() < MIN_APPLE_SCORE) break;
-                JSONObject song = cand.getValue();
-                JSONObject attrs = song.optJSONObject("attributes");
-                if (attrs == null) continue;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject tr = items.optJSONObject(i);
+                if (tr == null) continue;
+                String hitTitle = tr.optString("title", "").trim();
+                if (hitTitle.isEmpty()) continue;
 
-                String directVideo = extractEditorialVideoUrl(attrs.optJSONObject("editorialVideo"), TRACK_VIDEO_KEYS);
-                if (directVideo != null) {
-                    String resolvedMp4 = assembleAppleHlsToLocalMp4(ctx, directVideo);
-                    if (resolvedMp4 != null) {
-                        return new CacheEntry(true, resolvedMp4, "apple", false, hasAlbum);
-                    }
-                }
-
-                String albumId = extractAlbumId(song);
-                if (albumId == null || !triedAlbums.add(albumId)) continue;
-                if (triedAlbums.size() > 3) break;
-
-                try {
-                    String albumUrl = APPLE_AMP_URL + "/us/albums/" + albumId + "?extend=editorialVideo";
-                    String albumBody = httpGet(albumUrl, headers, 5000, 8000);
-                    if (albumBody == null || albumBody.isEmpty()) continue;
-                    JSONObject albRoot = new JSONObject(albumBody);
-                    JSONArray albArr = albRoot.optJSONArray("data");
-                    JSONObject albObj = (albArr != null && albArr.length() > 0) ? albArr.optJSONObject(0) : null;
-                    JSONObject albAttrs = albObj != null ? albObj.optJSONObject("attributes") : null;
-                    String albumName = albAttrs != null ? albAttrs.optString("name", "") : "";
-                    if (isCompilation(albumName)) continue;
-
-                    String videoUrl = extractEditorialVideoUrl(
-                        albAttrs != null ? albAttrs.optJSONObject("editorialVideo") : null,
-                        TRACK_VIDEO_KEYS
-                    );
-                    if (videoUrl != null) {
-                        String resolvedMp4 = assembleAppleHlsToLocalMp4(ctx, videoUrl);
-                        if (resolvedMp4 != null) {
-                            return new CacheEntry(true, resolvedMp4, "apple", false, hasAlbum);
+                JSONArray artistsArr = tr.optJSONArray("artists");
+                StringBuilder artistSb = new StringBuilder();
+                if (artistsArr != null) {
+                    for (int j = 0; j < artistsArr.length(); j++) {
+                        JSONObject aObj = artistsArr.optJSONObject(j);
+                        String aName = aObj != null ? aObj.optString("name", "").trim() : "";
+                        if (!aName.isEmpty()) {
+                            if (artistSb.length() > 0) artistSb.append(", ");
+                            artistSb.append(aName);
                         }
                     }
-                } catch (Throwable ignored) {}
+                }
+                String hitArtist = artistSb.toString();
+                JSONObject albObj = tr.optJSONObject("album");
+                String hitAlbum = albObj != null ? albObj.optString("title", "").trim() : "";
+
+                if (!matchesStrictCanvasTrack(title, artist, album, hitTitle, hitArtist, hitAlbum)) {
+                    continue;
+                }
+
+                String videoCover = albObj != null ? albObj.optString("videoCover", "").trim() : "";
+                if (videoCover.isEmpty() || "null".equalsIgnoreCase(videoCover)) continue;
+                String[] parts = videoCover.split("-");
+                if (parts.length != 5) continue;
+                String videoUrl = "https://resources.tidal.com/videos/"
+                    + parts[0] + "/" + parts[1] + "/" + parts[2] + "/" + parts[3] + "/" + parts[4]
+                    + "/1280x1280.mp4";
+                return new CacheEntry(true, videoUrl, "", "", "tidal", false, hasAlbum);
             }
         } catch (Throwable ignored) {}
         return null;
@@ -1196,22 +1407,19 @@ public class MotionArtworkPlugin extends Plugin {
         List<CommunityEntry> index = getCommunityManifest(anyProviderResponded);
         if (index.isEmpty()) return null;
 
-        String wantTitle = normalizeForMatch(title);
-        String wantArtist = normalizeForMatch(artist);
-        String wantAlbum = album != null ? normalizeForMatch(album) : "";
-        boolean hasAlbum = !wantAlbum.isEmpty();
+        boolean hasAlbum = album != null && !album.trim().isEmpty();
 
         for (CommunityEntry entry : index) {
-            if (!containsMatch(wantTitle, entry.songNorm)) continue;
-            if (!containsMatch(wantArtist, entry.artistNorm)) continue;
-            if (!entry.albumNorm.isEmpty() && hasAlbum && !entry.albumNorm.equals(wantAlbum)) continue;
+            if (!matchesStrictCanvasTrack(title, artist, album, entry.song, entry.artist, entry.album)) {
+                continue;
+            }
 
             String resolvedUrl = entry.url;
             if (resolvedUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
                 resolvedUrl = assembleAppleHlsToLocalMp4(ctx, resolvedUrl);
             }
             if (resolvedUrl != null && !resolvedUrl.isEmpty()) {
-                return new CacheEntry(true, resolvedUrl, "community", false, hasAlbum);
+                return new CacheEntry(true, resolvedUrl, "", "", "community", false, hasAlbum);
             }
         }
         return null;
@@ -1431,6 +1639,8 @@ public class MotionArtworkPlugin extends Plugin {
                 hit.put("found", cached.found);
                 if (cached.found) {
                     hit.put("url", cached.url);
+                    if (!cached.fallbackUrl.isEmpty()) hit.put("fallbackUrl", cached.fallbackUrl);
+                    if (!cached.portraitUrl.isEmpty()) hit.put("portraitUrl", cached.portraitUrl);
                     hit.put("source", cached.source);
                     hit.put("isHls", cached.isHls);
                 }
@@ -1442,9 +1652,12 @@ public class MotionArtworkPlugin extends Plugin {
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         IO_EXECUTOR.execute(() -> {
             boolean[] anyProviderResponded = new boolean[] { false };
-            CacheEntry entry = searchCommunityCanvas(appCtx, title, artist, album, anyProviderResponded);
+            CacheEntry entry = searchAppleMusic(appCtx, title, artist, album, anyProviderResponded);
             if (entry == null) {
-                entry = searchAppleMusic(appCtx, title, artist, album, anyProviderResponded);
+                entry = searchTidal(title, artist, album, anyProviderResponded);
+            }
+            if (entry == null) {
+                entry = searchCommunityCanvas(appCtx, title, artist, album, anyProviderResponded);
             }
 
             if (entry != null) {
@@ -1465,6 +1678,8 @@ public class MotionArtworkPlugin extends Plugin {
             ret.put("found", entry.found);
             if (entry.found) {
                 ret.put("url", entry.url);
+                if (!entry.fallbackUrl.isEmpty()) ret.put("fallbackUrl", entry.fallbackUrl);
+                if (!entry.portraitUrl.isEmpty()) ret.put("portraitUrl", entry.portraitUrl);
                 ret.put("source", entry.source);
                 ret.put("isHls", entry.isHls);
             }

@@ -35,14 +35,14 @@ describe("v1.1.31 Fixes: Reliable YouTube/Spotify Play & Download and Zero Pause
     expect(dlSrc).toContain("invalidateSpotifyStreamCache");
     expect(dlSrc).toContain("if (!nativeRes && directYtId)");
     expect(dlSrc).toContain("ordered.slice(0, 3)");
-    expect(dlSrc).toContain("searchSoundCloudDirect(query, 6)");
+    expect(dlSrc).toContain("searchSoundCloudDirect(query, 8)");
   });
 
   it("3. api.ts & MotionArtworkPlugin verify Spotify match playability and fallback cleanly via SoundCloud & oEmbed", () => {
     const apiSrc = fs.readFileSync(path.resolve(__dirname, "../lib/api.ts"), "utf8");
     expect(apiSrc).toContain("export function invalidateSpotifyStreamCache");
     expect(apiSrc).toContain("for (const cand of rankedCandidates.slice(0, 3))");
-    expect(apiSrc).toContain("const scMirrors = await searchSoundCloudDirect(query, 4);");
+    expect(apiSrc).toContain("const scMirrors = await searchSoundCloudDirect(query, 6);");
 
     const maJava = fs.readFileSync(
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/MotionArtworkPlugin.java"),

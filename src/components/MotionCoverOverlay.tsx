@@ -13,6 +13,7 @@ interface MotionCoverOverlayProps {
   track: Track | null;
   active: boolean;
   playing?: boolean;
+  preferPortrait?: boolean;
   className?: string;
 }
 
@@ -40,11 +41,13 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   track,
   active,
   playing,
+  preferPortrait = false,
   className = "",
 }: MotionCoverOverlayProps) {
   const enabled = useMotionArtworkEnabled();
   const [inForeground, setInForeground] = useState<boolean>(() => isAppInForeground());
-  const [resolved, setResolved] = useState<{ trackId: string; url: string } | null>(null);
+  const [resolved, setResolved] = useState<{ trackId: string; candidates: string[] } | null>(null);
+  const [candidateIdx, setCandidateIdx] = useState<{ trackId: string; idx: number }>({ trackId: "", idx: 0 });
   const [playingTrackId, setPlayingTrackId] = useState<string>("");
   const [failedTrackId, setFailedTrackId] = useState<string>("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -65,6 +68,14 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const trackTitle = track?.title || "";
   const trackArtist = track?.artistName || "";
   const trackAlbum = track?.album || "";
+
+  // Reset transient error & candidate failover state whenever the active overlay reopens or track changes
+  useEffect(() => {
+    if (!trackId) return;
+    setCandidateIdx({ trackId, idx: 0 });
+    setFailedTrackId((prev) => (prev === trackId ? "" : prev));
+  }, [trackId, active]);
+
   const shouldLoad = Boolean(track && trackId && active && enabled && inForeground && failedTrackId !== trackId);
   const shouldPlay = Boolean(shouldLoad && (playing ?? active));
 
@@ -80,17 +91,28 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       } as Track).then((res) => {
         if (!alive) return;
         if (res.found && res.url) {
-          setResolved({ trackId, url: res.url });
+          const ordered = preferPortrait
+            ? [res.portraitUrl, res.url, res.fallbackUrl]
+            : [res.url, res.fallbackUrl, res.portraitUrl];
+          const candidates = Array.from(
+            new Set(ordered.filter((u): u is string => typeof u === "string" && u.trim().length > 0)),
+          );
+          if (candidates.length > 0) {
+            setResolved({ trackId, candidates });
+            setCandidateIdx({ trackId, idx: 0 });
+          }
         }
       });
-    }, 120);
+    }, 100);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [shouldLoad, trackId, trackTitle, trackArtist, trackAlbum]);
+  }, [shouldLoad, trackId, trackTitle, trackArtist, trackAlbum, preferPortrait]);
 
-  const videoUrl = shouldLoad && resolved?.trackId === trackId ? resolved.url : "";
+  const activeCandidates = shouldLoad && resolved?.trackId === trackId ? resolved.candidates : [];
+  const activeIdx = candidateIdx.trackId === trackId ? candidateIdx.idx : 0;
+  const videoUrl = activeCandidates[activeIdx] || "";
   const isVideoReady = Boolean(videoUrl && playingTrackId === trackId);
 
   useEffect(() => {
@@ -99,7 +121,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
 
   const markReadyIfRendering = useCallback(
     (el: HTMLVideoElement) => {
-      if (playingTrackId !== trackId && el.videoWidth > 0 && el.currentTime > 0) {
+      if (playingTrackId !== trackId && el.readyState >= 2 && el.videoWidth > 0 && el.currentTime > 0) {
         setPlayingTrackId(trackId);
       }
     },
@@ -121,13 +143,21 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       playsInline
       preload="auto"
       aria-hidden="true"
-      onLoadedData={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
+      onLoadedData={(e) => {
+        ensureMutedAndPlay(e.currentTarget, shouldPlay);
+        markReadyIfRendering(e.currentTarget);
+      }}
       onCanPlay={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
+      onCanPlayThrough={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
       onPlaying={() => setPlayingTrackId(trackId)}
       onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget)}
       onError={() => {
-        setFailedTrackId(trackId);
         setPlayingTrackId("");
+        if (activeIdx + 1 < activeCandidates.length) {
+          setCandidateIdx({ trackId, idx: activeIdx + 1 });
+        } else {
+          setFailedTrackId(trackId);
+        }
       }}
       className={`pointer-events-none absolute inset-0 z-[2] h-full w-full object-cover transition-opacity duration-500 ${
         isVideoReady ? "opacity-100" : "opacity-0"

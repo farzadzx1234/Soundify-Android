@@ -1694,6 +1694,7 @@ export function LiquidGlassNowPlaying() {
                         track={currentTrack}
                         active={expanded && mobileTab === "hero"}
                         playing={isPlaying}
+                        preferPortrait
                       />
                     </div>
                     {/* Deep top/bottom ambient dissolve so covers melt seamlessly into controls */}

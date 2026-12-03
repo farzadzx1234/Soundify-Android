@@ -64,15 +64,38 @@ function stripFallbackDecorators(title: string): string {
 const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
   { key: "slowed", re: /\bslowed\b|\bslowed\s*\+?\s*reverb\b/i },
   { key: "spedup", re: /\bsped\s*up\b|\bnightcore\b/i },
-  { key: "instrumental", re: /\binstrumental\b|\bkaraoke\b/i },
+  { key: "instrumental", re: /\binstrumental\b|\bkaraoke\b|بی\s*کلام|بیکلام|کارائوکه/i },
   { key: "8d", re: /\b8d\b/i },
-  { key: "acoustic", re: /\bacoustic\b/i },
-  { key: "live", re: /\blive\b|\bconcert\b/i },
+  { key: "acoustic", re: /\bacoustic\b|آکوستیک|اکوستیک/i },
+  { key: "live", re: /\blive\b|\bconcert\b|اجرای\s*زنده|کنسرت/i },
+  {
+    key: "remix",
+    re: /\b(?:remix|rmx|rework|bootleg|flip)\b|\b(?:dj|club|dance|house|techno|trap|drill|dubstep|electro|deep\s*house|extended)\s*(?:remix|mix|edit)\b|ریمیکس|رمیکس/i,
+  },
+  { key: "cover", re: /\b(?:cover|tribute)\b|کاور/i },
+  { key: "mashup", re: /\bmash\s*-?\s*up\b|مشاپ|مش\s*آپ/i },
+  { key: "vip", re: /\bvip\s*(?:mix|remix|edit)?\b/i },
+  { key: "extended", re: /\bextended\s*(?:mix|version|edit)\b/i },
+  { key: "lofi", re: /\blo-?fi\b/i },
+  { key: "unplugged", re: /\bunplugged\b/i },
+  { key: "acapella", re: /\ba\s*capp?ella\b|آکاپلا/i },
 ];
 
-function hasMismatchedVersionQualifier(targetTitle: string, candidateTitle: string): boolean {
-  const t = targetTitle || "";
-  const c = candidateTitle || "";
+export function extractTrackVersionTag(title: string | null | undefined): string {
+  const norm = normalizePersianChars(title || "");
+  if (!norm) return "";
+  const keys: string[] = [];
+  for (const { key, re } of VERSION_QUALIFIER_PATTERNS) {
+    if (re.test(norm)) {
+      keys.push(key);
+    }
+  }
+  return keys.join("+");
+}
+
+export function hasMismatchedVersionQualifier(targetTitle: string, candidateTitle: string): boolean {
+  const t = normalizePersianChars(targetTitle || "");
+  const c = normalizePersianChars(candidateTitle || "");
   for (const { re } of VERSION_QUALIFIER_PATTERNS) {
     if (re.test(t) !== re.test(c)) {
       return true;
@@ -263,11 +286,10 @@ export function isMatchingExternalFallback(
     if (cSet.has(w)) overlap++;
   }
 
-  // Single-word song title: must appear in candidate AND candidate must have at most 2 song tokens
-  // (e.g., "Kırgınım" matches "Kırgınım Acoustic" / "Kırgınım Remix", NOT "Kırgınım Sevmeyi Denemedin").
+  // Single-word song title: require exact single token so unrelated multi-word tracks or unparsed editions don't leak through
   if (tSet.size === 1) {
     const onlyWord = targetTokens[0];
-    return cSet.has(onlyWord) && cSet.size <= 2;
+    return cSet.has(onlyWord) && cSet.size === 1;
   }
 
   const recall = overlap / tSet.size;

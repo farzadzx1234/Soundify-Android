@@ -54,7 +54,10 @@ import {
   MIN_SERVER_SUPPORTED_VERSION,
   triggerAppUpdateRequired,
 } from "./appVersion";
-import { isMatchingExternalFallback } from "./externalFallbackMatcher";
+import {
+  hasMismatchedVersionQualifier,
+  isMatchingExternalFallback,
+} from "./externalFallbackMatcher";
 import { reportNetworkFailure, reportNetworkSuccess } from "./networkResilience";
 import {
   FALLBACK_ARTISTS,
@@ -710,6 +713,9 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
           .filter((w) => w.length >= 2);
         const artistFirst = cleanArtist.toLowerCase().split(/[,&]|feat|ft/i)[0]?.trim() || "";
         for (const c of candidates) {
+          if (hasMismatchedVersionQualifier(effectiveTitle, c.title)) {
+            continue;
+          }
           if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 90) {
             continue;
           }
@@ -721,8 +727,11 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
           }
         }
 
-        // Tier 3: playable non-short, non-hour-mix video containing a title token (or top candidate)
+        // Tier 3: playable non-short, non-hour-mix video containing a title token (never mismatched remix/cover/live)
         for (const c of candidates) {
+          if (hasMismatchedVersionQualifier(effectiveTitle, c.title)) {
+            continue;
+          }
           if (
             (c.durationSec <= 0 || (c.durationSec >= 30 && c.durationSec <= 660)) &&
             (coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok)))
@@ -730,7 +739,10 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
             pushCandidate(c);
           }
         }
-        pushCandidate(candidates[0]);
+        const safeFallback = candidates.find(
+          (c) => !hasMismatchedVersionQualifier(effectiveTitle, c.title),
+        );
+        pushCandidate(safeFallback);
       } else {
         for (const c of candidates.slice(0, 3)) {
           pushCandidate(c);
@@ -756,9 +768,28 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
         }
         if (!verifiedMatch && candidates[0]?.source !== "soundcloud") {
           try {
-            const scMirrors = await searchSoundCloudDirect(query, 4);
+            const scMirrors = await searchSoundCloudDirect(query, 6);
             if (scMirrors && scMirrors.length > 0) {
-              verifiedMatch = scMirrors[0];
+              const strictSc = scMirrors.find((sc) =>
+                !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
+                isMatchingExternalFallback(
+                  effectiveTitle,
+                  cleanArtist,
+                  sc.title,
+                  sc.artistName,
+                  isInitiallyGenericTitle ? undefined : track.durationSec,
+                  sc.durationSec,
+                ),
+              );
+              verifiedMatch =
+                strictSc ||
+                scMirrors.find(
+                  (sc) =>
+                    !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
+                    (sc.durationSec <= 0 ||
+                      track.durationSec <= 20 ||
+                      Math.abs(track.durationSec - sc.durationSec) <= 45),
+                );
             }
           } catch {}
         }

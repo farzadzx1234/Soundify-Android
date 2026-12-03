@@ -8,7 +8,7 @@ describe("v1.1.30 Fixes: Zero 2-3s Rebuffering Stall, Minimal Startup Latency & 
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/ChunkedDataSource.java"),
       "utf8",
     );
-    expect(chunkedSrc).toContain("private static final long INITIAL_SLICE_BYTES = 640L * 1024L;");
+    expect(chunkedSrc).toContain("private static final long INITIAL_SLICE_BYTES = 2048L * 1024L;");
     expect(chunkedSrc).toContain("boolean isBoundedSingleChunk = (baseSpec.length != C.LENGTH_UNSET && baseSpec.length <= chunkBytes);");
     expect(chunkedSrc).not.toContain("96L * 1024L");
 
@@ -16,8 +16,8 @@ describe("v1.1.30 Fixes: Zero 2-3s Rebuffering Stall, Minimal Startup Latency & 
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java"),
       "utf8",
     );
-    expect(mediaSrc).toContain(".setBufferDurationsMs(25_000, 180_000, 600, 1_200)");
-    expect(mediaSrc).toContain("new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 1536L * 1024L)");
+    expect(mediaSrc).toContain(".setBufferDurationsMs(20_000, 150_000, 200, 800)");
+    expect(mediaSrc).toContain("new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2560L * 1024L)");
     expect(mediaSrc).toContain(".setReadTimeoutMs(60_000)");
   });
 

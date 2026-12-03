@@ -56,7 +56,7 @@ describe("v1.1.23 Fixes: WebView HTTP Cache Purge, Official Track Covers for Pla
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/ChunkedDataSource.java"),
       "utf8",
     );
-    expect(chunkedJava).toContain("640L * 1024L");
+    expect(chunkedJava).toContain("2048L * 1024L");
     expect(chunkedJava).toContain("isBoundedSingleChunk");
 
     const playerCtx = fs.readFileSync(

@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.36";
-    private static final String APP_VERSION_HEADER = "1.1.36";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.37";
+    private static final String APP_VERSION_HEADER = "1.1.37";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -217,6 +217,7 @@ public class SoundifyMediaService extends Service {
     private String nextDeckCoverUrl = "";
     private double nextDeckDurationSec = 0.0;
     private long nextDeckStartMs = 0L;
+    private volatile long pendingInitialSeekMs = 0L;
     private String lastNativeStreamUrl = "";
     private String lastNativeAuthToken = "";
     private volatile String nativeRepeatMode = "off";
@@ -723,6 +724,18 @@ public class SoundifyMediaService extends Service {
                         emitNativeState("state", null);
                     }
                 } else if (playbackState == Player.STATE_READY) {
+                    if (pendingInitialSeekMs > 500L) {
+                        long targetResumeMs = pendingInitialSeekMs;
+                        pendingInitialSeekMs = 0L;
+                        try {
+                            long currentPosNow = Math.max(0L, nativePlayer.getCurrentPosition());
+                            if (nativePlayer.isCurrentMediaItemSeekable() && Math.abs(currentPosNow - targetResumeMs) > 1500L) {
+                                nativePlayer.seekTo(targetResumeMs);
+                                posMs = targetResumeMs;
+                                currentPositionSec = targetResumeMs / 1000.0;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
                     if (!isCrossfading && currentNativeVolume > 0.01f && nativePlayer.getVolume() <= 0.01f) {
                         nativePlayer.setVolume(currentNativeVolume);
                     }
@@ -2805,7 +2818,7 @@ public class SoundifyMediaService extends Service {
 
     private DefaultLoadControl buildLoadControl() {
         return new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(25_000, 180_000, 600, 1_200)
+            .setBufferDurationsMs(20_000, 150_000, 200, 800)
             .setBackBuffer(180_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
@@ -2829,7 +2842,7 @@ public class SoundifyMediaService extends Service {
         return new ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(buildLoadControl())
             .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 1536L * 1024L),
+                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2560L * 1024L),
                 buildExtractorsFactory()
             ))
             .build();
@@ -2870,7 +2883,7 @@ public class SoundifyMediaService extends Service {
             nativeHttpFactory = new DefaultHttpDataSource.Factory()
                 .setUserAgent(APP_USER_AGENT)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(8_000)
+                .setConnectTimeoutMs(6_000)
                 .setReadTimeoutMs(60_000);
         }
         nativeHttpFactory.setUserAgent(
@@ -3066,7 +3079,9 @@ public class SoundifyMediaService extends Service {
                     nativePlayer.setRepeatMode("one".equals(nativeRepeatMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
                     nativePlayer.setPlaybackParameters(new PlaybackParameters(playbackRate > 0 ? playbackRate : 1.0f));
                     nativePlayer.setMediaItem(buildMediaItemForStream(url));
-                    nativePlayer.seekTo(startSec > 0 ? (long) (startSec * 1000.0) : 0L);
+                    long initialSeekTargetMs = startSec > 0 ? (long) (startSec * 1000.0) : 0L;
+                    pendingInitialSeekMs = initialSeekTargetMs;
+                    nativePlayer.seekTo(initialSeekTargetMs);
                     nativePlayer.setPlayWhenReady(true);
                     nativePlayer.prepare();
                     nativePlayer.play();

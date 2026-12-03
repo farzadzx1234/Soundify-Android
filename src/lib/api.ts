@@ -86,6 +86,9 @@ import {
   prefetchExternalStreamDirect,
   resolveSoundCloudLinkDirect,
   resolveYouTubeStreamDirect,
+  searchAppleDirect,
+  searchDeezerDirect,
+  searchDirectPortals,
   searchSoundCloudDirect,
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
@@ -1428,7 +1431,7 @@ export const api = {
       const pageNum = Math.max(1, Math.min(options?.page ?? 1, 6));
       const cacheBuster = options?.forceRefresh ? String(Date.now()) : "";
 
-      if (useDirectYouTube && (targetSource === "youtube" || targetSource === "all")) {
+      if (useDirectYouTube) {
         try {
           const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), Boolean(options?.forceRefresh));
           if (!allowed) {
@@ -1496,14 +1499,73 @@ export const api = {
         return apiFetch<ExternalSearchPayload>(`/api/external/search?${params.toString()}`);
       };
 
-      const fetchYouTubeSmartBatch = async (qStr: string, lim: number): Promise<ExternalSearchPayload> => {
+      const fetchProviderSmartBatch = async (qStr: string, src: string, lim: number): Promise<ExternalSearchPayload> => {
         if (useDirectYouTube) {
-          const directResults = await searchYouTubeDirect(qStr, lim);
-          if (directResults && directResults.length > 0) {
-            return { query: qStr, source: "youtube", results: directResults, total: directResults.length };
+          try {
+            if (src === "youtube") {
+              const directResults = await searchYouTubeDirect(qStr, lim);
+              if (directResults !== null) {
+                return { query: qStr, source: "youtube", results: directResults, total: directResults.length };
+              }
+            } else if (src === "soundcloud") {
+              const scResults = await searchSoundCloudDirect(qStr, lim);
+              if (scResults !== null) {
+                return { query: qStr, source: "soundcloud", results: scResults, total: scResults.length };
+              }
+            } else if (src === "apple") {
+              const appleResults = await searchAppleDirect(qStr, lim);
+              if (appleResults !== null) {
+                return { query: qStr, source: "apple", results: appleResults, total: appleResults.length };
+              }
+            } else if (src === "deezer") {
+              const deezerResults = await searchDeezerDirect(qStr, lim);
+              if (deezerResults !== null) {
+                return { query: qStr, source: "deezer", results: deezerResults, total: deezerResults.length };
+              }
+            } else if (src === "direct") {
+              const directPortalResults = await searchDirectPortals(qStr, lim);
+              if (directPortalResults !== null) {
+                return { query: qStr, source: "direct", results: directPortalResults, total: directPortalResults.length };
+              }
+            } else if (src === "spotify") {
+              const [apSettled, dzSettled] = await Promise.allSettled([
+                searchAppleDirect(qStr, Math.min(14, lim)),
+                searchDeezerDirect(qStr, Math.min(12, lim)),
+              ]);
+              const apRaw = apSettled.status === "fulfilled" ? apSettled.value : null;
+              const dzRaw = dzSettled.status === "fulfilled" ? dzSettled.value : null;
+              if (apRaw !== null || dzRaw !== null) {
+                const apItems = Array.isArray(apRaw) ? apRaw : [];
+                const dzItems = Array.isArray(dzRaw) ? dzRaw : [];
+                const interleaved: Track[] = [];
+                const seenSpot = new Set<string>();
+                const pushSpot = (item: Track) => {
+                  const key = `${(item.title || "").toLowerCase()}::${(item.artistName || "").toLowerCase()}`;
+                  if (seenSpot.has(key)) return;
+                  seenSpot.add(key);
+                  interleaved.push({
+                    ...item,
+                    source: "spotify",
+                    album: "Spotify",
+                    albumFa: "اسپاتیفای",
+                    qualityLabel: "Spotify Studio",
+                  });
+                };
+                const maxLen = Math.max(apItems.length, dzItems.length);
+                for (let i = 0; i < maxLen; i++) {
+                  if (apItems[i]) pushSpot(apItems[i]);
+                  if (dzItems[i]) pushSpot(dzItems[i]);
+                  if (interleaved.length >= lim) break;
+                }
+                return { query: qStr, source: "spotify", results: interleaved, total: interleaved.length };
+              }
+            }
+          } catch {
+            // Fall through cleanly only if device bridge itself threw unexpectedly
           }
+          return { query: qStr, source: src, results: [], total: 0 };
         }
-        return fetchSourceBatch(qStr, "youtube", lim);
+        return fetchSourceBatch(qStr, src, lim);
       };
 
       let res: ExternalSearchPayload | undefined;
@@ -1529,12 +1591,12 @@ export const api = {
 
         if (targetSource === "all") {
           const settled = await Promise.allSettled([
-            fetchSourceBatch(`${effectiveQuery} ${s1}`, "apple", 16),
-            fetchYouTubeSmartBatch(`${effectiveQuery} ${s1}`, 24),
-            fetchSourceBatch(`${effectiveQuery} ${s2}`, "soundcloud", 24),
-            fetchSourceBatch(`${effectiveQuery} ${s1}`, "deezer", 12),
-            fetchSourceBatch(`${effectiveQuery} ${s2}`, "direct", 10),
-            fetchSourceBatch(`${effectiveQuery} ${s1}`, "spotify", 12),
+            fetchProviderSmartBatch(`${effectiveQuery} ${s1}`, "apple", 16),
+            fetchProviderSmartBatch(`${effectiveQuery} ${s1}`, "youtube", 24),
+            fetchProviderSmartBatch(`${effectiveQuery} ${s2}`, "soundcloud", 24),
+            fetchProviderSmartBatch(`${effectiveQuery} ${s1}`, "deezer", 12),
+            fetchProviderSmartBatch(`${effectiveQuery} ${s2}`, "direct", 10),
+            fetchProviderSmartBatch(`${effectiveQuery} ${s1}`, "spotify", 12),
           ]);
           for (const item of settled) {
             if (item.status === "rejected" && isBlockingAccessOrVersionErr(item.reason)) {
@@ -1562,9 +1624,7 @@ export const api = {
             if (firstRejected) throw firstRejected.reason;
           }
         } else {
-          const batchFetcher = targetSource === "youtube"
-            ? (qStr: string, lim: number) => fetchYouTubeSmartBatch(qStr, lim)
-            : (qStr: string, lim: number) => fetchSourceBatch(qStr, targetSource, lim);
+          const batchFetcher = (qStr: string, lim: number) => fetchProviderSmartBatch(qStr, targetSource, lim);
           const settled = await Promise.allSettled([
             batchFetcher(`${effectiveQuery} ${s1}`, backendLimit),
             batchFetcher(`${effectiveQuery} ${s2}`, backendLimit),
@@ -1597,15 +1657,15 @@ export const api = {
         };
       }
 
-      // Parallel multi-provider fan-out for "all" searches when >20 results requested
-      if (targetSource === "all" && !isSpotifyUrl && limit > 20) {
+      // Parallel multi-provider fan-out for "all" searches on native direct devices or when >20 results requested
+      if (targetSource === "all" && !isSpotifyUrl && (useDirectYouTube || limit > 20)) {
         const settled = await Promise.allSettled([
-          fetchSourceBatch(effectiveQuery, "apple", 20),
-          fetchYouTubeSmartBatch(effectiveQuery, 32),
-          fetchSourceBatch(effectiveQuery, "soundcloud", 32),
-          fetchSourceBatch(effectiveQuery, "deezer", 16),
-          fetchSourceBatch(effectiveQuery, "direct", 12),
-          fetchSourceBatch(effectiveQuery, "spotify", 16),
+          fetchProviderSmartBatch(effectiveQuery, "apple", Math.min(20, backendLimit)),
+          fetchProviderSmartBatch(effectiveQuery, "youtube", Math.min(32, Math.max(12, backendLimit))),
+          fetchProviderSmartBatch(effectiveQuery, "soundcloud", Math.min(32, Math.max(12, backendLimit))),
+          fetchProviderSmartBatch(effectiveQuery, "deezer", Math.min(16, backendLimit)),
+          fetchProviderSmartBatch(effectiveQuery, "direct", Math.min(12, backendLimit)),
+          fetchProviderSmartBatch(effectiveQuery, "spotify", Math.min(16, backendLimit)),
         ]);
 
         for (const item of settled) {
@@ -1659,13 +1719,11 @@ export const api = {
       }
 
       if (!res) {
-        res = targetSource === "youtube"
-          ? await fetchYouTubeSmartBatch(effectiveQuery, backendLimit)
-          : await fetchSourceBatch(effectiveQuery, targetSource, backendLimit);
+        res = await fetchProviderSmartBatch(effectiveQuery, targetSource, backendLimit);
       }
 
-      // Fast secondary alias fallback if specific source returned empty results (e.g. SoundCloud/YouTube/Spotify)
-      if ((!res?.results || res.results.length === 0) && targetSource !== "all") {
+      // Fast secondary alias fallback for non-native web mode only (mobile must never use server search proxy)
+      if (!useDirectYouTube && (!res?.results || res.results.length === 0) && targetSource !== "all") {
         try {
           const aliasMap: Record<string, string> = {
             soundcloud: `/api/mobile/v1/soundcloud/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
@@ -1706,9 +1764,7 @@ export const api = {
         !/\b(?:music|remix)\b/i.test(effectiveQuery)
       ) {
         try {
-          const enrichRes = targetSource === "youtube"
-            ? await fetchYouTubeSmartBatch(`${effectiveQuery} music`, 20)
-            : await fetchSourceBatch(`${effectiveQuery} music`, targetSource, 20);
+          const enrichRes = await fetchProviderSmartBatch(`${effectiveQuery} music`, targetSource, 20);
           if (enrichRes?.results && enrichRes.results.length > 0) {
             const seenKeys = new Set<string>();
             for (const existing of res.results) {

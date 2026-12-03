@@ -112,6 +112,53 @@ interface YouTubeDirectNativePlugin {
       source?: string;
     }>;
   }>;
+  searchAppleDirect?: (options: { query: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: Array<{
+      id: string;
+      title: string;
+      artistName: string;
+      album?: string;
+      durationSec: number;
+      coverUrl: string;
+      pageUrl: string;
+      releaseDate?: string;
+      isExplicit?: boolean;
+      source?: string;
+    }>;
+  }>;
+  searchDeezerDirect?: (options: { query: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: Array<{
+      id: string;
+      title: string;
+      artistName: string;
+      album?: string;
+      durationSec: number;
+      coverUrl: string;
+      pageUrl: string;
+      isExplicit?: boolean;
+      source?: string;
+    }>;
+  }>;
+  searchDirectPortals?: (options: { query: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: Array<{
+      id: string;
+      title: string;
+      artistName: string;
+      album?: string;
+      durationSec: number;
+      coverUrl: string;
+      pageUrl: string;
+      audioUrl?: string;
+      source?: string;
+    }>;
+  }>;
+  resolveDirectPortalAudio?: (options: { pageUrl: string }) => Promise<{
+    ok?: boolean;
+    audioUrl?: string;
+  }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -615,6 +662,176 @@ export async function resolveSoundCloudLinkDirect(rawUrl: string): Promise<{
       },
       tracks: mapped,
     };
+  } catch {
+    return null;
+  }
+}
+
+export async function searchAppleDirect(query: string, limit = 24): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchAppleDirect) return null;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+  try {
+    const res = await plugin.searchAppleDirect({ query: cleanQ, limit });
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.title && item?.pageUrl))
+      .map((item) => {
+        const cleanId = item.id || `ext-apple-${Date.now()}`;
+        const title = item.title.trim();
+        const artist = (item.artistName || "Artist").trim();
+        const pageUrl = item.pageUrl.trim();
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-apple-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "apple"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#FA243C",
+          album: item.album || "Apple Music",
+          albumFa: item.album || "اپل موزیک",
+          genre: "Apple Music",
+          mood: "Apple Music",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: `/api/stream/external?url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#FA243C",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "apple",
+          createdAt: item.releaseDate || new Date().toISOString(),
+          releaseDate: item.releaseDate,
+          isExplicit: Boolean(item.isExplicit),
+          source: "apple",
+          pageUrl,
+          qualityLabel: "Apple Lossless AAC",
+        };
+      });
+  } catch {
+    return null;
+  }
+}
+
+export async function searchDeezerDirect(query: string, limit = 24): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchDeezerDirect) return null;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+  try {
+    const res = await plugin.searchDeezerDirect({ query: cleanQ, limit });
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.title && item?.pageUrl))
+      .map((item) => {
+        const cleanId = item.id || `ext-deezer-${Date.now()}`;
+        const title = item.title.trim();
+        const artist = (item.artistName || "Artist").trim();
+        const pageUrl = item.pageUrl.trim();
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-deezer-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "deezer"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#A238FF",
+          album: item.album || "Deezer",
+          albumFa: item.album || "دیزر",
+          genre: "Deezer HiFi",
+          mood: "Deezer",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: `/api/stream/external?url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#A238FF",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "deezer",
+          createdAt: new Date().toISOString(),
+          isExplicit: Boolean(item.isExplicit),
+          source: "deezer",
+          pageUrl,
+          qualityLabel: "Deezer HQ",
+        };
+      });
+  } catch {
+    return null;
+  }
+}
+
+export async function searchDirectPortals(query: string, limit = 12): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchDirectPortals) return null;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+  try {
+    const res = await plugin.searchDirectPortals({ query: cleanQ, limit });
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.title && item?.pageUrl))
+      .map((item) => {
+        const cleanId = item.id || `ext-direct-${Date.now()}`;
+        const title = item.title.trim();
+        const artist = (item.artistName || "هنرمند").trim();
+        const pageUrl = item.pageUrl.trim();
+        const directMp3 = item.audioUrl && item.audioUrl.startsWith("http") ? item.audioUrl.trim() : "";
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-direct-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "direct"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#06B6D4",
+          album: "Single",
+          albumFa: "تک‌آهنگ",
+          genre: "Direct MP3",
+          mood: "Direct",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl:
+            directMp3 ||
+            `/api/stream/external?url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#06B6D4",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "direct",
+          createdAt: new Date().toISOString(),
+          source: "direct",
+          pageUrl,
+          qualityLabel: directMp3.includes("320") ? "MP3 320kbps" : "Direct MP3",
+        };
+      });
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveDirectPortalAudio(pageUrl: string): Promise<string | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.resolveDirectPortalAudio) return null;
+  try {
+    const res = await plugin.resolveDirectPortalAudio({ pageUrl });
+    return res?.ok && res.audioUrl ? res.audioUrl : null;
   } catch {
     return null;
   }

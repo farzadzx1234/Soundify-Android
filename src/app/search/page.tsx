@@ -25,8 +25,9 @@ import {
   XIcon,
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
-import { api, ApiError } from "@/lib/api";
+import { api, ApiError, extractYouTubeIdClient } from "@/lib/api";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
+import { isYouTubeDirectAvailable, prefetchExternalStreamDirect, resolveDirectPortalAudio } from "@/lib/youtubeDirect";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -356,7 +357,7 @@ function SearchPageInner() {
       const rawSrc = sp.get("source");
       const src: SearchSource = rawSrc === "external" && canAccessGlobal ? "external" : "local";
       const rawE = sp.get("ext") ?? "all";
-      const ext: ExternalSubSource = ["all", "youtube", "soundcloud", "spotify"].includes(rawE)
+      const ext: ExternalSubSource = ["all", "youtube", "soundcloud", "spotify", "apple", "deezer", "direct"].includes(rawE)
         ? (rawE as ExternalSubSource)
         : "all";
 
@@ -503,7 +504,23 @@ function SearchPageInner() {
             syncUrl(cleanQ, "local", extSubSource);
             return;
           }
-          setExternalTracks(filterSensitiveTracks(res.results || []));
+          const cleanList = filterSensitiveTracks(res.results || []);
+          setExternalTracks(cleanList);
+          if (isYouTubeDirectAvailable()) {
+            for (const candidate of cleanList.slice(0, 2)) {
+              const ytId = extractYouTubeIdClient(candidate.pageUrl || candidate.audioUrl || candidate.id);
+              if (ytId) {
+                void prefetchExternalStreamDirect({ videoId: ytId });
+              } else if (
+                candidate.pageUrl &&
+                (candidate.pageUrl.includes("soundcloud.com/") || candidate.pageUrl.includes("api.soundcloud.com/tracks/"))
+              ) {
+                void prefetchExternalStreamDirect({ soundcloudUrl: candidate.pageUrl });
+              } else if (candidate.source === "direct" && candidate.pageUrl && !/^https?:\/\/.*\.(?:mp3|m4a)/i.test(candidate.audioUrl || "")) {
+                void resolveDirectPortalAudio(candidate.pageUrl);
+              }
+            }
+          }
           if (res.error && (!res.results || res.results.length === 0)) {
             setExternalError(res.error);
           }
@@ -593,6 +610,21 @@ function SearchPageInner() {
       }
       const nextList = filterSensitiveTracks(res.results || []);
       setExternalTracks(nextList);
+      if (isYouTubeDirectAvailable()) {
+        for (const candidate of nextList.slice(0, 2)) {
+          const ytId = extractYouTubeIdClient(candidate.pageUrl || candidate.audioUrl || candidate.id);
+          if (ytId) {
+            void prefetchExternalStreamDirect({ videoId: ytId });
+          } else if (
+            candidate.pageUrl &&
+            (candidate.pageUrl.includes("soundcloud.com/") || candidate.pageUrl.includes("api.soundcloud.com/tracks/"))
+          ) {
+            void prefetchExternalStreamDirect({ soundcloudUrl: candidate.pageUrl });
+          } else if (candidate.source === "direct" && candidate.pageUrl && !/^https?:\/\/.*\.(?:mp3|m4a)/i.test(candidate.audioUrl || "")) {
+            void resolveDirectPortalAudio(candidate.pageUrl);
+          }
+        }
+      }
       setExtPage(1);
       setExtHasMore(nextList.length > 0);
       if (res.error && nextList.length === 0) {

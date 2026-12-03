@@ -44,6 +44,16 @@ const AGGREGATOR_CHANNEL_SET = new Set([
   "nex1music",
   "navahang",
   "melobit",
+  "musics-fa",
+  "musicsfa",
+  "music-fa",
+  "golsarmusic",
+  "rozmusic",
+  "tabamusic",
+  "upmusics",
+  "popmusic",
+  "ahangha",
+  "mokhtalefmusic",
   "rapfarsi",
   "persian rap",
   "vevo",
@@ -55,6 +65,16 @@ const AGGREGATOR_CHANNEL_SET = new Set([
   "ناشناس",
   "نامشخص",
   "رادیو جوان",
+  "موزیک فا",
+  "موزیکفا",
+  "آرشیو موزیک فا",
+  "آرشیو موزیکفا",
+  "گلسار موزیک",
+  "رز موزیک",
+  "نکس وان",
+  "تابا موزیک",
+  "آپ موزیک",
+  "پاپ موزیک",
 ]);
 
 interface KnownArtistEntry {
@@ -152,6 +172,9 @@ export function isAggregatorOrGenericChannel(rawName: string): boolean {
   if (
     /\b(?:radio\s*javan|exxen|vevo|topic|lyrics?|fan\s*page|remix|slowed|reverb|records|entertainment|channel|official\s*(?:tv|channel)|music\s*(?:tv|hub|world|channel))\b/i.test(
       norm,
+    ) ||
+    /(?:موزیک[\s\u200c_-]*فا|گلسار[\s\u200c_-]*موزیک|نکس[\s\u200c_-]*وان|رز[\s\u200c_-]*موزیک|تابا[\s\u200c_-]*موزیک|آپ[\s\u200c_-]*موزیک|پاپ[\s\u200c_-]*موزیک|musics?[\s_-]*fa|golsar[\s_-]*music|nex1[\s_-]*music|roz[\s_-]*music|taba[\s_-]*music|up[\s_-]*musics?|pop[\s_-]*music)/i.test(
+      rawName,
     )
   ) {
     return true;

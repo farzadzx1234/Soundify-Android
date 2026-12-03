@@ -40,9 +40,9 @@ public class ChunkedDataSource implements DataSource {
         }
     }
 
-    // Stream enough initial audio (640 KB ≈ 20–40s including M4A moov / ID3 art) on the first HTTP socket
-    // so ExoPlayer never starves on a chunk boundary at 2–3s while TCP streams packet #1 at full speed.
-    private static final long INITIAL_SLICE_BYTES = 640L * 1024L;
+    // Stream enough initial audio (2 MB ≈ 60–120s including M4A moov / ID3 art) on the first HTTP socket
+    // so ExoPlayer never stalls or breaks on a chunk boundary 3–7 seconds into playback.
+    private static final long INITIAL_SLICE_BYTES = 2048L * 1024L;
 
     private final DataSource upstream;
     private final long chunkBytes;
@@ -159,13 +159,60 @@ public class ChunkedDataSource implements DataSource {
                 if (bytesRemaining <= 0L) {
                     return C.RESULT_END_OF_INPUT;
                 }
-                openNextChunk();
+                IOException lastErr = null;
+                boolean openedOk = false;
+                for (int retry = 0; retry < 3; retry++) {
+                    try {
+                        openNextChunk();
+                        openedOk = true;
+                        break;
+                    } catch (IOException chunkErr) {
+                        lastErr = chunkErr;
+                        chunkOpen = false;
+                        try {
+                            upstream.close();
+                        } catch (Throwable ignored) {}
+                        try {
+                            Thread.sleep(150L * (retry + 1));
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw chunkErr;
+                        }
+                    }
+                }
+                if (!openedOk) {
+                    if (baseSpec != null && bytesRemaining > 0L) {
+                        try {
+                            DataSpec fallbackSpec = baseSpec.buildUpon()
+                                .setPosition(position)
+                                .setLength(bytesRemaining)
+                                .build();
+                            upstream.open(fallbackSpec);
+                            passthrough = true;
+                            chunkOpen = true;
+                            return upstream.read(buffer, offset, length);
+                        } catch (IOException fallbackErr) {
+                            throw lastErr != null ? lastErr : fallbackErr;
+                        }
+                    }
+                    throw lastErr != null ? lastErr : new IOException("Chunked open failed");
+                }
             }
             int toRead = (int) Math.min(length, Math.min(bytesRemaining, chunkRemaining));
             if (toRead <= 0) {
                 return C.RESULT_END_OF_INPUT;
             }
-            int read = upstream.read(buffer, offset, toRead);
+            int read;
+            try {
+                read = upstream.read(buffer, offset, toRead);
+            } catch (IOException readErr) {
+                chunkOpen = false;
+                chunkRemaining = 0L;
+                try {
+                    upstream.close();
+                } catch (Throwable ignored) {}
+                continue;
+            }
             if (read == C.RESULT_END_OF_INPUT) {
                 if (bytesRemaining > chunkRemaining) {
                     chunkRemaining = 0L;

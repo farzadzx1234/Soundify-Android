@@ -22,7 +22,12 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { api, externalTracksCache, getCachedCatalogTracks } from "@/lib/api";
-import { canonicalizeArtistString, toPhoneticSkeleton } from "@/lib/artistResolver";
+import {
+  canonicalizeArtistString,
+  extractTrueArtist,
+  isAggregatorOrGenericChannel,
+  toPhoneticSkeleton,
+} from "@/lib/artistResolver";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
 import { extractTrackReleaseInfo, sortExternalTracksByReleaseDate } from "@/lib/externalSort";
@@ -83,12 +88,29 @@ const GENERIC_ALBUM_LABELS = new Set([
   "تک آهنگ",
   "ساندیفای",
   "آفلاین ساندیفای",
+  "musics-fa",
+  "musics-fa archive",
+  "music-fa",
+  "موزیک فا",
+  "موزیک‌فا",
+  "آرشیو موزیک فا",
+  "آرشیو موزیک‌فا",
+  "گلسار موزیک",
+  "نکس وان",
+  "رز موزیک",
+  "تابا موزیک",
+  "آپ موزیک",
+  "پاپ موزیک",
 ]);
+
+const PORTAL_WATERMARK_REGEX =
+  /(?:موزیک[\s\u200c_-]*فا|musics?[\s_-]*fa|گلسار[\s\u200c_-]*موزیک|نکس[\s\u200c_-]*وان|رز[\s\u200c_-]*موزیک|تابا[\s\u200c_-]*موزیک|آپ[\s\u200c_-]*موزیک|پاپ[\s\u200c_-]*موزیک|golsarmusic|nex1music|rozmusic|tabamusic|upmusics|popmusic|ahangha|آرشیو\s*(?:موزیک|موسیقی))/i;
 
 function isGenericAlbumLabel(raw: string | null | undefined): boolean {
   const clean = (raw || "").trim().toLowerCase();
   if (!clean) return true;
-  return GENERIC_ALBUM_LABELS.has(clean);
+  if (GENERIC_ALBUM_LABELS.has(clean)) return true;
+  return PORTAL_WATERMARK_REGEX.test(clean);
 }
 
 function resolveTrackSourceBucket(track: Track): "spotify" | "youtube" | "soundcloud" | "other" {
@@ -563,6 +585,15 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   if (!isOpen || !artistName) return null;
 
   const realArtistPortrait = !heroPhotoFailed ? artistProfile?.heroImageUrl || "" : "";
+  const resolvedTitleArtist = seedTrack ? extractTrueArtist(seedTrack) : null;
+  const displayArtistName =
+    artistName && !isAggregatorOrGenericChannel(artistName) && !PORTAL_WATERMARK_REGEX.test(artistName)
+      ? artistName
+      : (resolvedTitleArtist?.displayName && !isAggregatorOrGenericChannel(resolvedTitleArtist.displayName)
+          ? resolvedTitleArtist.displayName
+          : lang === "fa"
+            ? "هنرمند"
+            : "Artist");
   const heroTrack = artistTracks[0] || seedTrack || null;
   const totalSec = artistTracks.reduce((acc, tr) => acc + (tr.durationSec || 0), 0);
   const totalMin = Math.max(0, Math.round(totalSec / 60));
@@ -849,7 +880,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
             <div className="space-y-1.5 max-w-xl px-2">
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight text-slate-950 dark:text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.22)]">
-                {artistName}
+                {displayArtistName}
               </h1>
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-slate-600 dark:text-white/65 tabular-nums">
                 {lang === "fa" ? "هنرمند" : "Artist"} · {formatTrackLabel(artistTracks.length)}
@@ -951,8 +982,8 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                   </p>
                   <p className="text-xs font-medium text-slate-500 dark:text-white/60 tabular-nums">
                     {topRelease.localTracks
-                      ? `${formatTrackLabel(topRelease.localTracks.length)} · ${artistName}`
-                      : artistName}
+                      ? `${formatTrackLabel(topRelease.localTracks.length)} · ${displayArtistName}`
+                      : displayArtistName}
                   </p>
                 </div>
                 <span className="h-9 w-9 rounded-full sf-lg-pill-glass inline-flex items-center justify-center text-slate-900 dark:text-white shrink-0">
@@ -1209,7 +1240,16 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                             </p>
                           </div>
                           <p className="truncate text-xs text-slate-500 dark:text-white/60 tabular-nums">
-                            {pickText(tr.album || tr.artistName, tr.albumFa || tr.artistNameFa)}
+                            {(() => {
+                              const rawAlb = pickText(tr.album, tr.albumFa)?.trim() || "";
+                              const cleanAlb = rawAlb && !isGenericAlbumLabel(rawAlb) ? rawAlb : "";
+                              const rawArt = pickText(tr.artistName, tr.artistNameFa)?.trim() || "";
+                              const cleanArt =
+                                rawArt && !isAggregatorOrGenericChannel(rawArt) && !PORTAL_WATERMARK_REGEX.test(rawArt)
+                                  ? rawArt
+                                  : displayArtistName;
+                              return cleanAlb || cleanArt;
+                            })()}
                             {relYear ? ` · ${relYear}` : ""}
                             {tr.durationSec > 0 ? ` · ${formatDuration(tr.durationSec)}` : ""}
                           </p>

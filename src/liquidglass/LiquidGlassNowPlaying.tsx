@@ -109,10 +109,14 @@ const GENERIC_PROVIDER_ALBUMS = new Set([
   "آهنگ یوتیوب",
 ]);
 
+const PORTAL_ARCHIVE_ALBUM_REGEX =
+  /(?:موزیک[\s\u200c_-]*فا|musics?[\s_-]*fa|گلسار[\s\u200c_-]*موزیک|نکس[\s\u200c_-]*وان|رز[\s\u200c_-]*موزیک|تابا[\s\u200c_-]*موزیک|آپ[\s\u200c_-]*موزیک|پاپ[\s\u200c_-]*موزیک|golsarmusic|nex1music|rozmusic|tabamusic|upmusics|popmusic|ahangha|آرشیو\s*(?:موزیک|موسیقی))/i;
+
 function isGenuineAlbumLabel(albumText: string | undefined | null): boolean {
   const clean = (albumText || "").trim().toLowerCase();
   if (!clean) return false;
-  return !GENERIC_PROVIDER_ALBUMS.has(clean);
+  if (GENERIC_PROVIDER_ALBUMS.has(clean)) return false;
+  return !PORTAL_ARCHIVE_ALBUM_REGEX.test(clean);
 }
 
 function formatRemainingTimer(sec: number): string {

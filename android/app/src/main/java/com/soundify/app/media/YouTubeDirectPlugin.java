@@ -1062,17 +1062,19 @@ public class YouTubeDirectPlugin extends Plugin {
                 PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(ctx, false));
             }
             CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
-            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
+            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length + 1);
 
             for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
                 futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
             }
+            // Race Invidious bridge concurrently so bot-checked videos start under ~1s instead of waiting 7.5s
+            futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithInvidiousBridge(videoId)));
 
             try {
-                long deadlineMs = System.currentTimeMillis() + 7500L;
-                for (int i = 0; i < PLAYER_PROFILES.length; i++) {
+                long deadlineMs = System.currentTimeMillis() + 4200L;
+                for (int i = 0; i < futures.size(); i++) {
                     long remainingMs = (!preferProgressive && hlsFallback != null)
-                        ? Math.min(2600L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
+                        ? Math.min(1600L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
                         : Math.max(250L, deadlineMs - System.currentTimeMillis());
                     try {
                         Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -1102,10 +1104,6 @@ public class YouTubeDirectPlugin extends Plugin {
 
             if (resolved == null && hlsFallback != null) {
                 resolved = hlsFallback;
-            }
-
-            if (resolved == null) {
-                resolved = resolveWithInvidiousBridge(videoId);
             }
 
             if (resolved != null) {
@@ -2196,6 +2194,288 @@ public class YouTubeDirectPlugin extends Plugin {
             JSObject fail = new JSObject();
             fail.put("ok", false);
             call.resolve(fail);
+        });
+    }
+
+    @PluginMethod
+    public void searchAppleDirect(PluginCall call) {
+        final String query = call.getString("query", "").trim();
+        final int limit = Math.max(5, Math.min(call.getInt("limit", 24), 40));
+        if (query.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+        IO_EXECUTOR.execute(() -> {
+            JSArray out = new JSArray();
+            boolean ok = false;
+            try {
+                String url = "https://itunes.apple.com/search?term="
+                    + URLEncoder.encode(query, "UTF-8")
+                    + "&media=music&entity=song&limit=" + limit + "&country=US";
+                String raw = getText(url, WEB_USER_AGENT, null, 4500, 6000);
+                JSONObject json = new JSONObject(raw);
+                JSONArray items = json.optJSONArray("results");
+                if (items != null) {
+                    ok = true;
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject r = items.optJSONObject(i);
+                        if (r == null) continue;
+                        long tid = r.optLong("trackId", 0L);
+                        String title = r.optString("trackName", "").trim();
+                        if (tid <= 0L || title.isEmpty()) continue;
+                        String artist = r.optString("artistName", "Artist").trim();
+                        String album = r.optString("collectionName", "Apple Music").trim();
+                        String cover = r.optString("artworkUrl100", "").trim();
+                        if (!cover.isEmpty()) {
+                            cover = cover.replaceAll("\\d+x\\d+bb", "600x600bb");
+                        }
+                        int durSec = Math.max(1, (int) Math.round(r.optLong("trackTimeMillis", 0L) / 1000.0));
+                        String pageUrl = r.optString("trackViewUrl", "https://music.apple.com/us/song/" + tid).trim();
+                        String relDate = r.optString("releaseDate", "").trim();
+                        if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
+
+                        JSObject tr = new JSObject();
+                        tr.put("id", "ext-apple-" + tid);
+                        tr.put("title", title);
+                        tr.put("artistName", artist);
+                        tr.put("album", album);
+                        tr.put("durationSec", durSec);
+                        tr.put("coverUrl", cover);
+                        tr.put("pageUrl", pageUrl);
+                        tr.put("releaseDate", relDate);
+                        tr.put("isExplicit", "explicit".equalsIgnoreCase(r.optString("trackExplicitness", "")));
+                        tr.put("source", "apple");
+                        out.put(tr);
+                    }
+                }
+            } catch (Throwable ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("results", out);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void searchDeezerDirect(PluginCall call) {
+        final String query = call.getString("query", "").trim();
+        final int limit = Math.max(5, Math.min(call.getInt("limit", 24), 40));
+        if (query.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+        IO_EXECUTOR.execute(() -> {
+            JSArray out = new JSArray();
+            boolean ok = false;
+            try {
+                String url = "https://api.deezer.com/search/track?q="
+                    + URLEncoder.encode(query, "UTF-8")
+                    + "&limit=" + limit;
+                String raw = getText(url, WEB_USER_AGENT, null, 4500, 6000);
+                JSONObject json = new JSONObject(raw);
+                JSONArray items = json.optJSONArray("data");
+                if (items != null) {
+                    ok = true;
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject r = items.optJSONObject(i);
+                        if (r == null) continue;
+                        long tid = r.optLong("id", 0L);
+                        String title = r.optString("title", "").trim();
+                        if (tid <= 0L || title.isEmpty()) continue;
+                        JSONObject artistObj = r.optJSONObject("artist");
+                        JSONObject albumObj = r.optJSONObject("album");
+                        String artist = artistObj != null ? artistObj.optString("name", "Artist").trim() : "Artist";
+                        String album = albumObj != null ? albumObj.optString("title", "Deezer").trim() : "Deezer";
+                        String cover = albumObj != null ? albumObj.optString("cover_big", albumObj.optString("cover_medium", "")).trim() : "";
+                        int durSec = Math.max(1, r.optInt("duration", 180));
+                        String pageUrl = r.optString("link", "https://www.deezer.com/track/" + tid).trim();
+
+                        JSObject tr = new JSObject();
+                        tr.put("id", "ext-deezer-" + tid);
+                        tr.put("title", title);
+                        tr.put("artistName", artist);
+                        tr.put("album", album);
+                        tr.put("durationSec", durSec);
+                        tr.put("coverUrl", cover);
+                        tr.put("pageUrl", pageUrl);
+                        tr.put("isExplicit", r.optBoolean("explicit_lyrics", false));
+                        tr.put("source", "deezer");
+                        out.put(tr);
+                    }
+                }
+            } catch (Throwable ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("ok", ok);
+            ret.put("results", out);
+            call.resolve(ret);
+        });
+    }
+
+    private static final String[] DIRECT_PORTAL_ORIGINS = new String[] {
+        "https://nex1music.ir",
+        "https://pop-music.ir",
+        "https://rozmusic.com",
+        "https://tabamusic.com",
+        "https://golsarmusic.ir",
+        "https://musics-fa.com",
+        "https://upmusics.com",
+    };
+
+    private static final Pattern PORTAL_ARTICLE_PATTERN =
+        Pattern.compile("<article[\\s\\S]*?</article>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PORTAL_HEADING_LINK_PATTERN =
+        Pattern.compile("<h[123][^>]*>[\\s\\S]*?<a[^>]+href=[\"'](https?://[^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PORTAL_IMG_PATTERN =
+        Pattern.compile("<img[^>]+(?:data-src|data-lazy-src|src)=[\"'](https?://[^\"']+\\.(?:jpg|jpeg|png|webp)[^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PORTAL_MP3_PATTERN =
+        Pattern.compile("https?://[^\"'\\s<>]+\\.mp3(?:\\?[^\"'\\s<>]*)?", Pattern.CASE_INSENSITIVE);
+
+    private static String stripPortalWatermark(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replaceAll("<[^>]+>", " ")
+            .replace("&amp;", "&")
+            .replace("&nbsp;", " ")
+            .replace("&#8211;", "-")
+            .replace("&#8212;", "-")
+            .replaceAll("^دانلود\\s+(?:آهنگ|آلبوم|ریمیکس|موزیک\\s+ویدیو)\\s+(?:جدید\\s+)?", "")
+            .replaceAll("با\\s+کیفیت.*$", "")
+            .replaceAll("(?:آرشیو\\s+)?(?:موزیک[\\s\\u200c_-]*فا|رز[\\s\\u200c_-]*موزیک|آپ[\\s\\u200c_-]*موزیک|گلسار[\\s\\u200c_-]*موزیک|تابا[\\s\\u200c_-]*موزیک|نکس[\\s\\u200c_-]*وان|پاپ[\\s\\u200c_-]*موزیک|Musics[\\s_-]*Fa)", "")
+            .replaceAll("\\s+", " ")
+            .trim();
+        return cleaned;
+    }
+
+    @PluginMethod
+    public void searchDirectPortals(PluginCall call) {
+        final String query = call.getString("query", "").trim();
+        final int limit = Math.max(4, Math.min(call.getInt("limit", 12), 24));
+        if (query.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+        IO_EXECUTOR.execute(() -> {
+            JSArray out = new JSArray();
+            List<Future<List<JSObject>>> futures = new ArrayList<>();
+            for (final String origin : DIRECT_PORTAL_ORIGINS) {
+                futures.add(PROBE_EXECUTOR.submit(() -> {
+                    List<JSObject> found = new ArrayList<>();
+                    try {
+                        String url = origin + "/?s=" + URLEncoder.encode(query, "UTF-8");
+                        String html = getText(url, WEB_USER_AGENT, null, 3500, 4500);
+                        Matcher artMatcher = PORTAL_ARTICLE_PATTERN.matcher(html);
+                        while (artMatcher.find() && found.size() < 4) {
+                            String art = artMatcher.group();
+                            Matcher linkM = PORTAL_HEADING_LINK_PATTERN.matcher(art);
+                            if (!linkM.find()) continue;
+                            String pageUrl = linkM.group(1).trim();
+                            if (pageUrl.contains("?s=")) continue;
+                            String heading = stripPortalWatermark(linkM.group(2));
+                            if (heading.isEmpty()) continue;
+
+                            String artist = "هنرمند";
+                            String title = heading;
+                            String[] beNam = heading.split("\\s+به\\s+نام\\s+", 2);
+                            if (beNam.length == 2) {
+                                artist = stripPortalWatermark(beNam[0]);
+                                title = stripPortalWatermark(beNam[1]);
+                            } else {
+                                String[] dashed = heading.split("\\s*[-–|]\\s*", 2);
+                                if (dashed.length == 2) {
+                                    artist = stripPortalWatermark(dashed[0]);
+                                    title = stripPortalWatermark(dashed[1]);
+                                }
+                            }
+                            if (artist.isEmpty()) artist = "هنرمند";
+                            if (title.isEmpty()) title = heading;
+
+                            String cover = "";
+                            Matcher imgM = PORTAL_IMG_PATTERN.matcher(art);
+                            if (imgM.find()) cover = imgM.group(1).trim();
+
+                            String mp3 = "";
+                            Matcher mp3M = PORTAL_MP3_PATTERN.matcher(art);
+                            while (mp3M.find()) {
+                                String candidate = mp3M.group().replace("&amp;", "&");
+                                if (mp3.isEmpty() || candidate.contains("320")) {
+                                    mp3 = candidate;
+                                    if (candidate.contains("320")) break;
+                                }
+                            }
+
+                            JSObject tr = new JSObject();
+                            tr.put("id", "ext-direct-" + Integer.toHexString(pageUrl.hashCode()));
+                            tr.put("title", title);
+                            tr.put("artistName", artist);
+                            tr.put("album", "Single");
+                            tr.put("durationSec", 180);
+                            tr.put("coverUrl", cover);
+                            tr.put("pageUrl", pageUrl);
+                            tr.put("audioUrl", mp3);
+                            tr.put("source", "direct");
+                            found.add(tr);
+                        }
+                    } catch (Throwable ignored) {}
+                    return found;
+                }));
+            }
+
+            Set<String> seenPages = new HashSet<>();
+            for (Future<List<JSObject>> f : futures) {
+                try {
+                    List<JSObject> list = f.get(4500, TimeUnit.MILLISECONDS);
+                    for (JSObject item : list) {
+                        String p = item.optString("pageUrl", "");
+                        if (p.isEmpty() || seenPages.contains(p)) continue;
+                        seenPages.add(p);
+                        out.put(item);
+                        if (out.length() >= limit) break;
+                    }
+                    if (out.length() >= limit) break;
+                } catch (Throwable ignored) {}
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("ok", out.length() > 0);
+            ret.put("results", out);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void resolveDirectPortalAudio(PluginCall call) {
+        final String pageUrl = call.getString("pageUrl", "").trim();
+        if (!pageUrl.startsWith("http")) {
+            JSObject invalid = new JSObject();
+            invalid.put("ok", false);
+            call.resolve(invalid);
+            return;
+        }
+        IO_EXECUTOR.execute(() -> {
+            String bestMp3 = "";
+            try {
+                String html = getText(pageUrl, WEB_USER_AGENT, null, 4000, 5000);
+                Matcher mp3M = PORTAL_MP3_PATTERN.matcher(html);
+                while (mp3M.find()) {
+                    String candidate = mp3M.group().replace("&amp;", "&");
+                    if (bestMp3.isEmpty() || candidate.contains("320")) {
+                        bestMp3 = candidate;
+                        if (candidate.contains("320")) break;
+                    }
+                }
+            } catch (Throwable ignored) {}
+            JSObject ret = new JSObject();
+            ret.put("ok", !bestMp3.isEmpty());
+            ret.put("audioUrl", bestMp3);
+            call.resolve(ret);
         });
     }
 }

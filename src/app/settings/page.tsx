@@ -33,7 +33,16 @@ import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeChoice } from "@/context/ThemeContext";
 import { Button, GlassSegmented, Switch } from "@/components/GlassControls";
 import { useDownloadedTracks } from "@/lib/downloadManager";
-import { APP_BUILD_NUMBER, APP_CHANNEL, APP_VERSION } from "@/lib/appVersion";
+import {
+  APP_BUILD_NUMBER,
+  APP_CHANNEL,
+  APP_VERSION,
+  checkGitHubReleaseUpdate,
+  isTrustedReleaseUrl,
+  GITHUB_RELEASES_LATEST_PAGE,
+  type AppReleaseUpdateInfo,
+} from "@/lib/appVersion";
+import { getBackendUrl } from "@/lib/mobileBackend";
 import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
@@ -115,6 +124,28 @@ export default function SettingsPage() {
   };
   const autoMixEnabled = useAutoMixEnabled();
   const motionArtworkEnabled = useMotionArtworkEnabled();
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [releaseUpdateInfo, setReleaseUpdateInfo] = useState<AppReleaseUpdateInfo | null>(null);
+  const [updateCheckStatus, setUpdateCheckStatus] = useState<"idle" | "up-to-date" | "available" | "error">("idle");
+
+  const handleCheckUpdate = async () => {
+    void triggerHapticFeedback("selection");
+    setCheckingUpdate(true);
+    try {
+      const res = await checkGitHubReleaseUpdate({ force: true, backendBaseUrl: getBackendUrl() });
+      if (!res) {
+        setUpdateCheckStatus("error");
+      } else {
+        setReleaseUpdateInfo(res);
+        setUpdateCheckStatus(res.hasUpdate ? "available" : "up-to-date");
+      }
+    } catch {
+      setUpdateCheckStatus("error");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   // Storage management controls
   const {
@@ -381,6 +412,10 @@ export default function SettingsPage() {
     "playback engine",
     "درباره",
     "نسخه",
+    "آپدیت",
+    "به‌روزرسانی",
+    "update",
+    "github",
     APP_VERSION,
   );
 
@@ -1086,6 +1121,79 @@ export default function SettingsPage() {
                   ? `${APP_CHANNEL} App`
                   : "Web"}
             </span>
+          </div>
+
+          <div className="px-4 py-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+                  <ArrowClockwiseIcon size={17} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-sm text-[var(--sf-text)]">
+                      {lang === "fa" ? "به‌روزرسانی برنامه (GitHub)" : "App Updates (GitHub)"}
+                    </span>
+                    {releaseUpdateInfo?.hasUpdate && (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                        v{releaseUpdateInfo.latestVersion}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--sf-muted)] truncate">
+                    {updateCheckStatus === "available" && releaseUpdateInfo
+                      ? lang === "fa"
+                        ? `نسخه جدید v${releaseUpdateInfo.latestVersion} برای دانلود آماده است`
+                        : `Version v${releaseUpdateInfo.latestVersion} is ready to download`
+                      : updateCheckStatus === "up-to-date"
+                        ? lang === "fa"
+                          ? "شما از آخرین نسخه استفاده می‌کنید ✓"
+                          : "You are on the latest version ✓"
+                        : updateCheckStatus === "error"
+                          ? lang === "fa"
+                            ? "خطا در ارتباط با گیت‌هاب"
+                            : "Could not check GitHub Releases"
+                          : lang === "fa"
+                            ? "دریافت خودکار جدیدترین نسخه از گیت‌هاب"
+                            : "Check latest Android APK from GitHub Releases"}
+                  </p>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                variant={releaseUpdateInfo?.hasUpdate ? "filled" : "glass"}
+                disabled={checkingUpdate}
+                onClick={() => {
+                  if (releaseUpdateInfo?.hasUpdate) {
+                    const target = isTrustedReleaseUrl(releaseUpdateInfo.apkUrl)
+                      ? releaseUpdateInfo.apkUrl
+                      : GITHUB_RELEASES_LATEST_PAGE;
+                    window.open(target, "_blank", "noopener,noreferrer");
+                  } else {
+                    void handleCheckUpdate();
+                  }
+                }}
+                className="!min-h-[36px] !px-3.5 !text-xs font-bold shrink-0"
+              >
+                {checkingUpdate
+                  ? lang === "fa"
+                    ? "در حال بررسی..."
+                    : "Checking..."
+                  : releaseUpdateInfo?.hasUpdate
+                    ? lang === "fa"
+                      ? "دانلود آپدیت"
+                      : "Download APK"
+                    : lang === "fa"
+                      ? "بررسی آپدیت"
+                      : "Check Update"}
+              </Button>
+            </div>
+            {releaseUpdateInfo?.hasUpdate && releaseUpdateInfo.releaseNotes && (
+              <p className="text-[11px] text-[var(--sf-muted)] rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2 leading-relaxed whitespace-pre-line">
+                {releaseUpdateInfo.releaseNotes}
+              </p>
+            )}
           </div>
         </div>
 

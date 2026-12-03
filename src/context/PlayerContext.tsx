@@ -699,6 +699,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const lastValidProgressRef = useRef<{ trackId: string; sec: number }>({ trackId: "", sec: 0 });
   const pauseBufferingResumeRef = useRef<{ trackId: string; sec: number } | null>(null);
   const networkInterruptedResumeRef = useRef<{ trackId: string; sec: number; track: Track } | null>(null);
+  const networkResumeInFlightUntilRef = useRef<number>(0);
   const refreshAttemptsRef = useRef<Record<string, number>>({});
   const streamFallbackAttemptsRef = useRef<Record<string, boolean>>({});
   const nativeErrorRetryCountRef = useRef<Record<string, number>>({});
@@ -3388,20 +3389,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onNetworkRestored = () => {
       const interrupted = networkInterruptedResumeRef.current;
       const activeCurr = currentTrackRef.current;
-      if (!interrupted || !activeCurr || interrupted.trackId !== activeCurr.id || userPausedIntentRef.current) {
+      if (
+        !interrupted ||
+        !activeCurr ||
+        interrupted.trackId !== activeCurr.id ||
+        userPausedIntentRef.current ||
+        isPlayingRef.current ||
+        isBufferingRef.current ||
+        Date.now() < networkResumeInFlightUntilRef.current
+      ) {
         return;
       }
       const resumeAt = Math.max(
         interrupted.sec,
         lastValidProgressRef.current.trackId === activeCurr.id ? lastValidProgressRef.current.sec : 0,
+        currentTimeRef.current > 0.5 ? currentTimeRef.current : 0,
       );
       networkInterruptedResumeRef.current = null;
+      networkResumeInFlightUntilRef.current = Date.now() + 2500;
       nativeErrorRetryCountRef.current[activeCurr.id] = 0;
       refreshAttemptsRef.current[activeCurr.id] = 0;
       streamFallbackAttemptsRef.current[activeCurr.id] = false;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
-        if (currentTrackRef.current?.id === activeCurr.id && !userPausedIntentRef.current && !isPlayingRef.current) {
+        if (
+          currentTrackRef.current?.id === activeCurr.id &&
+          !userPausedIntentRef.current &&
+          !isPlayingRef.current &&
+          !isBufferingRef.current
+        ) {
           void playTrack(
             activeCurr,
             queueRef.current,
@@ -6072,19 +6088,67 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const intent = getPreservedPlaybackIntent();
       const audio = getSingletonAudio();
       const curr = currentTrackRef.current;
+      const nativeActive = nativeAudioActiveRef.current;
+      if (nativeActive && (isPlayingRef.current || isBufferingRef.current)) {
+        return;
+      }
       if (
-        !intent ||
-        !intent.intendedPlaying ||
         userPausedIntentRef.current ||
-        !audio ||
         !curr ||
-        curr.id !== intent.trackId ||
-        !audio.paused ||
-        isRetryingPlayRef.current
+        isRetryingPlayRef.current ||
+        Date.now() < networkResumeInFlightUntilRef.current
       ) {
         return;
       }
 
+      if (nativeActive || isNativeAudioAvailable()) {
+        const interrupted =
+          networkInterruptedResumeRef.current?.trackId === curr.id
+            ? networkInterruptedResumeRef.current
+            : null;
+        const hasNativeIntent = Boolean(
+          intent && intent.intendedPlaying && intent.trackId === curr.id && !isPlayingRef.current && !isBufferingRef.current,
+        );
+        if (!interrupted && !hasNativeIntent) {
+          return;
+        }
+        const resumeSec = Math.max(
+          interrupted?.sec ?? 0,
+          lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
+          currentTimeRef.current > 0.5 ? currentTimeRef.current : 0,
+          intent && intent.trackId === curr.id ? intent.currentTime : 0,
+        );
+        networkResumeInFlightUntilRef.current = Date.now() + 2500;
+        networkInterruptedResumeRef.current = null;
+        nativeErrorRetryCountRef.current[curr.id] = 0;
+        refreshAttemptsRef.current[curr.id] = 0;
+        streamFallbackAttemptsRef.current[curr.id] = false;
+        void handlersRef.current.playTrack(
+          curr,
+          queueRef.current,
+          resumeSec > 0.5 ? resumeSec : undefined,
+          true,
+          playbackContextIdRef.current,
+        );
+        return;
+      }
+
+      if (
+        !intent ||
+        !intent.intendedPlaying ||
+        !audio ||
+        curr.id !== intent.trackId ||
+        !audio.paused
+      ) {
+        return;
+      }
+
+      const webResumeSec = Math.max(
+        intent.currentTime || 0,
+        lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
+        currentTimeRef.current > 0.5 ? currentTimeRef.current : 0,
+      );
+      networkResumeInFlightUntilRef.current = Date.now() + 2500;
       const isDownloaded = Boolean(resolveDownloadedTrackId(curr));
       const targetUrl = resolveMediaUrl(curr.audioUrl);
       if (!isDownloaded && targetUrl && !targetUrl.startsWith("blob:")) {
@@ -6096,17 +6160,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         try {
           audio.load();
         } catch {}
-        if (intent.currentTime > 0) {
+        if (webResumeSec > 0) {
           const onMeta = () => {
             try {
-              audio.currentTime = intent.currentTime;
+              audio.currentTime = webResumeSec;
             } catch {}
             audio.removeEventListener("loadedmetadata", onMeta);
           };
           audio.addEventListener("loadedmetadata", onMeta);
         }
       }
-      void attemptPlayWithRetry(audio, curr, isDownloaded, targetUrl, intent.currentTime);
+      void attemptPlayWithRetry(audio, curr, isDownloaded, targetUrl, webResumeSec);
     });
     return unsubscribe;
   }, [attemptPlayWithRetry]);
@@ -6451,6 +6515,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTimeRef.current = stablePos;
         if (curr && stablePos > 1.2) {
           lastValidProgressRef.current = { trackId: curr.id, sec: stablePos };
+          if (isPlayingRef.current && !userPausedIntentRef.current) {
+            preservePlaybackIntent(curr.id, stablePos, true);
+          }
         }
         const inForeground = isAppInForeground() && (typeof document === "undefined" || !document.hidden);
         if (inForeground) {
@@ -6459,6 +6526,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (Math.abs(stablePos - lastSavedStateTimeRef.current) >= 5) {
           lastSavedStateTimeRef.current = stablePos;
           savePlayerState(stablePos);
+          if (curr && !userPausedIntentRef.current) {
+            preservePlaybackIntent(curr.id, stablePos, isPlayingRef.current);
+          }
         }
         if (curr && stablePos >= 3 && recordedPlayForIdRef.current !== curr.id) {
           recordedPlayForIdRef.current = curr.id;
@@ -6561,6 +6631,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (curr) {
           lastValidProgressRef.current = { trackId: curr.id, sec: resumePos };
           networkInterruptedResumeRef.current = { trackId: curr.id, sec: resumePos, track: curr };
+          preservePlaybackIntent(curr.id, resumePos, true);
           currentTimeRef.current = resumePos;
           setCurrentTime(resumePos);
           savePlayerState(resumePos);
@@ -6696,7 +6767,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         nativeAudioActiveRef.current &&
         isBufferingRef.current &&
         currentTrackRef.current?.id === targetTrack.id &&
-        currentTimeRef.current < 0.4
+        currentTimeRef.current < 0.4 &&
+        !(lastValidProgressRef.current.trackId === targetTrack.id && lastValidProgressRef.current.sec > 0.8)
       ) {
         void triggerExternalFallback(targetTrack, 0);
       }

@@ -30,6 +30,7 @@ import android.os.SystemClock;
 import android.util.Base64;
 import android.view.KeyEvent;
 
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -38,12 +39,15 @@ import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy;
 import androidx.media3.extractor.DefaultExtractorsFactory;
 import androidx.media3.extractor.mp3.Mp3Extractor;
 
@@ -97,8 +101,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.41";
-    private static final String APP_VERSION_HEADER = "1.1.41";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.42";
+    private static final String APP_VERSION_HEADER = "1.1.42";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -507,6 +511,10 @@ public class SoundifyMediaService extends Service {
                 if (pendingInitialSeekMs > 500L && posMs < 500L && (tickState == Player.STATE_IDLE || tickState == Player.STATE_BUFFERING || isSwitchingNativeTrack)) {
                     posMs = pendingInitialSeekMs;
                 }
+                if (posMs > 500L && currentTrackId != null && !currentTrackId.isEmpty() && !isSwitchingNativeTrack) {
+                    lastKnownGoodTrackId = currentTrackId;
+                    lastKnownGoodPositionMs = posMs;
+                }
                 long durMs = nativePlayer.getDuration();
                 currentPositionSec = posMs / 1000.0;
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
@@ -889,11 +897,18 @@ public class SoundifyMediaService extends Service {
                         errPosMs = Math.max(0L, nativePlayer.getCurrentPosition());
                     } catch (Throwable ignored) {}
                 }
+                long knownGoodMs = (currentTrackId != null && currentTrackId.equals(lastKnownGoodTrackId))
+                    ? lastKnownGoodPositionMs
+                    : 0L;
                 long preservedMs = Math.max(
-                    errPosMs,
+                    Math.max(errPosMs, knownGoodMs),
                     Math.max(pendingInitialSeekMs, (long) (currentPositionSec * 1000.0))
                 );
                 if (preservedMs > 500L) {
+                    if (currentTrackId != null && !currentTrackId.isEmpty()) {
+                        lastKnownGoodTrackId = currentTrackId;
+                        lastKnownGoodPositionMs = preservedMs;
+                    }
                     lastErrorResumeMs = preservedMs;
                     lastErrorTrackId = currentTrackId != null ? currentTrackId : "";
                     currentPositionSec = preservedMs / 1000.0;
@@ -2878,6 +2893,25 @@ public class SoundifyMediaService extends Service {
             .build();
     }
 
+    private LoadErrorHandlingPolicy buildResilientLoadErrorPolicy() {
+        return new DefaultLoadErrorHandlingPolicy(6) {
+            @Override
+            public long getRetryDelayMsFor(LoadErrorInfo loadErrorInfo) {
+                if (loadErrorInfo.exception instanceof HttpDataSource.InvalidResponseCodeException) {
+                    int code = ((HttpDataSource.InvalidResponseCodeException) loadErrorInfo.exception).responseCode;
+                    // Expired signed CDN URL or permanent denial: fail fast so JS refreshes stream URL at resumePos.
+                    if (code == 401 || code == 403 || code == 404 || code == 410) {
+                        return C.TIME_UNSET;
+                    }
+                }
+                if (loadErrorInfo.errorCount <= 6) {
+                    return Math.min(loadErrorInfo.errorCount * 450L, 2500L);
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo);
+            }
+        };
+    }
+
     private ExoPlayer buildDspExoPlayer(final AutoMixDspProcessor dspProcessor) {
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this) {
             @Override
@@ -2895,10 +2929,12 @@ public class SoundifyMediaService extends Service {
         };
         return new ExoPlayer.Builder(this, renderersFactory)
             .setLoadControl(buildLoadControl())
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(
-                new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2560L * 1024L),
-                buildExtractorsFactory()
-            ))
+            .setMediaSourceFactory(
+                new DefaultMediaSourceFactory(
+                    new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2560L * 1024L),
+                    buildExtractorsFactory()
+                ).setLoadErrorHandlingPolicy(buildResilientLoadErrorPolicy())
+            )
             .build();
     }
 

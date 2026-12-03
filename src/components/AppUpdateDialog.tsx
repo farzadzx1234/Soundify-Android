@@ -189,6 +189,7 @@ export function AppUpdateDialog() {
   };
 
   const showPercent = dlState.percent >= 0 ? Math.min(100, Math.max(0, dlState.percent)) : 0;
+  const isIndeterminate = dlState.phase === "connecting" || dlState.percent < 0;
   const speedText = formatSpeed(dlState.bytesPerSecond);
   const progressLabel =
     dlState.phase === "connecting"
@@ -206,6 +207,22 @@ export function AppUpdateDialog() {
           : dlState.totalBytes > 0
             ? `${formatMegabytes(dlState.downloadedBytes)} / ${formatMegabytes(dlState.totalBytes)}`
             : formatMegabytes(dlState.downloadedBytes);
+  const progressSubLabel =
+    dlState.phase === "connecting"
+      ? isFa
+        ? "دریافت اطلاعات فایل از سرور..."
+        : "Fetching package info..."
+      : dlState.phase === "verifying"
+        ? isFa
+          ? "تایید امضا و سلامت بسته..."
+          : "Validating package checksum..."
+        : dlState.phase === "installing"
+          ? isFa
+            ? "نصب خودکار..."
+            : "Starting package installer..."
+          : isFa
+            ? "در حال دانلود درون‌برنامه‌ای..."
+            : "Downloading inside app...";
 
   return (
     <div
@@ -215,16 +232,16 @@ export function AppUpdateDialog() {
       dir={isFa ? "rtl" : "ltr"}
       className="fixed inset-0 z-[1200] flex items-end justify-center sm:items-center sm:p-5"
     >
-      {/* Dimming scrim beneath functional glass sheet */}
+      {/* Dimming scrim beneath functional sheet (no expensive fullscreen backdrop-blur during downloads) */}
       <div
-        className="absolute inset-0 bg-black/55 backdrop-blur-sm transition-opacity motion-reduce:transition-none"
+        className="absolute inset-0 bg-black/65 transition-opacity motion-reduce:transition-none"
         onClick={!isForced && !isDownloading ? handleDismiss : undefined}
         aria-hidden="true"
       />
 
       {/* Functional Layer: Adaptive Liquid Glass Sheet */}
       <div
-        className="relative z-10 w-full sm:max-w-[420px] rounded-t-[30px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.15] bg-white/90 dark:bg-[#14161f]/90 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_-12px_40px_rgba(0,0,0,0.28)] sm:shadow-[0_24px_60px_rgba(0,0,0,0.52)] px-5 pt-3 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] sm:py-6 text-slate-900 dark:text-white"
+        className="relative z-10 w-full sm:max-w-[420px] rounded-t-[30px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.15] bg-white dark:bg-[#14161f] shadow-[0_-12px_40px_rgba(0,0,0,0.32)] sm:shadow-[0_24px_60px_rgba(0,0,0,0.55)] px-5 pt-3 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] sm:py-6 text-slate-900 dark:text-white"
       >
         {/* Top specular hairline */}
         <div
@@ -303,32 +320,31 @@ export function AppUpdateDialog() {
                   {progressLabel}
                 </span>
                 <span dir="ltr" className="tabular-nums font-bold text-slate-900 dark:text-white">
-                  {dlState.percent >= 0 ? `${showPercent}%` : "..."}
+                  {!isIndeterminate ? `${showPercent}%` : "..."}
                 </span>
               </div>
 
               <div
-                className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/15"
+                dir="ltr"
+                className="relative mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/12 dark:bg-white/15"
                 role="progressbar"
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={dlState.percent >= 0 ? showPercent : undefined}
+                aria-valuenow={!isIndeterminate ? showPercent : undefined}
               >
-                {dlState.percent >= 0 && dlState.phase !== "connecting" ? (
+                {!isIndeterminate ? (
                   <div
-                    className="h-full rounded-full bg-slate-900 dark:bg-white transition-[width] duration-150 ease-out motion-reduce:transition-none"
-                    style={{ width: `${showPercent}%` }}
+                    className="h-full w-full origin-left rounded-full bg-slate-900 dark:bg-white transition-transform duration-150 ease-out motion-reduce:transition-none will-change-transform"
+                    style={{ transform: `scaleX(${Math.max(0.015, showPercent / 100)})` }}
                   />
                 ) : (
-                  <div className="h-full w-1/3 rounded-full bg-slate-900 dark:bg-white animate-pulse" />
+                  <div className="sf-progress-indeterminate h-full rounded-full bg-slate-900 dark:bg-white" />
                 )}
               </div>
 
               <div className="mt-2 flex items-center justify-between text-[11.5px] text-slate-500 dark:text-white/55">
-                <span>
-                  {isFa ? "در حال دانلود درون‌برنامه‌ای..." : "Downloading inside app..."}
-                </span>
-                {speedText && (
+                <span>{progressSubLabel}</span>
+                {speedText && dlState.phase === "downloading" && (
                   <span dir="ltr" className="tabular-nums font-medium">
                     {speedText}
                   </span>

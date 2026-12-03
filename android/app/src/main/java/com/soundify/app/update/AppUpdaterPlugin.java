@@ -193,6 +193,7 @@ public class AppUpdaterPlugin extends Plugin {
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*");
+            conn.setRequestProperty("Accept-Encoding", "identity");
             activeConnection = conn;
 
             int code = conn.getResponseCode();
@@ -343,12 +344,21 @@ public class AppUpdaterPlugin extends Plugin {
                 long headerLength = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
                     ? conn.getContentLengthLong()
                     : conn.getContentLength();
+                if (headerLength <= 0L) {
+                    try {
+                        String linkedLen = conn.getHeaderField("X-Linked-Content-Length");
+                        if (linkedLen != null && !linkedLen.trim().isEmpty()) {
+                            headerLength = Long.parseLong(linkedLen.trim());
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
                 long totalBytes = headerLength > 0 ? headerLength : expectedBytesHint;
 
                 long downloaded = 0L;
                 long lastEmitTime = 0L;
                 int lastPercent = -1;
-                long speedWindowStart = System.currentTimeMillis();
+                final long downloadStartMs = System.currentTimeMillis();
+                long speedWindowStart = downloadStartMs;
                 long speedWindowBytes = 0L;
                 long currentBps = 0L;
 
@@ -365,23 +375,34 @@ public class AppUpdaterPlugin extends Plugin {
                         out.write(buffer, 0, read);
                         downloaded += read;
                         speedWindowBytes += read;
+                        if (headerLength <= 0L && totalBytes > 0L && downloaded > totalBytes) {
+                            totalBytes = downloaded;
+                        }
 
                         long now = System.currentTimeMillis();
                         long elapsedWindow = now - speedWindowStart;
-                        if (elapsedWindow >= 500L) {
-                            currentBps = Math.round((speedWindowBytes * 1000.0) / Math.max(1L, elapsedWindow));
+                        if (elapsedWindow >= 350L) {
+                            long instantBps = Math.round((speedWindowBytes * 1000.0) / Math.max(1L, elapsedWindow));
+                            currentBps = currentBps > 0L ? Math.round(currentBps * 0.4 + instantBps * 0.6) : instantBps;
                             speedWindowStart = now;
                             speedWindowBytes = 0L;
+                        } else if (currentBps == 0L && (now - downloadStartMs) >= 120L) {
+                            currentBps = Math.round((downloaded * 1000.0) / Math.max(1L, now - downloadStartMs));
                         }
 
                         int percent = totalBytes > 0
-                            ? (int) Math.min(99L, Math.round((downloaded * 100.0) / totalBytes))
+                            ? (int) Math.min(99L, Math.max(0L, (downloaded * 100L) / totalBytes))
                             : -1;
+                        if (lastPercent >= 0 && percent >= 0 && percent < lastPercent) {
+                            percent = lastPercent;
+                        }
 
                         if (now - lastEmitTime >= PROGRESS_THROTTLE_MS || (percent >= 0 && percent > lastPercent)) {
                             emitProgress("downloading", downloaded, totalBytes, percent, currentBps, null);
                             lastEmitTime = now;
-                            lastPercent = percent;
+                            if (percent >= 0) {
+                                lastPercent = percent;
+                            }
                         }
                     }
                     out.flush();

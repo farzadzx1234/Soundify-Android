@@ -1833,6 +1833,21 @@ dialog.sf-picker-dialog::backdrop {
   backface-visibility: hidden;
 }
 
+@keyframes sf-progress-slide {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+.sf-progress-indeterminate {
+  width: 40%;
+  animation: sf-progress-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
 @media (max-width: 768px), (pointer: coarse) {
   .sf-scroll-card {
     contain: layout style paint;

@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.1.45";
-export const APP_BUILD_NUMBER = 96;
+export const APP_VERSION = "1.1.46";
+export const APP_BUILD_NUMBER = 97;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -338,6 +338,7 @@ const initialDownloadState: AppUpdateDownloadState = {
 let downloadState: AppUpdateDownloadState = { ...initialDownloadState };
 const downloadListeners = new Set<(state: AppUpdateDownloadState) => void>();
 let nativeProgressSubscribed = false;
+let subscribedPluginRef: NativeAppUpdaterPlugin | null = null;
 let resumeInstallWatcherAttached = false;
 
 function notifyDownloadListeners(): void {
@@ -354,11 +355,12 @@ function setDownloadState(patch: Partial<AppUpdateDownloadState>): void {
   notifyDownloadListeners();
 }
 
-function ensureNativeProgressSubscription(plugin: NativeAppUpdaterPlugin): void {
-  if (nativeProgressSubscribed || !plugin.addListener) return;
+async function ensureNativeProgressSubscription(plugin: NativeAppUpdaterPlugin): Promise<void> {
+  if ((nativeProgressSubscribed && subscribedPluginRef === plugin) || !plugin.addListener) return;
   nativeProgressSubscribed = true;
+  subscribedPluginRef = plugin;
   try {
-    void plugin.addListener("updateDownloadProgress", (ev) => {
+    const handle = plugin.addListener("updateDownloadProgress", (ev) => {
       const nextPhaseRaw = ev.state || "";
       if (nextPhaseRaw === "cancelled") {
         setDownloadState({
@@ -377,15 +379,38 @@ function ensureNativeProgressSubscription(plugin: NativeAppUpdaterPlugin): void 
           ? nextPhaseRaw
           : downloadState.phase;
 
+      const nextDownloaded =
+        typeof ev.downloadedBytes === "number" ? ev.downloadedBytes : downloadState.downloadedBytes;
+      const evTotal = typeof ev.totalBytes === "number" && ev.totalBytes > 0 ? ev.totalBytes : 0;
+      const nextTotal =
+        evTotal > 0 ? Math.max(evTotal, nextDownloaded) : downloadState.totalBytes;
+
+      let nextPercent = typeof ev.percent === "number" ? ev.percent : downloadState.percent;
+      if (nextPercent < 0 && nextTotal > 0 && nextDownloaded >= 0) {
+        nextPercent = Math.min(99, Math.max(0, Math.floor((nextDownloaded * 100) / nextTotal)));
+      }
+      if (
+        mappedPhase === "downloading" &&
+        downloadState.phase === "downloading" &&
+        nextPercent >= 0 &&
+        downloadState.percent >= 0 &&
+        nextPercent < downloadState.percent
+      ) {
+        nextPercent = downloadState.percent;
+      }
+
       setDownloadState({
         phase: mappedPhase,
-        downloadedBytes: typeof ev.downloadedBytes === "number" ? ev.downloadedBytes : downloadState.downloadedBytes,
-        totalBytes: typeof ev.totalBytes === "number" ? ev.totalBytes : downloadState.totalBytes,
-        percent: typeof ev.percent === "number" ? ev.percent : downloadState.percent,
+        downloadedBytes: nextDownloaded,
+        totalBytes: nextTotal,
+        percent: nextPercent,
         bytesPerSecond: typeof ev.bytesPerSecond === "number" ? ev.bytesPerSecond : downloadState.bytesPerSecond,
         errorMessage: mappedPhase === "error" ? (ev.error || "Download failed") : null,
       });
     });
+    if (handle && typeof (handle as Promise<unknown>).then === "function") {
+      await handle;
+    }
   } catch {
     nativeProgressSubscribed = false;
   }
@@ -428,6 +453,8 @@ export function subscribeAppUpdateDownload(fn: (state: AppUpdateDownloadState) =
 }
 
 export function resetAppUpdateDownload(): void {
+  nativeProgressSubscribed = false;
+  subscribedPluginRef = null;
   setDownloadState({ ...initialDownloadState });
 }
 
@@ -452,7 +479,7 @@ export async function startInAppApkDownload(info: {
     return { mode: "browser", started: true };
   }
 
-  ensureNativeProgressSubscription(plugin);
+  await ensureNativeProgressSubscription(plugin);
   setDownloadState({
     phase: "connecting",
     targetVersion: info.latestVersion || "",

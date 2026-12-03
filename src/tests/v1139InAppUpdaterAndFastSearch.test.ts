@@ -138,11 +138,64 @@ describe("v1.1.39: In-App APK Updater, Liquid Glass Update Sheet & Fast Search",
     );
     expect(dialogSrc).not.toContain("from-emerald-500");
     expect(dialogSrc).toContain('role="progressbar"');
+    expect(dialogSrc).toContain('dir="ltr"');
+    expect(dialogSrc).toContain("scaleX(");
+    expect(dialogSrc).toContain("sf-progress-indeterminate");
     expect(dialogSrc).toContain("min-h-[44px]");
     expect(dialogSrc).toContain("min-h-[48px]");
     expect(dialogSrc).toContain("/icons/icon-192.png");
     expect(dialogSrc).toContain("startInAppApkDownload");
     expect(dialogSrc).toContain("openInstallPermissionSettings");
+  });
+
+  it("3b. AppUpdaterPlugin & appVersion prevent compressed unknown Content-Length and chunk monotonicity regressions", async () => {
+    const updaterJava = fs.readFileSync(
+      path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/update/AppUpdaterPlugin.java"),
+      "utf8",
+    );
+    expect(updaterJava).toContain('"Accept-Encoding", "identity"');
+    expect(updaterJava).toContain("X-Linked-Content-Length");
+
+    const appVersionTs = fs.readFileSync(path.resolve(__dirname, "../lib/appVersion.ts"), "utf8");
+    expect(appVersionTs).toContain("await ensureNativeProgressSubscription(plugin)");
+
+    // Verify monotonic percent & unknown-percent recovery from assetSize fallback
+    let progressCb: ((ev: { state?: string; downloadedBytes?: number; totalBytes?: number; percent?: number; bytesPerSecond?: number }) => void) | null = null;
+    (globalThis as unknown as { window: Record<string, unknown> }).window = {
+      open: vi.fn(),
+      addEventListener: vi.fn(),
+      Capacitor: {
+        Plugins: {
+          AppUpdater: {
+            downloadApk: vi.fn(async () => {
+              progressCb?.({ state: "downloading", downloadedBytes: 10 * 1024 * 1024, totalBytes: 0, percent: -1, bytesPerSecond: 1024 * 1024 });
+              progressCb?.({ state: "downloading", downloadedBytes: 5 * 1024 * 1024, totalBytes: 50 * 1024 * 1024, percent: 10, bytesPerSecond: 1024 * 1024 });
+              return { downloaded: true, fileSize: 50 * 1024 * 1024, canInstall: true, installerStarted: true, needsPermission: false };
+            }),
+            addListener: vi.fn(async (_name: string, cb: typeof progressCb) => {
+              progressCb = cb;
+              return { remove: vi.fn() };
+            }),
+          },
+        },
+      },
+    };
+    (globalThis as unknown as { document: Record<string, unknown> }).document = {
+      addEventListener: vi.fn(),
+      visibilityState: "visible",
+    };
+
+    const seenPercents: number[] = [];
+    const unsub = subscribeAppUpdateDownload((s) => {
+      if (s.phase === "downloading") seenPercents.push(s.percent);
+    });
+    await startInAppApkDownload({
+      apkUrl: "https://github.com/farzadzx1234/Soundify-Android/releases/download/v1.1.46/Soundify-v1.1.46.apk",
+      assetSize: 50 * 1024 * 1024,
+      latestVersion: "1.1.46",
+    });
+    unsub();
+    expect(seenPercents).toEqual([20, 20]);
   });
 
   it("4. Native & client search pipelines eliminate executor starvation, duplicate Spotify fetches & sequential blocking", () => {

@@ -302,6 +302,25 @@ interface LyricsDirectNativePlugin {
     providerTrackName?: string;
     providerArtistName?: string;
   }>;
+  searchAllSources?: (options: {
+    title: string;
+    artist: string;
+    durationSec?: number;
+    videoId?: string;
+    preferredSource?: string;
+  }) => Promise<{
+    ok?: boolean;
+    sources?: Array<{
+      source?: string;
+      name?: string;
+      isSynced?: boolean;
+      lineCount?: number;
+      lrcContent?: string;
+      plainLyrics?: string;
+      providerTrackName?: string;
+      providerArtistName?: string;
+    }>;
+  }>;
 }
 
 function getLyricsDirectNativePlugin(): LyricsDirectNativePlugin | null {
@@ -371,4 +390,158 @@ export async function fetchMultiSourceLyricsDirectly(
   }
 
   return fetchLrclibDirectly(cleanTitle, cleanArtist, durationSec);
+}
+
+export interface DirectLyricsSourceCandidate {
+  source: string;
+  name: string;
+  isSynced: boolean;
+  lineCount: number;
+  lrcContent: string;
+  providerTrackName?: string;
+  providerArtistName?: string;
+}
+
+/**
+ * Interactive multi-source lyrics search across all 7 native providers
+ * (LRCLIB, LyricsPlus, BetterLyrics, KuGou, NetEase 163, YouTube Music, YouTube Captions)
+ * plus LRCLIB direct multi-match search fallback on web.
+ */
+export async function searchAllLyricsSourcesDirectly(options: {
+  title: string;
+  artist?: string;
+  durationSec?: number;
+  videoId?: string;
+  preferredSource?: string;
+}): Promise<DirectLyricsSourceCandidate[]> {
+  const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(
+    options.title,
+    options.artist,
+  );
+  if (!cleanTitle || cleanTitle.length < 2) return [];
+
+  const preferred = (options.preferredSource || "all").trim().toLowerCase();
+  const candidates: DirectLyricsSourceCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (cand: DirectLyricsSourceCandidate) => {
+    if (!cand.lrcContent.trim() || cand.lineCount <= 0) return;
+    const key = `${cand.source}::${cand.lineCount}::${cand.lrcContent.slice(0, 48)}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    candidates.push(cand);
+  };
+
+  const nativePlugin = getLyricsDirectNativePlugin();
+  if (nativePlugin?.searchAllSources) {
+    try {
+      const res = await nativePlugin.searchAllSources({
+        title: cleanTitle,
+        artist: cleanArtist || "",
+        durationSec:
+          typeof options.durationSec === "number" && options.durationSec > 0
+            ? Math.round(options.durationSec)
+            : 0,
+        videoId: options.videoId || "",
+        preferredSource: preferred,
+      });
+      if (res?.ok && Array.isArray(res.sources)) {
+        for (const item of res.sources) {
+          const src = (item.source || "lyrics-direct").trim();
+          const name = (item.name || src).trim();
+          if (item.lrcContent && item.lrcContent.trim()) {
+            const parsed = parseLrc(item.lrcContent);
+            if (parsed.length > 0) {
+              pushUnique({
+                source: src,
+                name,
+                isSynced: Boolean(item.isSynced),
+                lineCount: parsed.length,
+                lrcContent: item.lrcContent.trim(),
+                providerTrackName: item.providerTrackName,
+                providerArtistName: item.providerArtistName,
+              });
+              continue;
+            }
+          }
+          if (item.plainLyrics && item.plainLyrics.trim()) {
+            const { lrcContent: plainLrc, lines } = convertPlainLyricsToLines(
+              item.plainLyrics,
+              options.durationSec,
+            );
+            if (lines.length > 0) {
+              pushUnique({
+                source: src,
+                name,
+                isSynced: false,
+                lineCount: lines.length,
+                lrcContent: plainLrc,
+                providerTrackName: item.providerTrackName,
+                providerArtistName: item.providerArtistName,
+              });
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // On web or if searching LRCLIB specifically, also collect top LRCLIB multi-matches
+  if ((preferred === "all" || preferred === "lrclib") && (!nativePlugin?.searchAllSources || candidates.length === 0)) {
+    try {
+      const q = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
+      const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (res.ok) {
+        const list = (await res.json()) as Array<{
+          trackName?: string;
+          artistName?: string;
+          duration?: number;
+          syncedLyrics?: string;
+          plainLyrics?: string;
+        }>;
+        if (Array.isArray(list)) {
+          for (const entry of list.slice(0, 6)) {
+            if (!entry?.trackName) continue;
+            if (calculateTitleSimilarity(cleanTitle, entry.trackName) < 0.35) continue;
+            if (entry.syncedLyrics && entry.syncedLyrics.trim()) {
+              const parsed = parseLrc(entry.syncedLyrics);
+              if (parsed.length > 0) {
+                pushUnique({
+                  source: "lrclib",
+                  name: "LRCLIB",
+                  isSynced: true,
+                  lineCount: parsed.length,
+                  lrcContent: entry.syncedLyrics.trim(),
+                  providerTrackName: entry.trackName,
+                  providerArtistName: entry.artistName,
+                });
+                continue;
+              }
+            }
+            if (entry.plainLyrics && entry.plainLyrics.trim()) {
+              const { lrcContent: plainLrc, lines } = convertPlainLyricsToLines(
+                entry.plainLyrics,
+                entry.duration || options.durationSec,
+              );
+              if (lines.length > 0) {
+                pushUnique({
+                  source: "lrclib-plain",
+                  name: "LRCLIB (متن ساده)",
+                  isSynced: false,
+                  lineCount: lines.length,
+                  lrcContent: plainLrc,
+                  providerTrackName: entry.trackName,
+                  providerArtistName: entry.artistName,
+                });
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return candidates;
 }

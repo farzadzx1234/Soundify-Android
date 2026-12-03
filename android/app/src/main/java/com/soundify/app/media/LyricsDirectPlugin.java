@@ -2,6 +2,7 @@ package com.soundify.app.media;
 
 import android.util.Base64;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -19,6 +20,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -788,6 +790,118 @@ public class LyricsDirectPlugin extends Plugin {
             miss.put("ok", true);
             miss.put("found", false);
             call.resolve(miss);
+        });
+    }
+
+    private static String getDisplayNameForSource(String source) {
+        if (source == null) return "Lyrics";
+        switch (source) {
+            case "lrclib":
+                return "LRCLIB";
+            case "lyricsplus":
+                return "LyricsPlus";
+            case "betterlyrics":
+                return "BetterLyrics";
+            case "kugou":
+                return "KuGou";
+            case "netease":
+                return "NetEase 163";
+            case "ytmusic":
+                return "YouTube Music";
+            case "youtube-captions":
+                return "YouTube Captions";
+            default:
+                return source;
+        }
+    }
+
+    /**
+     * Multi-source interactive lyrics search across all 7 native providers
+     * so users can search and choose among LRCLIB, LyricsPlus, BetterLyrics,
+     * KuGou, NetEase 163, YouTube Music, and YouTube Captions.
+     */
+    @PluginMethod
+    public void searchAllSources(PluginCall call) {
+        final String rawTitle = call.getString("title", "");
+        final String rawArtist = call.getString("artist", "");
+        final int durationSec = call.getInt("durationSec", 0);
+        final String videoId = call.getString("videoId", "").trim();
+        final String preferredSource = call.getString("preferredSource", "all").trim().toLowerCase(Locale.ROOT);
+
+        final String artist = cleanTitleNoise(rawArtist);
+        final String title = cleanTitleNoise(stripLeadingArtist(rawTitle, artist));
+
+        if (title.isEmpty() || title.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("sources", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            final boolean[] anyResponded = new boolean[] { false };
+            boolean searchAll = preferredSource.isEmpty() || "all".equals(preferredSource);
+            List<Callable<LyricsCandidate>> tasks = new ArrayList<>();
+            if (searchAll || "lrclib".equals(preferredSource)) {
+                tasks.add(() -> fetchFromLrclib(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "lyricsplus".equals(preferredSource)) {
+                tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "betterlyrics".equals(preferredSource)) {
+                tasks.add(() -> fetchFromBetterLyrics(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "kugou".equals(preferredSource)) {
+                tasks.add(() -> fetchFromKuGou(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "netease".equals(preferredSource)) {
+                tasks.add(() -> fetchFromNetEase(title, artist, anyResponded));
+            }
+            if (!videoId.isEmpty() && (searchAll || "ytmusic".equals(preferredSource) || "youtube".equals(preferredSource))) {
+                tasks.add(() -> fetchFromYouTubeMusic(videoId, title, artist, anyResponded));
+            }
+            if (!videoId.isEmpty() && (searchAll || "youtube-captions".equals(preferredSource) || "youtube".equals(preferredSource))) {
+                tasks.add(() -> fetchFromYouTubeCaptions(videoId, title, artist, anyResponded));
+            }
+
+            List<LyricsCandidate> collected = new ArrayList<>();
+            try {
+                List<Future<LyricsCandidate>> futures = IO_EXECUTOR.invokeAll(tasks, 4200, TimeUnit.MILLISECONDS);
+                for (Future<LyricsCandidate> f : futures) {
+                    if (!f.isDone() || f.isCancelled()) continue;
+                    try {
+                        LyricsCandidate cand = f.get();
+                        if (cand != null && (!cand.lrcContent.isEmpty() || !cand.plainLyrics.isEmpty())) {
+                            collected.add(cand);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+
+            Collections.sort(collected, (a, b) -> {
+                if (a.isSynced != b.isSynced) return a.isSynced ? -1 : 1;
+                return Integer.compare(a.priorityRank, b.priorityRank);
+            });
+
+            JSArray sourcesArr = new JSArray();
+            for (LyricsCandidate c : collected) {
+                JSObject obj = new JSObject();
+                obj.put("source", c.source);
+                obj.put("name", getDisplayNameForSource(c.source));
+                obj.put("isSynced", c.isSynced);
+                obj.put("lineCount", c.lineCount);
+                obj.put("lrcContent", c.lrcContent);
+                obj.put("plainLyrics", c.plainLyrics);
+                obj.put("providerTrackName", c.providerTrackName);
+                obj.put("providerArtistName", c.providerArtistName);
+                sourcesArr.put(obj);
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("sources", sourcesArr);
+            call.resolve(ret);
         });
     }
 

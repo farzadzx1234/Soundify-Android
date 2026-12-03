@@ -330,9 +330,10 @@ public class NativeAudioPlugin extends Plugin {
 
     @PluginMethod
     public void play(PluginCall call) {
+        double resumeSec = call.getDouble("resumeSec", -1.0);
         SoundifyMediaService service = SoundifyMediaService.getInstance();
         if (service != null) {
-            service.nativePlay();
+            service.nativePlayWithResumeSec(resumeSec);
         }
         call.resolve();
     }

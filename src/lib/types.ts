@@ -114,6 +114,7 @@ export interface Playlist {
   ownerId?: string | null;
   isFeatured: boolean;
   accentColor: string;
+  coverBadge?: string;
   trackCount: number;
   totalDurationSec?: number;
   coverUrls: string[];

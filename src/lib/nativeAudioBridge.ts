@@ -100,7 +100,7 @@ interface NativeAudioPluginInterface {
   scheduleAutoMixPlan?: (opts: NativeScheduleAutoMixPlanOptions) => Promise<void>;
   cancelCrossfade?: () => Promise<void>;
   fadeOutAndStop?: (opts: { fadeMs: number }) => Promise<void>;
-  play?: () => Promise<void>;
+  play?: (opts?: { resumeSec?: number }) => Promise<void>;
   pause?: () => Promise<void>;
   stop?: () => Promise<void>;
   seek?: (opts: { position: number }) => Promise<void>;
@@ -190,10 +190,10 @@ export async function nativeAudioFadeOutAndStop(fadeMs: number): Promise<void> {
   }
 }
 
-export async function nativeAudioPlay(): Promise<void> {
+export async function nativeAudioPlay(resumeSec?: number): Promise<void> {
   const plugin = getNativeAudioPlugin();
   if (plugin?.play) {
-    await plugin.play().catch(() => {});
+    await plugin.play(typeof resumeSec === "number" && resumeSec > 0.5 ? { resumeSec } : undefined).catch(() => {});
   }
 }
 

@@ -23,6 +23,9 @@ interface PlaylistMosaicProps {
   tracks?: PlaylistMosaicTrack[];
   className?: string;
   lazy?: boolean;
+  coverText?: string;
+  accentColor?: string;
+  overlaySize?: "sm" | "lg";
 }
 
 const RAW_MOSAIC_FALLBACK_SVG = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240' width='240' height='240'><rect width='100%' height='100%' fill='#0f172a'/><circle cx='120' cy='120' r='56' fill='none' stroke='rgba(99,102,241,0.35)' stroke-width='4'/><circle cx='120' cy='120' r='16' fill='rgba(99,102,241,0.55)'/></svg>`;
@@ -177,6 +180,9 @@ export function PlaylistMosaic({
   tracks,
   className = "h-20 w-20 rounded-2xl",
   lazy = false,
+  coverText,
+  accentColor = "#6366f1",
+  overlaySize = "sm",
 }: PlaylistMosaicProps) {
   const loadingAttr = lazy ? "lazy" : undefined;
   const tiles: Array<{ key: string; src?: string; trackId?: string; pageUrl?: string; title?: string; artistName?: string }> = [];
@@ -237,9 +243,62 @@ export function PlaylistMosaic({
     }
   }
 
-  if (tiles.length === 0) {
+  const cleanOverlayText = typeof coverText === "string" ? coverText.trim() : "";
+
+  const wrapWithOverlay = (artworkNode: React.ReactNode) => {
+    if (!cleanOverlayText) return artworkNode;
+    const isLarge = overlaySize === "lg";
     return (
-      <div className={`shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 flex items-center justify-center ${className}`}>
+      <div className={`relative shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 select-none ${className}`}>
+        {artworkNode}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: isLarge
+              ? "linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.18) 42%, rgba(0,0,0,0.88) 100%)"
+              : "linear-gradient(180deg, rgba(0,0,0,0.04) 24%, rgba(0,0,0,0.86) 100%)",
+          }}
+        />
+        {isLarge && (
+          <div className="pointer-events-none absolute top-3 inset-x-3 flex items-center justify-between gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-extrabold tracking-[0.14em] uppercase text-white/95 ring-1 ring-white/20"
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: accentColor }}
+              />
+              SOUNDIFY MIX
+            </span>
+          </div>
+        )}
+        <div
+          dir="auto"
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex items-end gap-1.5 ${
+            isLarge ? "p-3.5 sm:p-4" : "p-1.5"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`shrink-0 rounded-full ${isLarge ? "w-1 h-7" : "w-[2.5px] h-4"}`}
+            style={{ backgroundColor: accentColor }}
+          />
+          <span
+            className={`min-w-0 font-black text-white text-start leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] line-clamp-2 ${
+              isLarge ? "text-[17px] sm:text-[19px] tracking-tight" : "text-[9.5px]"
+            }`}
+          >
+            {cleanOverlayText}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  if (tiles.length === 0) {
+    return wrapWithOverlay(
+      <div className={cleanOverlayText ? "h-full w-full flex items-center justify-center" : `shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 flex items-center justify-center ${className}`}>
         <img
           src="/icons/icon.svg"
           alt=""
@@ -248,14 +307,14 @@ export function PlaylistMosaic({
           loading={loadingAttr}
           className="h-full w-full object-cover"
         />
-      </div>
+      </div>,
     );
   }
 
   if (tiles.length === 1) {
     const t0 = tiles[0];
-    return (
-      <div className={`shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
+    return wrapWithOverlay(
+      <div className={cleanOverlayText ? "h-full w-full" : `shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
         <MosaicTile
           key={t0.key}
           src={t0.src}
@@ -266,13 +325,13 @@ export function PlaylistMosaic({
           loadingAttr={loadingAttr}
           className="h-full w-full object-cover"
         />
-      </div>
+      </div>,
     );
   }
 
   if (tiles.length === 2) {
-    return (
-      <div className={`grid grid-cols-2 gap-0.5 shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
+    return wrapWithOverlay(
+      <div className={cleanOverlayText ? "grid grid-cols-2 gap-0.5 h-full w-full" : `grid grid-cols-2 gap-0.5 shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
         {tiles.map((tile) => (
           <MosaicTile
             key={tile.key}
@@ -285,13 +344,13 @@ export function PlaylistMosaic({
             className="h-full w-full object-cover"
           />
         ))}
-      </div>
+      </div>,
     );
   }
 
   if (tiles.length === 3) {
-    return (
-      <div className={`grid grid-cols-2 grid-rows-2 gap-0.5 shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
+    return wrapWithOverlay(
+      <div className={cleanOverlayText ? "grid grid-cols-2 grid-rows-2 gap-0.5 h-full w-full" : `grid grid-cols-2 grid-rows-2 gap-0.5 shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
         <MosaicTile
           key={tiles[0].key}
           src={tiles[0].src}
@@ -322,12 +381,12 @@ export function PlaylistMosaic({
           loadingAttr={loadingAttr}
           className="h-full w-full object-cover"
         />
-      </div>
+      </div>,
     );
   }
 
-  return (
-    <div className={`grid grid-cols-2 grid-rows-2 gap-0.5 shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
+  return wrapWithOverlay(
+    <div className={cleanOverlayText ? "grid grid-cols-2 grid-rows-2 gap-0.5 h-full w-full" : `grid grid-cols-2 grid-rows-2 gap-0.5 shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 ${className}`}>
       {tiles.map((tile) => (
         <MosaicTile
           key={tile.key}
@@ -340,6 +399,6 @@ export function PlaylistMosaic({
           className="h-full w-full object-cover"
         />
       ))}
-    </div>
+    </div>,
   );
 }

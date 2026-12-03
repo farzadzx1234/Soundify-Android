@@ -28,8 +28,8 @@ import {
   subscribeNetworkResilience,
   triggerImmediateNetworkProbe,
 } from "@/lib/networkResilience";
-import { findActiveLyricIndex } from "@/lib/lrc";
-import { extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
+import { findActiveLyricIndex, parseLrc } from "@/lib/lrc";
+import { convertPlainLyricsToLines, extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
 import { isMatchingExternalFallback } from "@/lib/externalFallbackMatcher";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
@@ -425,7 +425,7 @@ interface PlayerContextValue {
   setVisualizerEnabled: (enabled: boolean) => void;
   refreshLyrics: (
     forceFetch?: boolean,
-    customQuery?: { queryTitle?: string; queryArtist?: string },
+    customQuery?: { queryTitle?: string; queryArtist?: string; preferredSource?: string },
   ) => Promise<LyricsRefreshResult>;
   setLyricsLines: (lines: LyricLine[], source: string) => void;
   updateTrackInQueue: (updated: Track) => void;
@@ -697,6 +697,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const lastSavedStateTimeRef = useRef<number>(0);
   const lastValidProgressRef = useRef<{ trackId: string; sec: number }>({ trackId: "", sec: 0 });
+  const pauseBufferingResumeRef = useRef<{ trackId: string; sec: number } | null>(null);
   const networkInterruptedResumeRef = useRef<{ trackId: string; sec: number; track: Track } | null>(null);
   const refreshAttemptsRef = useRef<Record<string, number>>({});
   const streamFallbackAttemptsRef = useRef<Record<string, boolean>>({});
@@ -1076,7 +1077,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     async (
       trackId: string,
       forceFetch = false,
-      customQuery?: { queryTitle?: string; queryArtist?: string },
+      customQuery?: { queryTitle?: string; queryArtist?: string; preferredSource?: string },
     ): Promise<LyricsRefreshResult> => {
       const reqSeq = ++lyricsRequestSeqRef.current;
       const isStaleRequest = () =>
@@ -1147,6 +1148,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             queryTitle: cleanQTitle || rawQTitle,
             queryArtist: cleanQArtist || rawQArtist,
             durationSec: currentTrackRef.current?.durationSec,
+            preferredSource: customQuery?.preferredSource,
           });
           if (isStaleRequest()) return { found: false, source: "none" };
           if (res.found && Array.isArray(res.lines) && res.lines.length > 0) {
@@ -2572,6 +2574,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const pauseActivePlayback = useCallback(() => {
     userPausedIntentRef.current = true;
     lastUserPauseAtRef.current = Date.now();
+    const curr = currentTrackRef.current;
+    const safeSec = Math.max(
+      currentTimeRef.current || 0,
+      curr && lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
+    );
+    if ((isBufferingRef.current || isRetryingPlayRef.current || Boolean(inFlightPlayTrackIdRef.current)) && curr && safeSec > 0.5) {
+      pauseBufferingResumeRef.current = { trackId: curr.id, sec: safeSec };
+      lastValidProgressRef.current = { trackId: curr.id, sec: safeSec };
+      currentTimeRef.current = safeSec;
+    }
     inFlightPlayTrackIdRef.current = null;
     cancelAutoMixRef.current();
     playRequestIdRef.current += 1;
@@ -3641,12 +3653,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       !isRetryingPlayRef.current;
     if (shouldStartPlaying) {
       const interrupted = networkInterruptedResumeRef.current;
-      const resumeOffset =
-        interrupted && interrupted.trackId === curr.id
-          ? Math.max(interrupted.sec, currentTimeRef.current)
-          : lastValidProgressRef.current.trackId === curr.id
-            ? Math.max(lastValidProgressRef.current.sec, currentTimeRef.current)
-            : currentTimeRef.current;
+      const pauseBufResume = pauseBufferingResumeRef.current;
+      const resumeOffset = Math.max(
+        interrupted && interrupted.trackId === curr.id ? interrupted.sec : 0,
+        pauseBufResume && pauseBufResume.trackId === curr.id ? pauseBufResume.sec : 0,
+        lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
+        currentTimeRef.current || 0,
+      );
+      if (pauseBufResume && pauseBufResume.trackId === curr.id) {
+        pauseBufferingResumeRef.current = null;
+      }
       const needsFullTrackStart =
         !isDownloadedSync &&
         (Boolean(interrupted && interrupted.trackId === curr.id) ||
@@ -3772,7 +3788,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         userPausedIntentRef.current = false;
         setIsPlaying(true);
         isPlayingRef.current = true;
-        await nativeAudioPlay();
+        await nativeAudioPlay(resumeOffset);
       } else if (isDownloadedSync) {
         const offlineResumeSrc =
           localDeviceUri ||
@@ -3785,6 +3801,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     } else {
       userPausedIntentRef.current = true;
+      const pauseSec = Math.max(
+        currentTimeRef.current || 0,
+        lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
+      );
+      if ((isBufferingRef.current || isRetryingPlayRef.current || Boolean(inFlightPlayTrackIdRef.current)) && pauseSec > 0.5) {
+        pauseBufferingResumeRef.current = { trackId: curr.id, sec: pauseSec };
+        lastValidProgressRef.current = { trackId: curr.id, sec: pauseSec };
+        currentTimeRef.current = pauseSec;
+      }
       inFlightPlayTrackIdRef.current = null;
       cancelAutoMixRef.current();
       playRequestIdRef.current += 1;
@@ -4082,7 +4107,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const refreshLyrics = useCallback(
     async (
       forceFetch = false,
-      customQuery?: { queryTitle?: string; queryArtist?: string },
+      customQuery?: { queryTitle?: string; queryArtist?: string; preferredSource?: string },
     ): Promise<LyricsRefreshResult> => {
       const curr = currentTrackRef.current;
       if (!curr) return { found: false, source: "none" };
@@ -4178,23 +4203,59 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     async (source: string, lrcContent: string): Promise<boolean> => {
       const curr = currentTrackRef.current;
       if (!curr) return false;
-      try {
-        const res = await api.applyLyricsSource(curr.id, source, lrcContent);
-        setLyrics(res.lines);
-        lyricsRef.current = res.lines;
-        setLyricsSource(res.source);
-        lyricsSourceRef.current = res.source;
-        setLyricsOffsetMs(0);
-        broadcastLeaderState();
-        void updateDownloadedLyrics(curr.id, {
-          lines: res.lines,
-          source: res.source,
-          lyricsOffsetMs: 0,
-        }).catch(() => {});
-        return true;
-      } catch {
-        return false;
+      const cleanContent = (lrcContent || "").trim();
+      if (!cleanContent) return false;
+
+      let resolvedLines = parseLrc(cleanContent);
+      let resolvedLrc = cleanContent;
+      let resolvedSource = source || "lyrics-direct";
+
+      if (resolvedLines.length === 0) {
+        const plain = convertPlainLyricsToLines(cleanContent, curr.durationSec);
+        resolvedLines = plain.lines;
+        resolvedLrc = plain.lrcContent;
       }
+
+      if (!curr.id.startsWith("ext-") && !curr.id.startsWith("local-")) {
+        try {
+          const res = await api.applyLyricsSource(curr.id, resolvedSource, resolvedLrc);
+          if (res && Array.isArray(res.lines) && res.lines.length > 0) {
+            resolvedLines = res.lines;
+            resolvedSource = res.source || resolvedSource;
+          }
+        } catch {
+          // Apply locally even if offline or catalog backend unavailable
+        }
+      }
+
+      if (resolvedLines.length === 0) return false;
+
+      const offlineStorageId = resolveDownloadedTrackId(curr) || curr.id;
+      const trackFingerprint = computeTrackDownloadFingerprint(curr);
+      lyricsTrackIdRef.current = curr.id;
+      setLyrics(resolvedLines);
+      lyricsRef.current = resolvedLines;
+      setLyricsSource(resolvedSource);
+      lyricsSourceRef.current = resolvedSource;
+      setLyricsOffsetMs(0);
+      broadcastLeaderState();
+      const lyricsPayload = {
+        lines: resolvedLines,
+        source: resolvedSource,
+        lyricsOffsetMs: 0,
+      };
+      void updateDownloadedLyrics(offlineStorageId, lyricsPayload).catch(() => {});
+      void savePersistedOfflineLyrics(
+        { trackId: offlineStorageId, fingerprint: trackFingerprint },
+        lyricsPayload,
+      ).catch(() => {});
+      if (offlineStorageId !== curr.id) {
+        void savePersistedOfflineLyrics(
+          { trackId: curr.id, fingerprint: trackFingerprint },
+          lyricsPayload,
+        ).catch(() => {});
+      }
+      return true;
     },
     [broadcastLeaderState],
   );
@@ -4530,7 +4591,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const stopOrPauseLocalAudio = () => {
         userPausedIntentRef.current = true;
         lastUserPauseAtRef.current = Date.now();
-        inFlightPlayTrackIdRef.current = null;
+        const curr = currentTrackRef.current;
+    const safeSec = Math.max(
+      currentTimeRef.current || 0,
+      curr && lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
+    );
+    if ((isBufferingRef.current || isRetryingPlayRef.current || Boolean(inFlightPlayTrackIdRef.current)) && curr && safeSec > 0.5) {
+      pauseBufferingResumeRef.current = { trackId: curr.id, sec: safeSec };
+      lastValidProgressRef.current = { trackId: curr.id, sec: safeSec };
+      currentTimeRef.current = safeSec;
+    }
+    inFlightPlayTrackIdRef.current = null;
         playRequestIdRef.current += 1;
         isSettingSourceRef.current = false;
         isRetryingPlayRef.current = false;

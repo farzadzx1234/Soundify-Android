@@ -24,6 +24,7 @@ export interface CustomPlaylistRecord {
   description: string;
   descriptionFa: string;
   accentColor: string;
+  coverBadge?: string;
   sourceUrl?: string;
   cloudPlaylistId?: string;
   createdAt: string;
@@ -190,6 +191,7 @@ export function customRecordToPlaylist(record: CustomPlaylistRecord): Playlist {
     ownerId: "local-user",
     isFeatured: false,
     accentColor: record.accentColor || "#6366f1",
+    coverBadge: record.coverBadge !== undefined ? record.coverBadge : record.title,
     trackCount: record.tracks.length,
     totalDurationSec,
     coverUrls,
@@ -210,12 +212,14 @@ export function createCustomPlaylist(input: {
   title: string;
   description?: string;
   accentColor?: string;
+  coverBadge?: string;
   sourceUrl?: string;
   cloudPlaylistId?: string;
   initialTracks?: Track[];
 }): CustomPlaylistRecord {
   const cleanTitle = input.title.trim() || "My Playlist";
   const cleanDesc = (input.description || "").trim();
+  const cleanBadge = input.coverBadge !== undefined ? input.coverBadge.trim() : cleanTitle;
   const now = new Date().toISOString();
   const uniqueTracks: Track[] = [];
   for (const tr of input.initialTracks || []) {
@@ -230,6 +234,7 @@ export function createCustomPlaylist(input: {
     description: cleanDesc,
     descriptionFa: cleanDesc,
     accentColor: input.accentColor || "#6366f1",
+    coverBadge: cleanBadge,
     ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
     ...(input.cloudPlaylistId ? { cloudPlaylistId: input.cloudPlaylistId } : {}),
     createdAt: now,
@@ -254,7 +259,7 @@ export function linkCloudPlaylistToCustom(localId: string, cloudPlaylistId: stri
 
 export function updateCustomPlaylist(
   id: string,
-  updates: { title?: string; description?: string; accentColor?: string },
+  updates: { title?: string; description?: string; accentColor?: string; coverBadge?: string },
 ): CustomPlaylistRecord | null {
   const current = readCustomPlaylists();
   const idx = current.findIndex((p) => p.id === id);
@@ -263,6 +268,7 @@ export function updateCustomPlaylist(
   const existing = current[idx];
   const nextTitle = updates.title !== undefined && updates.title.trim() ? updates.title.trim() : existing.title;
   const nextDesc = updates.description !== undefined ? updates.description.trim() : existing.description;
+  const nextBadge = updates.coverBadge !== undefined ? updates.coverBadge.trim() : existing.coverBadge;
 
   const updated: CustomPlaylistRecord = {
     ...existing,
@@ -271,6 +277,7 @@ export function updateCustomPlaylist(
     description: nextDesc,
     descriptionFa: nextDesc,
     accentColor: updates.accentColor || existing.accentColor,
+    ...(nextBadge !== undefined ? { coverBadge: nextBadge } : {}),
     updatedAt: new Date().toISOString(),
   };
 

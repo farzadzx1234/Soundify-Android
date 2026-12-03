@@ -215,6 +215,8 @@ export function LyricsPanel({
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [queryTitle, setQueryTitle] = useState(currentTrack?.title ?? "");
   const [queryArtist, setQueryArtist] = useState(currentTrack?.artistName ?? "");
+  const [preferredLyricsSource, setPreferredLyricsSource] = useState<string>("all");
+  const [sourcesSearchNonce, setSourcesSearchNonce] = useState(0);
   const [statusMsg, setStatusMsg] = useState("");
 
   if (currentTrack?.id !== prevTrackId) {
@@ -372,7 +374,7 @@ export function LyricsPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, [internalFullScreen]);
 
-  // Fetch multi-source lyrics candidates whenever Sources modal opens (external or inline trigger)
+  // Fetch multi-source lyrics candidates whenever Sources modal opens or query is triggered
   const trackIdForSources = currentTrack?.id;
   useEffect(() => {
     if (!showSourcesModal || !trackIdForSources) return;
@@ -381,7 +383,12 @@ export function LyricsPanel({
       .then(() => {
         if (!active) return null;
         setSourcesLoading(true);
-        return api.getLyricsSources(trackIdForSources);
+        return api.getLyricsSources(trackIdForSources, {
+          queryTitle: queryTitle.trim() || currentTrack?.title || "",
+          queryArtist: queryArtist.trim() || currentTrack?.artistName || "",
+          durationSec: currentTrack?.durationSec,
+          preferredSource: preferredLyricsSource,
+        });
       })
       .then((res) => {
         if (!active || !res) return;
@@ -396,7 +403,7 @@ export function LyricsPanel({
     return () => {
       active = false;
     };
-  }, [showSourcesModal, trackIdForSources]);
+  }, [showSourcesModal, trackIdForSources, sourcesSearchNonce, currentTrack?.title, currentTrack?.artistName, currentTrack?.durationSec, queryTitle, queryArtist, preferredLyricsSource]);
 
   if (!currentTrack) return null;
 
@@ -408,16 +415,24 @@ export function LyricsPanel({
     }
   };
 
-  const handleAutoFetch = async (useCustom = false) => {
+  const handleAutoFetch = async (useCustom = false, openResultsPicker = false) => {
     setStatusMsg("");
+    if (openResultsPicker) {
+      setShowSourcesModal(true);
+      setSourcesSearchNonce((n) => n + 1);
+      return;
+    }
     const res = await refreshLyrics(
       true,
       useCustom
         ? {
             queryTitle: queryTitle.trim() || currentTrack.title,
             queryArtist: queryArtist.trim() || currentTrack.artistName,
+            preferredSource: preferredLyricsSource,
           }
-        : undefined,
+        : {
+            preferredSource: preferredLyricsSource,
+          },
     );
     if (!res.found) {
       setStatusMsg(lyrics.length > 0 ? t("lyricsNotFoundKeepExisting") : t("lyricsNotFound"));
@@ -840,56 +855,106 @@ export function LyricsPanel({
         </div>
       )}
 
-      {/* Custom search bar */}
+      {/* Custom multi-source lyrics search bar */}
       {showCustomSearch && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleAutoFetch(true);
-          }}
-          className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 shrink-0"
-        >
-          <input
-            type="text"
-            value={queryTitle}
-            onChange={(e) => setQueryTitle(e.target.value)}
-            placeholder={t("customLyricsTitlePlaceholder")}
-            aria-label={t("trackTitleEn")}
-            className={`rounded-xl px-3 py-2 text-xs outline-none focus:outline-none focus-visible:outline-none transition-colors ${
-              darkSurface || isEffectiveFullScreen
-                ? "bg-white/10 text-white placeholder:text-white/50 focus:bg-white/15"
-                : "bg-black/[0.05] dark:bg-white/[0.08] focus:ring-2 focus:ring-[var(--sf-accent)]/50"
-            }`}
-          />
-          <div className="flex gap-2">
+        <div className="space-y-2 pt-3 shrink-0">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAutoFetch(true, false);
+            }}
+            className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+          >
             <input
               type="text"
-              value={queryArtist}
-              onChange={(e) => setQueryArtist(e.target.value)}
-              placeholder={t("customLyricsArtistPlaceholder")}
-              aria-label={t("artistName")}
-              className={`flex-1 min-w-0 rounded-xl px-3 py-2 text-xs outline-none focus:outline-none focus-visible:outline-none transition-colors ${
+              value={queryTitle}
+              onChange={(e) => setQueryTitle(e.target.value)}
+              placeholder={t("customLyricsTitlePlaceholder")}
+              aria-label={t("trackTitleEn")}
+              className={`rounded-xl px-3 py-2 text-xs outline-none focus:outline-none focus-visible:outline-none transition-colors ${
                 darkSurface || isEffectiveFullScreen
                   ? "bg-white/10 text-white placeholder:text-white/50 focus:bg-white/15"
                   : "bg-black/[0.05] dark:bg-white/[0.08] focus:ring-2 focus:ring-[var(--sf-accent)]/50"
               }`}
             />
-            <button
-              type="submit"
-              disabled={lyricsLoading}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0 transition-colors active:scale-95 inline-flex items-center justify-center gap-1.5 ${
-                darkSurface || isEffectiveFullScreen
-                  ? "bg-white text-slate-950 hover:bg-white/90"
-                  : "bg-indigo-500 text-white hover:bg-indigo-400"
-              }`}
-            >
-              {lyricsLoading && (
-                <span className="h-3 w-3 rounded-full border-2 border-current border-t-transparent animate-spin shrink-0" aria-hidden="true" />
-              )}
-              <span>{lyricsLoading ? t("fetchingLyrics") : t("navSearch")}</span>
-            </button>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={queryArtist}
+                onChange={(e) => setQueryArtist(e.target.value)}
+                placeholder={t("customLyricsArtistPlaceholder")}
+                aria-label={t("artistName")}
+                className={`flex-1 min-w-0 rounded-xl px-3 py-2 text-xs outline-none focus:outline-none focus-visible:outline-none transition-colors ${
+                  darkSurface || isEffectiveFullScreen
+                    ? "bg-white/10 text-white placeholder:text-white/50 focus:bg-white/15"
+                    : "bg-black/[0.05] dark:bg-white/[0.08] focus:ring-2 focus:ring-[var(--sf-accent)]/50"
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={lyricsLoading}
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0 transition-colors active:scale-95 inline-flex items-center justify-center gap-1.5 ${
+                  darkSurface || isEffectiveFullScreen
+                    ? "bg-white text-slate-950 hover:bg-white/90"
+                    : "bg-indigo-500 text-white hover:bg-indigo-400"
+                }`}
+              >
+                {lyricsLoading && (
+                  <span className="h-3 w-3 rounded-full border-2 border-current border-t-transparent animate-spin shrink-0" aria-hidden="true" />
+                )}
+                <span>{lyricsLoading ? t("fetchingLyrics") : t("navSearch")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleAutoFetch(true, true)}
+                title={lang === "fa" ? "نمایش نتایج همه منابع" : "Browse all sources"}
+                className={`rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer shrink-0 transition-colors active:scale-95 ${
+                  darkSurface || isEffectiveFullScreen
+                    ? "bg-white/15 text-white hover:bg-white/25"
+                    : "bg-black/[0.08] text-[var(--sf-text)] hover:bg-black/[0.14] dark:bg-white/[0.14] dark:text-white"
+                }`}
+              >
+                {lang === "fa" ? "همه منابع" : "All"}
+              </button>
+            </div>
+          </form>
+
+          {/* Source Scope Selector Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+            {[
+              { id: "all", label: lang === "fa" ? "همه منابع" : "All Sources" },
+              { id: "lrclib", label: "LRCLIB" },
+              { id: "lyricsplus", label: "LyricsPlus" },
+              { id: "betterlyrics", label: "BetterLyrics" },
+              { id: "kugou", label: "KuGou" },
+              { id: "netease", label: "NetEase 163" },
+              { id: "youtube", label: "YouTube" },
+            ].map((src) => {
+              const active = preferredLyricsSource === src.id;
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => {
+                    void triggerHapticFeedback("selection");
+                    setPreferredLyricsSource(src.id);
+                  }}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+                    active
+                      ? darkSurface || isEffectiveFullScreen
+                        ? "bg-white text-slate-950"
+                        : "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
+                      : darkSurface || isEffectiveFullScreen
+                        ? "bg-white/10 text-white/75 hover:bg-white/20"
+                        : "bg-black/[0.06] text-slate-700 hover:bg-black/[0.1] dark:bg-white/10 dark:text-white/75"
+                  }`}
+                >
+                  {src.label}
+                </button>
+              );
+            })}
           </div>
-        </form>
+        </div>
       )}
 
       {statusMsg && (
@@ -1102,11 +1167,42 @@ export function LyricsPanel({
                 type="button"
                 onClick={() => setShowSourcesModal(false)}
                 aria-label={t("close")}
-                className="h-8 w-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors cursor-pointer"
+                className="h-10 w-10 min-h-[40px] min-w-[40px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors cursor-pointer"
               >
                 <XIcon size={18} aria-hidden="true" />
               </button>
             </div>
+
+            {/* Interactive Multi-Source Query Form inside Sources Modal */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setSourcesSearchNonce((n) => n + 1);
+              }}
+              className="mt-3 grid grid-cols-1 sm:grid-cols-5 gap-2 shrink-0"
+            >
+              <input
+                type="text"
+                value={queryTitle}
+                onChange={(e) => setQueryTitle(e.target.value)}
+                placeholder={t("customLyricsTitlePlaceholder")}
+                className="sm:col-span-2 rounded-xl bg-white/10 px-3 py-2 text-xs text-white placeholder:text-white/45 outline-none focus:bg-white/15"
+              />
+              <input
+                type="text"
+                value={queryArtist}
+                onChange={(e) => setQueryArtist(e.target.value)}
+                placeholder={t("customLyricsArtistPlaceholder")}
+                className="sm:col-span-2 rounded-xl bg-white/10 px-3 py-2 text-xs text-white placeholder:text-white/45 outline-none focus:bg-white/15"
+              />
+              <button
+                type="submit"
+                disabled={sourcesLoading}
+                className="rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-950 hover:bg-white/90 active:scale-95 transition cursor-pointer disabled:opacity-50"
+              >
+                {sourcesLoading ? "..." : t("navSearch")}
+              </button>
+            </form>
 
             <div className="flex-1 overflow-y-auto py-4 space-y-3 [scrollbar-width:thin]">
               {sourcesLoading ? (

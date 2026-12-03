@@ -85,6 +85,8 @@ export default function PlaylistClient() {
   const [actionErr, setActionErr] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const [coverBadgeDraft, setCoverBadgeDraft] = useState("");
+  const [accentDraft, setAccentDraft] = useState("#6366f1");
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
@@ -271,8 +273,12 @@ export default function PlaylistClient() {
 
   const handleSaveRename = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!titleDraft.trim() || !isCustomPlaylist) return;
-    updateCustomPlaylist(playlist.id, { title: titleDraft.trim() });
+    if (!titleDraft.trim() || !isCustomPlaylist || !playlist) return;
+    updateCustomPlaylist(playlist.id, {
+      title: titleDraft.trim(),
+      coverBadge: coverBadgeDraft.trim(),
+      accentColor: accentDraft || playlist.accentColor,
+    });
     setEditingTitle(false);
   };
 
@@ -360,6 +366,9 @@ export default function PlaylistClient() {
           <PlaylistMosaic
             coverUrls={playlist.coverUrls}
             tracks={tracks}
+            coverText={isCustomPlaylist ? (editingTitle ? coverBadgeDraft : (playlist.coverBadge ?? pickText(playlist.title, playlist.titleFa))) : undefined}
+            accentColor={editingTitle && isCustomPlaylist ? accentDraft : playlist.accentColor}
+            overlaySize="lg"
             className="h-52 w-52 sm:h-56 sm:w-56 shrink-0 rounded-[26px] shadow-[0_24px_60px_rgba(0,0,0,0.38)] dark:shadow-[0_28px_64px_rgba(0,0,0,0.65)] ring-1 ring-black/[0.08] dark:ring-white/20"
           />
 
@@ -373,18 +382,45 @@ export default function PlaylistClient() {
             </div>
 
             {editingTitle ? (
-              <form onSubmit={handleSaveRename} className="flex items-center gap-2 max-w-md mx-auto sm:mx-0">
+              <form onSubmit={handleSaveRename} className="space-y-2.5 max-w-md mx-auto sm:mx-0 text-start">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={titleDraft}
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    placeholder={pickText("Playlist title", "نام پلی‌لیست")}
+                    className="flex-1 rounded-2xl bg-white/85 dark:bg-white/10 border border-black/15 dark:border-white/20 px-4 py-2.5 text-base font-bold text-[var(--sf-text)] focus:outline-none"
+                    required
+                  />
+                  <Button type="submit" variant="filled" className="!min-h-[44px] !px-4 text-xs">
+                    <CheckIcon size={16} weight="bold" />
+                  </Button>
+                </div>
                 <input
                   type="text"
-                  autoFocus
-                  value={titleDraft}
-                  onChange={(e) => setTitleDraft(e.target.value)}
-                  className="flex-1 rounded-2xl bg-white/85 dark:bg-white/10 border border-black/15 dark:border-white/20 px-4 py-2.5 text-lg font-bold text-[var(--sf-text)] focus:outline-none"
-                  required
+                  value={coverBadgeDraft}
+                  onChange={(e) => setCoverBadgeDraft(e.target.value)}
+                  placeholder={pickText("Spotify-style text on artwork (leave blank to hide)", "متن روی عکس کاور (برای پنهان‌کردن خالی بگذارید)")}
+                  className="w-full rounded-2xl bg-white/75 dark:bg-white/10 border border-black/10 dark:border-white/15 px-4 py-2 text-xs font-semibold text-[var(--sf-text)] focus:outline-none"
                 />
-                <Button type="submit" variant="filled" className="!min-h-[44px] !px-4 text-xs">
-                  <CheckIcon size={16} weight="bold" />
-                </Button>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="text-[11px] font-semibold opacity-70">
+                    {pickText("Cover stripe:", "رنگ کاور:")}
+                  </span>
+                  {["#6366f1", "#8b5cf6", "#ec4899", "#10b981", "#f59e0b", "#0ea5e9"].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setAccentDraft(c)}
+                      aria-label={`Accent ${c}`}
+                      className={`h-6 w-6 rounded-full cursor-pointer transition-transform ${
+                        accentDraft === c ? "scale-110 ring-2 ring-[var(--sf-text)]" : "opacity-75 hover:opacity-100"
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
               </form>
             ) : (
               <div className="flex items-center justify-center sm:justify-start gap-2.5">
@@ -396,10 +432,12 @@ export default function PlaylistClient() {
                     type="button"
                     onClick={() => {
                       setTitleDraft(playlist.title);
+                      setCoverBadgeDraft(playlist.coverBadge ?? playlist.title);
+                      setAccentDraft(playlist.accentColor || "#6366f1");
                       setEditingTitle(true);
                     }}
-                    aria-label={pickText("Rename playlist", "تغییر نام پلی‌لیست")}
-                    className="sf-lg-pill-glass sf-press h-10 w-10 rounded-full inline-flex items-center justify-center text-slate-700 dark:text-white/85 cursor-pointer shrink-0"
+                    aria-label={pickText("Edit playlist & cover text", "ویرایش نام و متن روی کاور")}
+                    className="sf-lg-pill-glass sf-press h-10 w-10 min-h-[40px] min-w-[40px] rounded-full inline-flex items-center justify-center text-slate-700 dark:text-white/85 cursor-pointer shrink-0"
                   >
                     <PencilSimpleIcon size={16} weight="bold" aria-hidden="true" />
                   </button>

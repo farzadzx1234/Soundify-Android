@@ -99,6 +99,7 @@ export default function LibraryPage() {
   const customPlaylists = useCustomPlaylists();
   const [newPlaylistTitle, setNewPlaylistTitle] = useState("");
   const [newPlaylistDesc, setNewPlaylistDesc] = useState("");
+  const [newPlaylistCoverBadge, setNewPlaylistCoverBadge] = useState("");
   const [newPlaylistAccent, setNewPlaylistAccent] = useState("#6366f1");
   const [createPlaylistOpen, setCreatePlaylistOpen] = useState(false);
   const [importPlaylistLinkOpen, setImportPlaylistLinkOpen] = useState(false);
@@ -227,10 +228,12 @@ export default function LibraryPage() {
       createCustomPlaylist({
         title,
         description: newPlaylistDesc.trim(),
+        coverBadge: newPlaylistCoverBadge.trim() || title,
         accentColor: newPlaylistAccent,
       });
       setNewPlaylistTitle("");
       setNewPlaylistDesc("");
+      setNewPlaylistCoverBadge("");
       setCreatePlaylistOpen(false);
       setExportToast({
         message: pickText(
@@ -1434,12 +1437,18 @@ export default function LibraryPage() {
             <div className="sf-collapse-inner">
               <Glass className="rounded-3xl p-4 sm:p-5 space-y-3 mb-2">
                 <form onSubmit={(e) => void handleCreatePlaylist(e)} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <Input
                       aria-label={t("createPlaylist")}
                       placeholder={pickText("Playlist name (e.g. Workout Mix)", "نام پلی‌لیست (مثلاً میکس باشگاه)")}
                       value={newPlaylistTitle}
                       onValueChange={setNewPlaylistTitle}
+                    />
+                    <Input
+                      aria-label={pickText("Cover overlay text", "متن روی کاور")}
+                      placeholder={pickText("Cover text (optional, Spotify-style)", "متن روی عکس کاور (اختیاری)")}
+                      value={newPlaylistCoverBadge}
+                      onValueChange={setNewPlaylistCoverBadge}
                     />
                     <Input
                       aria-label={pickText("Playlist description", "توضیحات پلی‌لیست")}
@@ -1524,7 +1533,14 @@ export default function LibraryPage() {
                     className="sf-scroll-card group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
                   >
                     <Link href={getPlaylistDetailHref(pl.id)} className="flex items-center gap-3.5 min-w-0 flex-1">
-                      <PlaylistMosaic coverUrls={pl.coverUrls} tracks={rec.tracks} className="h-18 w-18 rounded-2xl shadow-md shrink-0" lazy />
+                      <PlaylistMosaic
+                        coverUrls={pl.coverUrls}
+                        tracks={rec.tracks}
+                        coverText={pl.coverBadge ?? pickText(pl.title, pl.titleFa)}
+                        accentColor={pl.accentColor}
+                        className="h-18 w-18 rounded-2xl shadow-md shrink-0"
+                        lazy
+                      />
                       <div className="min-w-0">
                         <span className="inline-block text-[10px] font-bold text-indigo-500 dark:text-indigo-400">
                           {pickText("Custom Playlist", "پلی‌لیست شخصی")}

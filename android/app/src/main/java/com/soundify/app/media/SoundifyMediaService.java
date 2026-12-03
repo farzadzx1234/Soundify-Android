@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.39";
-    private static final String APP_VERSION_HEADER = "1.1.39";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.40";
+    private static final String APP_VERSION_HEADER = "1.1.40";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -220,6 +220,8 @@ public class SoundifyMediaService extends Service {
     private volatile long pendingInitialSeekMs = 0L;
     private volatile long lastErrorResumeMs = 0L;
     private volatile String lastErrorTrackId = "";
+    private volatile long lastKnownGoodPositionMs = 0L;
+    private volatile String lastKnownGoodTrackId = "";
     private String lastNativeStreamUrl = "";
     private String lastNativeAuthToken = "";
     private volatile String nativeRepeatMode = "off";
@@ -445,6 +447,36 @@ public class SoundifyMediaService extends Service {
             }
         }
     };
+
+    private long resolveSafePositionMs(long candidatePosMs) {
+        long safeMs = Math.max(0L, candidatePosMs);
+        if (pendingInitialSeekMs > 500L && safeMs < 500L) {
+            safeMs = pendingInitialSeekMs;
+        }
+        if (
+            safeMs < 500L &&
+            currentTrackId != null &&
+            !currentTrackId.isEmpty() &&
+            currentTrackId.equals(lastKnownGoodTrackId) &&
+            lastKnownGoodPositionMs > 500L
+        ) {
+            safeMs = lastKnownGoodPositionMs;
+        }
+        if (
+            safeMs < 500L &&
+            currentTrackId != null &&
+            !currentTrackId.isEmpty() &&
+            currentTrackId.equals(lastErrorTrackId) &&
+            lastErrorResumeMs > 500L
+        ) {
+            safeMs = lastErrorResumeMs;
+        }
+        if (safeMs > 500L && currentTrackId != null && !currentTrackId.isEmpty() && !isSwitchingNativeTrack) {
+            lastKnownGoodTrackId = currentTrackId;
+            lastKnownGoodPositionMs = safeMs;
+        }
+        return safeMs;
+    }
 
     private final Runnable nativeProgressTicker = new Runnable() {
         @Override
@@ -719,7 +751,7 @@ public class SoundifyMediaService extends Service {
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
                     currentDurationSec = durMs / 1000.0;
                 }
-                long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                long posMs = resolveSafePositionMs(nativePlayer.getCurrentPosition());
                 currentPositionSec = posMs / 1000.0;
 
                 if (playbackState == Player.STATE_BUFFERING) {
@@ -832,7 +864,7 @@ public class SoundifyMediaService extends Service {
                     }
                 }
                 isPlaying = playing;
-                long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                long posMs = resolveSafePositionMs(nativePlayer.getCurrentPosition());
                 currentPositionSec = posMs / 1000.0;
                 mainHandler.removeCallbacks(nativeProgressTicker);
                 if (playing) {
@@ -3089,6 +3121,10 @@ public class SoundifyMediaService extends Service {
             lastNativeStreamUrl = url.trim();
             lastNativeAuthToken = authToken != null ? authToken : "";
             currentPositionSec = Math.max(0.0, startSec);
+            if (currentTrackId != null && !currentTrackId.isEmpty()) {
+                lastKnownGoodTrackId = currentTrackId;
+                lastKnownGoodPositionMs = startSec > 0.5 ? (long) (startSec * 1000.0) : 0L;
+            }
             currentPlaybackRate = playbackRate > 0 ? playbackRate : 1.0f;
             if (durationSec > 0) {
                 currentDurationSec = durationSec;
@@ -3553,19 +3589,55 @@ public class SoundifyMediaService extends Service {
                 if (!isCrossfading) {
                     nativePlayer.setVolume(currentNativeVolume);
                 }
+                long knownTrackGoodMs = (currentTrackId != null && currentTrackId.equals(lastKnownGoodTrackId))
+                    ? lastKnownGoodPositionMs
+                    : 0L;
+                long errResumeTrackMs = (currentTrackId != null && currentTrackId.equals(lastErrorTrackId))
+                    ? lastErrorResumeMs
+                    : 0L;
+                long hintResumeMs = pendingResumeHintSec > 0.5 ? (long) (pendingResumeHintSec * 1000.0) : 0L;
+                pendingResumeHintSec = -1.0;
+
                 if (st == Player.STATE_IDLE && lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty()) {
                     ensureNativePlayerOnMainThread(lastNativeAuthToken, lastNativeStreamUrl);
                     nativePlayer.setVolume(currentNativeVolume);
                     nativePlayer.setMediaItem(buildMediaItemForStream(lastNativeStreamUrl));
                     long resumeMs = Math.max(
-                        pendingInitialSeekMs,
+                        Math.max(pendingInitialSeekMs, hintResumeMs),
                         Math.max(
                             (long) (currentPositionSec * 1000.0),
-                            currentTrackId != null && currentTrackId.equals(lastErrorTrackId) ? lastErrorResumeMs : 0L
+                            Math.max(knownTrackGoodMs, errResumeTrackMs)
                         )
                     );
                     pendingInitialSeekMs = resumeMs;
                     if (resumeMs > 0L) {
+                        lastKnownGoodTrackId = currentTrackId != null ? currentTrackId : "";
+                        lastKnownGoodPositionMs = resumeMs;
+                        currentPositionSec = resumeMs / 1000.0;
+                        nativePlayer.seekTo(resumeMs);
+                    }
+                    nativePlayer.setPlayWhenReady(true);
+                    nativePlayer.prepare();
+                } else if (st == Player.STATE_BUFFERING && lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty()) {
+                    long resumeMs = Math.max(
+                        Math.max(Math.max(0L, nativePlayer.getCurrentPosition()), pendingInitialSeekMs),
+                        Math.max(
+                            hintResumeMs,
+                            Math.max((long) (currentPositionSec * 1000.0), Math.max(knownTrackGoodMs, errResumeTrackMs))
+                        )
+                    );
+                    try {
+                        nativePlayer.stop();
+                        nativePlayer.clearMediaItems();
+                    } catch (Throwable ignored) {}
+                    ensureNativePlayerOnMainThread(lastNativeAuthToken, lastNativeStreamUrl);
+                    nativePlayer.setVolume(currentNativeVolume);
+                    nativePlayer.setMediaItem(buildMediaItemForStream(lastNativeStreamUrl));
+                    pendingInitialSeekMs = resumeMs;
+                    if (resumeMs > 0L) {
+                        lastKnownGoodTrackId = currentTrackId != null ? currentTrackId : "";
+                        lastKnownGoodPositionMs = resumeMs;
+                        currentPositionSec = resumeMs / 1000.0;
                         nativePlayer.seekTo(resumeMs);
                     }
                     nativePlayer.setPlayWhenReady(true);
@@ -3581,6 +3653,13 @@ public class SoundifyMediaService extends Service {
         });
     }
 
+    private volatile double pendingResumeHintSec = -1.0;
+
+    public void nativePlayWithResumeSec(final double resumeSecHint) {
+        pendingResumeHintSec = resumeSecHint;
+        nativePlay();
+    }
+
     public void nativePause() {
         bumpStaticStreamEpochForCancel();
         nativeStreamEpoch.incrementAndGet();
@@ -3594,11 +3673,38 @@ public class SoundifyMediaService extends Service {
             if (nativePlayer != null) {
                 int pbState = nativePlayer.getPlaybackState();
                 long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                long preservedMs = Math.max(
+                    posMs,
+                    Math.max(
+                        pendingInitialSeekMs,
+                        Math.max(
+                            (long) (currentPositionSec * 1000.0),
+                            (currentTrackId != null && currentTrackId.equals(lastKnownGoodTrackId))
+                                ? lastKnownGoodPositionMs
+                                : 0L
+                        )
+                    )
+                );
+                if (preservedMs > 500L && currentTrackId != null && !currentTrackId.isEmpty()) {
+                    lastKnownGoodTrackId = currentTrackId;
+                    lastKnownGoodPositionMs = preservedMs;
+                    lastErrorTrackId = currentTrackId;
+                    lastErrorResumeMs = preservedMs;
+                    pendingInitialSeekMs = preservedMs;
+                    currentPositionSec = preservedMs / 1000.0;
+                    nativeSnapshotPosSec = currentPositionSec;
+                }
                 nativePlayer.setPlayWhenReady(false);
                 nativePlayer.pause();
-                // If user cancels/pauses while still buffering before audible start, stop the
-                // active loader socket immediately while retaining lastNativeStreamUrl for resume.
+                // If user pauses while buffering (either at track start or mid-track stall),
+                // cancel the active loader socket cleanly while keeping preservedMs + lastNativeStreamUrl
+                // so tapping Resume opens a fresh range stream directly from preservedMs instead of 0:00.
                 if (pbState == Player.STATE_BUFFERING && posMs <= 500L) {
+                    try {
+                        nativePlayer.stop();
+                        nativePlayer.clearMediaItems();
+                    } catch (Exception ignored) {}
+                } else if (pbState == Player.STATE_BUFFERING || (pbState == Player.STATE_IDLE && preservedMs > 500L)) {
                     try {
                         nativePlayer.stop();
                         nativePlayer.clearMediaItems();
@@ -4059,6 +4165,14 @@ public class SoundifyMediaService extends Service {
             crossfadePositionGuardUntilMs = 0L;
             resetOutroCounters();
             double safePos = Math.max(0.0, positionSec);
+            if (currentTrackId != null && !currentTrackId.isEmpty()) {
+                lastKnownGoodTrackId = currentTrackId;
+                lastKnownGoodPositionMs = (long) (safePos * 1000.0);
+                if (safePos <= 0.5) {
+                    pendingInitialSeekMs = 0L;
+                    lastErrorResumeMs = 0L;
+                }
+            }
             if (nativeAudioActive && nativePlayer != null) {
                 long targetMs = (long) (safePos * 1000.0);
                 int playbackState = nativePlayer.getPlaybackState();

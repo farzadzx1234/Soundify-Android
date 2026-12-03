@@ -69,6 +69,7 @@ import {
   calculateTitleSimilarity,
   extractCleanTitleAndArtist,
   fetchMultiSourceLyricsDirectly,
+  searchAllLyricsSourcesDirectly,
 } from "./lyricsCleaner";
 import {
   encryptPayload,
@@ -2206,13 +2207,65 @@ export const api = {
       body: JSON.stringify({ offsetMs }),
     });
   },
-  getLyricsSources(id: string) {
-    return apiFetch<{
-      trackId: string;
-      currentSource: string;
-      lyricsOffsetMs: number;
-      sources: LyricsSourceCandidate[];
-    }>(`/api/tracks/${encodeURIComponent(id)}/lyrics/sources`);
+  async getLyricsSources(
+    id: string,
+    query?: {
+      queryTitle?: string;
+      queryArtist?: string;
+      durationSec?: number;
+      preferredSource?: string;
+    },
+  ) {
+    const isExternal = id.startsWith("ext-") || id.startsWith("local-");
+    const ytIdMatch = id.match(/^(?:ext-youtube-|yt-)([a-zA-Z0-9_-]{11})$/);
+    const videoId = ytIdMatch ? ytIdMatch[1] : undefined;
+
+    const [backendSettled, directSettled] = await Promise.allSettled([
+      !isExternal && !query?.queryTitle
+        ? apiFetch<{
+            trackId: string;
+            currentSource: string;
+            lyricsOffsetMs: number;
+            sources: LyricsSourceCandidate[];
+          }>(`/api/tracks/${encodeURIComponent(id)}/lyrics/sources`)
+        : Promise.resolve(null),
+      query?.queryTitle
+        ? searchAllLyricsSourcesDirectly({
+            title: query.queryTitle,
+            artist: query.queryArtist,
+            durationSec: query.durationSec,
+            videoId,
+            preferredSource: query.preferredSource,
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const backendPayload = backendSettled.status === "fulfilled" ? backendSettled.value : null;
+    const directCandidates = directSettled.status === "fulfilled" ? directSettled.value : [];
+
+    const combined: LyricsSourceCandidate[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (cand: LyricsSourceCandidate) => {
+      const k = `${cand.source}::${cand.lineCount}::${(cand.lrcContent || "").slice(0, 40)}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      combined.push(cand);
+    };
+
+    for (const c of directCandidates) addCandidate(c);
+    for (const c of backendPayload?.sources ?? []) addCandidate(c);
+
+    combined.sort((a, b) => {
+      if (a.isSynced !== b.isSynced) return a.isSynced ? -1 : 1;
+      return b.lineCount - a.lineCount;
+    });
+
+    return {
+      trackId: id,
+      currentSource: backendPayload?.currentSource || combined[0]?.source || "none",
+      lyricsOffsetMs: backendPayload?.lyricsOffsetMs ?? 0,
+      sources: combined,
+    };
   },
   applyLyricsSource(id: string, source: string, lrcContent: string) {
     return apiFetch<{
@@ -2232,7 +2285,16 @@ export const api = {
       { method: "PUT", body: JSON.stringify({ lrcContent, source }) },
     );
   },
-  async autoFetchLyrics(id: string, params?: { queryTitle?: string; queryArtist?: string; forceRefresh?: boolean; durationSec?: number }) {
+  async autoFetchLyrics(
+    id: string,
+    params?: {
+      queryTitle?: string;
+      queryArtist?: string;
+      forceRefresh?: boolean;
+      durationSec?: number;
+      preferredSource?: string;
+    },
+  ) {
     const rawTitle = (params?.queryTitle || "").trim();
     const rawArtist = (params?.queryArtist || "").trim();
     const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(rawTitle, rawArtist);
@@ -2245,6 +2307,34 @@ export const api = {
         lrcContent: "",
         lines: [] as LyricLine[],
       };
+    }
+
+    // When user explicitly selects a non-default provider (e.g. KuGou, NetEase 163, BetterLyrics, LyricsPlus, YouTube),
+    // search directly across native/multi-source providers first so it never restricts to LRCLIB-only.
+    const preferred = (params?.preferredSource || "all").trim().toLowerCase();
+    if (preferred && preferred !== "all" && cleanTitle) {
+      try {
+        const ytIdMatch = id.match(/^(?:ext-youtube-|yt-)([a-zA-Z0-9_-]{11})$/);
+        const videoId = ytIdMatch ? ytIdMatch[1] : undefined;
+        const hits = await searchAllLyricsSourcesDirectly({
+          title: cleanTitle,
+          artist: cleanArtist,
+          durationSec: params?.durationSec,
+          videoId,
+          preferredSource: preferred,
+        });
+        if (hits.length > 0) {
+          const best = hits[0];
+          return {
+            found: true,
+            source: best.source,
+            lrcContent: best.lrcContent,
+            lines: parseLrc(best.lrcContent),
+            providerTrackName: best.providerTrackName,
+            providerArtistName: best.providerArtistName,
+          };
+        }
+      } catch {}
     }
 
     try {

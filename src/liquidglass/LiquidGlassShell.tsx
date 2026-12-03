@@ -403,7 +403,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="lg:hidden fixed inset-x-[19px] bottom-[max(15px,calc(var(--sab,env(safe-area-inset-bottom,0px))+6px))] z-40 select-none touch-manipulation"
+      className="lg:hidden fixed inset-x-[19px] sf-lg-floating-nav z-40 select-none touch-manipulation"
     >
       <div className="sf-lg-pill-glass mx-auto max-w-md rounded-full p-1">
         <div
@@ -723,7 +723,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="relative z-0 min-h-dvh flex flex-col lg:flex-row overflow-x-clip">
+    <div className="relative z-0 min-h-screen min-h-dvh flex flex-col lg:flex-row overflow-x-clip">
       <MemoLiquidGlassBackdrop />
       <LiquidGlassSleepTimerSync />
 

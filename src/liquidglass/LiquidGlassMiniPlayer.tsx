@@ -325,7 +325,7 @@ export function LiquidGlassMiniPlayer() {
     : undefined;
 
   return (
-    <div className="fixed inset-x-3.5 lg:inset-x-6 lg:ms-[272px] bottom-[calc(4.65rem+max(15px,calc(var(--sab,env(safe-area-inset-bottom,0px))+6px)))] lg:bottom-4 z-[45] pointer-events-none">
+    <div className="fixed inset-x-3.5 lg:inset-x-6 lg:ms-[272px] sf-lg-floating-mini z-[45] pointer-events-none">
       {isRemotePlaybackActive && (
         <div className="mx-auto max-w-5xl mb-2 px-1 pointer-events-auto flex justify-center sm:justify-start">
           <div className="sf-lg-pill-glass inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-slate-900 dark:text-white text-xs max-w-full">

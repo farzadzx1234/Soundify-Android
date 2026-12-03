@@ -964,3 +964,41 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse {
     transition: opacity 0.15s ease, background-color 0.15s ease !important;
   }
 }
+
+/* Bulletproof bottom-anchor rules for mobile floating navigation & mini player:
+   explicit top:auto + plain px bottom fallback prevent WebViews without max()
+   or with transient invalid insets from ever collapsing fixed bars to the top. */
+.sf-lg-floating-nav {
+  top: auto;
+  bottom: 15px;
+  bottom: max(15px, calc(var(--sab, env(safe-area-inset-bottom, 0px)) + 6px));
+}
+
+.sf-lg-floating-mini {
+  top: auto;
+  bottom: calc(4.65rem + 15px);
+  bottom: calc(4.65rem + max(15px, calc(var(--sab, env(safe-area-inset-bottom, 0px)) + 6px)));
+}
+
+@media (min-width: 1024px) {
+  .sf-lg-floating-mini {
+    bottom: 1rem;
+  }
+}
+
+.sf-classic-bottom-nav {
+  top: auto;
+  bottom: 0;
+}
+
+.sf-classic-mini-dock {
+  top: auto;
+  bottom: calc(4.5rem + 0.75rem);
+  bottom: calc(4.5rem + max(0.75rem, calc(var(--sab, env(safe-area-inset-bottom, 0px)) + 0.35rem)));
+}
+
+@media (min-width: 1024px) {
+  .sf-classic-mini-dock {
+    bottom: 1rem;
+  }
+}

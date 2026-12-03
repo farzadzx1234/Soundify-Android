@@ -25,8 +25,12 @@ import com.soundify.app.security.SecurityIntegrityPlugin;
 import com.soundify.app.update.AppUpdaterPlugin;
 
 import java.io.File;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
+
+    private static final int MAX_SAFE_TOP_INSET_DP = 96;
+    private static final int MAX_SAFE_BOTTOM_INSET_DP = 120;
 
     private int mLastBottomInsetDp = 48;
     private int mLastTopInsetDp = 28;
@@ -35,10 +39,14 @@ public class MainActivity extends BridgeActivity {
         try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
+                int safeBottomDp = Math.max(0, Math.min(MAX_SAFE_BOTTOM_INSET_DP, mLastBottomInsetDp));
+                int safeTopDp = Math.max(0, Math.min(MAX_SAFE_TOP_INSET_DP, mLastTopInsetDp));
+                // Force Locale.US so Persian/Arabic device locales (fa_IR/ar) emit ASCII digits (48px, never ۴۸px).
                 String script = String.format(
+                    Locale.US,
                     "document.documentElement.style.setProperty('--sab', '%dpx');" +
                     "document.documentElement.style.setProperty('--sat', '%dpx');",
-                    mLastBottomInsetDp, mLastTopInsetDp
+                    safeBottomDp, safeTopDp
                 );
                 wv.post(() -> {
                     try {
@@ -284,8 +292,8 @@ public class MainActivity extends BridgeActivity {
                 float density = getResources().getDisplayMetrics().density;
                 int bottomDp = density > 0 ? Math.round(systemBars.bottom / density) : 0;
                 int topDp = density > 0 ? Math.round(systemBars.top / density) : 0;
-                mLastBottomInsetDp = Math.max(bottomDp, 0);
-                mLastTopInsetDp = Math.max(topDp, 0);
+                mLastBottomInsetDp = Math.max(0, Math.min(MAX_SAFE_BOTTOM_INSET_DP, bottomDp));
+                mLastTopInsetDp = Math.max(0, Math.min(MAX_SAFE_TOP_INSET_DP, topDp));
                 updateWebViewInsets();
                 return insets;
             });

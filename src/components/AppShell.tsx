@@ -656,7 +656,7 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
       {/* Native Apple HIG Liquid Glass Mobile Tab Bar */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 select-none touch-manipulation [user-select:none] [-webkit-user-select:none] [-webkit-touch-callout:none] border-t border-black/[0.08] dark:border-white/[0.1] bg-white/92 dark:bg-[#070913]/92 backdrop-blur-md pt-1.5 pb-[max(0.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.35rem))] shadow-[0_-4px_24px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[0_-8px_32px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]"
+        className="lg:hidden fixed bottom-0 sf-classic-bottom-nav inset-x-0 z-40 select-none touch-manipulation [user-select:none] [-webkit-user-select:none] [-webkit-touch-callout:none] border-t border-black/[0.08] dark:border-white/[0.1] bg-white/92 dark:bg-[#070913]/92 backdrop-blur-md pt-1.5 pb-[max(0.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.35rem))] shadow-[0_-4px_24px_rgba(0,0,0,0.08),inset_0_1px_0_rgba(255,255,255,0.7)] dark:shadow-[0_-8px_32px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]"
       >
         <div className="relative mx-auto max-w-md px-1.5">
           {/* GPU-gliding Liquid Glass Active Pill */}

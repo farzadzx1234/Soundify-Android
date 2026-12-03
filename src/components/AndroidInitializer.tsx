@@ -12,21 +12,62 @@ import { secureStorage } from "@/lib/secureStorage";
 import { runAfterInitialPaint } from "@/lib/startupScheduler";
 import { checkDeviceIntegrity } from "@/lib/mobileSecurityIntegrity";
 
+const MAX_SAFE_BOTTOM_INSET_PX = 120;
+const MAX_SAFE_TOP_INSET_PX = 96;
+
+/**
+ * Normalizes Android safe-area inset CSS values (`--sab` / `--sat`) to valid,
+ * bounded ASCII pixel strings so Persian/Arabic device locales (`۴۸px`) or malformed
+ * values can never trigger CSS `IACVT` collapse on fixed bottom navigation bars.
+ */
+export function normalizeCssInsetPx(
+  rawValue: string | null | undefined,
+  fallbackPx: number,
+  maxPx: number,
+  treatZeroAsFallback = false
+): string {
+  const trimmed = (rawValue ?? "").trim();
+  if (!trimmed) return `${fallbackPx}px`;
+
+  const asciiDigits = trimmed
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+
+  const match = asciiDigits.match(/^(\d+(?:\.\d+)?)px$/i);
+  if (!match) return `${fallbackPx}px`;
+
+  const numeric = Math.round(Number(match[1]));
+  if (!Number.isFinite(numeric) || numeric < 0) return `${fallbackPx}px`;
+  if (treatZeroAsFallback && numeric === 0) return `${fallbackPx}px`;
+  return `${Math.min(maxPx, numeric)}px`;
+}
+
+export function sanitizeDocumentSafeAreaInsets(): void {
+  if (typeof document === "undefined" || !isAndroidNative()) return;
+  const rootStyle = document.documentElement.style;
+  const nextSab = normalizeCssInsetPx(
+    rootStyle.getPropertyValue("--sab"),
+    48,
+    MAX_SAFE_BOTTOM_INSET_PX,
+    true
+  );
+  const nextSat = normalizeCssInsetPx(
+    rootStyle.getPropertyValue("--sat"),
+    28,
+    MAX_SAFE_TOP_INSET_PX,
+    true
+  );
+  rootStyle.setProperty("--sab", nextSab);
+  rootStyle.setProperty("--sat", nextSat);
+}
+
 export function AndroidInitializer() {
   // Install log sanitizer and safe area insets immediately, but defer heavy crypto/vault init until after initial paint
   useEffect(() => {
     installLogSanitizer();
-    if (typeof document !== "undefined" && isAndroidNative()) {
-      const currentSab = document.documentElement.style.getPropertyValue("--sab");
-      if (!currentSab || currentSab === "0px") {
-        document.documentElement.style.setProperty("--sab", "48px");
-      }
-      const currentSat = document.documentElement.style.getPropertyValue("--sat");
-      if (!currentSat || currentSat === "0px") {
-        document.documentElement.style.setProperty("--sat", "28px");
-      }
-    }
+    sanitizeDocumentSafeAreaInsets();
     const cancel = runAfterInitialPaint(() => {
+      sanitizeDocumentSafeAreaInsets();
       void secureStorage.init();
       void checkDeviceIntegrity();
     }, 800);
@@ -38,9 +79,13 @@ export function AndroidInitializer() {
     if (typeof window === "undefined") return;
 
     const handleVisibility = () => {
-      setAppForegroundState(!document.hidden);
+      const visible = !document.hidden;
+      if (visible) sanitizeDocumentSafeAreaInsets();
+      setAppForegroundState(visible);
     };
+    const handleFocus = () => sanitizeDocumentSafeAreaInsets();
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleFocus);
 
     let stateHandleCleanup: (() => void) | undefined;
     const capAppAny = window.Capacitor?.Plugins?.App as {
@@ -52,6 +97,7 @@ export function AndroidInitializer() {
 
     if (capAppAny?.addListener) {
       const handle = capAppAny.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) sanitizeDocumentSafeAreaInsets();
         setAppForegroundState(isActive);
       });
       stateHandleCleanup = () => {
@@ -65,6 +111,7 @@ export function AndroidInitializer() {
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleFocus);
       stateHandleCleanup?.();
     };
   }, []);

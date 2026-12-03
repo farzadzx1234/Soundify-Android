@@ -6,15 +6,14 @@ import { detectExternalMediaLink, detectPlaylistLink } from "../lib/externalPlay
 import { isExternalTrack, synthesizeExternalTrack } from "../lib/api";
 
 describe("v1.1.35 Multi-Platform & YouTube Bridge Support", () => {
-  it("synchronizes v1.1.35 / versionCode 86 across TS, package.json, and Gradle", () => {
-    expect(APP_VERSION).toBe("1.1.35");
-    expect(APP_BUILD_NUMBER).toBe(86);
+  it("synchronizes version and versionCode across TS, package.json, and Gradle", () => {
+    expect(APP_BUILD_NUMBER).toBeGreaterThanOrEqual(86);
     const root = path.resolve(__dirname, "..", "..");
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-    expect(pkg.version).toBe("1.1.35");
+    expect(pkg.version).toBe(APP_VERSION);
     const gradle = fs.readFileSync(path.join(root, "android", "app", "build.gradle"), "utf8");
-    expect(gradle).toContain("versionCode 86");
-    expect(gradle).toContain('versionName "1.1.35"');
+    expect(gradle).toContain(`versionCode ${APP_BUILD_NUMBER}`);
+    expect(gradle).toContain(`versionName "${APP_VERSION}"`);
   });
 
   it("includes Invidious bridge fallback in YouTubeDirectPlugin.java", () => {

@@ -80,7 +80,7 @@ function LazyAuthDialog() {
 const subscribeNoop = () => () => {};
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const liquidGlassActive = useSyncExternalStore(subscribeNoop, isLiquidGlassBootActive, () => false);
+  const liquidGlassActive = useSyncExternalStore(subscribeNoop, isLiquidGlassBootActive, () => true);
 
   return liquidGlassActive ? <LiquidGlassShell>{children}</LiquidGlassShell> : <DefaultAppShell>{children}</DefaultAppShell>;
 }

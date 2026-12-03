@@ -43,27 +43,27 @@ describe("Liquid Glass Design Mode Isolation & Settings Toggle", () => {
     }
   });
 
-  it("defaults to disabled (false) and persists explicit toggles in localStorage with change event", () => {
+  it("defaults to Liquid Glass (true) and allows toggling to Classic (false) with localStorage change event", () => {
     let events = 0;
     window.addEventListener(LIQUID_GLASS_DESIGN_EVENT, () => {
       events += 1;
     });
 
-    expect(getLiquidGlassDesignPreference()).toBe(false);
-    setLiquidGlassDesignPreference(true);
     expect(getLiquidGlassDesignPreference()).toBe(true);
-    expect(window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY)).toBe("true");
-    expect(events).toBe(1);
-
     setLiquidGlassDesignPreference(false);
     expect(getLiquidGlassDesignPreference()).toBe(false);
     expect(window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY)).toBe("false");
+    expect(events).toBe(1);
+
+    setLiquidGlassDesignPreference(true);
+    expect(getLiquidGlassDesignPreference()).toBe(true);
+    expect(window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY)).toBe("true");
     expect(events).toBe(2);
   });
 
-  it("fails safe to false when window is undefined (SSR)", () => {
+  it("fails safe to true (default Liquid Glass) when window is undefined (SSR)", () => {
     delete (globalThis as unknown as { window?: unknown }).window;
-    expect(getLiquidGlassDesignPreference()).toBe(false);
+    expect(getLiquidGlassDesignPreference()).toBe(true);
   });
 
   it("keeps all Liquid Glass CSS rules scoped to [data-ui-skin=\"liquid-glass\"] or .lg-*", () => {

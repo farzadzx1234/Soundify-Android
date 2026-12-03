@@ -336,6 +336,10 @@ export default function SettingsPage() {
     "liquid glass",
     "new design",
     "طراحی جدید",
+    "تم قبلی",
+    "کلاسیک",
+    "classic",
+    "theme",
     "appearance",
   );
   const showPlayback = matchesSettingsSearch(

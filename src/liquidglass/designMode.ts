@@ -8,11 +8,11 @@ export const LIQUID_GLASS_DESIGN_EVENT = "soundify-liquid-glass-design-change";
 let cachedBootState: boolean | null = null;
 
 export function getLiquidGlassDesignPreference(): boolean {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined") return true;
   try {
-    return window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY) === "true";
+    return window.localStorage.getItem(LIQUID_GLASS_DESIGN_STORAGE_KEY) !== "false";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -47,7 +47,7 @@ export function useLiquidGlassDesignPreference(): [boolean, (next: boolean) => v
   const pref = useSyncExternalStore(
     subscribeDesignPreference,
     getLiquidGlassDesignPreference,
-    () => false,
+    () => true,
   );
 
   const setPref = useCallback((next: boolean) => {
@@ -64,19 +64,16 @@ export function useLiquidGlassDesignPreference(): [boolean, (next: boolean) => v
  */
 export function isLiquidGlassBootActive(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") {
-    return false;
+    return true;
   }
   if (cachedBootState !== null) {
     return cachedBootState;
   }
-  const attr = document.documentElement.getAttribute("data-ui-skin");
-  if (attr === "liquid-glass") {
-    cachedBootState = true;
-    return true;
-  }
   const pref = getLiquidGlassDesignPreference();
   if (pref) {
     document.documentElement.setAttribute("data-ui-skin", "liquid-glass");
+  } else {
+    document.documentElement.removeAttribute("data-ui-skin");
   }
   cachedBootState = pref;
   return pref;

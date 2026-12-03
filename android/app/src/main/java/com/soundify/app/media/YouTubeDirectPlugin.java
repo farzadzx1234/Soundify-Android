@@ -616,8 +616,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 userAgent,
                 headers,
-                1800,
-                2500
+                4500,
+                5500
             );
 
             JSONObject json = new JSONObject(raw);
@@ -635,7 +635,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 try {
                     String endpoint = host + "/api/v1/search?q="
                         + URLEncoder.encode(query, "UTF-8") + "&type=video";
-                    String raw = getText(endpoint, WEB_USER_AGENT, null, 1800, 2300);
+                    String raw = getText(endpoint, WEB_USER_AGENT, null, 4000, 4800);
                     JSONArray arr = new JSONArray(raw);
                     for (int i = 0; i < arr.length() && items.size() < limit; i++) {
                         JSONObject o = arr.optJSONObject(i);
@@ -732,7 +732,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
                 JSArray results = new JSArray();
                 try {
-                    long deadline = System.currentTimeMillis() + 2600L;
+                    long deadline = System.currentTimeMillis() + 5500L;
                     for (int i = 0; i < searchTasks.size(); i++) {
                         long rem = Math.max(120L, deadline - System.currentTimeMillis());
                         try {
@@ -949,8 +949,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 profile.userAgent,
                 headers,
-                2800,
-                3800
+                4500,
+                5500
             );
             JSONObject json = new JSONObject(raw);
             JSONObject playability = json.optJSONObject("playabilityStatus");
@@ -1033,7 +1033,7 @@ public class YouTubeDirectPlugin extends Plugin {
             futures.add(ecs.submit(() -> {
                 try {
                     String endpoint = host + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8") + "?local=true";
-                    String raw = getText(endpoint, WEB_USER_AGENT, null, 2200, 2800);
+                    String raw = getText(endpoint, WEB_USER_AGENT, null, 4000, 5000);
                     JSONObject json = new JSONObject(raw);
                     JSONArray formats = json.optJSONArray("adaptiveFormats");
                     if (formats == null || formats.length() == 0) return null;
@@ -1124,8 +1124,8 @@ public class YouTubeDirectPlugin extends Plugin {
             URL u = new URL(streamUrl);
             conn = (HttpURLConnection) u.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(2000);
+            conn.setConnectTimeout(3800);
+            conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("Accept", "*/*");
             if (userAgent != null && !userAgent.isEmpty()) {
@@ -1233,7 +1233,7 @@ public class YouTubeDirectPlugin extends Plugin {
             futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithInvidiousBridge(videoId)));
 
             try {
-                long deadlineMs = System.currentTimeMillis() + 4200L;
+                long deadlineMs = System.currentTimeMillis() + 7500L;
                 for (int i = 0; i < futures.size(); i++) {
                     long remainingMs = (!preferProgressive && hlsFallback != null)
                         ? Math.min(1600L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
@@ -1688,7 +1688,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
                     String raw;
                     try {
-                        raw = getText(apiUrl, WEB_USER_AGENT, null, 2400, 3200);
+                        raw = getText(apiUrl, WEB_USER_AGENT, null, 4500, 5500);
                     } catch (Exception e) {
                         String msg = e.getMessage() != null ? e.getMessage() : "";
                         if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
@@ -2573,7 +2573,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     List<JSObject> found = new ArrayList<>();
                     try {
                         String url = origin + "/?s=" + URLEncoder.encode(query, "UTF-8");
-                        String html = getText(url, WEB_USER_AGENT, null, 1800, 2300);
+                        String html = getText(url, WEB_USER_AGENT, null, 3500, 4200);
                         Matcher artMatcher = PORTAL_ARTICLE_PATTERN.matcher(html);
                         while (artMatcher.find() && found.size() < 4) {
                             String art = artMatcher.group();
@@ -2633,7 +2633,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
             Set<String> seenPages = new HashSet<>();
             try {
-                long deadline = System.currentTimeMillis() + 2200L;
+                long deadline = System.currentTimeMillis() + 4500L;
                 for (int i = 0; i < futures.size(); i++) {
                     long rem = Math.max(80L, deadline - System.currentTimeMillis());
                     try {

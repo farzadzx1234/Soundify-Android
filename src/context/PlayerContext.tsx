@@ -121,6 +121,29 @@ import type { DeviceInfo, LyricLine, Track } from "@/lib/types";
 
 export type RepeatMode = "off" | "all" | "one";
 
+function extractPrimaryArtist(rawArtist: string): string {
+  const cleaned = (rawArtist || "")
+    .split(/\s*(?:,|،|&|×|\/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)\s*/i)[0]
+    ?.trim();
+  if (
+    !cleaned ||
+    /^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer|various\s*artists)$/i.test(cleaned)
+  ) {
+    return "";
+  }
+  return cleaned.replace(/\s+/g, " ").trim();
+}
+
+function buildPrimaryMirrorSearchQuery(title: string, artist: string): string {
+  const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(title, artist);
+  const cleanTitle = (rawCleanT || title || "")
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const primaryArtist = extractPrimaryArtist(rawCleanA || artist);
+  return [primaryArtist, cleanTitle].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
 function buildCleanMirrorSearchQuery(title: string, artist: string): string {
   const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(title, artist);
   const cleanTitle = (rawCleanT || title || "")
@@ -154,7 +177,7 @@ function isRelaxedMirrorMatch(
     typeof candidateDurationSec === "number" &&
     targetDurationSec > 20 &&
     candidateDurationSec > 20 &&
-    Math.abs(targetDurationSec - candidateDurationSec) > 40
+    Math.abs(targetDurationSec - candidateDurationSec) > 75
   ) {
     return false;
   }
@@ -165,17 +188,44 @@ function isRelaxedMirrorMatch(
       .replace(/\s+/g, " ")
       .trim();
   const candAll = `${norm(candidateTitle)} ${norm(candidateArtist || "")}`;
-  const titleWords = norm(targetTitle)
-    .split(/\s+/)
-    .filter((w) => w.length >= 3);
+  const rawTitleWords = norm(targetTitle).split(/\s+/).filter(Boolean);
+  let titleWords = rawTitleWords.filter((w) => w.length >= 2);
+  if (titleWords.length === 0) titleWords = rawTitleWords;
   if (titleWords.length === 0) return false;
   const matchedTitle = titleWords.filter((w) => candAll.includes(w));
   const titleRatio = matchedTitle.length / titleWords.length;
-  const artistWords = norm(targetArtist)
+  const primaryArtist = extractPrimaryArtist(targetArtist);
+  const artistWords = norm(primaryArtist || targetArtist)
     .split(/\s+/)
-    .filter((w) => w.length >= 3);
+    .filter((w) => w.length >= 2);
   const artistOk = artistWords.length === 0 || artistWords.some((w) => candAll.includes(w));
-  return artistOk && titleRatio >= 0.65;
+  return artistOk ? titleRatio >= 0.5 : titleRatio >= 0.65;
+}
+
+const MIRROR_NOISE_RE =
+  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slowed|reverb|8d|sped\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer)\b|کارائوکه|کاور|تور|پشت\s*صحنه/i;
+
+function pickCrossScriptMirrorCandidates<
+  T extends { title: string; artistName?: string; durationSec?: number },
+>(candidates: T[], targetTitle: string, targetDurationSec?: number): T[] {
+  const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
+  return candidates
+    .filter((cand) => {
+      if (!cand?.title) return false;
+      if (!allowNoise && MIRROR_NOISE_RE.test(cand.title)) return false;
+      if (typeof cand.durationSec === "number" && cand.durationSec > 0) {
+        if (cand.durationSec < 45 || cand.durationSec > 600) return false;
+        if (
+          typeof targetDurationSec === "number" &&
+          targetDurationSec > 20 &&
+          Math.abs(targetDurationSec - cand.durationSec) > 95
+        ) {
+          return false;
+        }
+      }
+      return true;
+    })
+    .slice(0, 4);
 }
 
 async function resolveDirectMirrorOnDevice(
@@ -183,19 +233,32 @@ async function resolveDirectMirrorOnDevice(
   skipYtId?: string | null,
 ): Promise<{ url: string; source: "youtube" | "soundcloud" | "direct"; pageUrl?: string; durationSec?: number } | null> {
   if (!isYouTubeDirectAvailable()) return null;
-  const { artist: rawCleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
+  const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
+  const primaryArtist = extractPrimaryArtist(rawCleanA || track.artistName);
   const cleanArtist =
-    rawCleanA && !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer)$/i.test(rawCleanA.trim())
+    primaryArtist ||
+    (rawCleanA && !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer)$/i.test(rawCleanA.trim())
       ? rawCleanA.trim()
-      : "";
-  const baseQuery = buildCleanMirrorSearchQuery(track.title, track.artistName);
-  if (baseQuery.length < 2) return null;
+      : "");
+  const primaryQuery = buildPrimaryMirrorSearchQuery(track.title, track.artistName);
+  const fullQuery = buildCleanMirrorSearchQuery(track.title, track.artistName);
+  const baseQuery = primaryQuery || fullQuery;
+  const titleOnlyQuery = (rawCleanT || track.title || "").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+  if (baseQuery.length < 2 && titleOnlyQuery.length < 2) return null;
 
   type MirrorMatch = { url: string; source: "youtube" | "soundcloud" | "direct"; pageUrl?: string; durationSec?: number };
   const hasPersianScript = /[\u0600-\u06FF]/.test(`${track.title} ${track.artistName}`);
+  const isMetadataCatalogTrack =
+    track.source === "spotify" || track.source === "apple" || track.source === "deezer" || track.source === "direct";
 
   const tryResolveSoundCloudPipeline = async (): Promise<MirrorMatch | null> => {
-    const scList = await searchSoundCloudDirect(baseQuery, 6).catch(() => null);
+    let scList = await searchSoundCloudDirect(baseQuery, 8).catch(() => null);
+    if ((!scList || scList.length === 0) && fullQuery && fullQuery !== baseQuery) {
+      scList = await searchSoundCloudDirect(fullQuery, 8).catch(() => null);
+    }
+    if ((!scList || scList.length === 0) && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+      scList = await searchSoundCloudDirect(titleOnlyQuery, 6).catch(() => null);
+    }
     if (!scList || scList.length === 0) return null;
     let matchedSc = scList.filter((cand) =>
       Boolean(cand.pageUrl) &&
@@ -207,7 +270,14 @@ async function resolveDirectMirrorOnDevice(
         isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
       );
     }
-    for (const cand of matchedSc.slice(0, 2)) {
+    if (matchedSc.length === 0) {
+      matchedSc = pickCrossScriptMirrorCandidates(
+        scList.filter((cand) => Boolean(cand.pageUrl)),
+        track.title,
+        track.durationSec,
+      );
+    }
+    for (const cand of matchedSc.slice(0, 3)) {
       if (!cand.pageUrl) continue;
       const directSc = await resolveSoundCloudStreamDirect(cand.pageUrl).catch(() => null);
       if (directSc?.url) {
@@ -223,7 +293,13 @@ async function resolveDirectMirrorOnDevice(
   };
 
   const tryResolveYouTubePipeline = async (): Promise<MirrorMatch | null> => {
-    const ytList = await searchYouTubeDirect(`${baseQuery} audio`.trim(), 6).catch(() => null);
+    let ytList = await searchYouTubeDirect(baseQuery, 8).catch(() => null);
+    if (!ytList || ytList.length === 0) {
+      ytList = await searchYouTubeDirect(`${baseQuery} audio`.trim(), 8).catch(() => null);
+    }
+    if ((!ytList || ytList.length === 0) && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+      ytList = await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null);
+    }
     if (!ytList || ytList.length === 0) return null;
     let matchedYt = ytList.filter((cand) => {
       const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
@@ -237,10 +313,17 @@ async function resolveDirectMirrorOnDevice(
         return isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec);
       });
     }
+    if (matchedYt.length === 0) {
+      const validIds = ytList.filter((cand) => {
+        const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+        return Boolean(cid) && !(skipYtId && cid === skipYtId);
+      });
+      matchedYt = pickCrossScriptMirrorCandidates(validIds, track.title, track.durationSec);
+    }
     if (matchedYt.length === 0) return null;
 
-    // Resolve top 2 YouTube candidates concurrently
-    const ytTasks = matchedYt.slice(0, 2).map((cand) => {
+    // Resolve top 3 YouTube candidates concurrently
+    const ytTasks = matchedYt.slice(0, 3).map((cand) => {
       const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
       if (!cid) return Promise.resolve<MirrorMatch | null>(null);
       return resolveYouTubeStreamDirect(cid)
@@ -279,12 +362,15 @@ async function resolveDirectMirrorOnDevice(
   };
 
   const tryResolveDirectPortalsPipeline = async (): Promise<MirrorMatch | null> => {
-    const directList = await searchDirectPortals(baseQuery, 4).catch(() => null);
-    if (!directList || directList.length === 0) return null;
-    const matchedDirect = directList.filter((cand) =>
+    const portalList = await searchDirectPortals(baseQuery, 6).catch(() => null);
+    if (!portalList || portalList.length === 0) return null;
+    let matchedDirect = portalList.filter((cand) =>
       isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
     );
-    for (const cand of matchedDirect.slice(0, 2)) {
+    if (matchedDirect.length === 0) {
+      matchedDirect = pickCrossScriptMirrorCandidates(portalList, track.title, track.durationSec);
+    }
+    for (const cand of matchedDirect.slice(0, 3)) {
       if (cand.audioUrl && /^https?:\/\//i.test(cand.audioUrl)) {
         return {
           url: cand.audioUrl,
@@ -312,7 +398,7 @@ async function resolveDirectMirrorOnDevice(
     tryResolveSoundCloudPipeline(),
     tryResolveYouTubePipeline(),
   ];
-  if (hasPersianScript) {
+  if (hasPersianScript || isMetadataCatalogTrack) {
     pipelines.push(tryResolveDirectPortalsPipeline());
   }
 
@@ -324,7 +410,7 @@ async function resolveDirectMirrorOnDevice(
         settled = true;
         resolve(null);
       }
-    }, 7500);
+    }, 13500);
 
     for (const pipeline of pipelines) {
       void pipeline.then((match) => {

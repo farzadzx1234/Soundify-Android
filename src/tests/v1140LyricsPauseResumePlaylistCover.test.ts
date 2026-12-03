@@ -132,7 +132,7 @@ describe("v1.1.40: Multi-Source Lyrics Search, Mid-Buffering Pause/Resume Fix & 
     expect(updated?.accentColor).toBe("#10b981");
 
     const mosaicSrc = fs.readFileSync(path.resolve(__dirname, "../components/PlaylistMosaic.tsx"), "utf8");
-    expect(mosaicSrc).toContain("SOUNDIFY MIX");
+    expect(mosaicSrc).not.toContain("SOUNDIFY MIX");
     expect(mosaicSrc).toContain("cleanOverlayText");
     expect(mosaicSrc).toContain("accentColor");
   });

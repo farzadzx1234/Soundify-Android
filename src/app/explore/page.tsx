@@ -261,7 +261,15 @@ export default function ExplorePage() {
                   className="group sf-content-card rounded-2xl p-2.5 sm:p-3.5 flex flex-col gap-2.5"
                 >
                   <div className="relative aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
-                    <PlaylistMosaic coverUrls={pl.coverUrls} className="h-full w-full rounded-xl" lazy />
+                    <PlaylistMosaic
+                      coverUrls={pl.coverUrls}
+                      coverText={pickText(pl.title, pl.titleFa)}
+                      accentColor={pl.accentColor}
+                      overlaySize="md"
+                      reserveCornerAction
+                      className="h-full w-full rounded-xl"
+                      lazy
+                    />
                     <span
                       aria-hidden="true"
                       className="absolute bottom-2 end-2 flex h-9 w-9 items-center justify-center rounded-full bg-emerald-500 text-slate-950 shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-105"

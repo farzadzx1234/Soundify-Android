@@ -366,7 +366,13 @@ export default function PlaylistClient() {
           <PlaylistMosaic
             coverUrls={playlist.coverUrls}
             tracks={tracks}
-            coverText={isCustomPlaylist ? (editingTitle ? coverBadgeDraft : (playlist.coverBadge ?? pickText(playlist.title, playlist.titleFa))) : undefined}
+            coverText={
+              isCustomPlaylist
+                ? editingTitle
+                  ? coverBadgeDraft
+                  : (playlist.coverBadge ?? pickText(playlist.title, playlist.titleFa))
+                : pickText(playlist.title, playlist.titleFa)
+            }
             accentColor={editingTitle && isCustomPlaylist ? accentDraft : playlist.accentColor}
             overlaySize="lg"
             className="h-52 w-52 sm:h-56 sm:w-56 shrink-0 rounded-[26px] shadow-[0_24px_60px_rgba(0,0,0,0.38)] dark:shadow-[0_28px_64px_rgba(0,0,0,0.65)] ring-1 ring-black/[0.08] dark:ring-white/20"

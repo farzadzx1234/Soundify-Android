@@ -25,7 +25,8 @@ interface PlaylistMosaicProps {
   lazy?: boolean;
   coverText?: string;
   accentColor?: string;
-  overlaySize?: "sm" | "lg";
+  overlaySize?: "sm" | "md" | "lg";
+  reserveCornerAction?: boolean;
 }
 
 const RAW_MOSAIC_FALLBACK_SVG = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240' width='240' height='240'><rect width='100%' height='100%' fill='#0f172a'/><circle cx='120' cy='120' r='56' fill='none' stroke='rgba(99,102,241,0.35)' stroke-width='4'/><circle cx='120' cy='120' r='16' fill='rgba(99,102,241,0.55)'/></svg>`;
@@ -183,6 +184,7 @@ export function PlaylistMosaic({
   coverText,
   accentColor = "#6366f1",
   overlaySize = "sm",
+  reserveCornerAction = false,
 }: PlaylistMosaicProps) {
   const loadingAttr = lazy ? "lazy" : undefined;
   const tiles: Array<{ key: string; src?: string; trackId?: string; pageUrl?: string; title?: string; artistName?: string }> = [];
@@ -248,6 +250,20 @@ export function PlaylistMosaic({
   const wrapWithOverlay = (artworkNode: React.ReactNode) => {
     if (!cleanOverlayText) return artworkNode;
     const isLarge = overlaySize === "lg";
+    const isMedium = overlaySize === "md";
+    const padClass = isLarge
+      ? "px-4 pt-6 pb-4"
+      : isMedium
+        ? reserveCornerAction
+          ? "ps-3 pe-12 pt-5 pb-3"
+          : "px-3 pt-5 pb-3"
+        : "px-1.5 pt-2 pb-1.5";
+    const titleClass = isLarge
+      ? "text-[20px] sm:text-[22px] leading-[1.15] tracking-tight"
+      : isMedium
+        ? "text-[14px] sm:text-[15.5px] leading-[1.18] tracking-tight"
+        : "text-[9.5px] leading-[1.15]";
+    const stripeClass = isLarge ? "h-[5px]" : isMedium ? "h-[3.5px]" : "h-[2.5px]";
     return (
       <div className={`relative shrink-0 overflow-hidden bg-black/15 dark:bg-black/30 select-none ${className}`}>
         {artworkNode}
@@ -256,42 +272,25 @@ export function PlaylistMosaic({
           className="pointer-events-none absolute inset-0"
           style={{
             background: isLarge
-              ? "linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.18) 42%, rgba(0,0,0,0.88) 100%)"
-              : "linear-gradient(180deg, rgba(0,0,0,0.04) 24%, rgba(0,0,0,0.86) 100%)",
+              ? "linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,0.34) 60%, rgba(0,0,0,0.90) 100%)"
+              : "linear-gradient(180deg, rgba(0,0,0,0) 34%, rgba(0,0,0,0.28) 62%, rgba(0,0,0,0.88) 100%)",
           }}
         />
-        {isLarge && (
-          <div className="pointer-events-none absolute top-3 inset-x-3 flex items-center justify-between gap-2">
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-extrabold tracking-[0.14em] uppercase text-white/95 ring-1 ring-white/20"
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: accentColor }}
-              />
-              SOUNDIFY MIX
-            </span>
-          </div>
-        )}
         <div
           dir="auto"
-          className={`pointer-events-none absolute inset-x-0 bottom-0 flex items-end gap-1.5 ${
-            isLarge ? "p-3.5 sm:p-4" : "p-1.5"
-          }`}
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end ${padClass}`}
         >
           <span
-            aria-hidden="true"
-            className={`shrink-0 rounded-full ${isLarge ? "w-1 h-7" : "w-[2.5px] h-4"}`}
-            style={{ backgroundColor: accentColor }}
-          />
-          <span
-            className={`min-w-0 font-black text-white text-start leading-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] line-clamp-2 ${
-              isLarge ? "text-[17px] sm:text-[19px] tracking-tight" : "text-[9.5px]"
-            }`}
+            className={`min-w-0 font-black text-white text-start drop-shadow-[0_2px_10px_rgba(0,0,0,0.92)] line-clamp-2 ${titleClass}`}
           >
             {cleanOverlayText}
           </span>
         </div>
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 bottom-0 block ${stripeClass}`}
+          style={{ backgroundColor: accentColor }}
+        />
       </div>
     );
   };

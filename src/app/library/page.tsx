@@ -1524,44 +1524,44 @@ export default function LibraryPage() {
               </Button>
             </Glass>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
               {customPlaylists.map((rec) => {
                 const pl = customRecordToPlaylist(rec);
                 return (
                   <div
                     key={pl.id}
-                    className="sf-scroll-card group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
+                    className="sf-scroll-card group sf-content-card rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2"
                   >
-                    <Link href={getPlaylistDetailHref(pl.id)} className="flex items-center gap-3.5 min-w-0 flex-1">
+                    <Link href={getPlaylistDetailHref(pl.id)} className="block aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
                       <PlaylistMosaic
                         coverUrls={pl.coverUrls}
                         tracks={rec.tracks}
                         coverText={pl.coverBadge ?? pickText(pl.title, pl.titleFa)}
                         accentColor={pl.accentColor}
-                        className="h-18 w-18 rounded-2xl shadow-md shrink-0"
+                        overlaySize="md"
+                        className="h-full w-full rounded-xl"
                         lazy
                       />
-                      <div className="min-w-0">
-                        <span className="inline-block text-[10px] font-bold text-indigo-500 dark:text-indigo-400">
-                          {pickText("Custom Playlist", "پلی‌لیست شخصی")}
-                        </span>
-                        <h3 className="font-extrabold text-sm sm:text-base truncate group-hover:text-indigo-500 transition-colors">
+                    </Link>
+                    <div className="flex items-center justify-between gap-2 min-w-0 px-0.5">
+                      <Link href={getPlaylistDetailHref(pl.id)} className="min-w-0 flex-1">
+                        <h3 className="font-extrabold text-xs sm:text-sm truncate group-hover:text-indigo-500 transition-colors">
                           {pickText(pl.title, pl.titleFa)}
                         </h3>
-                        <p className="text-xs text-[var(--sf-muted)] tabular-nums">
+                        <p className="text-[11px] text-[var(--sf-muted)] tabular-nums truncate">
                           {formatNum(pl.trackCount)} {t("tracksCount")}
                           {pl.totalDurationSec ? ` • ${formatPlaylistTotalDuration(pl.totalDurationSec, lang)}` : ""}
                         </p>
-                      </div>
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => setPlaylistPendingDelete({ id: pl.id, title: pl.title, isCustom: true })}
-                      aria-label={`${t("deletePlaylist")}: ${pl.title}`}
-                      className="sf-press inline-flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-rose-500 hover:bg-rose-500/15 cursor-pointer shrink-0 transition-colors"
-                    >
-                      <TrashIcon size={17} aria-hidden="true" />
-                    </button>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setPlaylistPendingDelete({ id: pl.id, title: pl.title, isCustom: true })}
+                        aria-label={`${t("deletePlaylist")}: ${pl.title}`}
+                        className="sf-press inline-flex h-8 w-8 min-h-[36px] min-w-[36px] items-center justify-center rounded-full text-rose-500 hover:bg-rose-500/15 cursor-pointer shrink-0 transition-colors"
+                      >
+                        <TrashIcon size={15} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1571,34 +1571,43 @@ export default function LibraryPage() {
                 .map((pl) => (
                 <div
                   key={pl.id}
-                  className="sf-scroll-card group sf-content-card rounded-3xl p-3.5 flex items-center justify-between gap-3"
+                  className="sf-scroll-card group sf-content-card rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2"
                 >
-                  <Link href={getPlaylistDetailHref(pl.id)} className="flex items-center gap-3.5 min-w-0 flex-1">
-                    <PlaylistMosaic coverUrls={pl.coverUrls} className="h-18 w-18 rounded-2xl shadow-md shrink-0" lazy />
-                    <div className="min-w-0">
-                      <h3 className="font-extrabold text-sm sm:text-base truncate group-hover:text-indigo-500 transition-colors">
+                  <Link href={getPlaylistDetailHref(pl.id)} className="block aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
+                    <PlaylistMosaic
+                      coverUrls={pl.coverUrls}
+                      coverText={pickText(pl.title, pl.titleFa)}
+                      accentColor={pl.accentColor}
+                      overlaySize="md"
+                      className="h-full w-full rounded-xl"
+                      lazy
+                    />
+                  </Link>
+                  <div className="flex items-center justify-between gap-2 min-w-0 px-0.5">
+                    <Link href={getPlaylistDetailHref(pl.id)} className="min-w-0 flex-1">
+                      <h3 className="font-extrabold text-xs sm:text-sm truncate group-hover:text-indigo-500 transition-colors">
                         {pickText(pl.title, pl.titleFa)}
                       </h3>
-                      <p className="text-xs text-[var(--sf-muted)] tabular-nums">
+                      <p className="text-[11px] text-[var(--sf-muted)] tabular-nums truncate">
                         {formatNum(pl.trackCount)} {t("tracksCount")}
                         {pl.totalDurationSec ? ` • ${formatPlaylistTotalDuration(pl.totalDurationSec, lang)}` : ""}
                       </p>
-                    </div>
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPlaylistPendingDelete({
-                        id: pl.id,
-                        title: pickText(pl.title, pl.titleFa),
-                        isCustom: false,
-                      })
-                    }
-                    aria-label={`${t("deletePlaylist")}: ${pickText(pl.title, pl.titleFa)}`}
-                    className="sf-press inline-flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-rose-500 hover:bg-rose-500/15 cursor-pointer shrink-0 transition-colors"
-                  >
-                    <TrashIcon size={17} aria-hidden="true" />
-                  </button>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPlaylistPendingDelete({
+                          id: pl.id,
+                          title: pickText(pl.title, pl.titleFa),
+                          isCustom: false,
+                        })
+                      }
+                      aria-label={`${t("deletePlaylist")}: ${pickText(pl.title, pl.titleFa)}`}
+                      className="sf-press inline-flex h-8 w-8 min-h-[36px] min-w-[36px] items-center justify-center rounded-full text-rose-500 hover:bg-rose-500/15 cursor-pointer shrink-0 transition-colors"
+                    >
+                      <TrashIcon size={15} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1624,7 +1633,15 @@ export default function LibraryPage() {
                       href={getPlaylistDetailHref(mix.id)}
                       className="flex items-center gap-3 min-w-0 flex-1"
                     >
-                      <PlaylistMosaic coverUrls={mix.coverUrls} tracks={mix.tracks} className="h-14 w-14 rounded-xl shrink-0 shadow" lazy />
+                      <PlaylistMosaic
+                        coverUrls={mix.coverUrls}
+                        tracks={mix.tracks}
+                        coverText={lang === "fa" ? mix.titleFa : mix.title}
+                        accentColor={mix.accentColor}
+                        overlaySize="sm"
+                        className="h-14 w-14 rounded-xl shrink-0 shadow"
+                        lazy
+                      />
                       <div className="min-w-0 flex-1">
                         <span className="text-[10px] font-bold text-emerald-500">
                           {lang === "fa" ? mix.badgeFa : mix.badge}

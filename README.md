@@ -4,8 +4,8 @@
 
 # Soundify Android 🎵
 
-> A modern, elegant, and fast music streaming & offline media player designed for Android.  
-> Enjoy seamless online music playback, background listening, real-time download progress, synchronized lyrics, full-bleed Artist & Playlist views, and a fluid Liquid Glass interface.
+> A modern, fluid **Liquid Glass** music streaming & offline media player for Android.  
+> Enjoy fast online playback, client-side global music discovery, offline downloads, multi-source synchronized lyrics, Soundify Connect cross-device sync, and native lock-screen controls.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Android Version](https://img.shields.io/badge/Android-10.0%2B%20(API%2029%2B)-green.svg)](android)
@@ -19,13 +19,13 @@
   - [About Soundify](#about-soundify)
   - [Key Features](#key-features)
   - [Installation Guide](#installation-guide)
-  - [Building from Source](#building-from-source)
+  - [Disclaimer & Legal Notice](#disclaimer--legal-notice)
 - [مستندات فارسی](#-مستندات-فارسی)
   - [درباره ساندیفای](#درباره-ساندیفای)
   - [ویژگی‌های کلیدی](#ویژگیهای-کلیدی)
   - [راهنمای نصب](#راهنمای-نصب)
-  - [کامپایل از سورس](#کامپایل-از-سورس)
-- [License / مجوز](#-license)
+  - [سلب مسئولیت و نکات حقوقی](#سلب-مسئولیت-و-نکات-حقوقی)
+- [License](#-license)
 
 ---
 
@@ -33,62 +33,46 @@
 
 ## About Soundify
 
-**Soundify Android** is a music player crafted for Android devices. It combines a clean, modern aesthetic with fast music streaming and reliable offline playback. Whether you are connected to Wi-Fi or on the go without network access, Soundify lets you enjoy your music with synchronized lyrics, rich artwork, and responsive playback controls.
+**Soundify Android** is an independent, open-source audio player crafted for Android. It combines a responsive **Apple-inspired Liquid Glass** interface (alongside a switchable Classic theme) with local offline playback, direct client-side media discovery, and synchronized multi-source lyrics — delivering smooth playback in both English (LTR) and Persian (RTL).
 
 ---
 
 ## Key Features
 
-- 🎧 **Fast Music Streaming**: Search and stream your favorite tracks instantly with clean audio quality and minimal buffering.
-- 💾 **Offline Music Storage**: Save songs directly to your device so you can listen anywhere, anytime — even in airplane mode.
-- 📊 **Visual Download Progress**: Clear percentage indicators and progress bars show you exactly how much of your track has been downloaded in real time.
-- 🎤 **Synchronized Lyrics**: Follow along with line-by-line synchronized lyrics that highlight and scroll automatically with the singer.
-- 📱 **Native Android Integration**: Full playback controls in the notification bar, lock screen, and through Bluetooth headphones and car audio systems.
-- 🎨 **Modern Glass Design**: Elegant translucent glass cards, dynamic album colors, and smooth animations inspired by modern design standards.
-- 🌐 **Bilingual Interface**: Seamless support for both English (LTR) and Persian (RTL).
+- 🎧 **Fast Streaming & Direct Client Discovery**: Instant progressive search and low-latency playback without relying on proxy bottlenecks.
+- 💾 **Offline Music Storage**: Save tracks directly on your device with live download progress bars and listen anywhere without internet access.
+- 🎤 **Multi-Source Synchronized Lyrics**: Line-by-line synced `.lrc` & live lyrics lookup across multiple independent lyric providers with auto-scroll.
+- 🔊 **Soundify Connect**: Seamless cross-device playback control and synchronization between your active devices.
+- 📱 **Native Android Integration**: Full playback controls in system notifications, lock screen (`MediaSession`), Bluetooth headsets, and car audio systems, plus built-in GitHub update notifications.
+- 🎨 **Liquid Glass & Classic Themes**: Translucent glass controls, dynamic album-art color palettes, custom playlist cover typography, and theme switching in Settings.
+- 🌐 **Bilingual Interface**: Complete native support for Persian (RTL) and English (LTR).
 
 ---
 
 ## Installation Guide
 
-1. Go to the [Releases](https://github.com/farzadzx1234/Soundify-Android/releases) page.
-2. Download the latest `Soundify-v1.0.15.apk` file from the assets.
-3. Open the downloaded file on your Android device (Android 10 or newer) and tap **Install**.
-4. Launch Soundify and start enjoying your favorite music!
+1. Open the [Latest Release](https://github.com/farzadzx1234/Soundify-Android/releases/latest) page on GitHub.
+2. Download the latest `Soundify-v*.apk` package from the **Assets** section.
+3. Open the downloaded `.apk` file on your Android device (Android 10.0 / API 29 or newer) and tap **Install** (allow installation from your browser/file manager if prompted).
+4. Launch **Soundify** — future updates can be checked and downloaded directly inside the app.
 
 ---
 
-## Building from Source
+## Disclaimer & Legal Notice
 
-### Prerequisites
-- **Node.js**: v20 or v22 LTS
-- **Java JDK**: 17 or 21
-- **Android SDK**: API Level 34+
+Please read the following terms carefully before using **Soundify Android**:
 
-### Build Steps
+1. **Independence & Non-Affiliation**  
+   Soundify Android is an **independent, community-driven open-source audio client**. It is **not** affiliated with, endorsed by, sponsored by, or connected in any way to **Apple Inc. (Apple Music)**, **Spotify AB**, **Google LLC (YouTube / YouTube Music)**, **SoundCloud**, **Deezer**, **LRCLIB**, or any of their subsidiaries. All trademarks, brand names, logos, and album artwork belong exclusively to their respective owners.
 
-```bash
-# 1. Clone the repository
-git clone https://github.com/farzadzx1234/Soundify-Android.git
-cd Soundify-Android
+2. **No Media Hosting & DMCA Policy**  
+   Soundify Android does **not** host, upload, store, index for profit, or distribute any copyrighted music, lyrics, or video files. The software operates strictly as an open-source interface for local device storage (`MediaStore`) and publicly accessible or user-configured API endpoints. If you are a copyright holder and wish to request removal of third-party content, please contact the respective external platform or hosting provider directly.
 
-# 2. Install dependencies
-npm install
+3. **User Responsibility & Compliance**  
+   Users are solely responsible for ensuring that their use of this application — including offline caching, metadata queries, and playback sources — complies with applicable local copyright laws, fair-use rules, and the Terms of Service of any third-party services accessed. This software is intended strictly for **personal, educational, and non-commercial use**.
 
-# 3. Build and export web assets
-npm run build:export
-
-# 4. Sync with Android project
-npx cap sync android
-
-# 5. Assemble APK
-cd android
-./gradlew assembleDebug
-cd ..
-```
-
-The compiled APK will be generated at:  
-`android/app/build/outputs/apk/debug/Soundify-v1.0.15.apk`
+4. **Third-Party Limitations & No Warranty**  
+   Because external streaming, discovery, and lyrics providers may modify or restrict their APIs at any time, Soundify Android provides no guarantee regarding uninterrupted availability, ad behavior, or compatibility of third-party services. This software is distributed *"AS IS"*, without warranty of any kind, express or implied, and the author assumes no liability for any damages or claims resulting from its use.
 
 ---
 
@@ -96,55 +80,46 @@ The compiled APK will be generated at:
 
 ## درباره ساندیفای
 
-**ساندیفای اندروید (Soundify Android)** یک موزیک پلیر مدرن، زیبا و روان برای گوشی‌های اندروید است. این برنامه با رابط کاربری جذاب شیشه‌ای، پخش سریع آنلاین و قابلیت ذخیره‌سازی آفلاین، تجربه لذت‌بخشی از گوش دادن به موسیقی را برای شما فراهم می‌کند. چه آنلاین باشید و چه در حالت پرواز بدون اینترنت، موسیقی مورد علاقه شما همیشه در دسترس است.
+**ساندیفای اندروید (Soundify Android)** یک موزیک پلیر مستقل و متن‌باز برای گوشی‌های اندروید است که با ترکیب طراحی مدرن **Liquid Glass** (به‌همراه امکان انتخاب تم کلاسیک از تنظیمات)، پخش سریع آنلاین و آفلاین، جستجوی مستقیم از کلاینت و نمایش همگام متن ترانه‌ها، تجربه‌ای روان و یکپارچه را در دو زبان فارسی (راست‌چین) و انگلیسی ارائه می‌دهد.
 
 ---
 
 ## ویژگی‌های کلیدی
 
-- 🎧 **پخش آنلاین سریع و روان**: جستجو و پخش بی‌وقفه آهنگ‌ها با کیفیت مطلوب و بارگذاری پرسرعت.
-- 💾 **ذخیره و پخش آفلاین**: امکان دانلود آهنگ‌ها روی حافظه گوشی برای گوش دادن در زمان قطعی اینترنت یا مسافرت.
-- 📊 **نمایش پیشرفت دانلود**: نمایش درصد دقیق و نوار پیشرفت زنده هنگام دانلود آهنگ تا از روند ذخیره‌سازی مطلع باشید.
-- 🎤 **متن همگام ترانه‌ها (لیریکس)**: نمایش خط‌به‌خط و همزمان متن ترانه همگام با صدای خواننده با اسکرول خودکار.
-- 📱 **هماهنگی کامل با اندروید**: کنترل کامل موسیقی در نوار اعلان‌ها (Notification)، صفحه قفل، دکمه‌های هندزفری و سیستم صوتی خودرو.
-- 🎨 **طراحی مدرن شیشه‌ای**: گرافیک چشم‌نواز با رنگ‌بندی پویا برگرفته از کاور هر آهنگ و جلوه‌های بصری خیره‌کننده.
-- 🌐 **پشتیبانی کامل از زبان فارسی**: چیدمان کاملاً راست‌چین و ترجمه دقیق تمام بخش‌های برنامه.
+- 🎧 **پخش سریع و جستجوی مستقیم کلاینت**: جستجوی سریع و تدریجی با کمترین تاخیر برای پخش آنلاین.
+- 💾 **ذخیره و پخش آفلاین**: دانلود آهنگ‌ها روی حافظه گوشی همراه با نمایش زنده درصد پیشرفت برای گوش دادن بدون اینترنت.
+- 🎤 **جستجوی چندمنبعی متن ترانه (لیریکس)**: پشتیبانی همزمان از چندین منبع لیریکس برای نمایش خط‌به‌خط و همگام متن ترانه‌ها.
+- 🔊 **ساندیفای کانکت (Soundify Connect)**: کنترل و همگام‌سازی پخش موسیقی بین دستگاه‌های متصل شما.
+- 📱 **هماهنگی کامل با اندروید**: کنترل کامل پخش در نوار اعلان‌ها، صفحه قفل، هندزفری بلوتوث و سیستم صوتی خودرو به همراه بروزرسانی درون‌برنامه‌ای.
+- 🎨 **طراحی Liquid Glass و تم کلاسیک**: افکت‌های شیشه‌ای پویا برگرفته از رنگ کاور آهنگ، تایپوگرافی روی کاور پلی‌لیست‌های شخصی و امکان تغییر تم در تنظیمات.
+- 🌐 **پشتیبانی کامل دوزبانه**: رابط کاربری راست‌چین فارسی و چپ‌چین انگلیسی.
 
 ---
 
 ## راهنمای نصب
 
-۱. به صفحه [انتشارها (Releases)](https://github.com/farzadzx1234/Soundify-Android/releases) در گیت‌هاب بروید.  
-۲. جدیدترین نسخه فایل نصبی (مثلاً `Soundify-v1.0.15.apk`) را دانلود کنید.  
-۳. فایل دانلود شده را در گوشی اندروید خود (اندروید ۱۰ به بالا) باز کرده و گزینه نصب (Install) را انتخاب کنید.  
-۴. برنامه ساندیفای را اجرا کنید و از شنیدن موسیقی لذت ببرید!
+۱. وارد صفحه [آخرین نسخه منتشرشده (Latest Release)](https://github.com/farzadzx1234/Soundify-Android/releases/latest) در گیت‌هاب شوید.  
+۲. جدیدترین فایل نصبی `Soundify-v*.apk` را از بخش **Assets** دانلود کنید.  
+۳. فایل دانلودشده را روی گوشی اندرویدی خود (اندروید ۱۰ به بالا) اجرا کرده و **نصب (Install)** را بزنید.  
+۴. برنامه را باز کنید؛ آپدیت‌های بعدی به‌صورت مستقیم از داخل خود برنامه قابل بررسی و دانلود هستند.
 
 ---
 
-## کامپایل از سورس
+## سلب مسئولیت و نکات حقوقی
 
-```bash
-# ۱. دریافت سورس کد
-git clone https://github.com/farzadzx1234/Soundify-Android.git
-cd Soundify-Android
+لطفاً پیش از استفاده از **ساندیفای اندروید** به نکات حقوقی زیر توجه کنید:
 
-# ۲. نصب وابستگی‌ها
-npm install
+۱. **استقلال و عدم وابستگی به برندهای دیگر**  
+ساندیفای اندروید یک کلاینت پخش صوتی مستقل و متن‌باز است و **هیچ‌گونه ارتباط، تاییدیه، اسپانسرینگ یا وابستگی رسمی** با شرکت‌های **Apple / Apple Music**، **Spotify**، **Google / YouTube / YouTube Music**، **SoundCloud**، **Deezer**، **LRCLIB** یا سایر سرویس‌های شخص ثالث ندارد. تمامی علائم تجاری، نام‌ها، لوگوها و کاور آثار متعلق به مالکان اصلی آن‌هاست.
 
-# ۳. تولید خروجی
-npm run build:export
+۲. **عدم میزبانی محتوا و کپی‌رایت (DMCA)**  
+ساندیفای هیچ فایل صوتی، تصویری یا متن ترانه دارای حق نشر (Copyright) را روی سرورهای خود میزبانی، آپلود، ذخیره یا توزیع نمی‌کند. این برنامه صرفاً یک رابط کاربری کلاینت برای پخش فایل‌های محلی گوشی و اتصال به APIهای عمومی یا سرورهای تنظیم‌شده توسط کاربر است. در صورت وجود هرگونه ادعای کپی‌رایت درباره محتوای سرویس‌های بیرونی، درخواست حذف باید مستقیماً به پلتفرم یا میزبان اصلی همان منبع ارسال شود.
 
-# ۴. همگام‌سازی با پروژه اندروید
-npx cap sync android
+۳. **مسئولیت کاربر و استفاده غیرتجاری**  
+مسئولیت رعایت قوانین کپی‌رایت، قوانین محلی و شرایط استفاده (Terms of Service) پلتفرم‌های شخص ثالث در هنگام جستجو، پخش یا ذخیره آفلاین به‌طور کامل بر عهده کاربر است. این پروژه صرفاً برای **استفاده شخصی، غیرتجاری و آموزشی** توسعه داده شده است.
 
-# ۵. تولید فایل نصبی APK
-cd android
-./gradlew assembleDebug
-cd ..
-```
-
-فایل نصبی تولید شده در مسیر زیر قرار می‌گیرد:  
-`android/app/build/outputs/apk/debug/Soundify-v1.0.15.apk`
+۴. **محدودیت سرویس‌های بیرونی و عدم ضمانت**  
+از آنجایی که سرویس‌ها و APIهای بیرونی ممکن است در هر زمان تغییر کنند یا محدود شوند، تضمینی بابت پایداری همیشگی یا رفتار تبلیغات و دسترسی سرویس‌های شخص ثالث وجود ندارد. این نرم‌افزار «همان‌طور که هست» (*AS IS*) و **بدون هیچ‌گونه ضمانت صریح یا ضمنی** تحت مجوز MIT منتشر شده است و توسعه‌دهنده مسئولیتی در قبال خسارات یا سوءاستفاده‌های احتمالی نخواهد داشت.
 
 ---
 

@@ -393,7 +393,7 @@ function SearchPageInner() {
       const nextQuery = inputValue;
       setDebouncedQuery(nextQuery);
       syncUrl(nextQuery, searchSource, extSubSource);
-    }, 280);
+    }, 180);
 
     return () => clearTimeout(timer);
   }, [inputValue, debouncedQuery, searchSource, extSubSource, syncUrl]);
@@ -488,7 +488,16 @@ function SearchPageInner() {
       setExtMoreFeedback(null);
       const searchLimit = extSubSource === "all" ? 48 : 32;
       api
-        .searchExternal(cleanQ, extSubSource, searchLimit)
+        .searchExternal(cleanQ, extSubSource, searchLimit, {
+          onPartialResults: (partial) => {
+            if (!active) return;
+            const cleanPartial = filterSensitiveTracks(partial || []);
+            if (cleanPartial.length > 0) {
+              setExternalTracks(cleanPartial);
+              setExternalLoading(false);
+            }
+          },
+        })
         .then((res) => {
           if (!active) return;
           if (res.code === "GLOBAL_SEARCH_ACCESS_REQUIRED" || res.error?.includes("GLOBAL_SEARCH_ACCESS_REQUIRED")) {

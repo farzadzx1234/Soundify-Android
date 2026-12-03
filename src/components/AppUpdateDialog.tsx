@@ -1,226 +1,475 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowSquareOutIcon,
+  CheckCircleIcon,
   DownloadSimpleIcon,
-  SparkleIcon,
+  ShieldCheckIcon,
+  WarningCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import {
   APP_VERSION,
+  GITHUB_RELEASES_LATEST_PAGE,
   MIN_SERVER_SUPPORTED_VERSION,
+  AppReleaseUpdateInfo,
+  AppUpdateDownloadState,
+  AppUpdateRequiredInfo,
+  cancelInAppApkDownload,
   checkGitHubReleaseUpdate,
+  clearAppUpdateRequired,
   dismissAvailableReleaseVersion,
+  getAppUpdateDownloadState,
   getDismissedUpdateVersion,
+  installReadyApk,
+  isInAppUpdaterSupported,
+  isTrustedReleaseUrl,
+  openInstallPermissionSettings,
+  resetAppUpdateDownload,
+  startInAppApkDownload,
+  subscribeAppUpdateDownload,
   subscribeAppUpdateRequired,
   subscribeAvailableRelease,
-  clearAppUpdateRequired,
-  isTrustedReleaseUrl,
-  type AppReleaseUpdateInfo,
-  type AppUpdateRequiredInfo,
 } from "@/lib/appVersion";
 import { getBackendUrl } from "@/lib/mobileBackend";
 import { useI18n } from "@/context/I18nContext";
 
-export const GITHUB_RELEASES_URL =
-  "https://github.com/farzadzx1234/Soundify-Android/releases/latest";
+function formatMegabytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 MB";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
+function formatSpeed(bytesPerSecond: number): string {
+  if (!bytesPerSecond || bytesPerSecond <= 0) return "";
+  if (bytesPerSecond < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytesPerSecond / 1024))} KB/s`;
+  }
+  return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+}
+
+function parseReleaseNotesLines(rawNotes: string): string[] {
+  if (!rawNotes) return [];
+  return rawNotes
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .filter((line) => !/^#{1,4}\s*soundify\b/i.test(line))
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^[-*•]\s+/, "")
+        .replace(/\*\*/g, "")
+        .replace(/`([^`]+)`/g, "$1")
+        .trim(),
+    )
+    .filter((line) => line.length > 1)
+    .slice(0, 6);
+}
+
+/**
+ * Soundify Apple Liquid Glass App Update Sheet.
+ * Supports one-tap in-app APK streaming download + integrity verification +
+ * native Android package install, with strict dark/light adaptive legibility.
+ */
 export function AppUpdateDialog() {
   const { lang } = useI18n();
-  const [forcedInfo, setForcedInfo] = useState<AppUpdateRequiredInfo | null>(null);
-  const [softRelease, setSoftRelease] = useState<AppReleaseUpdateInfo | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
+  const isFa = lang === "fa";
+
+  const [requiredInfo, setRequiredInfo] = useState<AppUpdateRequiredInfo | null>(null);
+  const [releaseInfo, setReleaseInfo] = useState<AppReleaseUpdateInfo | null>(null);
+  const [dismissedVersion, setDismissedVersion] = useState<string>(() => getDismissedUpdateVersion());
+  const [dlState, setDlState] = useState<AppUpdateDownloadState>(() => getAppUpdateDownloadState());
 
   useEffect(() => {
-    const unsubForced = subscribeAppUpdateRequired((info) => {
-      setForcedInfo(info);
-      setIsOpen(true);
+    const unsubRequired = subscribeAppUpdateRequired((next) => {
+      setRequiredInfo(next);
     });
-    const unsubSoft = subscribeAvailableRelease((release) => {
-      if (release?.hasUpdate && getDismissedUpdateVersion() !== release.latestVersion) {
-        setSoftRelease(release);
-        setIsOpen(true);
-      }
+    const unsubRelease = subscribeAvailableRelease((next) => {
+      setReleaseInfo(next);
     });
-    const timer = setTimeout(() => {
-      void checkGitHubReleaseUpdate({ backendBaseUrl: getBackendUrl() });
-    }, 2600);
+    const unsubDownload = subscribeAppUpdateDownload((next) => {
+      setDlState(next);
+    });
     return () => {
-      unsubForced();
-      unsubSoft();
-      clearTimeout(timer);
+      unsubRequired();
+      unsubRelease();
+      unsubDownload();
     };
   }, []);
 
-  const handleDismiss = () => {
-    setIsOpen(false);
-    if (forcedInfo) {
-      clearAppUpdateRequired();
-    } else if (softRelease?.latestVersion) {
-      dismissAvailableReleaseVersion(softRelease.latestVersion);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void checkGitHubReleaseUpdate({ backendBaseUrl: getBackendUrl() });
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const isForced = Boolean(requiredInfo);
+  const showOptional = Boolean(
+    !isForced &&
+      releaseInfo?.hasUpdate &&
+      releaseInfo.latestVersion &&
+      dismissedVersion !== releaseInfo.latestVersion,
+  );
+  const isOpen = isForced || showOptional;
+
+  const targetVersion = releaseInfo?.latestVersion || requiredInfo?.minSupportedVersion || MIN_SERVER_SUPPORTED_VERSION;
+  const trustedApkUrl =
+    releaseInfo?.apkUrl && isTrustedReleaseUrl(releaseInfo.apkUrl)
+      ? releaseInfo.apkUrl
+      : releaseInfo?.releasePageUrl && isTrustedReleaseUrl(releaseInfo.releasePageUrl)
+        ? releaseInfo.releasePageUrl
+        : GITHUB_RELEASES_LATEST_PAGE;
+  const trustedReleasePage =
+    releaseInfo?.releasePageUrl && isTrustedReleaseUrl(releaseInfo.releasePageUrl)
+      ? releaseInfo.releasePageUrl
+      : GITHUB_RELEASES_LATEST_PAGE;
+
+  const isDownloading =
+    dlState.phase === "connecting" ||
+    dlState.phase === "downloading" ||
+    dlState.phase === "verifying" ||
+    dlState.phase === "installing";
+  const isReadyToInstall = dlState.phase === "ready";
+  const needsInstallPermission = dlState.phase === "permission_required";
+  const isError = dlState.phase === "error";
+
+  const noteItems = useMemo(() => {
+    if (isForced) {
+      const msg = isFa
+        ? requiredInfo?.messageFa || requiredInfo?.message
+        : requiredInfo?.messageEn || requiredInfo?.message;
+      return msg ? [msg] : [];
     }
-  };
-
-  const handleDownload = () => {
-    if (typeof window === "undefined") return;
-    const targetUrl =
-      softRelease?.apkUrl && isTrustedReleaseUrl(softRelease.apkUrl)
-        ? softRelease.apkUrl
-        : GITHUB_RELEASES_URL;
-    window.open(targetUrl, "_blank", "noopener,noreferrer");
-  };
-
-  const handleOpenReleasePage = () => {
-    if (typeof window === "undefined") return;
-    const pageUrl =
-      softRelease?.releasePageUrl && isTrustedReleaseUrl(softRelease.releasePageUrl)
-        ? softRelease.releasePageUrl
-        : GITHUB_RELEASES_URL;
-    window.open(pageUrl, "_blank", "noopener,noreferrer");
-  };
+    return parseReleaseNotesLines(releaseInfo?.releaseNotes || "");
+  }, [isForced, isFa, requiredInfo, releaseInfo?.releaseNotes]);
 
   if (!isOpen) return null;
 
-  const isFa = lang === "fa";
-  const isForced = Boolean(forcedInfo);
-  const targetVer = isForced
-    ? forcedInfo?.minSupportedVersion || MIN_SERVER_SUPPORTED_VERSION
-    : softRelease?.latestVersion || APP_VERSION;
-  const assetMb =
-    softRelease?.assetSize && softRelease.assetSize > 0
-      ? (softRelease.assetSize / (1024 * 1024)).toFixed(1)
-      : null;
+  const handleDismiss = () => {
+    if (isDownloading) {
+      void cancelInAppApkDownload();
+    }
+    if (isForced) {
+      clearAppUpdateRequired();
+      setRequiredInfo(null);
+      return;
+    }
+    if (releaseInfo?.latestVersion) {
+      dismissAvailableReleaseVersion(releaseInfo.latestVersion);
+      setDismissedVersion(releaseInfo.latestVersion);
+    }
+    resetAppUpdateDownload();
+  };
 
-  const message = isForced
-    ? isFa
-      ? forcedInfo?.messageFa ||
-        forcedInfo?.message ||
-        "نسخه برنامه شما قدیمی است. برای استفاده از جستجوی جهانی و استریم آنلاین، برنامه را به آخرین نسخه به‌روزرسانی کنید."
-      : forcedInfo?.messageEn ||
-        forcedInfo?.message ||
-        "Your application version is outdated. Please update to the latest version to continue."
-    : softRelease?.releaseNotes
-      ? softRelease.releaseNotes
-      : isFa
-        ? "نسخه جدید ساندیفای با بهبود سرعت پخش، رفع باگ‌ها و امکانات تازه در گیت‌هاب منتشر شده است."
-        : "A new version of Soundify with faster streaming and improvements is available on GitHub Releases.";
+  const handlePrimaryAction = () => {
+    if (needsInstallPermission) {
+      void openInstallPermissionSettings();
+      return;
+    }
+    if (isReadyToInstall) {
+      void installReadyApk();
+      return;
+    }
+    if (isDownloading) {
+      return;
+    }
+    void startInAppApkDownload({
+      apkUrl: trustedApkUrl,
+      releasePageUrl: trustedReleasePage,
+      assetName: releaseInfo?.assetName,
+      assetSize: releaseInfo?.assetSize,
+      latestVersion: targetVersion,
+    });
+  };
+
+  const handleOpenGitHubPage = () => {
+    window.open(trustedReleasePage, "_blank", "noopener,noreferrer");
+  };
+
+  const showPercent = dlState.percent >= 0 ? Math.min(100, Math.max(0, dlState.percent)) : 0;
+  const speedText = formatSpeed(dlState.bytesPerSecond);
+  const progressLabel =
+    dlState.phase === "connecting"
+      ? isFa
+        ? "در حال اتصال امن به گیت‌هاب..."
+        : "Connecting securely to GitHub..."
+      : dlState.phase === "verifying"
+        ? isFa
+          ? "در حال بررسی سلامت فایل APK..."
+          : "Verifying APK integrity..."
+        : dlState.phase === "installing"
+          ? isFa
+            ? "در حال باز کردن نصب‌کننده اندروید..."
+            : "Opening Android installer..."
+          : dlState.totalBytes > 0
+            ? `${formatMegabytes(dlState.downloadedBytes)} / ${formatMegabytes(dlState.totalBytes)}`
+            : formatMegabytes(dlState.downloadedBytes);
 
   return (
     <div
-      role="alertdialog"
+      role="dialog"
       aria-modal="true"
-      aria-labelledby="app-update-title"
-      aria-describedby="app-update-desc"
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xl animate-in fade-in duration-200"
+      aria-labelledby="sf-update-title"
+      dir={isFa ? "rtl" : "ltr"}
+      className="fixed inset-0 z-[1200] flex items-end justify-center sm:items-center sm:p-5"
     >
+      {/* Dimming scrim beneath functional glass sheet */}
       <div
-        className="relative w-full max-w-sm overflow-hidden rounded-[28px] border border-white/15 bg-neutral-900/95 p-6 text-center shadow-2xl backdrop-blur-2xl ring-1 ring-white/10"
-        dir={isFa ? "rtl" : "ltr"}
+        className="absolute inset-0 bg-black/55 backdrop-blur-sm transition-opacity motion-reduce:transition-none"
+        onClick={!isForced && !isDownloading ? handleDismiss : undefined}
+        aria-hidden="true"
+      />
+
+      {/* Functional Layer: Adaptive Liquid Glass Sheet */}
+      <div
+        className="relative z-10 w-full sm:max-w-[420px] rounded-t-[30px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.15] bg-white/90 dark:bg-[#14161f]/90 backdrop-blur-2xl backdrop-saturate-150 shadow-[0_-12px_40px_rgba(0,0,0,0.28)] sm:shadow-[0_24px_60px_rgba(0,0,0,0.52)] px-5 pt-3 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] sm:py-6 text-slate-900 dark:text-white"
       >
-        <div className="pointer-events-none absolute -top-16 left-1/2 -translate-x-1/2 h-32 w-32 rounded-full bg-emerald-500/20 blur-3xl" />
+        {/* Top specular hairline */}
+        <div
+          className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/70 to-transparent dark:via-white/30"
+          aria-hidden="true"
+        />
 
-        <button
-          onClick={handleDismiss}
-          type="button"
-          aria-label={isFa ? "بستن" : "Close"}
-          className="absolute top-4 left-4 p-2 text-neutral-400 hover:text-white transition-colors rounded-full active:scale-95 touch-manipulation cursor-pointer"
-        >
-          <XIcon size={18} weight="bold" />
-        </button>
+        {/* Mobile sheet grabber handle */}
+        <div className="mx-auto mb-3.5 h-1 w-9 rounded-full bg-slate-900/15 dark:bg-white/20 sm:hidden" aria-hidden="true" />
 
-        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-emerald-500/20 to-teal-400/20 border border-emerald-500/30 text-emerald-400 shadow-inner">
-          {isForced ? (
-            <DownloadSimpleIcon size={32} weight="bold" />
-          ) : (
-            <SparkleIcon size={32} weight="fill" />
-          )}
-        </div>
+        {/* Header Row: App Identity + Title + >=44px Close Action */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-1 items-center gap-3.5 min-w-0">
+            <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[14px] border border-black/10 dark:border-white/15 bg-slate-950 shadow-sm">
+              <img
+                src="/icons/icon-192.png"
+                alt="Soundify"
+                className="h-full w-full object-cover"
+              />
+            </div>
 
-        <h2
-          id="app-update-title"
-          className="text-lg font-bold text-white tracking-tight leading-snug"
-        >
-          {isForced
-            ? isFa
-              ? "به‌روزرسانی الزامی برنامه"
-              : "App Update Required"
-            : isFa
-              ? "آپدیت جدید آماده دریافت است"
-              : "New App Update Available"}
-        </h2>
+            <div className="flex-1 min-w-0 text-start">
+              <h2
+                id="sf-update-title"
+                className="text-[16.5px] font-bold leading-snug tracking-tight text-slate-900 dark:text-white"
+              >
+                {isForced
+                  ? isFa
+                    ? "نیاز به بروزرسانی ضروری"
+                    : "Update Required"
+                  : isFa
+                    ? "نسخه جدید ساندیفای آماده است"
+                    : "Soundify Update Available"}
+              </h2>
 
-        <div className="mt-3 flex items-center justify-center gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2.5 py-0.5 text-xs font-mono text-neutral-300">
-            {isFa ? `فعلی: v${APP_VERSION}` : `Current: v${APP_VERSION}`}
-          </span>
-          <span className="text-neutral-500 text-xs">←</span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-mono font-semibold text-emerald-300">
-            {isForced
-              ? isFa
-                ? `حداقل: v${targetVer}`
-                : `Min: v${targetVer}`
-              : isFa
-                ? `جدید: v${targetVer}`
-                : `New: v${targetVer}`}
-          </span>
-          {assetMb && (
-            <span className="inline-flex items-center rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[11px] font-mono text-neutral-300">
-              {assetMb} MB
-            </span>
-          )}
-        </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] font-medium text-slate-600 dark:text-white/65">
+                <span
+                  dir="ltr"
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.1] px-2.5 py-0.5 font-semibold text-slate-800 dark:text-white tabular-nums"
+                >
+                  <span>v{APP_VERSION}</span>
+                  <span aria-hidden="true">→</span>
+                  <span>v{targetVersion}</span>
+                </span>
 
-        <p
-          id="app-update-desc"
-          className="mt-3.5 text-xs leading-relaxed text-neutral-300 font-normal px-1 max-h-28 overflow-y-auto whitespace-pre-line"
-        >
-          {message}
-        </p>
+                {releaseInfo && releaseInfo.assetSize > 0 && (
+                  <span dir="ltr" className="tabular-nums text-[11.5px] text-slate-500 dark:text-white/50">
+                    • {formatMegabytes(releaseInfo.assetSize)}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
 
-        <div className="mt-6 flex flex-col gap-2.5">
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="w-full min-h-[46px] flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-3 text-sm font-semibold text-neutral-950 shadow-lg shadow-emerald-500/20 transition-all duration-150 active:scale-[0.98] active:brightness-95 hover:brightness-105 touch-manipulation cursor-pointer"
-          >
-            <DownloadSimpleIcon size={18} weight="bold" />
-            <span>
-              {isFa
-                ? softRelease?.apkUrl?.toLowerCase().endsWith(".apk")
-                  ? `دانلود مستقیم APK (v${targetVer})`
-                  : "دریافت نسخه جدید از گیت‌هاب"
-                : softRelease?.apkUrl?.toLowerCase().endsWith(".apk")
-                  ? `Download APK (v${targetVer})`
-                  : "Download Update from GitHub"}
-            </span>
-            <ArrowSquareOutIcon size={16} weight="bold" className="opacity-80" />
-          </button>
-
-          {!isForced && softRelease && (
+          {!isForced && (
             <button
               type="button"
-              onClick={handleOpenReleasePage}
-              className="w-full min-h-[40px] flex items-center justify-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.06] px-4 py-2 text-xs font-medium text-neutral-200 transition-all hover:bg-white/10 touch-manipulation cursor-pointer"
+              onClick={handleDismiss}
+              aria-label={isFa ? "بستن" : "Close"}
+              className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-slate-600 dark:text-white/75 transition active:scale-95 hover:bg-black/[0.09] dark:hover:bg-white/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
             >
-              <span>{isFa ? "مشاهده توضیحات در گیت‌هاب" : "View Release Notes on GitHub"}</span>
-              <ArrowSquareOutIcon size={14} weight="bold" />
+              <XIcon className="h-5 w-5" weight="bold" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {/* Content Surface (Opaque/Grouped Material — no glass-on-glass) */}
+        <div className="mt-4 space-y-3">
+          {isDownloading ? (
+            <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-slate-900/[0.035] dark:bg-white/[0.05] p-4">
+              <div className="flex items-center justify-between gap-2 text-[13px] font-semibold">
+                <span
+                  dir={dlState.phase === "downloading" ? "ltr" : undefined}
+                  className="text-slate-800 dark:text-white/90 tabular-nums"
+                >
+                  {progressLabel}
+                </span>
+                <span dir="ltr" className="tabular-nums font-bold text-slate-900 dark:text-white">
+                  {dlState.percent >= 0 ? `${showPercent}%` : "..."}
+                </span>
+              </div>
+
+              <div
+                className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/15"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={dlState.percent >= 0 ? showPercent : undefined}
+              >
+                {dlState.percent >= 0 && dlState.phase !== "connecting" ? (
+                  <div
+                    className="h-full rounded-full bg-slate-900 dark:bg-white transition-[width] duration-150 ease-out motion-reduce:transition-none"
+                    style={{ width: `${showPercent}%` }}
+                  />
+                ) : (
+                  <div className="h-full w-1/3 rounded-full bg-slate-900 dark:bg-white animate-pulse" />
+                )}
+              </div>
+
+              <div className="mt-2 flex items-center justify-between text-[11.5px] text-slate-500 dark:text-white/55">
+                <span>
+                  {isFa ? "در حال دانلود درون‌برنامه‌ای..." : "Downloading inside app..."}
+                </span>
+                {speedText && (
+                  <span dir="ltr" className="tabular-nums font-medium">
+                    {speedText}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : needsInstallPermission ? (
+            <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-[13px] leading-relaxed text-amber-900 dark:text-amber-200">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheckIcon className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300" weight="bold" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">
+                    {isFa ? "اجازه نصب برنامه لازم است" : "Install permission needed"}
+                  </p>
+                  <p className="mt-1 text-[12.5px] opacity-90">
+                    {isFa
+                      ? "فایل آپدیت دانلود و بررسی شد. برای نصب مستقیم درون برنامه، یک‌بار گزینه «نصب از منابع ناشناس» را برای ساندیفای فعال کنید."
+                      : "The update APK is verified and ready. Enable \"Install unknown apps\" once for Soundify to launch the installer."}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : isReadyToInstall ? (
+            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-4 text-[13px] leading-relaxed text-emerald-900 dark:text-emerald-200">
+              <div className="flex items-start gap-2.5">
+                <CheckCircleIcon className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-300" weight="fill" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">
+                    {isFa ? "بسته نصب آماده است" : "Installer Ready"}
+                  </p>
+                  <p className="mt-1 text-[12.5px] opacity-90">
+                    {isFa
+                      ? "فایل آپدیت با موفقیت دانلود و تایید شد. برای شروع نصب دکمه زیر را لمس کنید."
+                      : "The verified APK package is cached on your device. Tap below to launch Android installer."}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : isError ? (
+            <div className="rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4 text-[13px] leading-relaxed text-rose-900 dark:text-rose-200">
+              <div className="flex items-start gap-2.5">
+                <WarningCircleIcon className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-300" weight="fill" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="font-semibold">
+                    {isFa ? "دانلود درون‌برنامه‌ای انجام نشد" : "In-app download failed"}
+                  </p>
+                  <p className="mt-1 break-words text-[12px] opacity-85" dir="ltr">
+                    {dlState.errorMessage || "Network timeout"}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : noteItems.length > 0 ? (
+            <div className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-slate-900/[0.035] dark:bg-white/[0.05] px-4 py-3">
+              <p className="mb-2 text-[11.5px] font-semibold uppercase tracking-wide text-slate-500 dark:text-white/50">
+                {isFa ? "تغییرات این نسخه" : "What's New"}
+              </p>
+              <ul className="max-h-36 space-y-1.5 overflow-y-auto text-[13px] leading-relaxed text-slate-700 dark:text-white/85">
+                {noteItems.map((line, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span
+                      className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-400 dark:bg-white/40"
+                      aria-hidden="true"
+                    />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="rounded-2xl border border-black/[0.06] dark:border-white/[0.08] bg-slate-900/[0.035] dark:bg-white/[0.05] px-4 py-3 text-[13px] leading-relaxed text-slate-700 dark:text-white/80">
+              {isFa
+                ? "بهبود سرعت پخش، رفع باگ‌ها و بهینه‌سازی پایداری در این نسخه اعمال شده است."
+                : "Performance improvements, bug fixes, and stability upgrades are ready for your device."}
+            </p>
+          )}
+        </div>
+
+        {/* Action Hierarchy: One Prominent Primary CTA + Equal-Height Neutral Secondary Action */}
+        <div className="mt-5 flex flex-col gap-2.5">
+          {!isDownloading ? (
+            <button
+              type="button"
+              onClick={handlePrimaryAction}
+              className="flex h-12 min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 dark:bg-white px-5 text-[14.5px] font-bold text-white dark:text-slate-950 shadow-sm transition active:scale-[0.985] hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/50 dark:focus-visible:ring-white/60 cursor-pointer"
+            >
+              <DownloadSimpleIcon className="h-5 w-5" weight="bold" aria-hidden="true" />
+              <span>
+                {needsInstallPermission
+                  ? isFa
+                    ? "فعال‌سازی مجوز و ادامه نصب"
+                    : "Allow Permission & Install"
+                  : isReadyToInstall
+                    ? isFa
+                      ? `نصب نسخه v${targetVersion}`
+                      : `Install v${targetVersion}`
+                    : isError
+                      ? isFa
+                        ? "تلاش مجدد برای دانلود"
+                        : "Retry In-App Download"
+                      : isInAppUpdaterSupported()
+                        ? isFa
+                          ? "دانلود و نصب مستقیم"
+                          : "Download & Install"
+                        : isFa
+                          ? "دانلود از گیت‌هاب"
+                          : "Download from GitHub"}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void cancelInAppApkDownload()}
+              className="flex h-12 min-h-[48px] w-full items-center justify-center rounded-2xl bg-black/[0.06] dark:bg-white/[0.1] px-5 text-[14px] font-semibold text-slate-800 dark:text-white transition active:scale-[0.985] hover:bg-black/[0.1] dark:hover:bg-white/[0.15] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
+            >
+              {isFa ? "لغو دانلود" : "Cancel Download"}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handleDismiss}
-            className="w-full min-h-[42px] flex items-center justify-center rounded-2xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-medium text-neutral-300 transition-all duration-150 active:scale-[0.98] hover:bg-white/10 hover:text-white touch-manipulation cursor-pointer"
-          >
-            {isForced
-              ? isFa
-                ? "متوجه شدم (استفاده آفلاین)"
-                : "Dismiss (Continue Offline)"
-              : isFa
-                ? "فعلاً نه"
-                : "Not Now"}
-          </button>
+          {!isDownloading && !isForced && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDismiss}
+                className="flex h-11 min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-black/[0.05] dark:bg-white/[0.07] px-4 text-[13.5px] font-semibold text-slate-700 dark:text-white/80 transition active:scale-[0.985] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
+              >
+                {isFa ? "بعداً یادآوری کن" : "Not Now"}
+              </button>
+
+              {isError && (
+                <button
+                  type="button"
+                  onClick={handleOpenGitHubPage}
+                  className="inline-flex h-11 min-h-[44px] items-center justify-center gap-1.5 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07] px-4 text-[13px] font-semibold text-slate-700 dark:text-white/80 transition active:scale-[0.985] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] cursor-pointer"
+                >
+                  <ArrowSquareOutIcon className="h-4 w-4" weight="bold" aria-hidden="true" />
+                  <span>{isFa ? "صفحه گیت‌هاب" : "GitHub"}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

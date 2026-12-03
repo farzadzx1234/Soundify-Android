@@ -37,10 +37,18 @@ import {
   APP_BUILD_NUMBER,
   APP_CHANNEL,
   APP_VERSION,
+  cancelInAppApkDownload,
   checkGitHubReleaseUpdate,
+  getAppUpdateDownloadState,
+  installReadyApk,
+  isInAppUpdaterSupported,
   isTrustedReleaseUrl,
+  openInstallPermissionSettings,
+  startInAppApkDownload,
+  subscribeAppUpdateDownload,
   GITHUB_RELEASES_LATEST_PAGE,
   type AppReleaseUpdateInfo,
+  type AppUpdateDownloadState,
 } from "@/lib/appVersion";
 import { getBackendUrl } from "@/lib/mobileBackend";
 import { isAndroidNative } from "@/lib/androidBridge";
@@ -128,6 +136,13 @@ export default function SettingsPage() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseUpdateInfo, setReleaseUpdateInfo] = useState<AppReleaseUpdateInfo | null>(null);
   const [updateCheckStatus, setUpdateCheckStatus] = useState<"idle" | "up-to-date" | "available" | "error">("idle");
+  const [updateDownloadState, setUpdateDownloadState] = useState<AppUpdateDownloadState>(() => getAppUpdateDownloadState());
+
+  useEffect(() => {
+    return subscribeAppUpdateDownload((next) => {
+      setUpdateDownloadState(next);
+    });
+  }, []);
 
   const handleCheckUpdate = async () => {
     void triggerHapticFeedback("selection");
@@ -1165,30 +1180,88 @@ export default function SettingsPage() {
                 variant={releaseUpdateInfo?.hasUpdate ? "filled" : "glass"}
                 disabled={checkingUpdate}
                 onClick={() => {
+                  if (updateDownloadState.phase === "downloading" || updateDownloadState.phase === "connecting" || updateDownloadState.phase === "verifying") {
+                    void cancelInAppApkDownload();
+                    return;
+                  }
+                  if (updateDownloadState.phase === "permission_required") {
+                    void openInstallPermissionSettings();
+                    return;
+                  }
+                  if (updateDownloadState.phase === "ready") {
+                    void installReadyApk();
+                    return;
+                  }
                   if (releaseUpdateInfo?.hasUpdate) {
                     const target = isTrustedReleaseUrl(releaseUpdateInfo.apkUrl)
                       ? releaseUpdateInfo.apkUrl
                       : GITHUB_RELEASES_LATEST_PAGE;
-                    window.open(target, "_blank", "noopener,noreferrer");
+                    void startInAppApkDownload({
+                      apkUrl: target,
+                      releasePageUrl: releaseUpdateInfo.releasePageUrl,
+                      assetName: releaseUpdateInfo.assetName,
+                      assetSize: releaseUpdateInfo.assetSize,
+                      latestVersion: releaseUpdateInfo.latestVersion,
+                    });
                   } else {
                     void handleCheckUpdate();
                   }
                 }}
                 className="!min-h-[36px] !px-3.5 !text-xs font-bold shrink-0"
               >
-                {checkingUpdate
+                {updateDownloadState.phase === "downloading" || updateDownloadState.phase === "connecting" || updateDownloadState.phase === "verifying"
                   ? lang === "fa"
-                    ? "در حال بررسی..."
-                    : "Checking..."
-                  : releaseUpdateInfo?.hasUpdate
+                    ? `لغو (${Math.max(0, updateDownloadState.percent)}%)`
+                    : `Cancel (${Math.max(0, updateDownloadState.percent)}%)`
+                  : updateDownloadState.phase === "permission_required"
                     ? lang === "fa"
-                      ? "دانلود آپدیت"
-                      : "Download APK"
-                    : lang === "fa"
-                      ? "بررسی آپدیت"
-                      : "Check Update"}
+                      ? "اجازه نصب"
+                      : "Allow Install"
+                    : updateDownloadState.phase === "ready"
+                      ? lang === "fa"
+                        ? "نصب نسخه جدید"
+                        : "Install APK"
+                      : checkingUpdate
+                        ? lang === "fa"
+                          ? "در حال بررسی..."
+                          : "Checking..."
+                        : releaseUpdateInfo?.hasUpdate
+                          ? isInAppUpdaterSupported()
+                            ? lang === "fa"
+                              ? "دانلود مستقیم"
+                              : "Download & Install"
+                            : lang === "fa"
+                              ? "دانلود آپدیت"
+                              : "Download APK"
+                          : lang === "fa"
+                            ? "بررسی آپدیت"
+                            : "Check Update"}
               </Button>
             </div>
+            {(updateDownloadState.phase === "connecting" ||
+              updateDownloadState.phase === "downloading" ||
+              updateDownloadState.phase === "verifying") && (
+              <div className="space-y-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] px-3 py-2.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--sf-text)] tabular-nums">
+                  <span dir={updateDownloadState.phase === "downloading" ? "ltr" : undefined}>
+                    {updateDownloadState.phase === "verifying"
+                      ? lang === "fa"
+                        ? "تایید سلامت فایل APK..."
+                        : "Verifying APK..."
+                      : updateDownloadState.totalBytes > 0
+                        ? `${formatSize(updateDownloadState.downloadedBytes)} / ${formatSize(updateDownloadState.totalBytes)}`
+                        : formatSize(updateDownloadState.downloadedBytes)}
+                  </span>
+                  <span dir="ltr">{Math.max(0, updateDownloadState.percent)}%</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-slate-900 dark:bg-white transition-[width] duration-150"
+                    style={{ width: `${Math.min(100, Math.max(4, updateDownloadState.percent))}%` }}
+                  />
+                </div>
+              </div>
+            )}
             {releaseUpdateInfo?.hasUpdate && releaseUpdateInfo.releaseNotes && (
               <p className="text-[11px] text-[var(--sf-muted)] rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2 leading-relaxed whitespace-pre-line">
                 {releaseUpdateInfo.releaseNotes}

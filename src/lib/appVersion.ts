@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.1.38";
-export const APP_BUILD_NUMBER = 89;
+export const APP_VERSION = "1.1.39";
+export const APP_BUILD_NUMBER = 90;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -260,4 +260,280 @@ export async function checkGitHubReleaseUpdate(
     notifyReleaseListeners(info);
   }
   return info;
+}
+
+export type AppUpdateDownloadPhase =
+  | "idle"
+  | "connecting"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "permission_required"
+  | "installing"
+  | "error";
+
+export interface AppUpdateDownloadState {
+  phase: AppUpdateDownloadPhase;
+  targetVersion: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  bytesPerSecond: number;
+  errorMessage: string | null;
+}
+
+interface NativeAppUpdaterPlugin {
+  downloadApk?: (options: {
+    url: string;
+    fileName?: string;
+    expectedBytes?: number;
+    autoInstall?: boolean;
+  }) => Promise<{
+    downloaded?: boolean;
+    cancelled?: boolean;
+    fileSize?: number;
+    canInstall?: boolean;
+    installerStarted?: boolean;
+    needsPermission?: boolean;
+  }>;
+  cancelDownload?: () => Promise<{ cancelled?: boolean }>;
+  installDownloadedApk?: () => Promise<{ started?: boolean; needsPermission?: boolean }>;
+  canRequestInstallPermission?: () => Promise<{ granted?: boolean }>;
+  openInstallPermissionSettings?: () => Promise<{ opened?: boolean }>;
+  addListener?: (
+    eventName: "updateDownloadProgress",
+    cb: (ev: {
+      state?: string;
+      downloadedBytes?: number;
+      totalBytes?: number;
+      percent?: number;
+      bytesPerSecond?: number;
+      error?: string;
+    }) => void,
+  ) => Promise<{ remove?: () => Promise<void> }> | { remove?: () => void };
+}
+
+function getNativeAppUpdaterPlugin(): NativeAppUpdaterPlugin | null {
+  if (typeof window === "undefined") return null;
+  const plugins = (window as unknown as { Capacitor?: { Plugins?: Record<string, unknown> } })
+    .Capacitor?.Plugins;
+  return (plugins?.AppUpdater as NativeAppUpdaterPlugin) || null;
+}
+
+export function isInAppUpdaterSupported(): boolean {
+  const plugin = getNativeAppUpdaterPlugin();
+  return Boolean(plugin?.downloadApk);
+}
+
+const initialDownloadState: AppUpdateDownloadState = {
+  phase: "idle",
+  targetVersion: "",
+  downloadedBytes: 0,
+  totalBytes: 0,
+  percent: 0,
+  bytesPerSecond: 0,
+  errorMessage: null,
+};
+
+let downloadState: AppUpdateDownloadState = { ...initialDownloadState };
+const downloadListeners = new Set<(state: AppUpdateDownloadState) => void>();
+let nativeProgressSubscribed = false;
+let resumeInstallWatcherAttached = false;
+
+function notifyDownloadListeners(): void {
+  const snapshot = { ...downloadState };
+  downloadListeners.forEach((fn) => {
+    try {
+      fn(snapshot);
+    } catch {}
+  });
+}
+
+function setDownloadState(patch: Partial<AppUpdateDownloadState>): void {
+  downloadState = { ...downloadState, ...patch };
+  notifyDownloadListeners();
+}
+
+function ensureNativeProgressSubscription(plugin: NativeAppUpdaterPlugin): void {
+  if (nativeProgressSubscribed || !plugin.addListener) return;
+  nativeProgressSubscribed = true;
+  try {
+    void plugin.addListener("updateDownloadProgress", (ev) => {
+      const nextPhaseRaw = ev.state || "";
+      if (nextPhaseRaw === "cancelled") {
+        setDownloadState({
+          ...initialDownloadState,
+        });
+        return;
+      }
+      const mappedPhase: AppUpdateDownloadPhase =
+        nextPhaseRaw === "connecting" ||
+        nextPhaseRaw === "downloading" ||
+        nextPhaseRaw === "verifying" ||
+        nextPhaseRaw === "ready" ||
+        nextPhaseRaw === "permission_required" ||
+        nextPhaseRaw === "installing" ||
+        nextPhaseRaw === "error"
+          ? nextPhaseRaw
+          : downloadState.phase;
+
+      setDownloadState({
+        phase: mappedPhase,
+        downloadedBytes: typeof ev.downloadedBytes === "number" ? ev.downloadedBytes : downloadState.downloadedBytes,
+        totalBytes: typeof ev.totalBytes === "number" ? ev.totalBytes : downloadState.totalBytes,
+        percent: typeof ev.percent === "number" ? ev.percent : downloadState.percent,
+        bytesPerSecond: typeof ev.bytesPerSecond === "number" ? ev.bytesPerSecond : downloadState.bytesPerSecond,
+        errorMessage: mappedPhase === "error" ? (ev.error || "Download failed") : null,
+      });
+    });
+  } catch {
+    nativeProgressSubscribed = false;
+  }
+
+  if (!resumeInstallWatcherAttached && typeof window !== "undefined") {
+    resumeInstallWatcherAttached = true;
+    const onAppForeground = () => {
+      if (downloadState.phase !== "permission_required") return;
+      const activePlugin = getNativeAppUpdaterPlugin();
+      if (!activePlugin?.canRequestInstallPermission) return;
+      void activePlugin
+        .canRequestInstallPermission()
+        .then((perm) => {
+          if (perm?.granted && downloadState.phase === "permission_required") {
+            setDownloadState({ phase: "ready", percent: 100, errorMessage: null });
+            void installReadyApk();
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onAppForeground);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") onAppForeground();
+    });
+  }
+}
+
+export function getAppUpdateDownloadState(): AppUpdateDownloadState {
+  return { ...downloadState };
+}
+
+export function subscribeAppUpdateDownload(fn: (state: AppUpdateDownloadState) => void): () => void {
+  downloadListeners.add(fn);
+  try {
+    fn({ ...downloadState });
+  } catch {}
+  return () => {
+    downloadListeners.delete(fn);
+  };
+}
+
+export function resetAppUpdateDownload(): void {
+  setDownloadState({ ...initialDownloadState });
+}
+
+export async function startInAppApkDownload(info: {
+  apkUrl: string;
+  releasePageUrl?: string;
+  assetName?: string;
+  assetSize?: number;
+  latestVersion?: string;
+}): Promise<{ mode: "native" | "browser"; started: boolean }> {
+  const safeApkUrl = isTrustedReleaseUrl(info.apkUrl)
+    ? info.apkUrl
+    : info.releasePageUrl && isTrustedReleaseUrl(info.releasePageUrl)
+      ? info.releasePageUrl
+      : GITHUB_RELEASES_LATEST_PAGE;
+
+  const plugin = getNativeAppUpdaterPlugin();
+  if (!plugin?.downloadApk) {
+    if (typeof window !== "undefined") {
+      window.open(safeApkUrl, "_blank", "noopener,noreferrer");
+    }
+    return { mode: "browser", started: true };
+  }
+
+  ensureNativeProgressSubscription(plugin);
+  setDownloadState({
+    phase: "connecting",
+    targetVersion: info.latestVersion || "",
+    downloadedBytes: 0,
+    totalBytes: typeof info.assetSize === "number" && info.assetSize > 0 ? info.assetSize : 0,
+    percent: 0,
+    bytesPerSecond: 0,
+    errorMessage: null,
+  });
+
+  try {
+    const res = await plugin.downloadApk({
+      url: safeApkUrl,
+      fileName: info.assetName || `Soundify-v${info.latestVersion || "latest"}.apk`,
+      expectedBytes: info.assetSize || 0,
+      autoInstall: true,
+    });
+    if (res?.cancelled) {
+      setDownloadState({ ...initialDownloadState });
+      return { mode: "native", started: false };
+    }
+    if (res?.needsPermission) {
+      setDownloadState({
+        phase: "permission_required",
+        downloadedBytes: res.fileSize || downloadState.totalBytes,
+        totalBytes: res.fileSize || downloadState.totalBytes,
+        percent: 100,
+        bytesPerSecond: 0,
+        errorMessage: null,
+      });
+    } else if (res?.downloaded) {
+      setDownloadState({
+        phase: res.installerStarted ? "ready" : "ready",
+        downloadedBytes: res.fileSize || downloadState.totalBytes,
+        totalBytes: res.fileSize || downloadState.totalBytes,
+        percent: 100,
+        bytesPerSecond: 0,
+        errorMessage: null,
+      });
+    }
+    return { mode: "native", started: Boolean(res?.downloaded) };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err || "Download failed");
+    setDownloadState({
+      phase: "error",
+      bytesPerSecond: 0,
+      errorMessage: msg,
+    });
+    return { mode: "native", started: false };
+  }
+}
+
+export async function cancelInAppApkDownload(): Promise<void> {
+  const plugin = getNativeAppUpdaterPlugin();
+  try {
+    await plugin?.cancelDownload?.();
+  } catch {}
+  setDownloadState({ ...initialDownloadState });
+}
+
+export async function installReadyApk(): Promise<void> {
+  const plugin = getNativeAppUpdaterPlugin();
+  if (!plugin?.installDownloadedApk) return;
+  try {
+    const res = await plugin.installDownloadedApk();
+    if (res?.needsPermission) {
+      setDownloadState({ phase: "permission_required", errorMessage: null });
+    } else if (res?.started) {
+      setDownloadState({ phase: "ready", errorMessage: null });
+    }
+  } catch (err) {
+    setDownloadState({
+      phase: "error",
+      errorMessage: err instanceof Error ? err.message : String(err || "Install failed"),
+    });
+  }
+}
+
+export async function openInstallPermissionSettings(): Promise<void> {
+  const plugin = getNativeAppUpdaterPlugin();
+  try {
+    await plugin?.openInstallPermissionSettings?.();
+  } catch {}
 }

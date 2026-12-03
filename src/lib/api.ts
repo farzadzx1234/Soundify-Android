@@ -1371,7 +1371,11 @@ export const api = {
     q: string,
     source: "all" | "youtube" | "soundcloud" | "spotify" | "apple" | "deezer" | "direct" = "all",
     limit = 32,
-    options?: { page?: number; forceRefresh?: boolean },
+    options?: {
+      page?: number;
+      forceRefresh?: boolean;
+      onPartialResults?: (tracks: Track[]) => void;
+    },
   ): Promise<{
     query: string;
     source: string;
@@ -1659,62 +1663,173 @@ export const api = {
 
       // Parallel multi-provider fan-out for "all" searches on native direct devices or when >20 results requested
       if (targetSource === "all" && !isSpotifyUrl && (useDirectYouTube || limit > 20)) {
-        const settled = await Promise.allSettled([
-          fetchProviderSmartBatch(effectiveQuery, "apple", Math.min(20, backendLimit)),
-          fetchProviderSmartBatch(effectiveQuery, "youtube", Math.min(32, Math.max(12, backendLimit))),
-          fetchProviderSmartBatch(effectiveQuery, "soundcloud", Math.min(32, Math.max(12, backendLimit))),
-          fetchProviderSmartBatch(effectiveQuery, "deezer", Math.min(16, backendLimit)),
-          fetchProviderSmartBatch(effectiveQuery, "direct", Math.min(12, backendLimit)),
-          fetchProviderSmartBatch(effectiveQuery, "spotify", Math.min(16, backendLimit)),
-        ]);
-
-        for (const item of settled) {
-          if (item.status === "rejected" && isBlockingAccessOrVersionErr(item.reason)) {
-            throw item.reason;
-          }
+        const externalCacheKey = `direct::all::${effectiveQuery.toLowerCase()}::${limit}`;
+        const extCacheStore = (globalThis as unknown as {
+          __sfExtSearchCache?: Map<string, { at: number; results: Track[] }>;
+        });
+        if (!extCacheStore.__sfExtSearchCache) {
+          extCacheStore.__sfExtSearchCache = new Map();
+        }
+        const cachedEntry =
+          useDirectYouTube && !options?.forceRefresh
+            ? extCacheStore.__sfExtSearchCache.get(externalCacheKey)
+            : undefined;
+        if (cachedEntry && Date.now() - cachedEntry.at < 60_000 && cachedEntry.results.length > 0) {
+          return {
+            query: effectiveQuery,
+            source: "all",
+            results: cachedEntry.results,
+            total: cachedEntry.results.length,
+          };
         }
 
-        const buckets = [
-          settled[0].status === "fulfilled" && Array.isArray(settled[0].value.results) ? settled[0].value.results : [],
-          settled[1].status === "fulfilled" && Array.isArray(settled[1].value.results) ? settled[1].value.results : [],
-          settled[2].status === "fulfilled" && Array.isArray(settled[2].value.results) ? settled[2].value.results : [],
-          settled[3].status === "fulfilled" && Array.isArray(settled[3].value.results) ? settled[3].value.results : [],
-          settled[4].status === "fulfilled" && Array.isArray(settled[4].value.results) ? settled[4].value.results : [],
-          settled[5].status === "fulfilled" && Array.isArray(settled[5].value.results) ? normalizeExternalResults(settled[5].value.results, "spotify") : [],
-        ];
-
-        const merged: Track[] = [];
-        const seenKeys = new Set<string>();
-        const pushUnique = (tr: Track) => {
-          const canonPage = (tr.pageUrl || "").split("?")[0].toLowerCase();
-          if (seenKeys.has(tr.id) || (canonPage && seenKeys.has(canonPage))) return;
-          seenKeys.add(tr.id);
-          if (canonPage) seenKeys.add(canonPage);
-          merged.push(tr);
+        const providerKeys: Array<"apple" | "youtube" | "soundcloud" | "deezer" | "direct" | "spotify"> = useDirectYouTube
+          ? ["apple", "youtube", "soundcloud", "deezer", "direct"]
+          : ["apple", "youtube", "soundcloud", "deezer", "direct", "spotify"];
+        const providerLimits: Record<string, number> = {
+          apple: Math.min(20, backendLimit),
+          youtube: Math.min(32, Math.max(12, backendLimit)),
+          soundcloud: Math.min(32, Math.max(12, backendLimit)),
+          deezer: Math.min(16, backendLimit),
+          direct: Math.min(12, backendLimit),
+          spotify: Math.min(16, backendLimit),
         };
 
-        const maxLen = Math.max(...buckets.map((b) => b.length), 0);
-        for (let i = 0; i < maxLen; i++) {
-          for (const b of buckets) {
-            if (b[i]) pushUnique(b[i]);
+        const bucketMap = new Map<string, Track[]>();
+        const errors: unknown[] = [];
+
+        const interleaveBuckets = (): Track[] => {
+          let spotifyBucket = bucketMap.get("spotify") || [];
+          if (spotifyBucket.length === 0 && useDirectYouTube) {
+            const apItems = bucketMap.get("apple") || [];
+            const dzItems = bucketMap.get("deezer") || [];
+            const synthSpot: Track[] = [];
+            const seenSpot = new Set<string>();
+            const maxSp = Math.max(apItems.length, dzItems.length);
+            for (let i = 0; i < maxSp; i++) {
+              const cands = [apItems[i], dzItems[i]];
+              for (const item of cands) {
+                if (!item) continue;
+                const sk = `${(item.title || "").toLowerCase()}::${(item.artistName || "").toLowerCase()}`;
+                if (seenSpot.has(sk)) continue;
+                seenSpot.add(sk);
+                synthSpot.push({
+                  ...item,
+                  source: "spotify",
+                  album: "Spotify",
+                  albumFa: "اسپاتیفای",
+                  qualityLabel: "Spotify Studio",
+                });
+                if (synthSpot.length >= 16) break;
+              }
+              if (synthSpot.length >= 16) break;
+            }
+            if (synthSpot.length > 0) {
+              spotifyBucket = normalizeExternalResults(synthSpot, "spotify");
+            }
+          }
+
+          const buckets: Track[][] = [
+            bucketMap.get("apple") || [],
+            bucketMap.get("youtube") || [],
+            bucketMap.get("soundcloud") || [],
+            bucketMap.get("deezer") || [],
+            bucketMap.get("direct") || [],
+            spotifyBucket,
+          ];
+
+          const merged: Track[] = [];
+          const seenKeys = new Set<string>();
+          const pushUnique = (tr: Track) => {
+            const canonPage = (tr.pageUrl || "").split("?")[0].toLowerCase();
+            if (seenKeys.has(tr.id) || (canonPage && seenKeys.has(canonPage))) return;
+            seenKeys.add(tr.id);
+            if (canonPage) seenKeys.add(canonPage);
+            merged.push(tr);
+          };
+
+          const maxLen = Math.max(...buckets.map((b) => b.length), 0);
+          for (let i = 0; i < maxLen; i++) {
+            for (const b of buckets) {
+              if (b[i]) pushUnique(b[i]);
+              if (merged.length >= limit) break;
+            }
             if (merged.length >= limit) break;
           }
-          if (merged.length >= limit) break;
-        }
+          return merged;
+        };
 
+        await new Promise<void>((resolveRace, rejectRace) => {
+          let remaining = providerKeys.length;
+          let resolved = false;
+          let softTimer: ReturnType<typeof setTimeout> | null = null;
+          let hardTimer: ReturnType<typeof setTimeout> | null = null;
+
+          const finish = (err?: unknown) => {
+            if (resolved) return;
+            resolved = true;
+            if (softTimer) clearTimeout(softTimer);
+            if (hardTimer) clearTimeout(hardTimer);
+            if (err) rejectRace(err);
+            else resolveRace();
+          };
+
+          hardTimer = setTimeout(() => finish(), 3100);
+
+          for (const key of providerKeys) {
+            fetchProviderSmartBatch(effectiveQuery, key, providerLimits[key])
+              .then((payload) => {
+                if (resolved) return;
+                const items = Array.isArray(payload?.results) ? payload.results : [];
+                if (items.length > 0) {
+                  bucketMap.set(
+                    key,
+                    key === "spotify" ? normalizeExternalResults(items, "spotify") : normalizeExternalResults(items),
+                  );
+                  const snapshot = interleaveBuckets().slice(0, limit);
+                  if (snapshot.length > 0) {
+                    try {
+                      options?.onPartialResults?.(snapshot);
+                    } catch {}
+                    if (!softTimer) {
+                      softTimer = setTimeout(() => finish(), 2100);
+                    }
+                  }
+                }
+              })
+              .catch((err) => {
+                if (isBlockingAccessOrVersionErr(err)) {
+                  finish(err);
+                  return;
+                }
+                errors.push(err);
+              })
+              .finally(() => {
+                remaining -= 1;
+                if (remaining <= 0) {
+                  finish();
+                }
+              });
+          }
+        });
+
+        const merged = interleaveBuckets();
         if (merged.length > 0) {
+          const finalSlice = merged.slice(0, limit);
+          if (useDirectYouTube) {
+            if (extCacheStore.__sfExtSearchCache.size > 40) {
+              extCacheStore.__sfExtSearchCache.clear();
+            }
+            extCacheStore.__sfExtSearchCache.set(externalCacheKey, { at: Date.now(), results: finalSlice });
+          }
           res = {
             query: effectiveQuery,
             source: "all",
-            results: merged.slice(0, limit),
-            total: merged.length,
+            results: finalSlice,
+            total: finalSlice.length,
           };
-        } else {
-          const allRejected = settled.every((s) => s.status === "rejected");
-          const firstRejected = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
-          if (allRejected && firstRejected) {
-            throw firstRejected.reason;
-          }
+        } else if (errors.length === providerKeys.length) {
+          throw errors[0];
         }
       }
 
@@ -1753,11 +1868,11 @@ export const api = {
         }
       }
 
-      // Single best-effort enrichment pass for specific-provider searches returning few results
+      // Single best-effort enrichment pass only when a specific-provider search yields very few results (< 5)
       if (
         res?.results &&
         res.results.length > 0 &&
-        res.results.length < 14 &&
+        res.results.length < 5 &&
         targetSource !== "all" &&
         !isSpotifyUrl &&
         limit >= 20 &&

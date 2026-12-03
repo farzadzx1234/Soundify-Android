@@ -22,6 +22,7 @@ import com.soundify.app.media.MotionArtworkPlugin;
 import com.soundify.app.media.NativeAudioPlugin;
 import com.soundify.app.media.YouTubeDirectPlugin;
 import com.soundify.app.security.SecurityIntegrityPlugin;
+import com.soundify.app.update.AppUpdaterPlugin;
 
 import java.io.File;
 
@@ -215,6 +216,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(YouTubeDirectPlugin.class);
         registerPlugin(MotionArtworkPlugin.class);
         registerPlugin(LyricsDirectPlugin.class);
+        registerPlugin(AppUpdaterPlugin.class);
 
         super.onCreate(savedInstanceState);
 

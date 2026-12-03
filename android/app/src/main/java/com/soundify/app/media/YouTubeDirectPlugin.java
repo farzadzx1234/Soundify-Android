@@ -69,7 +69,39 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(16);
     private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(14);
+    private static final ExecutorService SEARCH_EXECUTOR = Executors.newCachedThreadPool();
     private static final ExecutorService PREFETCH_EXECUTOR = Executors.newFixedThreadPool(4);
+    private static final long SEARCH_CACHE_TTL_MS = 120_000L;
+
+    private static final class CachedSearchPayload {
+        final JSArray results;
+        final long expiresAtMs;
+
+        CachedSearchPayload(JSArray results, long expiresAtMs) {
+            this.results = results;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
+
+    private static final Map<String, CachedSearchPayload> SEARCH_QUERY_CACHE = new ConcurrentHashMap<>();
+
+    private static JSArray getCachedSearch(String cacheKey) {
+        CachedSearchPayload hit = SEARCH_QUERY_CACHE.get(cacheKey);
+        if (hit == null) return null;
+        if (System.currentTimeMillis() > hit.expiresAtMs) {
+            SEARCH_QUERY_CACHE.remove(cacheKey);
+            return null;
+        }
+        return hit.results;
+    }
+
+    private static void putCachedSearch(String cacheKey, JSArray results) {
+        if (results == null || results.length() == 0) return;
+        if (SEARCH_QUERY_CACHE.size() > 80) {
+            SEARCH_QUERY_CACHE.clear();
+        }
+        SEARCH_QUERY_CACHE.put(cacheKey, new CachedSearchPayload(results, System.currentTimeMillis() + SEARCH_CACHE_TTL_MS));
+    }
 
     private static final Pattern SC_ASSET_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"'\\s]+\\.js");
     private static final Pattern SC_CLIENT_ID_QUOTE = Pattern.compile("client_id\\s*[:=]\\s*\"([a-zA-Z0-9]{20,40})\"");
@@ -584,8 +616,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 userAgent,
                 headers,
-                2800,
-                3600
+                1800,
+                2500
             );
 
             JSONObject json = new JSONObject(raw);
@@ -595,7 +627,7 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static List<JSObject> searchWithInvidiousBridge(String query, int limit) {
-        CompletionService<List<JSObject>> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+        CompletionService<List<JSObject>> ecs = new ExecutorCompletionService<>(SEARCH_EXECUTOR);
         List<Future<List<JSObject>>> futures = new ArrayList<>(INVIDIOUS_BRIDGE_HOSTS.length);
         for (final String host : INVIDIOUS_BRIDGE_HOSTS) {
             futures.add(ecs.submit(() -> {
@@ -603,7 +635,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 try {
                     String endpoint = host + "/api/v1/search?q="
                         + URLEncoder.encode(query, "UTF-8") + "&type=video";
-                    String raw = getText(endpoint, WEB_USER_AGENT, null, 2200, 2800);
+                    String raw = getText(endpoint, WEB_USER_AGENT, null, 1800, 2300);
                     JSONArray arr = new JSONArray(raw);
                     for (int i = 0; i < arr.length() && items.size() < limit; i++) {
                         JSONObject o = arr.optJSONObject(i);
@@ -667,12 +699,20 @@ public class YouTubeDirectPlugin extends Plugin {
             return;
         }
         final String cleanQuery = query.trim();
+        final String cacheKey = "yt::" + cleanQuery.toLowerCase(Locale.ROOT) + "::" + limit;
+        JSArray cached = getCachedSearch(cacheKey);
+        if (cached != null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", cached);
+            call.resolve(ret);
+            return;
+        }
 
-        IO_EXECUTOR.execute(() -> {
+        SEARCH_EXECUTOR.execute(() -> {
             try {
-                // Race direct YouTube InnerTube (WEB + MWEB fallback) concurrently against Invidious bridge
-                // so Iran / filtered networks get results in ~1s instead of hanging 15s on blocked sockets.
-                CompletionService<JSArray> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+                // Race direct YouTube InnerTube (WEB) concurrently against Invidious bridge
+                CompletionService<JSArray> ecs = new ExecutorCompletionService<>(SEARCH_EXECUTOR);
                 List<Future<JSArray>> searchTasks = new ArrayList<>(2);
                 searchTasks.add(ecs.submit(() -> {
                     List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
@@ -692,9 +732,9 @@ public class YouTubeDirectPlugin extends Plugin {
 
                 JSArray results = new JSArray();
                 try {
-                    long deadline = System.currentTimeMillis() + 3800L;
+                    long deadline = System.currentTimeMillis() + 2600L;
                     for (int i = 0; i < searchTasks.size(); i++) {
-                        long rem = Math.max(150L, deadline - System.currentTimeMillis());
+                        long rem = Math.max(120L, deadline - System.currentTimeMillis());
                         try {
                             Future<JSArray> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
                             if (f == null) break;
@@ -711,6 +751,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
 
+                putCachedSearch(cacheKey, results);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("results", results);
@@ -1620,8 +1661,18 @@ public class YouTubeDirectPlugin extends Plugin {
             return;
         }
 
+        final String scCacheKey = "sc::" + query.toLowerCase(Locale.ROOT) + "::" + limit;
+        JSArray scCached = getCachedSearch(scCacheKey);
+        if (scCached != null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", scCached);
+            call.resolve(ret);
+            return;
+        }
+
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
-        IO_EXECUTOR.execute(() -> {
+        SEARCH_EXECUTOR.execute(() -> {
             String clientId = getSoundCloudClientId(appCtx, false);
             if (clientId == null || clientId.isEmpty()) {
                 clientId = getSoundCloudClientId(appCtx, true);
@@ -1637,7 +1688,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
                     String raw;
                     try {
-                        raw = getText(apiUrl, WEB_USER_AGENT, null, 4500, 6500);
+                        raw = getText(apiUrl, WEB_USER_AGENT, null, 2400, 3200);
                     } catch (Exception e) {
                         String msg = e.getMessage() != null ? e.getMessage() : "";
                         if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
@@ -1704,6 +1755,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 } catch (Throwable ignored) {}
             }
 
+            putCachedSearch(scCacheKey, results);
             JSObject ret = new JSObject();
             ret.put("ok", ok);
             ret.put("results", results);
@@ -2329,14 +2381,23 @@ public class YouTubeDirectPlugin extends Plugin {
             call.resolve(empty);
             return;
         }
-        IO_EXECUTOR.execute(() -> {
+        final String appleCacheKey = "apple::" + query.toLowerCase(Locale.ROOT) + "::" + limit;
+        JSArray appleCached = getCachedSearch(appleCacheKey);
+        if (appleCached != null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", appleCached);
+            call.resolve(ret);
+            return;
+        }
+        SEARCH_EXECUTOR.execute(() -> {
             JSArray out = new JSArray();
             boolean ok = false;
             try {
                 String url = "https://itunes.apple.com/search?term="
                     + URLEncoder.encode(query, "UTF-8")
                     + "&media=music&entity=song&limit=" + limit + "&country=US";
-                String raw = getText(url, WEB_USER_AGENT, null, 4500, 6000);
+                String raw = getText(url, WEB_USER_AGENT, null, 2500, 3200);
                 JSONObject json = new JSONObject(raw);
                 JSONArray items = json.optJSONArray("results");
                 if (items != null) {
@@ -2373,6 +2434,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
             } catch (Throwable ignored) {}
+            putCachedSearch(appleCacheKey, out);
             JSObject ret = new JSObject();
             ret.put("ok", ok);
             ret.put("results", out);
@@ -2391,14 +2453,23 @@ public class YouTubeDirectPlugin extends Plugin {
             call.resolve(empty);
             return;
         }
-        IO_EXECUTOR.execute(() -> {
+        final String dzCacheKey = "deezer::" + query.toLowerCase(Locale.ROOT) + "::" + limit;
+        JSArray dzCached = getCachedSearch(dzCacheKey);
+        if (dzCached != null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", dzCached);
+            call.resolve(ret);
+            return;
+        }
+        SEARCH_EXECUTOR.execute(() -> {
             JSArray out = new JSArray();
             boolean ok = false;
             try {
                 String url = "https://api.deezer.com/search/track?q="
                     + URLEncoder.encode(query, "UTF-8")
                     + "&limit=" + limit;
-                String raw = getText(url, WEB_USER_AGENT, null, 4500, 6000);
+                String raw = getText(url, WEB_USER_AGENT, null, 2400, 3200);
                 JSONObject json = new JSONObject(raw);
                 JSONArray items = json.optJSONArray("data");
                 if (items != null) {
@@ -2431,6 +2502,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
             } catch (Throwable ignored) {}
+            putCachedSearch(dzCacheKey, out);
             JSObject ret = new JSObject();
             ret.put("ok", ok);
             ret.put("results", out);
@@ -2483,15 +2555,25 @@ public class YouTubeDirectPlugin extends Plugin {
             call.resolve(empty);
             return;
         }
-        IO_EXECUTOR.execute(() -> {
+        final String portalsCacheKey = "portals::" + query.toLowerCase(Locale.ROOT) + "::" + limit;
+        JSArray portalsCached = getCachedSearch(portalsCacheKey);
+        if (portalsCached != null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", portalsCached);
+            call.resolve(ret);
+            return;
+        }
+        SEARCH_EXECUTOR.execute(() -> {
             JSArray out = new JSArray();
-            List<Future<List<JSObject>>> futures = new ArrayList<>();
+            CompletionService<List<JSObject>> ecs = new ExecutorCompletionService<>(SEARCH_EXECUTOR);
+            List<Future<List<JSObject>>> futures = new ArrayList<>(DIRECT_PORTAL_ORIGINS.length);
             for (final String origin : DIRECT_PORTAL_ORIGINS) {
-                futures.add(PROBE_EXECUTOR.submit(() -> {
+                futures.add(ecs.submit(() -> {
                     List<JSObject> found = new ArrayList<>();
                     try {
                         String url = origin + "/?s=" + URLEncoder.encode(query, "UTF-8");
-                        String html = getText(url, WEB_USER_AGENT, null, 3500, 4500);
+                        String html = getText(url, WEB_USER_AGENT, null, 1800, 2300);
                         Matcher artMatcher = PORTAL_ARTICLE_PATTERN.matcher(html);
                         while (artMatcher.find() && found.size() < 4) {
                             String art = artMatcher.group();
@@ -2550,20 +2632,32 @@ public class YouTubeDirectPlugin extends Plugin {
             }
 
             Set<String> seenPages = new HashSet<>();
-            for (Future<List<JSObject>> f : futures) {
-                try {
-                    List<JSObject> list = f.get(4500, TimeUnit.MILLISECONDS);
-                    for (JSObject item : list) {
-                        String p = item.optString("pageUrl", "");
-                        if (p.isEmpty() || seenPages.contains(p)) continue;
-                        seenPages.add(p);
-                        out.put(item);
+            try {
+                long deadline = System.currentTimeMillis() + 2200L;
+                for (int i = 0; i < futures.size(); i++) {
+                    long rem = Math.max(80L, deadline - System.currentTimeMillis());
+                    try {
+                        Future<List<JSObject>> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
+                        if (f == null) break;
+                        List<JSObject> list = f.get();
+                        if (list == null) continue;
+                        for (JSObject item : list) {
+                            String p = item.optString("pageUrl", "");
+                            if (p.isEmpty() || seenPages.contains(p)) continue;
+                            seenPages.add(p);
+                            out.put(item);
+                            if (out.length() >= limit) break;
+                        }
                         if (out.length() >= limit) break;
-                    }
-                    if (out.length() >= limit) break;
-                } catch (Throwable ignored) {}
+                    } catch (Throwable ignored) {}
+                }
+            } finally {
+                for (Future<List<JSObject>> f : futures) {
+                    if (!f.isDone()) f.cancel(true);
+                }
             }
 
+            putCachedSearch(portalsCacheKey, out);
             JSObject ret = new JSObject();
             ret.put("ok", out.length() > 0);
             ret.put("results", out);

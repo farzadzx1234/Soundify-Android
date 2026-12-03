@@ -453,7 +453,7 @@ export async function searchYouTubeArtistTracks(artist: string, limit = 24): Pro
   try {
     const res = await Promise.race([
       plugin.searchYouTubeArtistTracks({ artist: cleanArtist, limit }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 7000)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4200)),
     ]);
     if (!res?.ok || !Array.isArray(res.results)) return null;
     return res.results
@@ -481,7 +481,7 @@ export async function searchSoundCloudArtistTracks(
         knownTitles: knownTitles.slice(0, 30),
         limit,
       }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 7500)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
     ]);
     if (!res?.ok || !Array.isArray(res.results)) return null;
     if (!res.verifiedCreator) {

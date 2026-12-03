@@ -161,7 +161,7 @@ public class ChunkedDataSource implements DataSource {
                 }
                 IOException lastErr = null;
                 boolean openedOk = false;
-                for (int retry = 0; retry < 3; retry++) {
+                for (int retry = 0; retry < 5; retry++) {
                     try {
                         openNextChunk();
                         openedOk = true;
@@ -173,7 +173,7 @@ public class ChunkedDataSource implements DataSource {
                             upstream.close();
                         } catch (Throwable ignored) {}
                         try {
-                            Thread.sleep(150L * (retry + 1));
+                            Thread.sleep(200L * (retry + 1));
                         } catch (InterruptedException ie) {
                             Thread.currentThread().interrupt();
                             throw chunkErr;

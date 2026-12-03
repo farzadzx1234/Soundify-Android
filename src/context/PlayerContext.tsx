@@ -121,65 +121,129 @@ import type { DeviceInfo, LyricLine, Track } from "@/lib/types";
 
 export type RepeatMode = "off" | "all" | "one";
 
+function buildCleanMirrorSearchQuery(title: string, artist: string): string {
+  const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(title, artist);
+  const cleanTitle = (rawCleanT || title || "")
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cleanArtist =
+    rawCleanA && !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer)$/i.test(rawCleanA.trim())
+      ? rawCleanA
+          .replace(/[&,،×/]+/g, " ")
+          .replace(/\b(?:feat\.?|ft\.?|featuring|with)\b/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+      : "";
+  return [cleanArtist, cleanTitle].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
+function isRelaxedMirrorMatch(
+  targetTitle: string,
+  targetArtist: string,
+  candidateTitle: string,
+  candidateArtist?: string,
+  targetDurationSec?: number,
+  candidateDurationSec?: number,
+): boolean {
+  if (isMatchingExternalFallback(targetTitle, targetArtist, candidateTitle, candidateArtist, targetDurationSec, candidateDurationSec)) {
+    return true;
+  }
+  if (
+    typeof targetDurationSec === "number" &&
+    typeof candidateDurationSec === "number" &&
+    targetDurationSec > 20 &&
+    candidateDurationSec > 20 &&
+    Math.abs(targetDurationSec - candidateDurationSec) > 40
+  ) {
+    return false;
+  }
+  const norm = (s: string) =>
+    (s || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const candAll = `${norm(candidateTitle)} ${norm(candidateArtist || "")}`;
+  const titleWords = norm(targetTitle)
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+  if (titleWords.length === 0) return false;
+  const matchedTitle = titleWords.filter((w) => candAll.includes(w));
+  const titleRatio = matchedTitle.length / titleWords.length;
+  const artistWords = norm(targetArtist)
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+  const artistOk = artistWords.length === 0 || artistWords.some((w) => candAll.includes(w));
+  return artistOk && titleRatio >= 0.65;
+}
+
 async function resolveDirectMirrorOnDevice(
   track: Track,
   skipYtId?: string | null,
 ): Promise<{ url: string; source: "youtube" | "soundcloud" | "direct"; pageUrl?: string; durationSec?: number } | null> {
   if (!isYouTubeDirectAvailable()) return null;
-  const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
-  const cleanTitle = (rawCleanT || track.title || "").trim();
+  const { artist: rawCleanA } = extractCleanTitleAndArtist(track.title, track.artistName);
   const cleanArtist =
     rawCleanA && !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer)$/i.test(rawCleanA.trim())
       ? rawCleanA.trim()
       : "";
-  const baseQuery = [cleanArtist, cleanTitle].filter(Boolean).join(" ").trim();
+  const baseQuery = buildCleanMirrorSearchQuery(track.title, track.artistName);
   if (baseQuery.length < 2) return null;
 
-  const [ytSearchRes, scSearchRes, directSearchRes] = await Promise.allSettled([
-    searchYouTubeDirect(`${baseQuery} audio`.trim(), 5),
-    searchSoundCloudDirect(baseQuery, 4),
-    searchDirectPortals(baseQuery, 4),
-  ]);
-
-  const ytList = ytSearchRes.status === "fulfilled" && Array.isArray(ytSearchRes.value) ? ytSearchRes.value : [];
-  const scList = scSearchRes.status === "fulfilled" && Array.isArray(scSearchRes.value) ? scSearchRes.value : [];
-  const directList =
-    directSearchRes.status === "fulfilled" && Array.isArray(directSearchRes.value) ? directSearchRes.value : [];
-
-  const matchedYt = ytList.filter((cand) => {
-    const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
-    if (!cid || (skipYtId && cid === skipYtId)) return false;
-    return isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec);
-  });
-  const matchedSc = scList.filter((cand) =>
-    Boolean(cand.pageUrl) &&
-    isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
-  );
-  const matchedDirect = directList.filter((cand) =>
-    isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
-  );
-
-  // Instant direct MP3 fast-path if already present on portal match
-  for (const cand of matchedDirect) {
-    if (cand.audioUrl && /^https?:\/\//i.test(cand.audioUrl)) {
-      return {
-        url: cand.audioUrl,
-        source: "direct",
-        pageUrl: cand.pageUrl,
-        durationSec: cand.durationSec,
-      };
-    }
-  }
-
-  // Parallel race across top YouTube + SoundCloud + Direct portal resolvers for sub-second startup
   type MirrorMatch = { url: string; source: "youtube" | "soundcloud" | "direct"; pageUrl?: string; durationSec?: number };
-  const tasks: Array<Promise<MirrorMatch | null>> = [];
+  const hasPersianScript = /[\u0600-\u06FF]/.test(`${track.title} ${track.artistName}`);
 
-  for (const cand of matchedYt.slice(0, 2)) {
-    const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
-    if (!cid) continue;
-    tasks.push(
-      resolveYouTubeStreamDirect(cid)
+  const tryResolveSoundCloudPipeline = async (): Promise<MirrorMatch | null> => {
+    const scList = await searchSoundCloudDirect(baseQuery, 6).catch(() => null);
+    if (!scList || scList.length === 0) return null;
+    let matchedSc = scList.filter((cand) =>
+      Boolean(cand.pageUrl) &&
+      isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
+    );
+    if (matchedSc.length === 0) {
+      matchedSc = scList.filter((cand) =>
+        Boolean(cand.pageUrl) &&
+        isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
+      );
+    }
+    for (const cand of matchedSc.slice(0, 2)) {
+      if (!cand.pageUrl) continue;
+      const directSc = await resolveSoundCloudStreamDirect(cand.pageUrl).catch(() => null);
+      if (directSc?.url) {
+        return {
+          url: directSc.url,
+          source: "soundcloud",
+          pageUrl: cand.pageUrl,
+          durationSec: directSc.durationSec || cand.durationSec,
+        };
+      }
+    }
+    return null;
+  };
+
+  const tryResolveYouTubePipeline = async (): Promise<MirrorMatch | null> => {
+    const ytList = await searchYouTubeDirect(`${baseQuery} audio`.trim(), 6).catch(() => null);
+    if (!ytList || ytList.length === 0) return null;
+    let matchedYt = ytList.filter((cand) => {
+      const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+      if (!cid || (skipYtId && cid === skipYtId)) return false;
+      return isMatchingExternalFallback(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec);
+    });
+    if (matchedYt.length === 0) {
+      matchedYt = ytList.filter((cand) => {
+        const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+        if (!cid || (skipYtId && cid === skipYtId)) return false;
+        return isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec);
+      });
+    }
+    if (matchedYt.length === 0) return null;
+
+    // Resolve top 2 YouTube candidates concurrently
+    const ytTasks = matchedYt.slice(0, 2).map((cand) => {
+      const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+      if (!cid) return Promise.resolve<MirrorMatch | null>(null);
+      return resolveYouTubeStreamDirect(cid)
         .then((directYt) =>
           directYt?.url
             ? {
@@ -190,99 +254,96 @@ async function resolveDirectMirrorOnDevice(
               }
             : null,
         )
-        .catch(() => null),
-    );
-  }
+        .catch(() => null);
+    });
 
-  if (matchedSc[0]?.pageUrl) {
-    const scCand = matchedSc[0];
-    tasks.push(
-      resolveSoundCloudStreamDirect(scCand.pageUrl!)
-        .then((directSc) =>
-          directSc?.url
-            ? {
-                url: directSc.url,
-                source: "soundcloud" as const,
-                pageUrl: scCand.pageUrl,
-                durationSec: directSc.durationSec || scCand.durationSec,
-              }
-            : null,
-        )
-        .catch(() => null),
-    );
-  }
-
-  if (matchedDirect[0]?.pageUrl) {
-    const dirCand = matchedDirect[0];
-    tasks.push(
-      resolveDirectPortalAudio(dirCand.pageUrl!)
-        .then((audioUrl) =>
-          audioUrl
-            ? {
-                url: audioUrl,
-                source: "direct" as const,
-                pageUrl: dirCand.pageUrl,
-                durationSec: dirCand.durationSec,
-              }
-            : null,
-        )
-        .catch(() => null),
-    );
-  }
-
-  if (tasks.length > 0) {
-    const winner = await new Promise<MirrorMatch | null>((resolve) => {
-      let remaining = tasks.length;
-      let resolved = false;
-      for (const task of tasks) {
-        void task.then((result) => {
-          if (resolved) return;
-          if (result?.url) {
-            resolved = true;
-            resolve(result);
+    return await new Promise<MirrorMatch | null>((resolve) => {
+      let left = ytTasks.length;
+      let done = false;
+      for (const p of ytTasks) {
+        void p.then((res) => {
+          if (done) return;
+          if (res?.url) {
+            done = true;
+            resolve(res);
             return;
           }
-          remaining -= 1;
-          if (remaining <= 0 && !resolved) {
-            resolved = true;
+          left -= 1;
+          if (left <= 0 && !done) {
+            done = true;
             resolve(null);
           }
         });
       }
     });
-    if (winner?.url) {
-      return winner;
-    }
-  }
+  };
 
-  // Secondary fallback on remaining candidate if top race failed
-  if (matchedYt[2]) {
-    const cid = extractYouTubeIdClient(matchedYt[2].pageUrl || matchedYt[2].audioUrl || matchedYt[2].id);
-    if (cid) {
-      const directYt = await resolveYouTubeStreamDirect(cid).catch(() => null);
-      if (directYt?.url) {
+  const tryResolveDirectPortalsPipeline = async (): Promise<MirrorMatch | null> => {
+    const directList = await searchDirectPortals(baseQuery, 4).catch(() => null);
+    if (!directList || directList.length === 0) return null;
+    const matchedDirect = directList.filter((cand) =>
+      isRelaxedMirrorMatch(track.title, cleanArtist, cand.title, cand.artistName, track.durationSec, cand.durationSec),
+    );
+    for (const cand of matchedDirect.slice(0, 2)) {
+      if (cand.audioUrl && /^https?:\/\//i.test(cand.audioUrl)) {
         return {
-          url: directYt.url,
-          source: "youtube",
-          pageUrl: matchedYt[2].pageUrl || `https://www.youtube.com/watch?v=${cid}`,
-          durationSec: directYt.durationSec || matchedYt[2].durationSec,
+          url: cand.audioUrl,
+          source: "direct",
+          pageUrl: cand.pageUrl,
+          durationSec: cand.durationSec,
         };
       }
+      if (cand.pageUrl) {
+        const audioUrl = await resolveDirectPortalAudio(cand.pageUrl).catch(() => null);
+        if (audioUrl) {
+          return {
+            url: audioUrl,
+            source: "direct",
+            pageUrl: cand.pageUrl,
+            durationSec: cand.durationSec,
+          };
+        }
+      }
     }
-  }
-  if (matchedSc[1]?.pageUrl) {
-    const directSc = await resolveSoundCloudStreamDirect(matchedSc[1].pageUrl).catch(() => null);
-    if (directSc?.url) {
-      return {
-        url: directSc.url,
-        source: "soundcloud",
-        pageUrl: matchedSc[1].pageUrl,
-        durationSec: directSc.durationSec || matchedSc[1].durationSec,
-      };
-    }
+    return null;
+  };
+
+  const pipelines: Array<Promise<MirrorMatch | null>> = [
+    tryResolveSoundCloudPipeline(),
+    tryResolveYouTubePipeline(),
+  ];
+  if (hasPersianScript) {
+    pipelines.push(tryResolveDirectPortalsPipeline());
   }
 
-  return null;
+  return await new Promise<MirrorMatch | null>((resolve) => {
+    let remaining = pipelines.length;
+    let settled = false;
+    const deadlineTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, 7500);
+
+    for (const pipeline of pipelines) {
+      void pipeline.then((match) => {
+        if (settled) return;
+        if (match?.url) {
+          settled = true;
+          clearTimeout(deadlineTimer);
+          resolve(match);
+          return;
+        }
+        remaining -= 1;
+        if (remaining <= 0 && !settled) {
+          settled = true;
+          clearTimeout(deadlineTimer);
+          resolve(null);
+        }
+      });
+    }
+  });
 }
 
 const REPEAT_MODE_STORAGE_KEY = "soundify_repeat_mode";
@@ -635,6 +696,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const originalCoverUrlsRef = useRef<Record<string, string>>({});
 
   const lastSavedStateTimeRef = useRef<number>(0);
+  const lastValidProgressRef = useRef<{ trackId: string; sec: number }>({ trackId: "", sec: 0 });
+  const networkInterruptedResumeRef = useRef<{ trackId: string; sec: number; track: Track } | null>(null);
   const refreshAttemptsRef = useRef<Record<string, number>>({});
   const streamFallbackAttemptsRef = useRef<Record<string, boolean>>({});
   const nativeErrorRetryCountRef = useRef<Record<string, number>>({});
@@ -659,6 +722,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsOffline(false);
       setOfflineNotice(null);
       void triggerImmediateNetworkProbe();
+      window.dispatchEvent(new Event("soundify-network-restored"));
     };
     const handleOffline = () => {
       // Do not immediately hard-lock to offline on Android WebView (VPN handovers emit false offline events);
@@ -2653,6 +2717,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setCurrentTrack(normalizedTrack);
         currentTimeRef.current = startSec;
         lastAdvancingPlaybackPosRef.current = startSec;
+        lastValidProgressRef.current = { trackId: normalizedTrack.id, sec: startSec };
+        networkInterruptedResumeRef.current = null;
         setCurrentTime(startSec);
         durationRef.current = normalizedTrack.durationSec || 0;
         setDuration(normalizedTrack.durationSec || 0);
@@ -2680,8 +2746,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         delete fallbackCandidatesRef.current[normalizedTrack.id];
       } else if (resolvedAutoPlay) {
         userPausedIntentRef.current = false;
+        setIsPlaying(true);
+        isPlayingRef.current = true;
         setIsBuffering(true);
         isBufferingRef.current = true;
+        if (typeof startTime === "number" && startTime > 0.5) {
+          currentTimeRef.current = startTime;
+          lastAdvancingPlaybackPosRef.current = startTime;
+          setCurrentTime(startTime);
+        }
       }
 
       // Playing a track from mobile/local UI ALWAYS takes sovereignty immediately
@@ -2887,6 +2960,43 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } catch {}
+          }
+          if (!directAudioSource && ytId && directAllowed) {
+            try {
+              const ytMirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
+              if (isStalePlay()) return;
+              if (ytMirror?.url) {
+                directAudioSource = ytMirror.url;
+                trackToPlay = {
+                  ...trackToPlay,
+                  source: ytMirror.source,
+                  pageUrl: ytMirror.pageUrl || trackToPlay.pageUrl,
+                  durationSec:
+                    ytMirror.durationSec && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)
+                      ? ytMirror.durationSec
+                      : trackToPlay.durationSec,
+                };
+              }
+            } catch {}
+          }
+
+          if (!directAudioSource) {
+            setIsPlaying(false);
+            isPlayingRef.current = false;
+            setIsBuffering(false);
+            isBufferingRef.current = false;
+            noticeTypeRef.current = "stream";
+            setOfflineNotice(
+              directAllowed
+                ? lang === "fa"
+                  ? "این قطعه در حال حاضر به صورت مستقیم قابل پخش نیست"
+                  : "This track is currently unavailable for direct playback"
+                : lang === "fa"
+                  ? "دسترسی به بخش پخش جهانی نیازمند تایید مدیر است."
+                  : "Global playback access requires admin approval",
+            );
+            broadcastLeaderState();
+            return;
           }
         }
 
@@ -3257,8 +3367,45 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, initAudioGraph, loadLyricsForTrack, resetLyricsForTrackSwitch, sendRemoteCommand, setActiveDeviceId, shouldActAsRemoteController, t],
+    [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, initAudioGraph, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, sendRemoteCommand, setActiveDeviceId, shouldActAsRemoteController, t],
   );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onNetworkRestored = () => {
+      const interrupted = networkInterruptedResumeRef.current;
+      const activeCurr = currentTrackRef.current;
+      if (!interrupted || !activeCurr || interrupted.trackId !== activeCurr.id || userPausedIntentRef.current) {
+        return;
+      }
+      const resumeAt = Math.max(
+        interrupted.sec,
+        lastValidProgressRef.current.trackId === activeCurr.id ? lastValidProgressRef.current.sec : 0,
+      );
+      networkInterruptedResumeRef.current = null;
+      nativeErrorRetryCountRef.current[activeCurr.id] = 0;
+      refreshAttemptsRef.current[activeCurr.id] = 0;
+      streamFallbackAttemptsRef.current[activeCurr.id] = false;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (currentTrackRef.current?.id === activeCurr.id && !userPausedIntentRef.current && !isPlayingRef.current) {
+          void playTrack(
+            activeCurr,
+            queueRef.current,
+            resumeAt > 0.5 ? resumeAt : undefined,
+            true,
+            playbackContextIdRef.current,
+          );
+        }
+      }, 450);
+    };
+    window.addEventListener("soundify-network-restored", onNetworkRestored);
+    return () => {
+      window.removeEventListener("soundify-network-restored", onNetworkRestored);
+      if (timer) clearTimeout(timer);
+    };
+  }, [playTrack]);
 
   const next = useCallback(
     (fromEnded = false) => {
@@ -3493,16 +3640,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       !isPlayingRef.current &&
       !isRetryingPlayRef.current;
     if (shouldStartPlaying) {
+      const interrupted = networkInterruptedResumeRef.current;
+      const resumeOffset =
+        interrupted && interrupted.trackId === curr.id
+          ? Math.max(interrupted.sec, currentTimeRef.current)
+          : lastValidProgressRef.current.trackId === curr.id
+            ? Math.max(lastValidProgressRef.current.sec, currentTimeRef.current)
+            : currentTimeRef.current;
       const needsFullTrackStart =
         !isDownloadedSync &&
-        ((isNativeAudioAvailable() && !nativeLoadedTrackIdRef.current) ||
+        (Boolean(interrupted && interrupted.trackId === curr.id) ||
+          (isNativeAudioAvailable() && !nativeLoadedTrackIdRef.current) ||
           (!nativeAudioActiveRef.current &&
             (!audio.src || (isExternalTrack(curr) && audio.src.includes("/api/stream/external")))));
       if (needsFullTrackStart) {
+        if (interrupted?.trackId === curr.id) {
+          networkInterruptedResumeRef.current = null;
+          nativeErrorRetryCountRef.current[curr.id] = 0;
+          refreshAttemptsRef.current[curr.id] = 0;
+          streamFallbackAttemptsRef.current[curr.id] = false;
+        }
         void playTrack(
           curr,
           queueRef.current,
-          currentTimeRef.current > 0 ? currentTimeRef.current : undefined,
+          resumeOffset > 0.5 ? resumeOffset : undefined,
           true,
           playbackContextIdRef.current,
         );
@@ -3680,6 +3841,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         audio.currentTime = clamped;
       }
       currentTimeRef.current = clamped;
+      if (curr) {
+        lastValidProgressRef.current = { trackId: curr.id, sec: clamped };
+        if (networkInterruptedResumeRef.current?.trackId === curr.id) {
+          networkInterruptedResumeRef.current.sec = clamped;
+        }
+      }
       setCurrentTime(clamped);
       if (!nativeAudioActiveRef.current) {
         void updateAndroidPlaybackState({
@@ -6197,11 +6364,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const inCrossfadeGuard =
           Date.now() < crossfadePositionGuardUntilRef.current &&
           Math.abs(state.position - crossfadePositionFloorRef.current) > 2.5;
-        const stablePos = inCrossfadeGuard ? crossfadePositionFloorRef.current : state.position;
+        let stablePos = inCrossfadeGuard ? crossfadePositionFloorRef.current : state.position;
+        if (
+          curr &&
+          stablePos < 0.8 &&
+          lastValidProgressRef.current.trackId === curr.id &&
+          lastValidProgressRef.current.sec > 1.2 &&
+          (state.isBuffering || state.event === "error" || !state.isPlaying)
+        ) {
+          stablePos = lastValidProgressRef.current.sec;
+        }
         if (!inCrossfadeGuard && Date.now() >= crossfadePositionGuardUntilRef.current) {
           crossfadePositionGuardUntilRef.current = 0;
         }
         currentTimeRef.current = stablePos;
+        if (curr && stablePos > 1.2) {
+          lastValidProgressRef.current = { trackId: curr.id, sec: stablePos };
+        }
         const inForeground = isAppInForeground() && (typeof document === "undefined" || !document.hidden);
         if (inForeground) {
           setCurrentTime(stablePos);
@@ -6250,6 +6429,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setIsPlaying(false);
           isPlayingRef.current = false;
           return;
+        }
+        if (curr && networkInterruptedResumeRef.current?.trackId === curr.id) {
+          networkInterruptedResumeRef.current = null;
         }
         setIsBuffering(false);
         isBufferingRef.current = false;
@@ -6302,12 +6484,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         setIsBuffering(false);
         isBufferingRef.current = false;
+        const savedValid =
+          curr && lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0;
+        const resumePos = Math.max(savedValid, currentTimeRef.current > 1.2 ? currentTimeRef.current : 0);
+        if (curr) {
+          lastValidProgressRef.current = { trackId: curr.id, sec: resumePos };
+          networkInterruptedResumeRef.current = { trackId: curr.id, sec: resumePos, track: curr };
+          currentTimeRef.current = resumePos;
+          setCurrentTime(resumePos);
+          savePlayerState(resumePos);
+        }
+        const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+        if (isOfflineNow && curr) {
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          noticeTypeRef.current = "stream";
+          setOfflineNotice(
+            lang === "fa"
+              ? "ارتباط اینترنت قطع شد — پس از اتصال از ادامه پخش می‌شود"
+              : "Connection lost — playback will resume when back online",
+          );
+          return;
+        }
         if (curr && isExternalTrack(curr)) {
           const retryCount = nativeErrorRetryCountRef.current[curr.id] || 0;
           if (retryCount < 2) {
             nativeErrorRetryCountRef.current[curr.id] = retryCount + 1;
             const errSeq = playRequestIdRef.current;
-            const resumePos = currentTimeRef.current > 1.2 ? currentTimeRef.current : 0;
             void triggerExternalFallback(curr, resumePos).then((recovered) => {
               if (
                 playRequestIdRef.current !== errSeq ||
@@ -6317,18 +6520,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 return;
               }
               if (!recovered) {
-                const proxyUrl = resolveMediaUrl(curr.audioUrl);
-                if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
-                  void startNativeStreamForTrack(curr, proxyUrl, resumePos, errSeq);
-                  return;
+                if (!isYouTubeDirectAvailable()) {
+                  const proxyUrl = resolveMediaUrl(curr.audioUrl);
+                  if (proxyUrl && proxyUrl !== lastNativeStreamUrlRef.current) {
+                    void startNativeStreamForTrack(curr, proxyUrl, resumePos, errSeq);
+                    return;
+                  }
                 }
                 setIsPlaying(false);
                 isPlayingRef.current = false;
                 noticeTypeRef.current = "stream";
                 setOfflineNotice(
                   lang === "fa"
-                    ? "این قطعه در حال حاضر قابل پخش نیست"
-                    : "This track is currently unavailable for playback",
+                    ? "ارتباط قطع شد — با اتصال مجدد از ادامه پخش می‌شود"
+                    : "Playback interrupted — tap play or reconnect to resume",
                 );
               }
             });
@@ -6341,8 +6546,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           noticeTypeRef.current = "stream";
           setOfflineNotice(
             lang === "fa"
-              ? "این قطعه در حال حاضر قابل پخش نیست"
-              : "This track is currently unavailable for playback",
+              ? "ارتباط قطع شد — با اتصال مجدد از ادامه پخش می‌شود"
+              : "Playback interrupted — tap play or reconnect to resume",
           );
         }
       }

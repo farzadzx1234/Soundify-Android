@@ -67,9 +67,9 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final String WEB_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(6);
-    private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(8);
-    private static final ExecutorService PREFETCH_EXECUTOR = Executors.newFixedThreadPool(2);
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(16);
+    private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(14);
+    private static final ExecutorService PREFETCH_EXECUTOR = Executors.newFixedThreadPool(4);
 
     private static final Pattern SC_ASSET_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"'\\s]+\\.js");
     private static final Pattern SC_CLIENT_ID_QUOTE = Pattern.compile("client_id\\s*[:=]\\s*\"([a-zA-Z0-9]{20,40})\"");
@@ -584,14 +584,73 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 userAgent,
                 headers,
-                5500,
-                7500
+                2800,
+                3600
             );
 
             JSONObject json = new JSONObject(raw);
             collectVideoRenderers(json.optJSONObject("contents"), renderers, maxRenderers);
         } catch (Throwable ignored) {}
         return renderers;
+    }
+
+    private static List<JSObject> searchWithInvidiousBridge(String query, int limit) {
+        CompletionService<List<JSObject>> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+        List<Future<List<JSObject>>> futures = new ArrayList<>(INVIDIOUS_BRIDGE_HOSTS.length);
+        for (final String host : INVIDIOUS_BRIDGE_HOSTS) {
+            futures.add(ecs.submit(() -> {
+                List<JSObject> items = new ArrayList<>();
+                try {
+                    String endpoint = host + "/api/v1/search?q="
+                        + URLEncoder.encode(query, "UTF-8") + "&type=video";
+                    String raw = getText(endpoint, WEB_USER_AGENT, null, 2200, 2800);
+                    JSONArray arr = new JSONArray(raw);
+                    for (int i = 0; i < arr.length() && items.size() < limit; i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String videoId = o.optString("videoId", "").trim();
+                        String title = o.optString("title", "").trim();
+                        int durSec = o.optInt("lengthSeconds", 0);
+                        if (videoId.length() != 11 || title.isEmpty() || durSec <= 0) continue;
+                        String artist = o.optString("author", "YouTube").trim();
+                        if (artist.isEmpty()) artist = "YouTube";
+                        String cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+
+                        JSObject item = new JSObject();
+                        item.put("id", "ext-youtube-" + videoId);
+                        item.put("videoId", videoId);
+                        item.put("title", title);
+                        item.put("artistName", artist);
+                        item.put("durationSec", durSec);
+                        item.put("coverUrl", cover);
+                        item.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+                        item.put("source", "youtube");
+                        item.put("isExplicit", false);
+                        items.add(item);
+                    }
+                } catch (Throwable ignored) {}
+                return items;
+            }));
+        }
+        try {
+            long deadline = System.currentTimeMillis() + 3400L;
+            for (int i = 0; i < futures.size(); i++) {
+                long rem = Math.max(150L, deadline - System.currentTimeMillis());
+                try {
+                    Future<List<JSObject>> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
+                    if (f == null) break;
+                    List<JSObject> res = f.get();
+                    if (res != null && !res.isEmpty()) {
+                        return res;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } finally {
+            for (Future<List<JSObject>> f : futures) {
+                if (!f.isDone()) f.cancel(true);
+            }
+        }
+        return Collections.emptyList();
     }
 
     @PluginMethod
@@ -611,12 +670,59 @@ public class YouTubeDirectPlugin extends Plugin {
 
         IO_EXECUTOR.execute(() -> {
             try {
-                List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
-                if (renderers.isEmpty()) {
-                    renderers = executeYouTubeSearchRequest("MWEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
-                }
+                // Race direct YouTube InnerTube (WEB + MWEB fallback) concurrently against Invidious bridge
+                // so Iran / filtered networks get results in ~1s instead of hanging 15s on blocked sockets.
+                CompletionService<JSArray> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+                List<Future<JSArray>> searchTasks = new ArrayList<>(2);
+                searchTasks.add(ecs.submit(() -> {
+                    List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
+                    if (renderers.isEmpty()) {
+                        renderers = executeYouTubeSearchRequest("MWEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
+                    }
+                    return buildJsArrayFromRenderers(renderers, limit);
+                }));
+                searchTasks.add(ecs.submit(() -> {
+                    List<JSObject> bridgeList = searchWithInvidiousBridge(cleanQuery, limit);
+                    JSArray bridgeArr = new JSArray();
+                    for (JSObject it : bridgeList) {
+                        bridgeArr.put(it);
+                    }
+                    return bridgeArr;
+                }));
 
                 JSArray results = new JSArray();
+                try {
+                    long deadline = System.currentTimeMillis() + 3800L;
+                    for (int i = 0; i < searchTasks.size(); i++) {
+                        long rem = Math.max(150L, deadline - System.currentTimeMillis());
+                        try {
+                            Future<JSArray> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
+                            if (f == null) break;
+                            JSArray arr = f.get();
+                            if (arr != null && arr.length() > 0) {
+                                results = arr;
+                                break;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                } finally {
+                    for (Future<JSArray> f : searchTasks) {
+                        if (!f.isDone()) f.cancel(true);
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("results", results);
+                call.resolve(ret);
+            } catch (Throwable err) {
+                call.reject("YT_DIRECT_SEARCH_FAILED: " + (err.getMessage() != null ? err.getMessage() : "unknown"));
+            }
+        });
+    }
+
+    private static JSArray buildJsArrayFromRenderers(List<JSONObject> renderers, int limit) {
+        JSArray results = new JSArray();
                 for (JSONObject vr : renderers) {
                     if (results.length() >= limit) break;
                     String videoId = vr.optString("videoId", "").trim();
@@ -692,15 +798,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     item.put("isExplicit", isExplicit);
                     results.put(item);
                 }
-
-                JSObject ret = new JSObject();
-                ret.put("ok", true);
-                ret.put("results", results);
-                call.resolve(ret);
-            } catch (Throwable err) {
-                call.reject("YT_DIRECT_SEARCH_FAILED: " + (err.getMessage() != null ? err.getMessage() : "unknown"));
-            }
-        });
+        return results;
     }
 
     private static int scoreAudioFormat(JSONObject fmt, boolean adaptive) {
@@ -810,8 +908,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 body,
                 profile.userAgent,
                 headers,
-                5000,
-                6500
+                2800,
+                3800
             );
             JSONObject json = new JSONObject(raw);
             JSONObject playability = json.optJSONObject("playabilityStatus");
@@ -888,70 +986,93 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static CachedStream resolveWithInvidiousBridge(String videoId) {
-        for (String host : INVIDIOUS_BRIDGE_HOSTS) {
-            try {
-                String endpoint = host + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8") + "?local=true";
-                String raw = getText(endpoint, WEB_USER_AGENT, null, 3500, 4500);
-                JSONObject json = new JSONObject(raw);
-                JSONArray formats = json.optJSONArray("adaptiveFormats");
-                if (formats == null || formats.length() == 0) continue;
+        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+        List<Future<CachedStream>> futures = new ArrayList<>(INVIDIOUS_BRIDGE_HOSTS.length);
+        for (final String host : INVIDIOUS_BRIDGE_HOSTS) {
+            futures.add(ecs.submit(() -> {
+                try {
+                    String endpoint = host + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8") + "?local=true";
+                    String raw = getText(endpoint, WEB_USER_AGENT, null, 2200, 2800);
+                    JSONObject json = new JSONObject(raw);
+                    JSONArray formats = json.optJSONArray("adaptiveFormats");
+                    if (formats == null || formats.length() == 0) return null;
 
-                String bestUrl = "";
-                String bestMime = "audio/mp4";
-                int bestBitrate = 128000;
-                long bestCl = 0L;
-                int bestScore = Integer.MIN_VALUE;
+                    String bestUrl = "";
+                    String bestMime = "audio/mp4";
+                    int bestBitrate = 128000;
+                    long bestCl = 0L;
+                    int bestScore = Integer.MIN_VALUE;
 
-                for (int i = 0; i < formats.length(); i++) {
-                    JSONObject fmt = formats.optJSONObject(i);
-                    if (fmt == null) continue;
-                    String rawUrl = fmt.optString("url", "").trim();
-                    if (rawUrl.isEmpty()) continue;
-                    if (rawUrl.startsWith("/")) rawUrl = host + rawUrl;
-                    if (!rawUrl.startsWith("http")) continue;
+                    for (int i = 0; i < formats.length(); i++) {
+                        JSONObject fmt = formats.optJSONObject(i);
+                        if (fmt == null) continue;
+                        String rawUrl = fmt.optString("url", "").trim();
+                        if (rawUrl.isEmpty()) continue;
+                        if (rawUrl.startsWith("/")) rawUrl = host + rawUrl;
+                        if (!rawUrl.startsWith("http")) continue;
 
-                    String type = fmt.optString("type", "").toLowerCase(Locale.ROOT);
-                    if (!type.isEmpty() && !type.startsWith("audio/")) continue;
+                        String type = fmt.optString("type", "").toLowerCase(Locale.ROOT);
+                        if (!type.isEmpty() && !type.startsWith("audio/")) continue;
 
-                    int itag = fmt.optInt("itag", 0);
-                    int bitrate = fmt.optInt("bitrate", 128000);
-                    int score = bitrate / 1000;
-                    if (itag == 140) score += 20000;
-                    else if (itag == 141) score += 19000;
-                    else if (itag == 139) score += 16000;
-                    else if (type.contains("audio/mp4")) score += 15000;
-                    else if (itag == 251 || type.contains("webm") || type.contains("opus")) score += 11000;
-                    if (!rawUrl.contains("googlevideo.com")) score += 5000;
+                        int itag = fmt.optInt("itag", 0);
+                        int bitrate = fmt.optInt("bitrate", 128000);
+                        int score = bitrate / 1000;
+                        if (itag == 140) score += 20000;
+                        else if (itag == 141) score += 19000;
+                        else if (itag == 139) score += 16000;
+                        else if (type.contains("audio/mp4")) score += 15000;
+                        else if (itag == 251 || type.contains("webm") || type.contains("opus")) score += 11000;
+                        if (!rawUrl.contains("googlevideo.com")) score += 5000;
 
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestUrl = rawUrl;
-                        bestMime = type.contains(";") ? type.substring(0, type.indexOf(";")).trim() : (type.isEmpty() ? "audio/mp4" : type);
-                        bestBitrate = bitrate;
-                        try {
-                            bestCl = Long.parseLong(fmt.optString("clen", "0"));
-                        } catch (NumberFormatException ignored) {}
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestUrl = rawUrl;
+                            bestMime = type.contains(";") ? type.substring(0, type.indexOf(";")).trim() : (type.isEmpty() ? "audio/mp4" : type);
+                            bestBitrate = bitrate;
+                            try {
+                                bestCl = Long.parseLong(fmt.optString("clen", "0"));
+                            } catch (NumberFormatException ignored) {}
+                        }
                     }
-                }
 
-                if (!bestUrl.isEmpty() && probePlayableUrl(bestUrl, WEB_USER_AGENT, false)) {
-                    String title = json.optString("title", "");
-                    String author = json.optString("author", "");
-                    int durSec = json.optInt("lengthSeconds", 0);
-                    String cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
-                    return new CachedStream(
-                        bestUrl,
-                        bestMime,
-                        bestBitrate,
-                        bestCl,
-                        durSec,
-                        WEB_USER_AGENT,
-                        title,
-                        author,
-                        cover
-                    );
-                }
-            } catch (Throwable ignored) {}
+                    if (!bestUrl.isEmpty() && probePlayableUrl(bestUrl, WEB_USER_AGENT, false)) {
+                        String title = json.optString("title", "");
+                        String author = json.optString("author", "");
+                        int durSec = json.optInt("lengthSeconds", 0);
+                        String cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+                        return new CachedStream(
+                            bestUrl,
+                            bestMime,
+                            bestBitrate,
+                            bestCl,
+                            durSec,
+                            WEB_USER_AGENT,
+                            title,
+                            author,
+                            cover
+                        );
+                    }
+                } catch (Throwable ignored) {}
+                return null;
+            }));
+        }
+        try {
+            long deadline = System.currentTimeMillis() + 3200L;
+            for (int i = 0; i < futures.size(); i++) {
+                long rem = Math.max(150L, deadline - System.currentTimeMillis());
+                try {
+                    Future<CachedStream> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
+                    if (f == null) break;
+                    CachedStream hit = f.get();
+                    if (hit != null && hit.url != null && !hit.url.isEmpty()) {
+                        return hit;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        } finally {
+            for (Future<CachedStream> f : futures) {
+                if (!f.isDone()) f.cancel(true);
+            }
         }
         return null;
     }
@@ -962,8 +1083,8 @@ public class YouTubeDirectPlugin extends Plugin {
             URL u = new URL(streamUrl);
             conn = (HttpURLConnection) u.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(3000);
-            conn.setReadTimeout(3500);
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(2000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("Accept", "*/*");
             if (userAgent != null && !userAgent.isEmpty()) {

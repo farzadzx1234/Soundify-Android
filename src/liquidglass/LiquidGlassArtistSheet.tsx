@@ -357,77 +357,108 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
     const loadVerifiedArtistCatalog = async () => {
       try {
-        const profile = await lookupArtistProfile(artistName).catch(() => null);
-        if (!active) return;
-        if (profile) {
-          setArtistProfile(profile);
-        }
-        setProfileLoading(false);
+        const knownTitles = seedTrack?.title?.trim() ? [seedTrack.title.trim()] : [];
+        const hasPersianArtist = /[\u0600-\u06FF]/.test(artistName);
 
-        const officialTracks = Array.isArray(profile?.tracks) ? profile.tracks : [];
-        const knownTitles = Array.from(
-          new Set(
-            [
-              ...officialTracks.map((t) => t.title),
-              ...(seedTrack ? [seedTrack.title] : []),
-            ]
-              .map((s) => (s || "").trim())
-              .filter((s) => s.length >= 2),
-          ),
-        );
+        const mergeTracksIncremental = (incoming: Track[]) => {
+          if (!active || incoming.length === 0) return;
+          const validIncoming = incoming.filter((tr) => isValidArtistTrack(tr, artistName));
+          if (validIncoming.length === 0) return;
+          setRemoteTracks((prev) => {
+            const next = [...prev];
+            for (const item of validIncoming) {
+              if (!next.some((existing) => existing.id === item.id)) {
+                next.push(item);
+              }
+            }
+            return next;
+          });
+        };
 
-        const [localRes, spRes, ytArtistDirect, scArtistDirect] = await Promise.allSettled([
-          api.getTracks({ q: artistName, limit: 32 }),
-          api.searchExternal(artistName, "spotify", 24),
-          searchYouTubeArtistTracks(artistName, 24),
-          searchSoundCloudArtistTracks(artistName, knownTitles, 24),
+        // 1. Fetch fast local server catalog immediately without blocking behind global APIs
+        const localPromise = api.getTracks({ q: artistName, limit: 32 }).then((res) => {
+          if (active && Array.isArray(res?.tracks) && res.tracks.length > 0) {
+            mergeTracksIncremental(res.tracks);
+            setLoadingRemote(false);
+          }
+          return res;
+        });
+
+        // 2. Run global profile & external tracks in parallel with bounded timeout
+        const profilePromise = Promise.race([
+          lookupArtistProfile(artistName).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), hasPersianArtist ? 3500 : 5500)),
+        ]).then((profile) => {
+          if (!active) return null;
+          if (profile) {
+            setArtistProfile(profile);
+            if (Array.isArray(profile.tracks) && profile.tracks.length > 0) {
+              mergeTracksIncremental(profile.tracks);
+            }
+          }
+          setProfileLoading(false);
+          return profile;
+        });
+
+        const spPromise = api.searchExternal(artistName, "spotify", 24).then((sp) => {
+          if (active && Array.isArray(sp?.results)) {
+            mergeTracksIncremental(sp.results);
+          }
+          return sp;
+        });
+
+        const ytPromise = searchYouTubeArtistTracks(artistName, 24).then((ytList) => {
+          if (active && Array.isArray(ytList)) {
+            mergeTracksIncremental(ytList);
+          }
+          return ytList;
+        });
+
+        const scPromise = searchSoundCloudArtistTracks(artistName, knownTitles, 24).then((scRes) => {
+          if (active && scRes?.verifiedCreator && Array.isArray(scRes.tracks)) {
+            mergeTracksIncremental(scRes.tracks);
+          }
+          return scRes;
+        });
+
+        const [profileRes, , , ytArtistDirect, scArtistDirect] = await Promise.allSettled([
+          profilePromise,
+          localPromise,
+          spPromise,
+          ytPromise,
+          scPromise,
         ]);
         if (!active) return;
 
-        const collected: Track[] = [...officialTracks];
-        if (localRes.status === "fulfilled" && Array.isArray(localRes.value?.tracks)) {
-          collected.push(...localRes.value.tracks);
-        }
-        if (spRes.status === "fulfilled" && Array.isArray(spRes.value?.results)) {
-          collected.push(...spRes.value.results);
-        }
+        // Only run web fallback if native plugin wasn't available at all
+        const profileData = profileRes.status === "fulfilled" ? profileRes.value : null;
+        const enrichedKnown = Array.from(
+          new Set([
+            ...knownTitles,
+            ...(Array.isArray(profileData?.tracks) ? profileData.tracks.map((t) => t.title) : []),
+          ].filter(Boolean)),
+        );
 
-        const nativeYtTracks =
-          ytArtistDirect.status === "fulfilled" && Array.isArray(ytArtistDirect.value)
-            ? ytArtistDirect.value
-            : null;
-        if (nativeYtTracks !== null) {
-          collected.push(...nativeYtTracks);
-        } else {
+        const nativeYtTracks = ytArtistDirect.status === "fulfilled" ? ytArtistDirect.value : null;
+        if (nativeYtTracks === null) {
           const ytFallback = await api.searchExternal(`${artistName} - Topic`, "youtube", 16).catch(() => null);
           if (active && ytFallback?.results) {
-            collected.push(...ytFallback.results);
+            mergeTracksIncremental(ytFallback.results);
           }
         }
 
-        const nativeScResult =
-          scArtistDirect.status === "fulfilled" && scArtistDirect.value
-            ? scArtistDirect.value
-            : null;
-        if (nativeScResult) {
-          if (nativeScResult.verifiedCreator) {
-            collected.push(...nativeScResult.tracks);
-          }
-        } else if (knownTitles.length > 0) {
-          // On web / non-native fallback, only accept SoundCloud tracks whose titles overlap
-          // verified Apple/Spotify titles for this creator (blocks fake impersonators).
+        const nativeScResult = scArtistDirect.status === "fulfilled" ? scArtistDirect.value : null;
+        if (nativeScResult === null && enrichedKnown.length > 0) {
           const scFallback = await api.searchExternal(artistName, "soundcloud", 16).catch(() => null);
           if (active && scFallback?.results) {
-            const normKnown = knownTitles.map((kt) => canonicalizeArtistString(kt));
+            const normKnown = enrichedKnown.map((kt) => canonicalizeArtistString(kt));
             const verifiedFallback = scFallback.results.filter((tr) => {
               const normT = canonicalizeArtistString(tr.title || "");
               return normKnown.some((kt) => normT === kt || normT.includes(kt) || kt.includes(normT));
             });
-            collected.push(...verifiedFallback);
+            mergeTracksIncremental(verifiedFallback);
           }
         }
-
-        setRemoteTracks(collected.filter((tr) => isValidArtistTrack(tr, artistName)));
       } finally {
         if (active) {
           setProfileLoading(false);

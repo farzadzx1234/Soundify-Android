@@ -97,8 +97,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.1.37";
-    private static final String APP_VERSION_HEADER = "1.1.37";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.1.38";
+    private static final String APP_VERSION_HEADER = "1.1.38";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -218,6 +218,8 @@ public class SoundifyMediaService extends Service {
     private double nextDeckDurationSec = 0.0;
     private long nextDeckStartMs = 0L;
     private volatile long pendingInitialSeekMs = 0L;
+    private volatile long lastErrorResumeMs = 0L;
+    private volatile String lastErrorTrackId = "";
     private String lastNativeStreamUrl = "";
     private String lastNativeAuthToken = "";
     private volatile String nativeRepeatMode = "off";
@@ -468,6 +470,10 @@ public class SoundifyMediaService extends Service {
                     posMs = crossfadePositionFloorMs;
                 } else if (nowMs >= crossfadePositionGuardUntilMs) {
                     crossfadePositionGuardUntilMs = 0L;
+                }
+                int tickState = nativePlayer.getPlaybackState();
+                if (pendingInitialSeekMs > 500L && posMs < 500L && (tickState == Player.STATE_IDLE || tickState == Player.STATE_BUFFERING || isSwitchingNativeTrack)) {
+                    posMs = pendingInitialSeekMs;
                 }
                 long durMs = nativePlayer.getDuration();
                 currentPositionSec = posMs / 1000.0;
@@ -845,6 +851,22 @@ public class SoundifyMediaService extends Service {
             try {
                 if (!nativeAudioActive || isCrossfading) return;
                 mainHandler.removeCallbacks(nativeProgressTicker);
+                long errPosMs = 0L;
+                if (nativePlayer != null) {
+                    try {
+                        errPosMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                    } catch (Throwable ignored) {}
+                }
+                long preservedMs = Math.max(
+                    errPosMs,
+                    Math.max(pendingInitialSeekMs, (long) (currentPositionSec * 1000.0))
+                );
+                if (preservedMs > 500L) {
+                    lastErrorResumeMs = preservedMs;
+                    lastErrorTrackId = currentTrackId != null ? currentTrackId : "";
+                    currentPositionSec = preservedMs / 1000.0;
+                    nativeSnapshotPosSec = currentPositionSec;
+                }
                 isPlaying = false;
                 releaseWakeLock();
                 updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
@@ -2940,6 +2962,12 @@ public class SoundifyMediaService extends Service {
                 if (nowMs < crossfadePositionGuardUntilMs && Math.abs(posMs - crossfadePositionFloorMs) > 2500L) {
                     posMs = crossfadePositionFloorMs;
                 }
+                if (pendingInitialSeekMs > 500L && posMs < 500L && (state == Player.STATE_IDLE || state == Player.STATE_BUFFERING || isSwitchingNativeTrack)) {
+                    posMs = pendingInitialSeekMs;
+                }
+                if (state == Player.STATE_IDLE && currentTrackId != null && currentTrackId.equals(lastErrorTrackId) && lastErrorResumeMs > 500L) {
+                    posMs = Math.max(posMs, lastErrorResumeMs);
+                }
                 long durMs = nativePlayer.getDuration();
                 double durSec = (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET)
                     ? durMs / 1000.0
@@ -3529,8 +3557,16 @@ public class SoundifyMediaService extends Service {
                     ensureNativePlayerOnMainThread(lastNativeAuthToken, lastNativeStreamUrl);
                     nativePlayer.setVolume(currentNativeVolume);
                     nativePlayer.setMediaItem(buildMediaItemForStream(lastNativeStreamUrl));
-                    if (currentPositionSec > 0.0) {
-                        nativePlayer.seekTo((long) (currentPositionSec * 1000.0));
+                    long resumeMs = Math.max(
+                        pendingInitialSeekMs,
+                        Math.max(
+                            (long) (currentPositionSec * 1000.0),
+                            currentTrackId != null && currentTrackId.equals(lastErrorTrackId) ? lastErrorResumeMs : 0L
+                        )
+                    );
+                    pendingInitialSeekMs = resumeMs;
+                    if (resumeMs > 0L) {
+                        nativePlayer.seekTo(resumeMs);
                     }
                     nativePlayer.setPlayWhenReady(true);
                     nativePlayer.prepare();

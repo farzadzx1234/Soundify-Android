@@ -941,7 +941,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
 
     let workingTrack = track;
     if (
-      (workingTrack.source === "spotify" || workingTrack.source === "apple") &&
+      (workingTrack.source === "spotify" || workingTrack.source === "apple" || workingTrack.source === "deezer") &&
       (!extractYouTubeIdClient(workingTrack.pageUrl || workingTrack.audioUrl || workingTrack.id) ||
         !workingTrack.audioUrl ||
         workingTrack.audioUrl.includes("open.spotify.com") ||
@@ -1170,7 +1170,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         throw new DOMException("Download cancelled", "AbortError");
       }
 
-      if (!nativeRes && (trackToSave.source === "spotify" || trackToSave.source === "apple")) {
+      if (!nativeRes && (trackToSave.source === "spotify" || trackToSave.source === "apple" || trackToSave.source === "deezer")) {
         invalidateSpotifyStreamCache(trackToSave.id);
       }
 

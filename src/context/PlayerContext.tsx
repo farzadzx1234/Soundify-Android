@@ -728,7 +728,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
 
         // Proactively resolve Spotify / Apple Music tracks to YouTube streams in background for instant playback start
-        if ((track.source === "spotify" || track.source === "apple") && (!track.pageUrl || !track.pageUrl.includes("youtube"))) {
+        if ((track.source === "spotify" || track.source === "apple" || track.source === "deezer") && (!track.pageUrl || !track.pageUrl.includes("youtube"))) {
           void resolveSpotifyTrackStream(track).then((resolved) => {
             if (resolved && currentTrackRef.current?.id === track.id) {
               currentTrackRef.current = resolved;
@@ -1253,8 +1253,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               const localDeviceInUri = resolveLocalDeviceAudioUri(resolvedNext);
               if (
                 !localDeviceInUri &&
-                (resolvedNext.source === "spotify" || resolvedNext.source === "apple") &&
-                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com"))
+                (resolvedNext.source === "spotify" || resolvedNext.source === "apple" || resolvedNext.source === "deezer") &&
+                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com") || resolvedNext.audioUrl.includes("deezer.com"))
               ) {
                 try {
                   resolvedNext = await resolveSpotifyTrackStream(resolvedNext);
@@ -1381,8 +1381,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               }
             } else {
               if (
-                (resolvedNext.source === "spotify" || resolvedNext.source === "apple") &&
-                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com"))
+                (resolvedNext.source === "spotify" || resolvedNext.source === "apple" || resolvedNext.source === "deezer") &&
+                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com") || resolvedNext.audioUrl.includes("deezer.com"))
               ) {
                 try {
                   resolvedNext = await resolveSpotifyTrackStream(resolvedNext);
@@ -2798,7 +2798,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 (nextCanonical.includes("soundcloud.com/") || nextCanonical.includes("api.soundcloud.com/tracks/"))
               ) {
                 void prefetchExternalStreamDirect({ soundcloudUrl: nextCanonical });
-              } else if (offset === 1 && (nextTrack.source === "spotify" || nextTrack.source === "apple")) {
+              } else if (offset === 1 && (nextTrack.source === "spotify" || nextTrack.source === "apple" || nextTrack.source === "deezer")) {
                 void resolveSpotifyTrackStream(nextTrack)
                   .then((resolvedNext) => {
                     const resolvedYt = extractYouTubeIdClient(
@@ -3392,7 +3392,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         );
         return;
       }
-      if ((curr.source === "spotify" || curr.source === "apple") && !isDownloadedSync && (!curr.pageUrl || !curr.pageUrl.includes("youtube"))) {
+      if ((curr.source === "spotify" || curr.source === "apple" || curr.source === "deezer") && !isDownloadedSync && (!curr.pageUrl || !curr.pageUrl.includes("youtube"))) {
         try {
           const resolved = await resolveSpotifyTrackStream(curr);
           if (resolved) {
@@ -4758,7 +4758,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // Step 1 (First recovery attempt): For explicit pasted YouTube/SoundCloud links, retry/refresh
         // the EXACT canonical URL first before considering any alternate mirror.
         if (attempts === 0) {
-          if (curr.source === "spotify" || curr.source === "apple") {
+          if (curr.source === "spotify" || curr.source === "apple" || curr.source === "deezer") {
             invalidateSpotifyStreamCache(curr.id);
           }
           const skipYtId = extractYouTubeIdClient(canonical || curr.pageUrl || curr.audioUrl || curr.id);

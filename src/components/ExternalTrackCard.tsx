@@ -4,7 +4,9 @@ import React, { memo, useState } from "react";
 import {
   AppleLogoIcon,
   CircleNotchIcon,
+  DiscIcon,
   HeartIcon,
+  LightningIcon,
   ListPlusIcon,
   PauseIcon,
   PlayIcon,
@@ -73,6 +75,8 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
   const isYouTube = source === "youtube";
   const isSoundCloud = source === "soundcloud";
   const isAppleMusic = source === "apple";
+  const isDeezer = source === "deezer";
+  const isDirect = source === "direct";
 
   const brandInfo = isYouTube
     ? {
@@ -98,13 +102,29 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
             badgeClass: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
             accent: "#FA243C",
           }
-        : {
-            name: "Spotify",
-            nameFa: "اسپاتیفای",
-            icon: <SpotifyLogoIcon size={15} weight="fill" className="text-emerald-500 shrink-0" aria-hidden="true" />,
-            badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
-            accent: "#1DB954",
-          };
+        : isDeezer
+          ? {
+              name: "Deezer",
+              nameFa: "دیزر",
+              icon: <DiscIcon size={15} weight="fill" className="text-purple-500 shrink-0" aria-hidden="true" />,
+              badgeClass: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20",
+              accent: "#A238FF",
+            }
+          : isDirect
+            ? {
+                name: "Direct MP3",
+                nameFa: "موزیک مستقیم",
+                icon: <LightningIcon size={15} weight="fill" className="text-cyan-500 shrink-0" aria-hidden="true" />,
+                badgeClass: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20",
+                accent: "#06B6D4",
+              }
+            : {
+                name: "Spotify",
+                nameFa: "اسپاتیفای",
+                icon: <SpotifyLogoIcon size={15} weight="fill" className="text-emerald-500 shrink-0" aria-hidden="true" />,
+                badgeClass: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+                accent: "#1DB954",
+              };
 
   const handlePlayButtonClick = (e: React.MouseEvent) => {
     e.stopPropagation();

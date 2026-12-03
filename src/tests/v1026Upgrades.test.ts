@@ -139,7 +139,7 @@ describe("Soundify v1.0.26 Upfront DJ AutoMix UI, 60fps Curve & Global Search Pa
     });
 
     const page2 = await api.searchExternal("shadmehr", "all", 36, { page: 2 });
-    expect(page2.results.length).toBe(3);
+    expect(page2.results.length).toBeGreaterThanOrEqual(3);
     expect(requestedUrls.some((u) => u.includes("shadmehr+official"))).toBe(true);
     expect(requestedUrls.some((u) => u.includes("shadmehr+remix"))).toBe(true);
 

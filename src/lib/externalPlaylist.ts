@@ -1,4 +1,4 @@
-export type DetectedExternalPlaylistSource = "youtube" | "soundcloud" | "spotify" | "apple";
+export type DetectedExternalPlaylistSource = "youtube" | "soundcloud" | "spotify" | "apple" | "deezer";
 
 export interface DetectedPlaylistLink {
   source: DetectedExternalPlaylistSource;
@@ -94,6 +94,25 @@ export function detectPlaylistLink(rawInput: string): DetectedPlaylistLink | nul
       };
     }
     return null;
+  }
+
+  // 5. Deezer playlist / album / short links
+  if (host === "deezer.com" || host === "m.deezer.com") {
+    const m = parsed.pathname.match(/^\/(?:[a-z]{2}\/)?(playlist|album)\/(\d+)/i);
+    if (m) {
+      return {
+        source: "deezer",
+        normalizedUrl: `https://www.deezer.com/${m[1].toLowerCase()}/${m[2]}`,
+      };
+    }
+    return null;
+  }
+
+  if ((host === "dzr.page.link" || host === "deezer.page.link") && parsed.pathname.split("/").filter(Boolean).length >= 1) {
+    return {
+      source: "deezer",
+      normalizedUrl: parsed.toString(),
+    };
   }
 
   return null;
@@ -198,6 +217,18 @@ export function detectExternalMediaLink(rawInput: string): DetectedExternalMedia
         source: "apple",
         kind: "track",
         normalizedUrl: `https://music.apple.com${parsed.pathname.replace(/\/+$/, "")}`,
+      };
+    }
+  }
+
+  // 5. Deezer single track URL
+  if (host === "deezer.com" || host === "m.deezer.com") {
+    const m = parsed.pathname.match(/^\/(?:[a-z]{2}\/)?track\/(\d+)/i);
+    if (m) {
+      return {
+        source: "deezer",
+        kind: "track",
+        normalizedUrl: `https://www.deezer.com/track/${m[1]}`,
       };
     }
   }

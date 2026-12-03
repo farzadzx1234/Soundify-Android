@@ -191,6 +191,9 @@ export function isExternalTrack(trackOrId: Track | string | null | undefined): b
       t.source === "youtube" ||
       t.source === "soundcloud" ||
       t.source === "spotify" ||
+      t.source === "apple" ||
+      t.source === "deezer" ||
+      t.source === "direct" ||
       t.source === "external"
     ) {
       return true;
@@ -216,6 +219,9 @@ export function isExternalTrack(trackOrId: Track | string | null | undefined): b
     str.startsWith("youtube-") ||
     str.startsWith("soundcloud-") ||
     str.startsWith("spotify-") ||
+    str.startsWith("apple-") ||
+    str.startsWith("deezer-") ||
+    str.startsWith("direct-") ||
     str.startsWith("yt-") ||
     str.startsWith("sc-")
   ) {
@@ -234,7 +240,7 @@ export function isExternalTrack(trackOrId: Track | string | null | undefined): b
     str.includes("soundcloud.com") ||
     str.includes("open.spotify.com") ||
     str.includes("spotify:track:") ||
-    /(?:youtube\.com|youtu\.be|soundcloud\.com|spotify\.com|spotify:)/i.test(str)
+    /(?:youtube\.com|youtu\.be|soundcloud\.com|spotify\.com|spotify:|music\.apple\.com|deezer\.com)/i.test(str)
   ) {
     return true;
   }
@@ -345,13 +351,64 @@ export function generateExternalWaveform(seed: string): number[] {
 /**
  * Synthesizes a valid, fully formed external Track object from an external ID.
  */
+const ANDROID_EXT_META: Record<
+  "youtube" | "soundcloud" | "spotify" | "apple" | "deezer" | "direct",
+  { accent: string; title: string; artist: string; fallbackCover: string }
+> = {
+  youtube: {
+    accent: "#EF4444",
+    title: "YouTube Music",
+    artist: "YouTube",
+    fallbackCover: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=80",
+  },
+  soundcloud: {
+    accent: "#F97316",
+    title: "SoundCloud Track",
+    artist: "SoundCloud",
+    fallbackCover: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&auto=format&fit=crop&q=80",
+  },
+  spotify: {
+    accent: "#1DB954",
+    title: "Spotify Stream",
+    artist: "Spotify",
+    fallbackCover: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&auto=format&fit=crop&q=80",
+  },
+  apple: {
+    accent: "#FA243C",
+    title: "Apple Music Track",
+    artist: "Apple Music",
+    fallbackCover: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&auto=format&fit=crop&q=80",
+  },
+  deezer: {
+    accent: "#A238FF",
+    title: "Deezer Track",
+    artist: "Deezer",
+    fallbackCover: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&auto=format&fit=crop&q=80",
+  },
+  direct: {
+    accent: "#06B6D4",
+    title: "Direct MP3 Track",
+    artist: "Direct MP3",
+    fallbackCover: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&auto=format&fit=crop&q=80",
+  },
+};
+
 export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): Track {
   const cleanId = id.trim();
-  let source: "youtube" | "soundcloud" | "spotify" = "youtube";
-  if (cleanId.includes("soundcloud") || cleanId.startsWith("ext-sc-") || cleanId.startsWith("sc-")) {
-    source = "soundcloud";
-  } else if (cleanId.includes("spotify")) {
-    source = "spotify";
+  const explicitSrc = partial?.source as keyof typeof ANDROID_EXT_META | undefined;
+  let source: keyof typeof ANDROID_EXT_META = explicitSrc && ANDROID_EXT_META[explicitSrc] ? explicitSrc : "youtube";
+  if (!explicitSrc || !ANDROID_EXT_META[explicitSrc]) {
+    if (cleanId.includes("soundcloud") || cleanId.startsWith("ext-sc-") || cleanId.startsWith("sc-")) {
+      source = "soundcloud";
+    } else if (cleanId.includes("apple")) {
+      source = "apple";
+    } else if (cleanId.includes("deezer")) {
+      source = "deezer";
+    } else if (cleanId.includes("direct")) {
+      source = "direct";
+    } else if (cleanId.includes("spotify")) {
+      source = "spotify";
+    }
   }
 
   const ytId = extractYouTubeIdClient(cleanId) || extractYouTubeIdClient(partial?.pageUrl || "") || extractYouTubeIdClient(partial?.audioUrl || "");
@@ -359,18 +416,15 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
     ? `https://www.youtube.com/watch?v=${ytId}`
     : extractCanonicalExternalUrl(partial?.pageUrl || partial?.audioUrl, id);
 
-  const accentColor = source === "youtube" ? "#EF4444" : source === "soundcloud" ? "#F97316" : "#1DB954";
-  const defaultTitle = source === "youtube" ? "YouTube Music" : source === "soundcloud" ? "SoundCloud Track" : "Spotify Stream";
-  const defaultArtist = source === "youtube" ? "YouTube" : source === "soundcloud" ? "SoundCloud" : "Spotify";
+  const meta = ANDROID_EXT_META[source];
+  const accentColor = meta.accent;
+  const defaultTitle = meta.title;
+  const defaultArtist = meta.artist;
 
   const directCover = ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : "";
   const coverUrl = directCover
     ? `/api/stream/external-cover?url=${encodeURIComponent(directCover)}&id=${encodeURIComponent(cleanId)}`
-    : partial?.coverUrl || (source === "youtube"
-        ? "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=80"
-        : source === "soundcloud"
-          ? "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=500&auto=format&fit=crop&q=80"
-          : "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&auto=format&fit=crop&q=80");
+    : partial?.coverUrl || meta.fallbackCover;
 
   const rawTitle = partial?.title || defaultTitle;
   const rawArtist = partial?.artistName || defaultArtist;
@@ -483,7 +537,7 @@ export function invalidateSpotifyStreamCache(trackId: string | null | undefined)
  * If the track metadata is synthetic or generic, queries Spotify oEmbed to discover real track name and artwork.
  */
 export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
-  if (track.source !== "spotify" && track.source !== "apple") return track;
+  if (track.source !== "spotify" && track.source !== "apple" && track.source !== "deezer") return track;
 
   // Check in-memory stream resolution cache
   const cachedStream = streamResolutionCache.get(track.id);
@@ -506,7 +560,7 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
 }
 
 async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
-  if (track.source !== "spotify" && track.source !== "apple") return track;
+  if (track.source !== "spotify" && track.source !== "apple" && track.source !== "deezer") return track;
 
   // Check in-memory stream resolution cache
   const cachedStream = streamResolutionCache.get(track.id);
@@ -607,6 +661,12 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
       const scDirect = await searchSoundCloudDirect(query, 6);
       if (scDirect && scDirect.length > 0) {
         candidates = scDirect;
+      }
+    }
+    if (candidates.length === 0) {
+      const directFallback = await api.searchExternal(query, "direct", 6).catch(() => null);
+      if (directFallback?.results && directFallback.results.length > 0) {
+        candidates = directFallback.results;
       }
     }
 
@@ -1306,7 +1366,7 @@ export const api = {
   },
   async searchExternal(
     q: string,
-    source: "all" | "youtube" | "soundcloud" | "spotify" = "all",
+    source: "all" | "youtube" | "soundcloud" | "spotify" | "apple" | "deezer" | "direct" = "all",
     limit = 32,
     options?: { page?: number; forceRefresh?: boolean },
   ): Promise<{
@@ -1469,8 +1529,11 @@ export const api = {
 
         if (targetSource === "all") {
           const settled = await Promise.allSettled([
+            fetchSourceBatch(`${effectiveQuery} ${s1}`, "apple", 16),
             fetchYouTubeSmartBatch(`${effectiveQuery} ${s1}`, 24),
             fetchSourceBatch(`${effectiveQuery} ${s2}`, "soundcloud", 24),
+            fetchSourceBatch(`${effectiveQuery} ${s1}`, "deezer", 12),
+            fetchSourceBatch(`${effectiveQuery} ${s2}`, "direct", 10),
             fetchSourceBatch(`${effectiveQuery} ${s1}`, "spotify", 12),
           ]);
           for (const item of settled) {
@@ -1478,14 +1541,20 @@ export const api = {
               throw item.reason;
             }
           }
-          const ytItems = settled[0].status === "fulfilled" && Array.isArray(settled[0].value.results) ? settled[0].value.results : [];
-          const scItems = settled[1].status === "fulfilled" && Array.isArray(settled[1].value.results) ? settled[1].value.results : [];
-          const spItems = settled[2].status === "fulfilled" && Array.isArray(settled[2].value.results) ? normalizeExternalResults(settled[2].value.results, "spotify") : [];
-          const maxLen = Math.max(ytItems.length, scItems.length, spItems.length);
+          const buckets = [
+            settled[0].status === "fulfilled" && Array.isArray(settled[0].value.results) ? settled[0].value.results : [],
+            settled[1].status === "fulfilled" && Array.isArray(settled[1].value.results) ? settled[1].value.results : [],
+            settled[2].status === "fulfilled" && Array.isArray(settled[2].value.results) ? settled[2].value.results : [],
+            settled[3].status === "fulfilled" && Array.isArray(settled[3].value.results) ? settled[3].value.results : [],
+            settled[4].status === "fulfilled" && Array.isArray(settled[4].value.results) ? settled[4].value.results : [],
+            settled[5].status === "fulfilled" && Array.isArray(settled[5].value.results) ? normalizeExternalResults(settled[5].value.results, "spotify") : [],
+          ];
+          const maxLen = Math.max(...buckets.map((b) => b.length), 0);
           for (let i = 0; i < maxLen; i++) {
-            if (ytItems[i]) pushUnique(ytItems[i]);
-            if (scItems[i]) pushUnique(scItems[i]);
-            if (spItems[i]) pushUnique(spItems[i]);
+            for (const b of buckets) {
+              if (b[i]) pushUnique(b[i]);
+              if (merged.length >= limit) break;
+            }
             if (merged.length >= limit) break;
           }
           if (merged.length === 0 && settled.every((s) => s.status === "rejected")) {
@@ -1531,8 +1600,11 @@ export const api = {
       // Parallel multi-provider fan-out for "all" searches when >20 results requested
       if (targetSource === "all" && !isSpotifyUrl && limit > 20) {
         const settled = await Promise.allSettled([
+          fetchSourceBatch(effectiveQuery, "apple", 20),
           fetchYouTubeSmartBatch(effectiveQuery, 32),
           fetchSourceBatch(effectiveQuery, "soundcloud", 32),
+          fetchSourceBatch(effectiveQuery, "deezer", 16),
+          fetchSourceBatch(effectiveQuery, "direct", 12),
           fetchSourceBatch(effectiveQuery, "spotify", 16),
         ]);
 
@@ -1542,9 +1614,14 @@ export const api = {
           }
         }
 
-        const ytItems = settled[0].status === "fulfilled" && Array.isArray(settled[0].value.results) ? settled[0].value.results : [];
-        const scItems = settled[1].status === "fulfilled" && Array.isArray(settled[1].value.results) ? settled[1].value.results : [];
-        const spItems = settled[2].status === "fulfilled" && Array.isArray(settled[2].value.results) ? normalizeExternalResults(settled[2].value.results, "spotify") : [];
+        const buckets = [
+          settled[0].status === "fulfilled" && Array.isArray(settled[0].value.results) ? settled[0].value.results : [],
+          settled[1].status === "fulfilled" && Array.isArray(settled[1].value.results) ? settled[1].value.results : [],
+          settled[2].status === "fulfilled" && Array.isArray(settled[2].value.results) ? settled[2].value.results : [],
+          settled[3].status === "fulfilled" && Array.isArray(settled[3].value.results) ? settled[3].value.results : [],
+          settled[4].status === "fulfilled" && Array.isArray(settled[4].value.results) ? settled[4].value.results : [],
+          settled[5].status === "fulfilled" && Array.isArray(settled[5].value.results) ? normalizeExternalResults(settled[5].value.results, "spotify") : [],
+        ];
 
         const merged: Track[] = [];
         const seenKeys = new Set<string>();
@@ -1556,11 +1633,12 @@ export const api = {
           merged.push(tr);
         };
 
-        const maxLen = Math.max(ytItems.length, scItems.length, spItems.length);
+        const maxLen = Math.max(...buckets.map((b) => b.length), 0);
         for (let i = 0; i < maxLen; i++) {
-          if (ytItems[i]) pushUnique(ytItems[i]);
-          if (scItems[i]) pushUnique(scItems[i]);
-          if (spItems[i]) pushUnique(spItems[i]);
+          for (const b of buckets) {
+            if (b[i]) pushUnique(b[i]);
+            if (merged.length >= limit) break;
+          }
           if (merged.length >= limit) break;
         }
 
@@ -1589,12 +1667,15 @@ export const api = {
       // Fast secondary alias fallback if specific source returned empty results (e.g. SoundCloud/YouTube/Spotify)
       if ((!res?.results || res.results.length === 0) && targetSource !== "all") {
         try {
-          const aliasPath =
-            targetSource === "soundcloud"
-              ? `/api/mobile/v1/soundcloud/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`
-              : targetSource === "spotify"
-                ? `/api/mobile/v1/spotify/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`
-                : `/api/mobile/v1/youtube/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`;
+          const aliasMap: Record<string, string> = {
+            soundcloud: `/api/mobile/v1/soundcloud/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
+            spotify: `/api/mobile/v1/spotify/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
+            apple: `/api/mobile/v1/apple/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
+            deezer: `/api/mobile/v1/deezer/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
+            direct: `/api/mobile/v1/direct/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
+            youtube: `/api/mobile/v1/youtube/search?q=${encodeURIComponent(effectiveQuery)}&limit=${backendLimit}`,
+          };
+          const aliasPath = aliasMap[targetSource] || aliasMap.youtube;
           const aliasRes = await apiFetch<ExternalSearchPayload>(aliasPath);
           if (aliasRes?.results && aliasRes.results.length > 0) {
             res = aliasRes;
@@ -1738,7 +1819,7 @@ export const api = {
     // 1. Check in-memory external tracks cache
     const cachedExt = externalTracksCache.get(id);
     if (cachedExt) {
-      if (cachedExt.source === "spotify" && (!cachedExt.pageUrl || !cachedExt.pageUrl.includes("youtube"))) {
+      if ((cachedExt.source === "spotify" || cachedExt.source === "apple" || cachedExt.source === "deezer") && (!cachedExt.pageUrl || !cachedExt.pageUrl.includes("youtube"))) {
         try {
           const resolved = await resolveSpotifyTrackStream(cachedExt);
           return { track: normalizeTrack(resolved) };
@@ -1765,7 +1846,7 @@ export const api = {
     // 4. If ID is an external track (ext-..., youtube-..., soundcloud-..., spotify-..., or direct URL), reconstruct valid external track
     if (isExternalTrack(id)) {
       const synth = synthesizeExternalTrack(id);
-      if (synth.source === "spotify") {
+      if (synth.source === "spotify" || synth.source === "apple" || synth.source === "deezer") {
         try {
           const resolved = await resolveSpotifyTrackStream(synth);
           return { track: resolved };
@@ -1885,13 +1966,18 @@ export const api = {
   async refreshStreamUrl(id: string, url?: string, title?: string, artist?: string) {
     let canonical = extractCanonicalExternalUrl(url, id);
 
-    // If target is a Spotify track, resolve it to YouTube stream URL first because backend yt-dlp cannot stream Spotify DRM
-    if (id.includes("spotify") || (canonical && canonical.includes("spotify"))) {
+    // If target is a Spotify, Apple Music, or Deezer track, resolve it cleanly first
+    if (
+      id.includes("spotify") ||
+      id.includes("apple") ||
+      id.includes("deezer") ||
+      (canonical && /(?:spotify|music\.apple\.com|deezer\.com)/i.test(canonical))
+    ) {
       try {
         const cached = externalTracksCache.get(id);
         const baseTrack = cached || synthesizeExternalTrack(id, { pageUrl: canonical || undefined });
         const resolved = await resolveSpotifyTrackStream(baseTrack);
-        if (resolved.pageUrl && !resolved.pageUrl.includes("spotify")) {
+        if (resolved.pageUrl && !/(?:spotify|music\.apple\.com|deezer\.com)/i.test(resolved.pageUrl)) {
           canonical = resolved.pageUrl;
         }
       } catch {}

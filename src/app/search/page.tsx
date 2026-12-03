@@ -4,11 +4,14 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AppleLogoIcon,
   ArrowsClockwiseIcon,
   CircleNotchIcon,
   ClockCounterClockwiseIcon,
+  DiscIcon,
   GlobeHemisphereWestIcon,
   HardDrivesIcon,
+  LightningIcon,
   LinkIcon,
   LockSimpleIcon,
   MagnifyingGlassIcon,
@@ -115,7 +118,8 @@ const BROWSE_CATEGORIES = [
 ];
 
 type SearchSource = "local" | "external";
-type ExternalSubSource = "all" | "youtube" | "soundcloud" | "spotify";
+type ExternalSubSource = "all" | "apple" | "youtube" | "soundcloud" | "spotify" | "deezer" | "direct";
+const VALID_EXT_SUB_SOURCES: ExternalSubSource[] = ["all", "apple", "youtube", "soundcloud", "spotify", "deezer", "direct"];
 
 const RECENT_SEARCHES_KEY = "soundify_recent_searches";
 
@@ -154,7 +158,7 @@ function SearchPageInner() {
   const rawSource = searchParams.get("source");
   const urlSource = (rawSource === "external" ? "external" : "local") as SearchSource;
   const rawExt = searchParams.get("ext") ?? "all";
-  const urlExtSource = (["all", "youtube", "soundcloud", "spotify"].includes(rawExt)
+  const urlExtSource = (VALID_EXT_SUB_SOURCES.includes(rawExt as ExternalSubSource)
     ? (rawExt as ExternalSubSource)
     : "all");
 
@@ -789,56 +793,84 @@ function SearchPageInner() {
             />
           </div>
         ) : (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-t border-[var(--sf-border)]/50 pt-3">
-            <div className="w-full sm:flex-1 flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+          <div className="flex flex-col gap-2.5 border-t border-[var(--sf-border)]/50 pt-3">
+            <div className="w-full flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
               <span className="text-[11px] font-bold text-[var(--sf-muted)] shrink-0">
                 {pickText("Source:", "منبع:")}
               </span>
-              <GlassSegmented
-                aria-label="External Channel"
-                size="sm"
-                fullWidth
-                value={extSubSource}
-                onValueChange={handleExtSubSourceChange}
-                items={[
-                  {
-                    value: "all",
-                    label: (
-                      <span className="inline-flex items-center gap-1 font-semibold">
-                        <SparkleIcon size={13} weight="fill" className="text-indigo-400 shrink-0" aria-hidden="true" />
-                        <span>{t("allGenres")}</span>
-                      </span>
-                    ),
-                  },
-                  {
-                    value: "youtube",
-                    label: (
-                      <span className="inline-flex items-center gap-1 font-semibold text-red-500">
-                        <YoutubeLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
-                        <span>{t("searchSourceYouTube")}</span>
-                      </span>
-                    ),
-                  },
-                  {
-                    value: "soundcloud",
-                    label: (
-                      <span className="inline-flex items-center gap-1 font-semibold text-orange-500">
-                        <SoundcloudLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
-                        <span>{t("searchSourceSoundCloud")}</span>
-                      </span>
-                    ),
-                  },
-                  {
-                    value: "spotify",
-                    label: (
-                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-500">
-                        <SpotifyLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
-                        <span>{t("searchSourceSpotify")}</span>
-                      </span>
-                    ),
-                  },
-                ]}
-              />
+              <div className="w-full overflow-x-auto no-scrollbar">
+                <GlassSegmented
+                  aria-label="External Channel"
+                  size="sm"
+                  value={extSubSource}
+                  onValueChange={handleExtSubSourceChange}
+                  items={[
+                    {
+                      value: "all",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold">
+                          <SparkleIcon size={13} weight="fill" className="text-indigo-400 shrink-0" aria-hidden="true" />
+                          <span>{t("allGenres")}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: "apple",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold text-rose-500">
+                          <AppleLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                          <span>{t("searchSourceApple")}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: "youtube",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold text-red-500">
+                          <YoutubeLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                          <span>{t("searchSourceYouTube")}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: "soundcloud",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold text-orange-500">
+                          <SoundcloudLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                          <span>{t("searchSourceSoundCloud")}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: "deezer",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold text-purple-500">
+                          <DiscIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                          <span>{t("searchSourceDeezer")}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: "spotify",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-500">
+                          <SpotifyLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                          <span>{t("searchSourceSpotify")}</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: "direct",
+                      label: (
+                        <span className="inline-flex items-center gap-1 font-semibold text-cyan-500">
+                          <LightningIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                          <span>{t("searchSourceDirect")}</span>
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
+              </div>
             </div>
 
             <p className="text-xs text-[var(--sf-muted)] hidden md:block">
@@ -1088,7 +1120,10 @@ function SearchPageInner() {
               <span>
                 {playlistImporterOpen
                   ? pickText("Hide Link Importer", "بستن بارگذار لینک")
-                  : pickText("Load YouTube / Spotify / SoundCloud / Apple Music Link", "بارگذاری لینک (یوتیوب / اسپاتیفای / ساندکلود / اپل موزیک)")}
+                  : pickText(
+                      "Load Apple Music / YouTube / Deezer / Spotify / SoundCloud Link",
+                      "بارگذاری لینک (اپل موزیک / یوتیوب / دیزر / اسپاتیفای / ساندکلود)",
+                    )}
               </span>
             </button>
           </div>

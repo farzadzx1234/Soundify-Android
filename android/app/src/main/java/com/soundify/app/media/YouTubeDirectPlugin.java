@@ -172,6 +172,13 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final String DEFAULT_VR_USER_AGENT =
         "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 
+    private static final String[] INVIDIOUS_BRIDGE_HOSTS = new String[] {
+        "https://yt.chocolatemoo53.com",
+        "https://inv.nadeko.net",
+        "https://invidious.nerdvpn.de",
+        "https://invidious.tiekoetter.com",
+    };
+
     public static boolean isExternalCdnUrl(String url) {
         if (url == null || url.isEmpty()) return false;
         String lower = url.toLowerCase(Locale.ROOT);
@@ -880,6 +887,75 @@ public class YouTubeDirectPlugin extends Plugin {
         return null;
     }
 
+    private static CachedStream resolveWithInvidiousBridge(String videoId) {
+        for (String host : INVIDIOUS_BRIDGE_HOSTS) {
+            try {
+                String endpoint = host + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8") + "?local=true";
+                String raw = getText(endpoint, WEB_USER_AGENT, null, 3500, 4500);
+                JSONObject json = new JSONObject(raw);
+                JSONArray formats = json.optJSONArray("adaptiveFormats");
+                if (formats == null || formats.length() == 0) continue;
+
+                String bestUrl = "";
+                String bestMime = "audio/mp4";
+                int bestBitrate = 128000;
+                long bestCl = 0L;
+                int bestScore = Integer.MIN_VALUE;
+
+                for (int i = 0; i < formats.length(); i++) {
+                    JSONObject fmt = formats.optJSONObject(i);
+                    if (fmt == null) continue;
+                    String rawUrl = fmt.optString("url", "").trim();
+                    if (rawUrl.isEmpty()) continue;
+                    if (rawUrl.startsWith("/")) rawUrl = host + rawUrl;
+                    if (!rawUrl.startsWith("http")) continue;
+
+                    String type = fmt.optString("type", "").toLowerCase(Locale.ROOT);
+                    if (!type.isEmpty() && !type.startsWith("audio/")) continue;
+
+                    int itag = fmt.optInt("itag", 0);
+                    int bitrate = fmt.optInt("bitrate", 128000);
+                    int score = bitrate / 1000;
+                    if (itag == 140) score += 20000;
+                    else if (itag == 141) score += 19000;
+                    else if (itag == 139) score += 16000;
+                    else if (type.contains("audio/mp4")) score += 15000;
+                    else if (itag == 251 || type.contains("webm") || type.contains("opus")) score += 11000;
+                    if (!rawUrl.contains("googlevideo.com")) score += 5000;
+
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestUrl = rawUrl;
+                        bestMime = type.contains(";") ? type.substring(0, type.indexOf(";")).trim() : (type.isEmpty() ? "audio/mp4" : type);
+                        bestBitrate = bitrate;
+                        try {
+                            bestCl = Long.parseLong(fmt.optString("clen", "0"));
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+
+                if (!bestUrl.isEmpty() && probePlayableUrl(bestUrl, WEB_USER_AGENT, false)) {
+                    String title = json.optString("title", "");
+                    String author = json.optString("author", "");
+                    int durSec = json.optInt("lengthSeconds", 0);
+                    String cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+                    return new CachedStream(
+                        bestUrl,
+                        bestMime,
+                        bestBitrate,
+                        bestCl,
+                        durSec,
+                        WEB_USER_AGENT,
+                        title,
+                        author,
+                        cover
+                    );
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls) {
         HttpURLConnection conn = null;
         try {
@@ -1026,6 +1102,10 @@ public class YouTubeDirectPlugin extends Plugin {
 
             if (resolved == null && hlsFallback != null) {
                 resolved = hlsFallback;
+            }
+
+            if (resolved == null) {
+                resolved = resolveWithInvidiousBridge(videoId);
             }
 
             if (resolved != null) {

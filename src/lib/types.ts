@@ -45,7 +45,7 @@ export interface Track {
   uploadDate?: string;
   publishedAt?: string;
   releaseTimestamp?: number;
-  source?: "local" | "youtube" | "soundcloud" | "spotify" | string;
+  source?: "local" | "youtube" | "soundcloud" | "spotify" | "apple" | "deezer" | "direct" | string;
   pageUrl?: string;
   qualityLabel?: string;
   isExplicit?: boolean;
@@ -59,7 +59,7 @@ export interface ExternalPlaylistMetadata {
   description: string;
   descriptionFa: string;
   creator: string;
-  source: "youtube" | "soundcloud" | "spotify" | "apple";
+  source: "youtube" | "soundcloud" | "spotify" | "apple" | "deezer";
   sourceUrl: string;
   coverUrl: string;
   coverUrls: string[];

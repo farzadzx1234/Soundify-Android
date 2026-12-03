@@ -8,6 +8,7 @@ import {
   BookmarkSimpleIcon,
   CheckIcon,
   CircleNotchIcon,
+  DiscIcon,
   LinkIcon,
   PauseIcon,
   PlayIcon,
@@ -405,11 +406,17 @@ export function ExternalPlaylistImporter({
               icon: <AppleLogoIcon size={14} weight="fill" className="text-rose-500" aria-hidden="true" />,
               cls: "bg-rose-500/12 text-rose-500 border-rose-500/25",
             }
-          : {
-              label: pickText("Spotify", "اسپاتیفای"),
-              icon: <SpotifyLogoIcon size={14} weight="fill" className="text-emerald-500" aria-hidden="true" />,
-              cls: "bg-emerald-500/12 text-emerald-500 border-emerald-500/25",
-            };
+          : loadedPlaylist?.source === "deezer"
+            ? {
+                label: pickText("Deezer", "دیزر"),
+                icon: <DiscIcon size={14} weight="fill" className="text-purple-500" aria-hidden="true" />,
+                cls: "bg-purple-500/12 text-purple-500 border-purple-500/25",
+              }
+            : {
+                label: pickText("Spotify", "اسپاتیفای"),
+                icon: <SpotifyLogoIcon size={14} weight="fill" className="text-emerald-500" aria-hidden="true" />,
+                cls: "bg-emerald-500/12 text-emerald-500 border-emerald-500/25",
+              };
 
   return (
     <div className="space-y-4">
@@ -445,6 +452,9 @@ export function ExternalPlaylistImporter({
               </span>
               <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-rose-500/10 text-rose-500">
                 <AppleLogoIcon size={12} weight="fill" aria-hidden="true" /> Apple Music
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 bg-purple-500/10 text-purple-500">
+                <DiscIcon size={12} weight="fill" aria-hidden="true" /> Deezer
               </span>
             </div>
           </div>

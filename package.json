@@ -1,11 +1,11 @@
 {
   "name": "soundify-android",
-  "version": "1.1.48",
+  "version": "1.1.49",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3100",
     "build": "next build",
-    "build:export": "node -e \"process.env.OUTPUT_EXPORT='true'; require('child_process').spawnSync('npx', ['next', 'build'], {stdio:'inherit', shell:true, env:process.env})\"",
+    "build:export": "node -e \"process.env.OUTPUT_EXPORT='true'; const r = require('child_process').spawnSync('npx', ['next', 'build'], {stdio:'inherit', shell:true, env:process.env}); process.exit(r.status ?? 1)\"",
     "start": "next start -p 3100",
     "lint": "eslint .",
     "test": "vitest run",

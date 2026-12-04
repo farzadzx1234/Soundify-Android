@@ -103,7 +103,7 @@ describe("Soundify v1.0.24 Smooth AutoMix Handoff & Playlist Cover Fixes", () =>
       path.resolve(__dirname, "../../android/app/build.gradle"),
       "utf8",
     );
-    expect(gradle).toMatch(/versionCode\s+(2[5-9]|[3-9]\d)/);
+    expect(gradle).toMatch(/versionCode\s+(2[5-9]|[3-9]\d|\d{3,})/);
     expect(gradle).toMatch(/versionName\s+"(?:1\.(?:0\.(?:2[4-9]|[3-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)"/);
 
     const service = fs.readFileSync(

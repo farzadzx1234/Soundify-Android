@@ -13,7 +13,7 @@ describe("Soundify v1.0.23 Playback, Seek, Repeat-1, Notification & Failover Fix
       path.resolve(__dirname, "../../android/app/build.gradle"),
       "utf8",
     );
-    expect(gradle).toMatch(/versionCode\s+(2[4-9]|[3-9]\d)/);
+    expect(gradle).toMatch(/versionCode\s+(2[4-9]|[3-9]\d|\d{3,})/);
     expect(gradle).toMatch(/versionName\s+"(?:1\.(?:0\.(?:2[3-9]|[3-9]\d)|[1-9]\d*\.\d+)|[2-9]\.\d+\.\d+)"/);
   });
 

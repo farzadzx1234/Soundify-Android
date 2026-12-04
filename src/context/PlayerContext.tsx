@@ -4616,7 +4616,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const curr = currentTrackRef.current;
       const existingQ = queueRef.current;
       if (!curr || existingQ.length === 0) {
-        void handlersRef.current.playTrack(normalized, [normalized], 0, true);
+        void playTrack(normalized, [normalized], 0, true);
         return;
       }
       if (areTracksSameIdentity(curr, normalized)) {
@@ -4642,7 +4642,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       broadcastCurrentState();
       emitQueueToast("playNext", normalized);
     },
-    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, savePlayerState],
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, savePlayerState],
   );
 
   const addToQueue = useCallback(
@@ -4651,7 +4651,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const curr = currentTrackRef.current;
       const existingQ = queueRef.current;
       if (!curr || existingQ.length === 0) {
-        void handlersRef.current.playTrack(normalized, [normalized], 0, true);
+        void playTrack(normalized, [normalized], 0, true);
         return;
       }
       const alreadyExists = existingQ.some(
@@ -4665,7 +4665,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       broadcastCurrentState();
       emitQueueToast("addToQueue", normalized);
     },
-    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, savePlayerState],
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, savePlayerState],
   );
 
   const removeFromQueue = useCallback(
@@ -4708,14 +4708,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           broadcastLeaderState();
           broadcastCurrentState();
         } else {
-          await handlersRef.current.playTrack(normalizedSeed, radioQueue, 0, true, radioContextId);
+          await playTrack(normalizedSeed, radioQueue, 0, true, radioContextId);
         }
         emitQueueToast("radio", normalizedSeed);
       } finally {
         setRadioLoading(false);
       }
     },
-    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, savePlayerState],
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, savePlayerState],
   );
 
   const adjustLyricsOffset = useCallback((deltaMs: number) => {

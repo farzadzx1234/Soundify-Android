@@ -72,6 +72,13 @@ import {
   updateAndroidPlaybackState,
   blobUrlToJpegDataUrl,
 } from "@/lib/androidMediaSession";
+import {
+  findPlaylistInAutoCatalogCache,
+  findTrackInAutoCatalogCache,
+  registerAutoCatalogTracks,
+  scheduleAndroidAutoCatalogSync,
+  syncAndroidAutoLikeState,
+} from "@/lib/androidAutoCatalog";
 import { recordListeningEvent, recordReplaySeconds } from "@/lib/listeningPersonalization";
 import { buildSongRadioQueue } from "@/lib/songRadio";
 import { needsSmartMetadataRepair, resolveSmartTrackMetadata } from "@/lib/smartMetadataResolver";
@@ -1268,7 +1275,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const { user } = useAuth();
+  const { user, userSyncData } = useAuth();
   const userRef = useRef(user);
   useEffect(() => {
     userRef.current = user;
@@ -6760,6 +6767,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     next,
     prev,
     seek,
+    playTrack,
+    startSongRadio,
+    setShuffle,
+    setRepeat,
     broadcastLeaderState,
     broadcastCurrentState,
   });
@@ -6769,10 +6780,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       next,
       prev,
       seek,
+      playTrack,
+      startSongRadio,
+      setShuffle,
+      setRepeat,
       broadcastLeaderState,
       broadcastCurrentState,
     };
-  });
+  }, [togglePlay, next, prev, seek, playTrack, startSongRadio, broadcastLeaderState, broadcastCurrentState]);
 
   useEffect(() => {
     const cleanup = initAndroidMediaSession({
@@ -6900,6 +6915,73 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         if (nativeAudioActiveRef.current) {
           void nativeAudioSetVolume(targetVol);
+        }
+      },
+      onPlayFromMediaId: (mediaId) => {
+        if (!mediaId) return;
+        if (mediaId.startsWith("playlist:")) {
+          const rest = mediaId.slice("playlist:".length);
+          const colonIdx = rest.lastIndexOf(":");
+          const plId = colonIdx > 0 ? rest.slice(0, colonIdx) : "";
+          const tid = colonIdx > 0 ? rest.slice(colonIdx + 1) : rest;
+          const pl = plId ? findPlaylistInAutoCatalogCache(plId) : null;
+          if (pl && pl.tracks.length > 0) {
+            const targetTrack = pl.tracks.find((item) => item.id === tid) || pl.tracks[0];
+            void mediaActionsRef.current.playTrack(targetTrack, pl.tracks, 0, true, pl.id);
+            return;
+          }
+        }
+        const tid = mediaId.startsWith("catalog:")
+          ? mediaId.slice("catalog:".length)
+          : mediaId.startsWith("queue:")
+            ? mediaId.slice("queue:".length)
+            : mediaId;
+        const localHit =
+          queueRef.current.find((item) => item.id === tid) ||
+          findTrackInAutoCatalogCache(tid);
+        if (localHit) {
+          void mediaActionsRef.current.playTrack(localHit, undefined, 0, true);
+          return;
+        }
+        void api
+          .getTrack(tid)
+          .then((res) => {
+            if (res?.track) {
+              void mediaActionsRef.current.playTrack(normalizeTrack(res.track), undefined, 0, true);
+            }
+          })
+          .catch(() => {});
+      },
+      onSetShuffle: (enabled) => {
+        mediaActionsRef.current.setShuffle(Boolean(enabled));
+      },
+      onSetRepeatMode: (mode) => {
+        mediaActionsRef.current.setRepeat(mode);
+        if (isNativeAudioAvailable()) {
+          void nativeAudioSetRepeatMode(mode);
+        }
+      },
+      onToggleLike: (trackId) => {
+        const targetId = trackId || currentTrackRef.current?.id || "";
+        if (!targetId) return;
+        const seedMeta =
+          currentTrackRef.current?.id === targetId
+            ? currentTrackRef.current
+            : findTrackInAutoCatalogCache(targetId) || undefined;
+        void api
+          .toggleLike(targetId, seedMeta)
+          .then((res) => {
+            void syncAndroidAutoLikeState(targetId, Boolean(res?.liked));
+          })
+          .catch(() => {});
+      },
+      onStartSongRadio: (trackId) => {
+        const seedTrack =
+          (trackId && queueRef.current.find((t) => t.id === trackId)) ||
+          (trackId ? findTrackInAutoCatalogCache(trackId) : null) ||
+          currentTrackRef.current;
+        if (seedTrack) {
+          void mediaActionsRef.current.startSongRadio(seedTrack);
         }
       },
     });
@@ -7429,6 +7511,53 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       void nativeAudioSetRepeatMode(repeat);
     }
   }, [repeat]);
+
+  // Synchronize Android Auto Browse Catalog & Like Status
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    scheduleAndroidAutoCatalogSync({ lang, queue });
+  }, [lang, queue, currentTrack?.id]);
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    const onPlaylistsChanged = () => {
+      scheduleAndroidAutoCatalogSync({ lang, queue: queueRef.current });
+    };
+    window.addEventListener("soundify-custom-playlists-changed", onPlaylistsChanged);
+    return () => window.removeEventListener("soundify-custom-playlists-changed", onPlaylistsChanged);
+  }, [lang]);
+
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    let active = true;
+    void api
+      .getTracks({ sort: "trending", limit: 18 })
+      .then((res) => {
+        if (active && Array.isArray(res?.tracks) && res.tracks.length > 0) {
+          registerAutoCatalogTracks("home", res.tracks);
+        }
+      })
+      .catch(() => {});
+    if (user?.id) {
+      void api
+        .getLikedTracks()
+        .then((res) => {
+          if (active && Array.isArray(res?.tracks) && res.tracks.length > 0) {
+            registerAutoCatalogTracks("liked", res.tracks);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!isAndroidNative() || !currentTrack?.id) return;
+    const isLiked = Boolean(userSyncData?.likedTrackIds?.includes(currentTrack.id));
+    void syncAndroidAutoLikeState(currentTrack.id, isLiked);
+  }, [currentTrack?.id, userSyncData?.likedTrackIds]);
 
   // Synchronize Playback State whenever isPlaying, duration, or playbackRate changes (WebView <audio> only)
   useEffect(() => {

@@ -86,6 +86,6 @@ describe("Liquid Glass v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Andr
     expect(manifest).toContain("<queries>");
     expect(autoService).toContain("extends MediaLibraryService");
     expect(autoService).toContain("extends SimpleBasePlayer");
-    expect(autoService).not.toContain("Radio");
+    expect(autoService).toContain("NODE_HOME");
   });
 });

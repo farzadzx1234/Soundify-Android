@@ -30,6 +30,7 @@ import android.os.SystemClock;
 import android.util.Base64;
 import android.view.KeyEvent;
 
+import androidx.core.content.FileProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -58,6 +59,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -101,8 +104,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.1";
-    private static final String APP_VERSION_HEADER = "1.2.1";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.2";
+    private static final String APP_VERSION_HEADER = "1.2.2";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final int NOTIFICATION_ID = 2001;
@@ -172,6 +175,10 @@ public class SoundifyMediaService extends Service {
     private double currentDurationSec = 0.0;
     private double currentPlaybackRate = 1.0;
     private Bitmap cachedArtworkBitmap = null;
+    private volatile byte[] cachedArtworkJpegBytes = null;
+    private volatile String cachedArtworkContentUri = "";
+    private volatile boolean currentTrackLiked = false;
+    private volatile String likedTrackId = "";
     private final AtomicInteger artworkRequestSeq = new AtomicInteger(0);
     private final AtomicLong nativeStreamEpoch = new AtomicLong(0L);
     private static final AtomicLong GLOBAL_STREAM_EPOCH = new AtomicLong(0L);
@@ -1202,12 +1209,15 @@ public class SoundifyMediaService extends Service {
         public final String artist;
         public final String album;
         public final String coverUrl;
+        public final byte[] artworkData;
+        public final String artworkContentUri;
         public final boolean isPlaying;
         public final long positionMs;
         public final long durationMs;
         public final float playbackSpeed;
         public final boolean shuffle;
         public final String repeatMode;
+        public final boolean isLiked;
         public final boolean hasPrevious;
         public final boolean hasNext;
 
@@ -1217,12 +1227,15 @@ public class SoundifyMediaService extends Service {
             String artist,
             String album,
             String coverUrl,
+            byte[] artworkData,
+            String artworkContentUri,
             boolean isPlaying,
             long positionMs,
             long durationMs,
             float playbackSpeed,
             boolean shuffle,
             String repeatMode,
+            boolean isLiked,
             boolean hasPrevious,
             boolean hasNext
         ) {
@@ -1231,12 +1244,15 @@ public class SoundifyMediaService extends Service {
             this.artist = artist;
             this.album = album;
             this.coverUrl = coverUrl;
+            this.artworkData = artworkData;
+            this.artworkContentUri = artworkContentUri;
             this.isPlaying = isPlaying;
             this.positionMs = positionMs;
             this.durationMs = durationMs;
             this.playbackSpeed = playbackSpeed;
             this.shuffle = shuffle;
             this.repeatMode = repeatMode;
+            this.isLiked = isLiked;
             this.hasPrevious = hasPrevious;
             this.hasNext = hasNext;
         }
@@ -1280,21 +1296,58 @@ public class SoundifyMediaService extends Service {
         String effectiveAlbum = (currentCarLyricLine != null && !currentCarLyricLine.isEmpty())
             ? currentCarLyricLine
             : currentAlbum;
+        String safeId = currentTrackId != null ? currentTrackId : "";
+        boolean liked = !safeId.isEmpty() && safeId.equals(likedTrackId) && currentTrackLiked;
         return new AutoStateSnapshot(
-            currentTrackId != null ? currentTrackId : "",
+            safeId,
             currentTitle != null && !currentTitle.isEmpty() ? currentTitle : "Soundify",
             currentArtist != null ? currentArtist : "",
             effectiveAlbum != null ? effectiveAlbum : "",
             currentCoverUrl != null ? currentCoverUrl : "",
+            cachedArtworkJpegBytes,
+            cachedArtworkContentUri != null ? cachedArtworkContentUri : "",
             isPlaying,
             posMs,
             durMs,
             (float) (currentPlaybackRate > 0 ? currentPlaybackRate : 1.0),
             nativeShuffle,
             nativeRepeatMode,
+            liked,
             !nativeQueue.isEmpty() || (currentTitle != null && !currentTitle.isEmpty()),
             !nativeQueue.isEmpty() || (currentTitle != null && !currentTitle.isEmpty())
         );
+    }
+
+    public void setLikedStateFromApp(final String trackId, final boolean liked) {
+        mainHandler.post(() -> {
+            likedTrackId = trackId != null ? trackId : "";
+            currentTrackLiked = liked;
+            notifyAutoStateListeners();
+        });
+    }
+
+    public void toggleLikeFromCar() {
+        mainHandler.post(() -> {
+            String tid = currentTrackId != null ? currentTrackId : "";
+            if (!tid.isEmpty()) {
+                boolean next = !(tid.equals(likedTrackId) && currentTrackLiked);
+                likedTrackId = tid;
+                currentTrackLiked = next;
+                JSObject data = new JSObject();
+                data.put("trackId", tid);
+                data.put("liked", next);
+                MediaSessionPlugin.sendMediaAction("toggleLike", data);
+                notifyAutoStateListeners();
+            }
+        });
+    }
+
+    public void startSongRadioFromCar() {
+        mainHandler.post(() -> {
+            JSObject data = new JSObject();
+            data.put("trackId", currentTrackId != null ? currentTrackId : "");
+            MediaSessionPlugin.sendMediaAction("startSongRadio", data);
+        });
     }
 
     public void setShuffleFromCar(final boolean shuffle) {
@@ -2074,6 +2127,8 @@ public class SoundifyMediaService extends Service {
                 }
             }
             this.cachedArtworkBitmap = null;
+            this.cachedArtworkJpegBytes = null;
+            this.cachedArtworkContentUri = "";
             artworkRequestSeq.incrementAndGet();
             applyMediaMetadata(false);
             updateNotification();
@@ -2554,8 +2609,11 @@ public class SoundifyMediaService extends Service {
             mainHandler.post(() -> {
                 if (reqSeq == artworkRequestSeq.get()) {
                     cachedArtworkBitmap = null;
+                    cachedArtworkJpegBytes = null;
+                    cachedArtworkContentUri = "";
                     applyMediaMetadata();
                     updateNotification();
+                    notifyAutoStateListeners();
                 }
             });
             return;
@@ -2583,7 +2641,7 @@ public class SoundifyMediaService extends Service {
                         int commaIndex = coverUrl.indexOf(',');
                         if (commaIndex != -1) {
                             byte[] decoded = Base64.decode(coverUrl.substring(commaIndex + 1), Base64.DEFAULT);
-                            bitmap = decodeSampledBitmap(decoded, 256);
+                            bitmap = decodeSampledBitmap(decoded, 512);
                         }
                     } else if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
                         URL url = new URL(coverUrl);
@@ -2599,7 +2657,7 @@ public class SoundifyMediaService extends Service {
                                 try (InputStream is = conn.getInputStream()) {
                                     byte[] imgBytes = readArtworkBytesCapped(is, 4 * 1024 * 1024);
                                     if (imgBytes != null) {
-                                        bitmap = decodeSampledBitmap(imgBytes, 256);
+                                        bitmap = decodeSampledBitmap(imgBytes, 512);
                                     }
                                 }
                             }
@@ -2619,7 +2677,7 @@ public class SoundifyMediaService extends Service {
                     }
 
                     if (bitmap != null && reqSeq == artworkRequestSeq.get() && rawCoverUrl.equals(currentCoverUrl)) {
-                        int maxDim = 256;
+                        int maxDim = 512;
                         int width = bitmap.getWidth();
                         int height = bitmap.getHeight();
                         if (width > maxDim || height > maxDim) {
@@ -2628,20 +2686,63 @@ public class SoundifyMediaService extends Service {
                             int targetH = Math.max(1, Math.round(ratio * height));
                             bitmap = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true);
                         }
+                        byte[] encodedJpeg = null;
+                        String contentUriStr = "";
+                        try {
+                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, baos);
+                            encodedJpeg = baos.toByteArray();
+                            File coverDir = new File(getCacheDir(), "auto_covers");
+                            if (!coverDir.exists()) {
+                                //noinspection ResultOfMethodCallIgnored
+                                coverDir.mkdirs();
+                            }
+                            String safeKey = (currentTrackId != null && !currentTrackId.isEmpty())
+                                ? currentTrackId.trim().replaceAll("[^a-zA-Z0-9._-]", "_")
+                                : ("cover_" + Integer.toHexString(rawCoverUrl.hashCode()));
+                            File coverFile = new File(coverDir, safeKey + ".jpg");
+                            try (FileOutputStream fos = new FileOutputStream(coverFile)) {
+                                fos.write(encodedJpeg);
+                            }
+                            android.net.Uri contentUri = FileProvider.getUriForFile(
+                                SoundifyMediaService.this,
+                                getPackageName() + ".fileprovider",
+                                coverFile
+                            );
+                            grantUriPermission(
+                                "com.google.android.projection.gearhead",
+                                contentUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            );
+                            grantUriPermission(
+                                "com.google.android.apps.automotive.templates.host",
+                                contentUri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            );
+                            contentUriStr = contentUri.toString();
+                        } catch (Throwable ignored) {}
                         final Bitmap finalBitmap = bitmap;
+                        final byte[] finalJpegBytes = encodedJpeg;
+                        final String finalContentUri = contentUriStr;
                         mainHandler.post(() -> {
                             if (reqSeq == artworkRequestSeq.get() && rawCoverUrl.equals(currentCoverUrl)) {
                                 cachedArtworkBitmap = finalBitmap;
+                                cachedArtworkJpegBytes = finalJpegBytes;
+                                cachedArtworkContentUri = finalContentUri;
                                 applyMediaMetadata();
                                 updateNotification();
+                                notifyAutoStateListeners();
                             }
                         });
                     } else if (reqSeq == artworkRequestSeq.get()) {
                         mainHandler.post(() -> {
                             if (reqSeq == artworkRequestSeq.get()) {
                                 cachedArtworkBitmap = null;
+                                cachedArtworkJpegBytes = null;
+                                cachedArtworkContentUri = "";
                                 applyMediaMetadata();
                                 updateNotification();
+                                notifyAutoStateListeners();
                             }
                         });
                     }
@@ -2650,8 +2751,11 @@ public class SoundifyMediaService extends Service {
                         mainHandler.post(() -> {
                             if (reqSeq == artworkRequestSeq.get()) {
                                 cachedArtworkBitmap = null;
+                                cachedArtworkJpegBytes = null;
+                                cachedArtworkContentUri = "";
                                 applyMediaMetadata();
                                 updateNotification();
+                                notifyAutoStateListeners();
                             }
                         });
                     }
@@ -4004,6 +4108,31 @@ public class SoundifyMediaService extends Service {
                         0.0,
                         tid
                     );
+                    return;
+                }
+            } else if (rawId.startsWith("catalog:") || rawId.startsWith("playlist:")) {
+                String tid = rawId;
+                if (rawId.startsWith("catalog:")) {
+                    tid = rawId.substring("catalog:".length());
+                } else {
+                    String rest = rawId.substring("playlist:".length());
+                    int colonIdx = rest.lastIndexOf(':');
+                    if (colonIdx >= 0 && colonIdx + 1 < rest.length()) {
+                        tid = rest.substring(colonIdx + 1);
+                    }
+                }
+                int qIdx = findQueueIndexById(tid);
+                if (qIdx >= 0 && qIdx < nativeQueue.size()) {
+                    nativeQueueIndex = qIdx;
+                    playNativeQueueEntryOnMainThread(nativeQueue.get(qIdx));
+                    emitNativeState("trackChanged", null);
+                    return;
+                }
+                File privateDir = new File(getFilesDir(), "soundify_offline");
+                String safeId = tid.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+                File mp3 = new File(privateDir, safeId + ".mp3");
+                if (mp3.exists() && mp3.length() > 1024L && !rawId.startsWith("playlist:")) {
+                    playFromCarMediaId("offline:" + tid);
                     return;
                 }
             } else if (rawId.startsWith("local:")) {

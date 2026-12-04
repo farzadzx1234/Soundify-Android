@@ -41,6 +41,11 @@ export interface MediaSessionActionHandler {
   onBecomingNoisy?: () => void;
   onAudioFocusChange?: (state: AudioFocusState, shouldResume?: boolean) => void;
   onVolumeDuck?: (duck: boolean) => void;
+  onPlayFromMediaId?: (mediaId: string) => void;
+  onSetShuffle?: (shuffle: boolean) => void;
+  onSetRepeatMode?: (mode: "off" | "all" | "one") => void;
+  onToggleLike?: (trackId?: string) => void;
+  onStartSongRadio?: (trackId?: string) => void;
 }
 
 export interface NativeMediaSessionPluginInterface {
@@ -54,6 +59,8 @@ export interface NativeMediaSessionPluginInterface {
     offsetMs: number;
     enabled: boolean;
   }) => Promise<void>;
+  syncAutoCatalog?: (options: { catalogJson: string }) => Promise<void>;
+  updateLikeState?: (options: { trackId: string; liked: boolean }) => Promise<void>;
   updatePlaybackState?: (state: AndroidPlaybackState) => Promise<void>;
   requestAudioFocus?: () => Promise<{ granted: boolean }>;
   abandonAudioFocus?: () => Promise<void>;
@@ -182,6 +189,47 @@ export function dispatchMediaAction(
 
       if (handler.onAudioFocusChange) {
         handler.onAudioFocusChange(state, shouldResume);
+      }
+      break;
+    }
+
+    case "playFromMediaId": {
+      const mediaId = typeof data?.mediaId === "string" ? data.mediaId : "";
+      if (mediaId && handler.onPlayFromMediaId) {
+        handler.onPlayFromMediaId(mediaId);
+      }
+      break;
+    }
+
+    case "setShuffle": {
+      if (handler.onSetShuffle) {
+        handler.onSetShuffle(Boolean(data?.shuffle));
+      }
+      break;
+    }
+
+    case "setRepeatMode": {
+      const modeRaw = typeof data?.repeatMode === "string" ? data.repeatMode : "off";
+      const mode: "off" | "all" | "one" =
+        modeRaw === "one" ? "one" : modeRaw === "all" ? "all" : "off";
+      if (handler.onSetRepeatMode) {
+        handler.onSetRepeatMode(mode);
+      }
+      break;
+    }
+
+    case "toggleLike": {
+      const tid = typeof data?.trackId === "string" ? data.trackId : undefined;
+      if (handler.onToggleLike) {
+        handler.onToggleLike(tid);
+      }
+      break;
+    }
+
+    case "startSongRadio": {
+      const tid = typeof data?.trackId === "string" ? data.trackId : undefined;
+      if (handler.onStartSongRadio) {
+        handler.onStartSongRadio(tid);
       }
       break;
     }

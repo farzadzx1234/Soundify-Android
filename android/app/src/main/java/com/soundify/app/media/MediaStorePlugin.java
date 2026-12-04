@@ -2156,14 +2156,14 @@ public class MediaStorePlugin extends Plugin {
                             ? resolvedUa
                             : (isExternal
                                 ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                                : "SoundifyAndroid/1.2.1");
+                                : "SoundifyAndroid/1.2.2");
                         if (isLikelyHlsUrl(trimmed)) {
                             downloadHlsAudioPlaylistToFile(
                                 trimmed,
                                 tempDownloadedAudio,
                                 ua,
                                 authToken,
-                                "1.2.1",
+                                "1.2.2",
                                 "",
                                 new AtomicBoolean(false),
                                 ""

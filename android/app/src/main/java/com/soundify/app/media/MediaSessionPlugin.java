@@ -269,4 +269,52 @@ public class MediaSessionPlugin extends Plugin {
             call.reject("Failed to release wake lock: " + ex.getMessage(), ex);
         }
     }
+
+    @PluginMethod
+    public void syncAutoCatalog(PluginCall call) {
+        try {
+            final String catalogJson = call.getString("catalogJson", "");
+            if (catalogJson == null || catalogJson.trim().isEmpty()) {
+                call.resolve();
+                return;
+            }
+            final android.content.Context ctx = getContext().getApplicationContext();
+            new Thread(() -> {
+                try {
+                    java.io.File target = new java.io.File(ctx.getFilesDir(), "soundify_auto_catalog.json");
+                    java.io.File tmp = new java.io.File(ctx.getFilesDir(), "soundify_auto_catalog.json.tmp");
+                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp)) {
+                        fos.write(catalogJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        fos.getFD().sync();
+                    }
+                    if (!tmp.renameTo(target)) {
+                        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(target)) {
+                            fos.write(catalogJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        }
+                        //noinspection ResultOfMethodCallIgnored
+                        tmp.delete();
+                    }
+                    SoundifyAutoBrowseService.notifyCatalogUpdated();
+                } catch (Throwable ignored) {}
+            }, "SoundifyAutoCatalogSync").start();
+            call.resolve();
+        } catch (Throwable ignored) {
+            call.resolve();
+        }
+    }
+
+    @PluginMethod
+    public void updateLikeState(PluginCall call) {
+        try {
+            String trackId = call.getString("trackId", "");
+            Boolean liked = call.getBoolean("liked", false);
+            SoundifyMediaService service = SoundifyMediaService.getInstance();
+            if (service != null) {
+                service.setLikedStateFromApp(trackId, Boolean.TRUE.equals(liked));
+            }
+            call.resolve();
+        } catch (Throwable ignored) {
+            call.resolve();
+        }
+    }
 }

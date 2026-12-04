@@ -18,7 +18,7 @@ describe("v1.1.29 regression fixes: car Bluetooth AVRCP live lyrics stability & 
     expect(src).toContain("Character.isSurrogate(c)");
     expect(src).toContain("if (!isLyricUpdate) {\n            notifyAutoStateListeners();\n        }");
     expect(src).toContain("if (!isLyricUpdate && cachedArtworkBitmap != null && !cachedArtworkBitmap.isRecycled())");
-    expect(src).toContain("decodeSampledBitmap(imgBytes, 256)");
+    expect(src).toContain("decodeSampledBitmap(imgBytes, 512)");
     expect(src).toContain("elapsedDeltaMs < PLAYBACK_STATE_HEARTBEAT_MS");
 
     // Preserve previous v1.1.28 audio focus & timeout invariants

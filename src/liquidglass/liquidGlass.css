@@ -202,21 +202,22 @@
 .sf-lg-mini-pill {
   position: relative;
   isolation: isolate;
-  background: rgba(20, 20, 25, 0.48);
-  border: 0.5px solid rgba(255, 255, 255, 0.14);
+  transform: translate3d(0, 0, 0);
+  background: linear-gradient(180deg, rgba(28, 30, 38, 0.44) 0%, rgba(16, 17, 23, 0.56) 100%);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
   box-shadow:
-    inset 0 0.75px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0.75px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
     0 12px 32px rgba(0, 0, 0, 0.46);
-  backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
-  -webkit-backdrop-filter: blur(22px) saturate(1.9) brightness(1.04);
+  backdrop-filter: blur(22px) saturate(2.05) brightness(1.06);
+  -webkit-backdrop-filter: blur(22px) saturate(2.05) brightness(1.06);
 }
 
 .sf-lg-mini-pill {
-  background: rgba(20, 20, 25, 0.52);
+  background: linear-gradient(180deg, rgba(28, 30, 38, 0.48) 0%, rgba(16, 17, 23, 0.60) 100%);
   box-shadow:
-    inset 0 0.75px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.07),
+    inset 0 0.75px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
     0 14px 36px rgba(0, 0, 0, 0.5);
 }
 
@@ -232,10 +233,10 @@
   z-index: 2;
   background: linear-gradient(
     162deg,
-    rgba(255, 255, 255, 0.42) 0%,
-    rgba(255, 255, 255, 0.14) 28%,
-    rgba(255, 255, 255, 0.03) 64%,
-    rgba(255, 255, 255, 0.22) 100%
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.16) 28%,
+    rgba(255, 255, 255, 0.04) 64%,
+    rgba(255, 255, 255, 0.26) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
@@ -260,59 +261,27 @@
   }
   .sf-lg-pill-glass,
   .sf-lg-mini-pill {
-    background: linear-gradient(180deg, rgba(24, 25, 32, 0.90) 0%, rgba(15, 16, 22, 0.94) 100%) !important;
-    border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
-    box-shadow:
-      inset 0 0.75px 0 rgba(255, 255, 255, 0.22),
-      inset 0 -0.5px 0 rgba(255, 255, 255, 0.06),
-      0 10px 26px rgba(0, 0, 0, 0.44) !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
+    backdrop-filter: blur(20px) saturate(2.0) brightness(1.05);
+    -webkit-backdrop-filter: blur(20px) saturate(2.0) brightness(1.05);
     transform: translate3d(0, 0, 0);
-    contain: layout style paint;
-  }
-  .sf-lg-pill-glass::before,
-  .sf-lg-mini-pill::before {
-    display: none !important;
-  }
-  .sf-lg-segmented-glass,
-  :root[data-ui-skin="liquid-glass"] .sf-lg-segmented-glass {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    background: rgba(24, 24, 32, 0.88) !important;
-  }
-  [data-resolved-theme="light"] .sf-lg-segmented-glass,
-  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-segmented-glass {
-    background: rgba(245, 246, 250, 0.94) !important;
-  }
-  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass,
-  :root[data-ui-skin="liquid-glass"] .sf-dialog,
-  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div,
-  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-  }
-  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-pill-glass,
-  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-mini-pill {
-    background: linear-gradient(180deg, rgba(254, 254, 255, 0.94) 0%, rgba(246, 247, 252, 0.96) 100%) !important;
-    border: 0.5px solid rgba(15, 23, 42, 0.09) !important;
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.96),
-      0 10px 26px rgba(15, 23, 42, 0.11) !important;
   }
 }
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-pill-glass {
-  background: rgba(252, 252, 255, 0.7);
-  border: 0.5px solid rgba(15, 23, 42, 0.08);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(245, 247, 252, 0.74) 100%);
+  border: 0.5px solid rgba(15, 23, 42, 0.09);
+  backdrop-filter: blur(22px) saturate(2.0) brightness(1.03);
+  -webkit-backdrop-filter: blur(22px) saturate(2.0) brightness(1.03);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     0 10px 28px rgba(15, 23, 42, 0.1);
 }
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-mini-pill {
-  background: rgba(252, 252, 255, 0.74);
-  border: 0.5px solid rgba(15, 23, 42, 0.09);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66) 0%, rgba(245, 247, 252, 0.74) 100%);
+  border: 0.5px solid rgba(15, 23, 42, 0.1);
+  backdrop-filter: blur(22px) saturate(2.0) brightness(1.03);
+  -webkit-backdrop-filter: blur(22px) saturate(2.0) brightness(1.03);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
     0 12px 30px rgba(15, 23, 42, 0.12);
@@ -655,18 +624,18 @@
 :root[data-ui-skin="liquid-glass"] .sf-dialog,
 :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div,
 :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div {
-  background: rgba(18, 18, 22, 0.94) !important;
+  background: rgba(18, 19, 25, 0.78) !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
     0 24px 64px rgba(0, 0, 0, 0.72) !important;
-  backdrop-filter: blur(22px) saturate(1.85) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(1.85) !important;
+  backdrop-filter: blur(22px) saturate(1.9) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.9) !important;
 }
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark),
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark) {
-  background: rgba(252, 252, 255, 0.94) !important;
+  background: rgba(252, 253, 255, 0.82) !important;
   border-color: rgba(15, 23, 42, 0.1) !important;
   box-shadow:
     inset 0 1.25px 0 rgba(255, 255, 255, 0.96),

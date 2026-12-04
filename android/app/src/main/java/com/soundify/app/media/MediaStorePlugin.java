@@ -2156,14 +2156,14 @@ public class MediaStorePlugin extends Plugin {
                             ? resolvedUa
                             : (isExternal
                                 ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                                : "SoundifyAndroid/1.2.5");
+                                : "SoundifyAndroid/1.2.6");
                         if (isLikelyHlsUrl(trimmed)) {
                             downloadHlsAudioPlaylistToFile(
                                 trimmed,
                                 tempDownloadedAudio,
                                 ua,
                                 authToken,
-                                "1.2.5",
+                                "1.2.6",
                                 "",
                                 new AtomicBoolean(false),
                                 ""
@@ -2561,9 +2561,15 @@ public class MediaStorePlugin extends Plugin {
 
         try {
             if (trackId != null && !trackId.trim().isEmpty()) {
-                File coverFile = new File(getPrivateOfflineDir(ctx), sanitizeIdForFile(trackId) + ".jpg");
+                String safeId = sanitizeIdForFile(trackId);
+                File coverFile = new File(getPrivateOfflineDir(ctx), safeId + ".jpg");
                 if (coverFile.exists() && coverFile.length() > 100) {
                     Bitmap bm = BitmapFactory.decodeFile(coverFile.getAbsolutePath());
+                    if (bm != null) return bm;
+                }
+                File autoCover = new File(new File(ctx.getCacheDir(), "auto_covers"), safeId + ".jpg");
+                if (autoCover.exists() && autoCover.length() > 100) {
+                    Bitmap bm = BitmapFactory.decodeFile(autoCover.getAbsolutePath());
                     if (bm != null) return bm;
                 }
             }
@@ -2575,6 +2581,11 @@ public class MediaStorePlugin extends Plugin {
                 conn.setConnectTimeout(7000);
                 conn.setReadTimeout(9000);
                 conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                );
+                conn.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,*/*");
                 try {
                     if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                         try (InputStream is = conn.getInputStream()) {

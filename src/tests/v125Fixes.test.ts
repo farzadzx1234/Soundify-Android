@@ -17,7 +17,7 @@ describe("Soundify v1.2.5 Fixes & Performance Verification", () => {
     expect(pluginJava).toContain("readSmallFileBytes");
     expect(pluginJava).toContain("soundify_offline");
     expect(pluginJava).toContain("auto_covers");
-    expect(pluginJava).toContain('"SoundifyAndroid/1.2.5"');
+    expect(pluginJava).toMatch(/"SoundifyAndroid\/1\.2\.\d+"/);
 
     const mediaExportTs = readRepoFile("src/lib/mediaExport.ts");
     expect(mediaExportTs).toContain("fetchImageAsDataUrl");
@@ -39,7 +39,6 @@ describe("Soundify v1.2.5 Fixes & Performance Verification", () => {
     );
     expect(exporterJava).toContain("balanceOrphanLines");
     expect(exporterJava).toContain("wavePaint");
-    expect(exporterJava).toContain("quotePaint");
     expect(exporterJava).toContain("coverBorderPaint");
   });
 

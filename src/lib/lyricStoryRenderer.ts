@@ -144,6 +144,79 @@ function extractDominantCoverRgb(img: HTMLImageElement | null): [number, number,
   }
 }
 
+function boostRgbToVibrant([r, g, b]: [number, number, number]): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  let h = 0;
+  let s = 0;
+  let l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h /= 6;
+  }
+  s = Math.max(s, 0.76);
+  l = Math.max(0.46, Math.min(0.62, l < 0.35 ? 0.52 : l));
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    Math.round(hue2rgb(p, q, h) * 255),
+    Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
+function shiftHueRgb([r, g, b]: [number, number, number], deg: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h /= 6;
+  }
+  h = ((h * 360 + deg + 360) % 360) / 360;
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return [
+    Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    Math.round(hue2rgb(p, q, h) * 255),
+    Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+  ];
+}
+
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -212,167 +285,198 @@ export async function renderLyricStoryCardPng(options: {
     loadImageForCanvas(options.coverUrl),
     loadImageForCanvas("/images/logo-glyph-white.png"),
   ]);
-  const [ar, ag, ab] = extractDominantCoverRgb(img);
-  const ar2 = Math.min(255, ar + 38);
-  const ag2 = Math.min(255, Math.round(ag * 0.88) + 28);
-  const ab2 = Math.min(255, ab + 54);
+  const rawAccent = extractDominantCoverRgb(img);
+  const [ar, ag, ab] = boostRgbToVibrant(rawAccent);
+  const [ar2, ag2, ab2] = shiftHueRgb([ar, ag, ab], 42);
 
-  // 1. Saturated blurred cover canvas
-  if (img) {
-    ctx.save();
-    ctx.filter = "blur(68px) saturate(1.72) brightness(0.76)";
-    const scale = Math.max(W / img.width, H / img.height) * 1.24;
-    const dw = img.width * scale;
-    const dh = img.height * scale;
-    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
-    ctx.restore();
+  // 1. Full-bleed Backdrop by Theme (unmistakably distinct across all 4 presets)
+  if (options.theme === "obsidian") {
+    const obsBg = ctx.createLinearGradient(0, 0, 0, H);
+    obsBg.addColorStop(0, "#040406");
+    obsBg.addColorStop(1, "#0a0a0e");
+    ctx.fillStyle = obsBg;
+    ctx.fillRect(0, 0, W, H);
+  } else if (options.theme === "vibrant") {
+    const vibBg = ctx.createLinearGradient(0, 0, W, H);
+    vibBg.addColorStop(0, `rgb(${Math.max(24, Math.round(ar * 0.65))},${Math.max(24, Math.round(ag * 0.65))},${Math.max(32, Math.round(ab * 0.65))})`);
+    vibBg.addColorStop(0.55, `rgb(${Math.max(16, Math.round(ar2 * 0.42))},${Math.max(16, Math.round(ag2 * 0.42))},${Math.max(24, Math.round(ab2 * 0.42))})`);
+    vibBg.addColorStop(1, "#0c0d14");
+    ctx.fillStyle = vibBg;
+    ctx.fillRect(0, 0, W, H);
+    if (img) {
+      ctx.save();
+      ctx.globalAlpha = 0.30;
+      ctx.filter = "blur(68px) saturate(1.9) brightness(0.85)";
+      const scale = Math.max(W / img.width, H / img.height) * 1.24;
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.restore();
+    }
+  } else if (isLight) {
+    const minBg = ctx.createLinearGradient(0, 0, 0, H);
+    minBg.addColorStop(0, "#f3f4f8");
+    minBg.addColorStop(1, "#e6e8f0");
+    ctx.fillStyle = minBg;
+    ctx.fillRect(0, 0, W, H);
   } else {
-    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0, "#1c1f2e");
-    bgGrad.addColorStop(0.5, "#11131d");
-    bgGrad.addColorStop(1, "#090a0f");
-    ctx.fillStyle = bgGrad;
+    // "glass": bright saturated blurred cover backdrop + subtle scrim so frosted translucent card shines
+    if (img) {
+      ctx.save();
+      ctx.filter = "blur(68px) saturate(1.75) brightness(0.84)";
+      const scale = Math.max(W / img.width, H / img.height) * 1.24;
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.restore();
+    } else {
+      const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+      bgGrad.addColorStop(0, "#1c2234");
+      bgGrad.addColorStop(1, "#090b12");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+    }
+    const scrim = ctx.createLinearGradient(0, 0, 0, H);
+    scrim.addColorStop(0, "rgba(8,10,16,0.28)");
+    scrim.addColorStop(1, "rgba(6,8,14,0.52)");
+    ctx.fillStyle = scrim;
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 2. Editorial scrim + dual ambient radial orbs matching MP4 1:1
-  const scrim = ctx.createLinearGradient(0, 0, 0, H);
-  if (isLight) {
-    scrim.addColorStop(0, "rgba(248,248,251,0.90)");
-    scrim.addColorStop(1, "rgba(236,238,245,0.95)");
-  } else if (options.theme === "obsidian") {
-    scrim.addColorStop(0, "rgba(6,7,10,0.78)");
-    scrim.addColorStop(1, "rgba(4,4,6,0.94)");
-  } else if (options.theme === "vibrant") {
-    scrim.addColorStop(0, `rgba(${Math.round(ar * 0.5)},${Math.round(ag * 0.5)},${Math.round(ab * 0.5)},0.56)`);
-    scrim.addColorStop(1, "rgba(10,11,16,0.88)");
-  } else {
-    scrim.addColorStop(0, "rgba(10,12,18,0.48)");
-    scrim.addColorStop(1, "rgba(6,8,12,0.82)");
-  }
-  ctx.fillStyle = scrim;
+  // 2. Ambient Orbs matching LyricVideoExporter
+  const orb1 = ctx.createRadialGradient(W * 0.32, H * 0.28, 30, W * 0.32, H * 0.28, 760);
+  const orb1Alpha = isLight ? 0.13 : options.theme === "vibrant" ? 0.72 : options.theme === "obsidian" ? 0.11 : 0.44;
+  orb1.addColorStop(0, `rgba(${ar},${ag},${ab},${orb1Alpha})`);
+  orb1.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = orb1;
   ctx.fillRect(0, 0, W, H);
 
-  if (isLight) {
-    const orb1 = ctx.createRadialGradient(W * 0.28, H * 0.28, 30, W * 0.28, H * 0.28, 680);
-    orb1.addColorStop(0, `rgba(${ar},${ag},${ab},0.13)`);
-    orb1.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = orb1;
-    ctx.fillRect(0, 0, W, H);
-    const orb2 = ctx.createRadialGradient(W * 0.74, H * 0.72, 30, W * 0.74, H * 0.72, 640);
-    orb2.addColorStop(0, `rgba(${ar2},${ag2},${ab2},0.09)`);
-    orb2.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = orb2;
-    ctx.fillRect(0, 0, W, H);
-  } else {
-    const orb1 = ctx.createRadialGradient(W * 0.34, H * 0.3, 40, W * 0.34, H * 0.3, 760);
-    orb1.addColorStop(0, `rgba(${ar},${ag},${ab},${options.theme === "vibrant" ? 0.54 : 0.36})`);
-    orb1.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = orb1;
-    ctx.fillRect(0, 0, W, H);
-    const orb2 = ctx.createRadialGradient(W * 0.72, H * 0.68, 30, W * 0.72, H * 0.68, 680);
-    orb2.addColorStop(0, `rgba(${ar2},${ag2},${ab2},${options.theme === "vibrant" ? 0.32 : 0.2})`);
+  if (options.theme !== "obsidian") {
+    const orb2 = ctx.createRadialGradient(W * 0.72, H * 0.72, 30, W * 0.72, H * 0.72, 680);
+    const orb2Alpha = isLight ? 0.09 : options.theme === "vibrant" ? 0.52 : 0.30;
+    orb2.addColorStop(0, `rgba(${ar2},${ag2},${ab2},${orb2Alpha})`);
     orb2.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = orb2;
     ctx.fillRect(0, 0, W, H);
   }
 
-  const textMain = isLight ? "#12141a" : "#ffffff";
-  const textSub = isLight ? "rgba(42,46,58,0.72)" : "rgba(236,239,248,0.74)";
+  const textMain = isLight ? "#111318" : "#ffffff";
+  const textSub = isLight ? "rgba(42,46,58,0.72)" : "rgba(238,240,248,0.78)";
   const fontStackMain = `'IRANYekanXVFaNumVF', 'IRANYekanXVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
   const fontStackBody = `'IRANYekanXVF', 'IRANYekanXVFaNumVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
 
-  // 3. Measure lyrics first so the glass card hugs its content cleanly centered with zero bottom void
-  const cw = W - 136;
-  const padX = 64;
+  // 3. Measure lyrics first so the editorial card hugs content cleanly
+  const cw = W - 128;
+  const padX = 56;
   const lyricMaxW = cw - padX * 2;
-  const lineGap = 28;
+  const lineGap = 32;
   const centerX = W / 2;
   const measuredBlocks: Array<{ textLines: string[]; transLines: string[]; height: number }> = [];
   let totalLyricsH = 0;
 
   for (let i = 0; i < options.lines.length; i++) {
     const item = options.lines[i];
-    ctx.font = `800 52px ${fontStackMain}`;
+    ctx.font = `800 54px ${fontStackMain}`;
     const textLines = wrapTextLines(ctx, item.text, lyricMaxW);
     let transLines: string[] = [];
     if (options.includeTranslation && item.translation?.trim()) {
       ctx.font = `500 32px ${fontStackBody}`;
       transLines = wrapTextLines(ctx, item.translation.trim(), lyricMaxW);
     }
-    const blkH = textLines.length * 72 + (transLines.length > 0 ? 10 + transLines.length * 44 : 0);
+    const blkH = textLines.length * 74 + (transLines.length > 0 ? 10 + transLines.length * 44 : 0);
     measuredBlocks.push({ textLines, transLines, height: blkH });
     totalLyricsH += blkH;
     if (i < options.lines.length - 1) totalLyricsH += lineGap;
   }
 
-  const coverDim = 220;
-  const waveDividerH = 44;
-  const headerTotalH = coverDim + 28 + 52 + 40 + waveDividerH;
-  const footerTotalH = 148;
-  const ch = Math.max(820, Math.min(H - 180, 64 + headerTotalH + 28 + totalLyricsH + footerTotalH));
+  const coverDim = 144;
+  const topGap = 56;
+  const postCoverGap = 36;
+  const postDividerGap = 44;
+  const footerGap = 44;
+  const footerHeight = 114;
+  const ch = Math.max(
+    760,
+    Math.min(H - 200, topGap + coverDim + postCoverGap + postDividerGap + totalLyricsH + footerGap + footerHeight),
+  );
   const cx = (W - cw) / 2;
   const cy = Math.round((H - ch) / 2);
 
-  // 4. Floating Apple Liquid Glass Card with Specular Rim Highlight
+  // 4. Centered Editorial Card matching LyricVideoExporter 1:1
   ctx.save();
-  ctx.shadowColor = isLight ? "rgba(0,0,0,0.16)" : "rgba(0,0,0,0.58)";
+  ctx.shadowColor = isLight ? "rgba(0,0,0,0.16)" : "rgba(0,0,0,0.62)";
   ctx.shadowBlur = 64;
-  ctx.shadowOffsetY = 26;
-  drawRoundedRect(ctx, cx, cy, cw, ch, 60);
+  ctx.shadowOffsetY = 24;
+  drawRoundedRect(ctx, cx, cy, cw, ch, 56);
 
-  const cardFill = ctx.createLinearGradient(cx, cy, cx, cy + ch);
+  const cardFill = ctx.createLinearGradient(cx, cy, cx + (options.theme === "vibrant" ? cw : 0), cy + ch);
   if (isLight) {
-    cardFill.addColorStop(0, "rgba(255,255,255,0.96)");
-    cardFill.addColorStop(1, "rgba(247,248,252,0.92)");
+    cardFill.addColorStop(0, "rgba(255,255,255,0.99)");
+    cardFill.addColorStop(1, "rgba(248,249,252,0.96)");
   } else if (options.theme === "vibrant") {
-    cardFill.addColorStop(0, `rgba(${Math.max(18, Math.round(ar * 0.42))},${Math.max(18, Math.round(ag * 0.42))},${Math.max(24, Math.round(ab * 0.42))},0.82)`);
-    cardFill.addColorStop(1, "rgba(14,15,20,0.9)");
+    cardFill.addColorStop(0, `rgba(${Math.max(24, Math.round(ar * 0.52))},${Math.max(24, Math.round(ag * 0.52))},${Math.max(30, Math.round(ab * 0.52))},0.89)`);
+    cardFill.addColorStop(1, `rgba(${Math.max(16, Math.round(ar2 * 0.34))},${Math.max(16, Math.round(ag2 * 0.34))},${Math.max(24, Math.round(ab2 * 0.34))},0.91)`);
   } else if (options.theme === "obsidian") {
-    cardFill.addColorStop(0, "rgba(16,17,22,0.9)");
-    cardFill.addColorStop(1, "rgba(10,10,14,0.96)");
+    cardFill.addColorStop(0, "#121318");
+    cardFill.addColorStop(1, "#0a0b0e");
   } else {
-    cardFill.addColorStop(0, "rgba(24,26,32,0.68)");
-    cardFill.addColorStop(1, "rgba(12,13,18,0.8)");
+    // "glass": true translucent frost
+    cardFill.addColorStop(0, "rgba(255,255,255,0.22)");
+    cardFill.addColorStop(1, "rgba(255,255,255,0.09)");
   }
   ctx.fillStyle = cardFill;
   ctx.fill();
   ctx.restore();
 
-  drawRoundedRect(ctx, cx, cy, cw, ch, 60);
-  const rimGrad = ctx.createLinearGradient(cx, cy, cx, cy + ch);
+  drawRoundedRect(ctx, cx, cy, cw, ch, 56);
+  const rimGrad = ctx.createLinearGradient(cx, cy, cx + cw, cy + ch);
   if (isLight) {
-    rimGrad.addColorStop(0, "rgba(255,255,255,0.95)");
-    rimGrad.addColorStop(1, "rgba(0,0,0,0.08)");
-  } else {
+    rimGrad.addColorStop(0, "rgba(255,255,255,0.92)");
+    rimGrad.addColorStop(1, "rgba(0,0,0,0.11)");
+  } else if (options.theme === "glass") {
+    rimGrad.addColorStop(0, "rgba(255,255,255,0.52)");
+    rimGrad.addColorStop(1, "rgba(255,255,255,0.14)");
+  } else if (options.theme === "vibrant") {
     rimGrad.addColorStop(0, "rgba(255,255,255,0.34)");
-    rimGrad.addColorStop(1, "rgba(255,255,255,0.08)");
+    rimGrad.addColorStop(1, "rgba(255,255,255,0.10)");
+  } else {
+    rimGrad.addColorStop(0, "rgba(255,255,255,0.18)");
+    rimGrad.addColorStop(1, "rgba(255,255,255,0.05)");
   }
-  ctx.lineWidth = 2;
+  ctx.lineWidth = options.theme === "glass" ? 2.5 : 2;
   ctx.strokeStyle = rimGrad;
   ctx.stroke();
 
-  // 5. Centered Header Cover + Cover Halo + Specular Ring + Title + Artist
-  const coverX = centerX - coverDim / 2;
-  const headY = cy + 64;
+  // 5. Sleek Horizontal Editorial Header (Cover Left + Title/Artist Middle + 5-Bar EQ Capsule Right)
+  const contentLeft = cx + padX;
+  const contentRight = cx + cw - padX;
+  const headY = cy + topGap;
+
   ctx.save();
-  const coverHalo = ctx.createRadialGradient(centerX, headY + coverDim / 2, 24, centerX, headY + coverDim / 2, coverDim * 0.9);
-  coverHalo.addColorStop(0, `rgba(${ar},${ag},${ab},${isLight ? 0.22 : 0.42})`);
+  const coverHalo = ctx.createRadialGradient(
+    contentLeft + coverDim / 2,
+    headY + coverDim / 2,
+    18,
+    contentLeft + coverDim / 2,
+    headY + coverDim / 2,
+    coverDim * 0.85,
+  );
+  coverHalo.addColorStop(0, `rgba(${ar},${ag},${ab},${isLight ? 0.16 : 0.38})`);
   coverHalo.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = coverHalo;
-  ctx.fillRect(centerX - coverDim, headY - 40, coverDim * 2, coverDim + 80);
+  ctx.fillRect(contentLeft - 40, headY - 40, coverDim + 80, coverDim + 80);
   ctx.restore();
 
   ctx.save();
-  ctx.shadowColor = isLight ? "rgba(0,0,0,0.18)" : "rgba(0,0,0,0.48)";
-  ctx.shadowBlur = 34;
-  ctx.shadowOffsetY = 14;
-  drawRoundedRect(ctx, coverX, headY, coverDim, coverDim, 38);
-  ctx.fillStyle = isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.12)";
+  ctx.shadowColor = isLight ? "rgba(0,0,0,0.17)" : "rgba(0,0,0,0.56)";
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 12;
+  drawRoundedRect(ctx, contentLeft, headY, coverDim, coverDim, 28);
+  ctx.fillStyle = isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.14)";
   ctx.fill();
   ctx.restore();
 
-  drawRoundedRect(ctx, coverX, headY, coverDim, coverDim, 38);
+  drawRoundedRect(ctx, contentLeft, headY, coverDim, coverDim, 28);
   if (img) {
     ctx.save();
     ctx.clip();
@@ -383,89 +487,106 @@ export async function renderLyricStoryCardPng(options: {
       (img.height - minSide) / 2,
       minSide,
       minSide,
-      coverX,
+      contentLeft,
       headY,
       coverDim,
       coverDim,
     );
     ctx.restore();
   } else {
-    const phGrad = ctx.createLinearGradient(coverX, headY, coverX + coverDim, headY + coverDim);
+    const phGrad = ctx.createLinearGradient(contentLeft, headY, contentLeft + coverDim, headY + coverDim);
     phGrad.addColorStop(0, isLight ? "#dfe3ec" : "#222638");
     phGrad.addColorStop(1, isLight ? "#cfd4df" : "#12141e");
     ctx.fillStyle = phGrad;
     ctx.fill();
     if (logoImg) {
-      drawTintedLogo(ctx, logoImg, centerX - 44, headY + (coverDim - 88) / 2, 88, isLight ? "#475569" : "#cbd5e1");
+      drawTintedLogo(ctx, logoImg, contentLeft + (coverDim - 64) / 2, headY + (coverDim - 64) / 2, 64, isLight ? "#475569" : "#cbd5e1");
     }
   }
-  drawRoundedRect(ctx, coverX, headY, coverDim, coverDim, 38);
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = isLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.22)";
+  drawRoundedRect(ctx, contentLeft, headY, coverDim, coverDim, 28);
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = isLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.28)";
   ctx.stroke();
 
-  ctx.textBaseline = "top";
-  ctx.textAlign = "center";
-  const titleStr = (options.title || "Soundify").trim();
-  ctx.direction = hasRtlCharacters(titleStr) ? "rtl" : "ltr";
-  ctx.fillStyle = textMain;
-  ctx.font = `800 42px ${fontStackMain}`;
-  ctx.fillText(titleStr, centerX, headY + coverDim + 28, lyricMaxW);
-
-  const artistStr = (options.artist || "").trim();
-  ctx.direction = hasRtlCharacters(artistStr) ? "rtl" : "ltr";
-  ctx.fillStyle = textSub;
-  ctx.font = `600 30px ${fontStackBody}`;
-  ctx.fillText(artistStr, centerX, headY + coverDim + 82, lyricMaxW);
-
-  // Editorial 5-bar Soundify EQ Wave Divider flanking clean fade lines
-  const waveY = headY + coverDim + 144;
+  // Far-right 5-bar EQ pill capsule
+  const eqPillW = 108;
+  const eqPillH = 56;
+  const eqPillLeft = contentRight - eqPillW;
+  const eqPillTop = headY + (coverDim - eqPillH) / 2;
   ctx.save();
-  const fadeL = ctx.createLinearGradient(centerX - 240, waveY, centerX - 48, waveY);
-  fadeL.addColorStop(0, "rgba(255,255,255,0)");
-  fadeL.addColorStop(1, isLight ? "rgba(18,20,26,0.18)" : "rgba(255,255,255,0.24)");
-  ctx.strokeStyle = fadeL;
+  drawRoundedRect(ctx, eqPillLeft, eqPillTop, eqPillW, eqPillH, 28);
+  ctx.fillStyle = isLight
+    ? "rgba(17,19,24,0.06)"
+    : options.theme === "glass"
+      ? "rgba(255,255,255,0.14)"
+      : "rgba(255,255,255,0.10)";
+  ctx.fill();
   ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(centerX - 240, waveY);
-  ctx.lineTo(centerX - 48, waveY);
+  ctx.strokeStyle = isLight
+    ? "rgba(17,19,24,0.10)"
+    : options.theme === "glass"
+      ? "rgba(255,255,255,0.26)"
+      : "rgba(255,255,255,0.16)";
   ctx.stroke();
 
-  const fadeR = ctx.createLinearGradient(centerX + 48, waveY, centerX + 240, waveY);
-  fadeR.addColorStop(0, isLight ? "rgba(18,20,26,0.18)" : "rgba(255,255,255,0.24)");
-  fadeR.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.strokeStyle = fadeR;
-  ctx.beginPath();
-  ctx.moveTo(centerX + 48, waveY);
-  ctx.lineTo(centerX + 240, waveY);
-  ctx.stroke();
-
-  const barHeights = [10, 20, 28, 18, 11];
-  const barW = 4.5;
-  const barGap = 5.5;
+  const barHeights = [12, 22, 32, 20, 13];
+  const barW = 5;
+  const barGap = 6;
   const eqTotalW = barHeights.length * barW + (barHeights.length - 1) * barGap;
-  const eqStartX = centerX - eqTotalW / 2;
-  ctx.fillStyle = isLight ? `rgba(${ar},${ag},${ab},0.78)` : "rgba(255,255,255,0.78)";
+  const eqStartX = eqPillLeft + (eqPillW - eqTotalW) / 2;
+  const eqCenterY = eqPillTop + eqPillH / 2;
+  ctx.fillStyle = isLight ? `rgba(${ar},${ag},${ab},0.88)` : "rgba(255,255,255,0.90)";
   for (let b = 0; b < barHeights.length; b++) {
     const bh = barHeights[b];
     const bx = eqStartX + b * (barW + barGap);
-    drawRoundedRect(ctx, bx, waveY - bh / 2, barW, bh, 3);
+    drawRoundedRect(ctx, bx, eqCenterY - bh / 2, barW, bh, 2.5);
     ctx.fill();
   }
   ctx.restore();
 
-  // Translucent editorial quote accent above lyric stage
+  // Title + Artist vertically centered between cover and EQ pill
+  const textLeft = contentLeft + coverDim + 28;
+  const availTitleW = Math.max(120, eqPillLeft - 24 - textLeft);
+  const titleStr = (options.title || "Soundify").trim();
+  const artistStr = (options.artist || "").trim();
+  const textCenterY = headY + coverDim / 2;
+
   ctx.save();
-  ctx.direction = "ltr";
-  ctx.textAlign = "center";
-  ctx.font = `900 76px Georgia, serif`;
-  ctx.fillStyle = isLight ? "rgba(18,20,26,0.08)" : "rgba(255,255,255,0.08)";
-  ctx.fillText("❝", centerX, waveY + 14);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.direction = hasRtlCharacters(titleStr) ? "rtl" : "ltr";
+  ctx.fillStyle = textMain;
+  ctx.font = `800 38px ${fontStackMain}`;
+  ctx.fillText(titleStr, textLeft, textCenterY - 18, availTitleW);
+
+  ctx.direction = hasRtlCharacters(artistStr) ? "rtl" : "ltr";
+  ctx.fillStyle = textSub;
+  ctx.font = `600 26px ${fontStackBody}`;
+  ctx.fillText(artistStr, textLeft, textCenterY + 22, availTitleW);
   ctx.restore();
 
-  // 6. Centered Balanced Lyrics
-  let yCursor = headY + headerTotalH + 26;
-  const maxLyricY = cy + ch - footerTotalH + 10;
+  // Subtle gradient hairline divider below header
+  const dividerY = headY + coverDim + postCoverGap;
+  ctx.save();
+  const divGrad = ctx.createLinearGradient(contentLeft, dividerY, contentRight, dividerY);
+  const divEdge = isLight ? "rgba(17,19,24,0)" : "rgba(255,255,255,0)";
+  const divMid = isLight ? "rgba(17,19,24,0.14)" : "rgba(255,255,255,0.22)";
+  divGrad.addColorStop(0, divEdge);
+  divGrad.addColorStop(0.16, divMid);
+  divGrad.addColorStop(0.84, divMid);
+  divGrad.addColorStop(1, divEdge);
+  ctx.strokeStyle = divGrad;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(contentLeft, dividerY);
+  ctx.lineTo(contentRight, dividerY);
+  ctx.stroke();
+  ctx.restore();
+
+  // 6. Centered Balanced Lyrics (no colliding quote mark)
+  ctx.textBaseline = "top";
+  let yCursor = dividerY + postDividerGap;
+  const maxLyricY = cy + ch - footerHeight - 10;
   for (let i = 0; i < measuredBlocks.length; i++) {
     const blk = measuredBlocks[i];
     const item = options.lines[i];
@@ -477,16 +598,16 @@ export async function renderLyricStoryCardPng(options: {
 
     ctx.save();
     if (!isLight) {
-      ctx.shadowColor = "rgba(0,0,0,0.35)";
-      ctx.shadowBlur = 12;
+      ctx.shadowColor = "rgba(0,0,0,0.38)";
+      ctx.shadowBlur = 14;
       ctx.shadowOffsetY = 3;
     }
     ctx.fillStyle = textMain;
-    ctx.font = `800 52px ${fontStackMain}`;
+    ctx.font = `800 54px ${fontStackMain}`;
     for (const wl of blk.textLines) {
       if (yCursor >= maxLyricY) break;
       ctx.fillText(wl, centerX, yCursor, lyricMaxW);
-      yCursor += 72;
+      yCursor += 74;
     }
     ctx.restore();
 
@@ -506,26 +627,26 @@ export async function renderLyricStoryCardPng(options: {
     yCursor += lineGap;
   }
 
-  // 7. Unified Progress Track + Playhead Dot + Centered Pure Transparent Soundify Logo Mark
-  const barTrackW = cw * 0.72;
-  const barLeft = centerX - barTrackW / 2;
+  // 7. Editorial Footer Row: Full-Width Slim Progress Track + Playhead Dot + Logo Left / LYRICS Badge Right
+  const barTrackW = lyricMaxW;
+  const barLeft = contentLeft;
   const footerBarY = cy + ch - 118;
-  drawRoundedRect(ctx, barLeft, footerBarY, barTrackW, 5, 2.5);
-  ctx.fillStyle = isLight ? "rgba(0,0,0,0.11)" : "rgba(255,255,255,0.18)";
+  drawRoundedRect(ctx, barLeft, footerBarY, barTrackW, 6, 3);
+  ctx.fillStyle = isLight ? "rgba(0,0,0,0.11)" : "rgba(255,255,255,0.20)";
   ctx.fill();
 
   const fillW = Math.round(barTrackW * 0.42);
-  drawRoundedRect(ctx, barLeft, footerBarY, fillW, 5, 2.5);
-  ctx.fillStyle = isLight ? "#18181b" : "#ffffff";
+  drawRoundedRect(ctx, barLeft, footerBarY, fillW, 6, 3);
+  ctx.fillStyle = isLight ? "#111318" : "#ffffff";
   ctx.fill();
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(barLeft + fillW, footerBarY + 2.5, 6.5, 0, Math.PI * 2);
-  ctx.fillStyle = isLight ? "#18181b" : "#ffffff";
+  ctx.arc(barLeft + fillW, footerBarY + 3, 8, 0, Math.PI * 2);
+  ctx.fillStyle = isLight ? "#111318" : "#ffffff";
   if (!isLight) {
-    ctx.shadowColor = "rgba(255,255,255,0.65)";
-    ctx.shadowBlur = 10;
+    ctx.shadowColor = "rgba(255,255,255,0.72)";
+    ctx.shadowBlur = 12;
   }
   ctx.fill();
   ctx.restore();
@@ -533,17 +654,27 @@ export async function renderLyricStoryCardPng(options: {
   ctx.direction = "ltr";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  const footY = cy + ch - 82;
-  ctx.font = `700 28px ${fontStackMain}`;
-  const wordW = ctx.measureText("Soundify").width;
-  const logoSize = logoImg ? 34 : 0;
+  const footY = cy + ch - 76;
+  ctx.font = `700 26px ${fontStackMain}`;
+  const logoSize = logoImg ? 32 : 0;
   const gap = logoImg ? 12 : 0;
-  const startX = centerX - (logoSize + gap + wordW) / 2;
   if (logoImg) {
-    drawTintedLogo(ctx, logoImg, startX, footY, logoSize, isLight ? "#16181f" : "#ffffff");
+    drawTintedLogo(ctx, logoImg, contentLeft, footY, logoSize, isLight ? "#111318" : "#ffffff");
   }
-  ctx.fillStyle = isLight ? "#16181f" : textSub;
-  ctx.fillText("Soundify", startX + logoSize + gap, footY + logoSize / 2 + 1);
+  ctx.fillStyle = isLight ? "#111318" : "rgba(246,248,252,0.92)";
+  ctx.fillText("Soundify", contentLeft + logoSize + gap, footY + logoSize / 2 + 1);
+
+  const badgeW = 114;
+  const badgeH = 34;
+  const badgeLeft = contentRight - badgeW;
+  const badgeTop = footY + (logoSize - badgeH) / 2;
+  drawRoundedRect(ctx, badgeLeft, badgeTop, badgeW, badgeH, 17);
+  ctx.fillStyle = isLight ? "rgba(17,19,24,0.06)" : "rgba(255,255,255,0.11)";
+  ctx.fill();
+  ctx.textAlign = "center";
+  ctx.font = `700 18px ${fontStackMain}`;
+  ctx.fillStyle = isLight ? "rgba(17,19,24,0.68)" : "rgba(244,245,250,0.78)";
+  ctx.fillText("LYRICS", badgeLeft + badgeW / 2, badgeTop + badgeH / 2 + 1);
   ctx.textBaseline = "top";
 
   return canvas.toDataURL("image/png");

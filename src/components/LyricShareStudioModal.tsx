@@ -48,10 +48,10 @@ export interface LyricShareStudioModalProps {
 }
 
 const THEME_ITEMS: Array<{ id: StoryThemeId; labelFa: string; labelEn: string; dot: string }> = [
-  { id: "glass", labelFa: "شیشه‌ای", labelEn: "Glass", dot: "bg-zinc-400" },
-  { id: "vibrant", labelFa: "پرنور", labelEn: "Vibrant", dot: "bg-neutral-500" },
-  { id: "obsidian", labelFa: "تیره", labelEn: "Obsidian", dot: "bg-zinc-950" },
-  { id: "minimal", labelFa: "مینیمال", labelEn: "Minimal", dot: "bg-zinc-100" },
+  { id: "glass", labelFa: "شیشه‌ای", labelEn: "Glass", dot: "bg-white/30 ring-1 ring-white/60 backdrop-blur-sm" },
+  { id: "vibrant", labelFa: "پرنور", labelEn: "Vibrant", dot: "bg-gradient-to-tr from-rose-500 via-fuchsia-500 to-amber-400" },
+  { id: "obsidian", labelFa: "تیره", labelEn: "Obsidian", dot: "bg-[#050507] ring-1 ring-white/40" },
+  { id: "minimal", labelFa: "مینیمال", labelEn: "Minimal", dot: "bg-[#fafafa] ring-1 ring-black/25" },
 ];
 
 export function LyricShareStudioModal(props: LyricShareStudioModalProps) {
@@ -363,12 +363,19 @@ function LyricShareStudioModalContent({
 
   const previewCardClasses =
     theme === "minimal"
-      ? "bg-gradient-to-b from-zinc-50 to-zinc-100 text-zinc-950 border-black/10"
+      ? "bg-gradient-to-b from-white to-[#f4f6fa] text-[#111318] border-black/10"
       : theme === "obsidian"
-        ? "bg-[#09090d] text-white border-white/14"
+        ? "bg-gradient-to-b from-[#121318] to-[#0a0b0e] text-white border-white/15"
         : theme === "vibrant"
-          ? "bg-gradient-to-br from-zinc-800 via-zinc-900 to-black text-white border-white/18"
-          : "bg-gradient-to-b from-zinc-900/94 via-[#101015]/95 to-black text-white border-white/18";
+          ? "bg-gradient-to-br from-indigo-700/90 via-fuchsia-800/85 to-[#0c0d14] text-white border-white/25"
+          : "bg-white/[0.11] backdrop-blur-md text-white border-white/35";
+
+  const vibrantCardStyle: React.CSSProperties | undefined =
+    theme === "vibrant" && track.accentColor
+      ? {
+          backgroundImage: `linear-gradient(135deg, color-mix(in srgb, ${track.accentColor} 64%, #0f111a) 0%, color-mix(in srgb, ${track.accentColor} 34%, #090a10) 100%)`,
+        }
+      : undefined;
 
   const isMinimalTheme = theme === "minimal";
   const canPreviewClip = Boolean(player && player.currentTrack?.id === track.id);
@@ -410,35 +417,33 @@ function LyricShareStudioModalContent({
 
         {/* Scrollable Clean Workspace */}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-3 space-y-3">
-          {/* Centered WYSIWYG Editorial Preview Card */}
+          {/* Centered WYSIWYG Editorial Poster Preview Card */}
           <div
-            className={`relative overflow-hidden rounded-[22px] border px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_10px_28px_rgba(0,0,0,0.24)] transition-all ${previewCardClasses}`}
+            style={vibrantCardStyle}
+            className={`relative overflow-hidden rounded-[22px] border px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_12px_30px_rgba(0,0,0,0.3)] transition-all ${previewCardClasses}`}
           >
-            {theme !== "minimal" && theme !== "obsidian" && track.accentColor && (
+            {theme === "glass" && resolvedCover && (
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+                <img
+                  src={resolvedCover}
+                  alt=""
+                  className="h-full w-full object-cover scale-125 blur-2xl saturate-175 brightness-90"
+                />
+                <div className="absolute inset-0 bg-gradient-to-b from-white/[0.16] via-black/22 to-black/38" />
+              </div>
+            )}
+
+            {theme === "vibrant" && track.accentColor && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-14 start-1/2 -translate-x-1/2 h-44 w-44 rounded-full opacity-35 blur-3xl"
+                className="pointer-events-none absolute -top-12 start-1/3 h-44 w-44 rounded-full opacity-55 blur-3xl"
                 style={{ backgroundColor: track.accentColor }}
               />
             )}
 
-            {canPreviewClip && (
-              <button
-                type="button"
-                onClick={handlePreviewAudioClip}
-                aria-label={isFa ? "تست صدای برش" : "Preview audio clip"}
-                className={`absolute top-3 end-3 z-20 h-8 w-8 rounded-full inline-flex items-center justify-center border transition-all cursor-pointer ${
-                  isMinimalTheme
-                    ? "bg-black/[0.06] hover:bg-black/[0.1] border-black/10 text-zinc-900"
-                    : "bg-white/14 hover:bg-white/22 border-white/18 text-white"
-                }`}
-              >
-                {player?.isPlaying ? <PauseIcon size={13} weight="fill" /> : <PlayIcon size={13} weight="fill" />}
-              </button>
-            )}
-
-            <div className="relative z-10 flex flex-col items-center text-center mb-2.5">
-              <div className="h-12 w-12 rounded-xl overflow-hidden shadow-md border border-black/10 dark:border-white/20 mb-1.5">
+            {/* Sleek Horizontal Editorial Header (Cover Left + Title/Artist Middle + EQ Pill & Audio Preview Right) */}
+            <div dir="ltr" className="relative z-10 flex items-center gap-3 pb-3">
+              <div className="h-12 w-12 shrink-0 rounded-xl overflow-hidden shadow-md border border-black/10 dark:border-white/25">
                 <OptimizedTrackImage
                   src={resolvedCover}
                   trackId={track.id}
@@ -449,25 +454,55 @@ function LyricShareStudioModalContent({
                   className="h-full w-full object-cover"
                 />
               </div>
-              <div dir="auto" className="text-[13px] font-bold tracking-tight truncate max-w-full px-8">
-                {track.title}
+              <div className="min-w-0 flex-1 text-left">
+                <div dir="auto" className="text-[13.5px] font-extrabold tracking-tight truncate">
+                  {track.title}
+                </div>
+                <div dir="auto" className="text-[11px] opacity-75 truncate">
+                  {track.artistName}
+                </div>
               </div>
-              <div dir="auto" className="text-[11px] opacity-65 truncate max-w-full">
-                {track.artistName}
-              </div>
-              {/* Sculpted EQ wave divider */}
-              <div className="flex items-center justify-center gap-2 mt-2 w-full" aria-hidden="true">
-                <span className={`h-px w-12 bg-gradient-to-r from-transparent ${isMinimalTheme ? "to-black/15" : "to-white/25"}`} />
-                <span className="inline-flex items-center gap-[2px]">
-                  <span className={`w-[2px] h-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
-                  <span className={`w-[2px] h-2.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
-                  <span className={`w-[2px] h-3.5 rounded-full ${isMinimalTheme ? "bg-zinc-900/80" : "bg-white/90"}`} />
-                  <span className={`w-[2px] h-2.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
-                  <span className={`w-[2px] h-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span
+                  aria-hidden="true"
+                  className={`inline-flex items-center gap-[2px] px-2.5 py-1.5 rounded-full border ${
+                    isMinimalTheme
+                      ? "bg-black/[0.05] border-black/10"
+                      : theme === "glass"
+                        ? "bg-white/15 border-white/25"
+                        : "bg-white/10 border-white/15"
+                  }`}
+                >
+                  <span className={`w-[2px] h-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/80" : "bg-white/85"}`} />
+                  <span className={`w-[2px] h-2.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/80" : "bg-white/85"}`} />
+                  <span className={`w-[2px] h-3.5 rounded-full ${isMinimalTheme ? "bg-zinc-900" : "bg-white"}`} />
+                  <span className={`w-[2px] h-2.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/80" : "bg-white/85"}`} />
+                  <span className={`w-[2px] h-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/80" : "bg-white/85"}`} />
                 </span>
-                <span className={`h-px w-12 bg-gradient-to-l from-transparent ${isMinimalTheme ? "to-black/15" : "to-white/25"}`} />
+                {canPreviewClip && (
+                  <button
+                    type="button"
+                    onClick={handlePreviewAudioClip}
+                    aria-label={isFa ? "تست صدای برش" : "Preview audio clip"}
+                    className={`h-8 w-8 rounded-full inline-flex items-center justify-center border transition-all cursor-pointer ${
+                      isMinimalTheme
+                        ? "bg-black/[0.06] hover:bg-black/[0.1] border-black/10 text-zinc-900"
+                        : "bg-white/16 hover:bg-white/24 border-white/22 text-white"
+                    }`}
+                  >
+                    {player?.isPlaying ? <PauseIcon size={13} weight="fill" /> : <PlayIcon size={13} weight="fill" />}
+                  </button>
+                )}
               </div>
             </div>
+
+            {/* Subtle Gradient Hairline Divider */}
+            <div
+              aria-hidden="true"
+              className={`relative z-10 h-px w-full mb-3 bg-gradient-to-r from-transparent ${
+                isMinimalTheme ? "via-black/15" : "via-white/25"
+              } to-transparent`}
+            />
 
             <div className="relative z-10 space-y-1.5 py-0.5 text-center">
               {selectedLines.length > 0 ? (
@@ -495,26 +530,42 @@ function LyricShareStudioModalContent({
               )}
             </div>
 
-            {/* Unified Slim Progress Bar + Playhead Dot */}
-            <div className="relative z-10 mt-3 mx-auto w-[72%] h-[3px] rounded-full bg-black/10 dark:bg-white/15 flex items-center" aria-hidden="true">
-              <div className={`h-full w-[42%] rounded-full relative ${isMinimalTheme ? "bg-zinc-900" : "bg-white"}`}>
-                <span className={`absolute end-0 top-1/2 -translate-y-1/2 h-1.5 w-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-900" : "bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)]"}`} />
+            {/* Unified Slim LTR Progress Bar + Playhead Dot */}
+            <div
+              dir="ltr"
+              aria-hidden="true"
+              className={`relative z-10 mt-3.5 w-full h-[3.5px] rounded-full flex items-center ${
+                isMinimalTheme ? "bg-black/12" : "bg-white/20"
+              }`}
+            >
+              <div className={`h-full w-[42%] rounded-full relative ${isMinimalTheme ? "bg-[#111318]" : "bg-white"}`}>
+                <span className={`absolute right-0 top-1/2 -translate-y-1/2 h-2 w-2 rounded-full ${isMinimalTheme ? "bg-[#111318]" : "bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)]"}`} />
               </div>
             </div>
 
             <div
-              className="relative z-10 mt-2.5 flex items-center justify-center gap-2 text-[10.5px] font-semibold opacity-75"
+              dir="ltr"
+              className="relative z-10 mt-2.5 flex items-center justify-between gap-2 text-[10.5px] font-semibold opacity-85"
             >
-              <img
-                src="/images/logo-glyph-white.png"
-                alt=""
-                aria-hidden="true"
-                className={`h-3.5 w-3.5 object-contain ${isMinimalTheme ? "brightness-0 opacity-85" : ""}`}
-              />
-              <span>Soundify</span>
-              <span className="opacity-45">•</span>
-              <span dir="ltr" className="font-mono tabular-nums">
-                {formatDuration(clipWindow.startMs / 1000)}–{formatDuration((clipWindow.startMs + clipWindow.durationMs) / 1000)}
+              <span className="inline-flex items-center gap-1.5">
+                <img
+                  src="/images/logo-glyph-white.png"
+                  alt=""
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 object-contain ${isMinimalTheme ? "brightness-0 opacity-85" : ""}`}
+                />
+                <span>Soundify</span>
+                <span className="opacity-45">•</span>
+                <span className="font-mono tabular-nums opacity-80">
+                  {formatDuration(clipWindow.startMs / 1000)}–{formatDuration((clipWindow.startMs + clipWindow.durationMs) / 1000)}
+                </span>
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[9px] font-bold tracking-wider uppercase ${
+                  isMinimalTheme ? "bg-black/[0.06] text-black/70" : "bg-white/12 text-white/80"
+                }`}
+              >
+                LYRICS
               </span>
             </div>
           </div>

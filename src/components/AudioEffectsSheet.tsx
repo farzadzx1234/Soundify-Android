@@ -373,6 +373,7 @@ export function AudioEffectsSheet() {
                     max={12}
                     step={0.5}
                     value={val}
+                    scrollSafe
                     aria-label={`${band.short} ${isFa ? band.labelFa : band.labelEn}`}
                     onValueChange={(nextVal) => handleBandChange(idx, nextVal)}
                   />

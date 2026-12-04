@@ -251,6 +251,7 @@ export interface GlassSliderProps {
   "aria-label"?: string;
   className?: string;
   style?: React.CSSProperties;
+  scrollSafe?: boolean;
   onPointerDown?: (e: React.PointerEvent<HTMLInputElement>) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLInputElement>) => void;
 }
@@ -265,6 +266,7 @@ export function Slider({
   "aria-label": ariaLabel,
   className = "",
   style,
+  scrollSafe = false,
   onPointerDown,
   onPointerUp,
 }: GlassSliderProps) {
@@ -272,6 +274,170 @@ export function Slider({
   const clamped = Math.min(max, Math.max(min, currentVal));
   const span = Math.max(0.0001, max - min);
   const progressPct = Math.round(((clamped - min) / span) * 1000) / 10;
+
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [draggingSafe, setDraggingSafe] = useState(false);
+  const safeGestureRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    startTime: number;
+    rect: DOMRect;
+    locked: "pending" | "horizontal" | "vertical";
+  } | null>(null);
+
+  const quantizeFromClientX = useCallback(
+    (clientX: number, rect: DOMRect): number => {
+      const width = Math.max(1, rect.width);
+      const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / width));
+      const raw = min + ratio * span;
+      const safeStep = step > 0 ? step : 1;
+      const snapped = min + Math.round((raw - min) / safeStep) * safeStep;
+      const rounded = Math.round(snapped * 1000) / 1000;
+      return Math.min(max, Math.max(min, rounded));
+    },
+    [max, min, span, step],
+  );
+
+  if (scrollSafe) {
+    return (
+      <div
+        ref={trackRef}
+        dir="ltr"
+        role="slider"
+        tabIndex={0}
+        aria-label={ariaLabel}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={clamped}
+        data-scroll-safe="true"
+        data-active={draggingSafe ? "true" : undefined}
+        style={{ touchAction: "pan-y", WebkitTapHighlightColor: "transparent", ...style }}
+        className={`relative w-full h-9 flex items-center select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--sf-accent)] rounded-full ${className}`}
+        onKeyDown={(e) => {
+          const safeStep = step > 0 ? step : 1;
+          if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+            e.preventDefault();
+            onValueChange(Math.min(max, Math.round((clamped + safeStep) * 1000) / 1000));
+          } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+            e.preventDefault();
+            onValueChange(Math.max(min, Math.round((clamped - safeStep) * 1000) / 1000));
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            onValueChange(min);
+          } else if (e.key === "End") {
+            e.preventDefault();
+            onValueChange(max);
+          }
+        }}
+        onPointerDown={(e) => {
+          if (!e.isPrimary) return;
+          const el = trackRef.current;
+          if (!el) return;
+          const rect = el.getBoundingClientRect();
+          if (e.pointerType === "mouse") {
+            if (e.button !== 0) return;
+            safeGestureRef.current = {
+              id: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              startTime: performance.now(),
+              rect,
+              locked: "horizontal",
+            };
+            try {
+              el.setPointerCapture(e.pointerId);
+            } catch {}
+            setDraggingSafe(true);
+            onValueChange(quantizeFromClientX(e.clientX, rect));
+            return;
+          }
+          // Touch / pen: do NOT mutate slider yet so vertical scroll inside sheets never drags values
+          safeGestureRef.current = {
+            id: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            startTime: performance.now(),
+            rect,
+            locked: "pending",
+          };
+        }}
+        onPointerMove={(e) => {
+          const g = safeGestureRef.current;
+          if (!g || g.id !== e.pointerId || g.locked === "vertical") return;
+          const dx = Math.abs(e.clientX - g.startX);
+          const dy = Math.abs(e.clientY - g.startY);
+          if (g.locked === "pending") {
+            if (dy > 6 && dy >= dx * 0.9) {
+              g.locked = "vertical";
+              return;
+            }
+            if (dx >= 10 && dx > dy * 1.4) {
+              g.locked = "horizontal";
+              setDraggingSafe(true);
+              try {
+                trackRef.current?.setPointerCapture(e.pointerId);
+              } catch {}
+            } else {
+              return;
+            }
+          }
+          onValueChange(quantizeFromClientX(e.clientX, g.rect));
+        }}
+        onPointerUp={(e) => {
+          const g = safeGestureRef.current;
+          if (!g || g.id !== e.pointerId) return;
+          const dx = Math.abs(e.clientX - g.startX);
+          const dy = Math.abs(e.clientY - g.startY);
+          const elapsed = performance.now() - g.startTime;
+          safeGestureRef.current = null;
+          setDraggingSafe(false);
+          if (trackRef.current?.hasPointerCapture(e.pointerId)) {
+            try {
+              trackRef.current.releasePointerCapture(e.pointerId);
+            } catch {}
+          }
+          if (g.locked === "pending" && dx < 4 && dy < 4 && elapsed < 220) {
+            onValueChange(quantizeFromClientX(e.clientX, g.rect));
+          } else if (g.locked === "horizontal") {
+            onValueChange(quantizeFromClientX(e.clientX, g.rect));
+          }
+        }}
+        onPointerCancel={(e) => {
+          const g = safeGestureRef.current;
+          if (g && g.id === e.pointerId) {
+            safeGestureRef.current = null;
+            setDraggingSafe(false);
+            if (trackRef.current?.hasPointerCapture(e.pointerId)) {
+              try {
+                trackRef.current.releasePointerCapture(e.pointerId);
+              } catch {}
+            }
+          }
+        }}
+      >
+        <div
+          className={`relative w-full rounded-full overflow-hidden bg-black/15 dark:bg-white/22 transition-all ${
+            draggingSafe ? "h-[5px]" : "h-[3px]"
+          }`}
+        >
+          <div
+            className="h-full rounded-full bg-[var(--sf-accent)] dark:bg-white"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        <span
+          aria-hidden="true"
+          style={{ left: `calc(${progressPct}% - 7px)` }}
+          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.45)] transition-transform ${
+            draggingSafe
+              ? "scale-150 bg-white/60 border-[1.5px] border-white backdrop-blur-sm"
+              : "scale-100 bg-white border border-black/10 dark:border-white/25"
+          }`}
+        />
+      </div>
+    );
+  }
 
   return (
     <div dir="ltr" className={`w-full flex items-center ${className}`} style={style}>

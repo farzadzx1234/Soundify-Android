@@ -138,6 +138,8 @@ interface NativeAudioPluginInterface {
     loudnessNormEnabled: boolean;
   }) => Promise<NativeAudioEffectsConfig>;
   getAudioEffects?: () => Promise<NativeAudioEffectsConfig>;
+  saveLastPlaybackSnapshot?: (opts: { stateJson: string }) => Promise<void>;
+  getLastPlaybackSnapshot?: () => Promise<NativeLastPlaybackSnapshot>;
   addListener?: {
     (
       eventName: "nativeAudioState",
@@ -357,6 +359,36 @@ export interface NativeAudioEffectsConfig {
   eqEnabled: boolean;
   bandsDb: number[];
   loudnessNormEnabled: boolean;
+}
+
+export interface NativeLastPlaybackSnapshot {
+  clientSnapshotJson?: string;
+  clientUpdatedAt?: number;
+  liveTrackId?: string;
+  liveTitle?: string;
+  liveArtist?: string;
+  liveCoverUrl?: string;
+  livePositionSec?: number;
+  liveDurationSec?: number;
+  liveUpdatedAt?: number;
+}
+
+export async function nativeAudioSaveSnapshot(stateJson: string): Promise<void> {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.saveLastPlaybackSnapshot || !stateJson) return;
+  try {
+    await plugin.saveLastPlaybackSnapshot({ stateJson });
+  } catch {}
+}
+
+export async function nativeAudioGetLastSnapshot(): Promise<NativeLastPlaybackSnapshot | null> {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.getLastPlaybackSnapshot) return null;
+  try {
+    return await plugin.getLastPlaybackSnapshot();
+  } catch {
+    return null;
+  }
 }
 
 export async function nativeAudioSetAudioEffects(

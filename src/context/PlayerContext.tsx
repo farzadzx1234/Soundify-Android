@@ -87,12 +87,14 @@ import {
   isNativeAudioAvailable,
   nativeAudioCancelCrossfade,
   nativeAudioFadeOutAndStop,
+  nativeAudioGetLastSnapshot,
   nativeAudioGetState,
   nativeAudioPause,
   nativeAudioPlay,
   nativeAudioPlayStream,
   nativeAudioPrepareNextStream,
   nativeAudioReplay,
+  nativeAudioSaveSnapshot,
   nativeAudioSeek,
   nativeAudioSetAutoMixEnabled,
   nativeAudioSetPlaybackRate,
@@ -231,7 +233,7 @@ function isRelaxedMirrorMatch(
     typeof candidateDurationSec === "number" &&
     targetDurationSec > 20 &&
     candidateDurationSec > 20 &&
-    Math.abs(targetDurationSec - candidateDurationSec) > 25
+    Math.abs(targetDurationSec - candidateDurationSec) > 18
   ) {
     return false;
   }
@@ -303,7 +305,7 @@ function isRelaxedMirrorMatch(
     if (cSet.has(w)) overlap += 1;
   }
   if (tSet.size === 1) {
-    return overlap === 1 && cSet.size <= 2;
+    return overlap === 1 && cSet.size === 1;
   }
   const recall = overlap / tSet.size;
   const f1 = (2 * overlap) / (tSet.size + cSet.size);
@@ -385,10 +387,67 @@ function scoreMirrorCandidate(
   return score;
 }
 
+const PERSIAN_TO_LATIN_CONSONANTS: Record<string, string> = {
+  "\u067E": "p", "\u0628": "b", "\u062A": "t", "\u0637": "t", "\u062B": "s", "\u0633": "s", "\u0635": "s",
+  "\u062C": "j", "\u0686": "ch", "\u062D": "h", "\u0647": "h", "\u062E": "kh", "\u062F": "d", "\u0630": "z",
+  "\u0632": "z", "\u0636": "z", "\u0638": "z", "\u0631": "r", "\u0698": "zh", "\u0634": "sh", "\u063A": "gh",
+  "\u0642": "gh", "\u0641": "f", "\u06A9": "k", "\u0643": "k", "\u06AF": "g", "\u0644": "l", "\u0645": "m",
+  "\u0646": "n", "\u0648": "v", "\u06CC": "y", "\u064A": "y", "\u0649": "y",
+};
+
+function toConsonantSkeletonTokens(raw: string): string[] {
+  const cleaned = (raw || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/[\u064B-\u065F\u0670\u200c]/g, "")
+    .replace(/[\u0622\u0623\u0625\u0627\u0639\u0621\u0626\u0624]/g, "");
+  let mapped = "";
+  for (const ch of cleaned) {
+    if (PERSIAN_TO_LATIN_CONSONANTS[ch]) {
+      mapped += PERSIAN_TO_LATIN_CONSONANTS[ch];
+    } else if (/[a-z0-9\s]/.test(ch)) {
+      mapped += ch;
+    } else {
+      mapped += " ";
+    }
+  }
+  return mapped
+    .replace(/ph/g, "f")
+    .replace(/gh|q/g, "gh")
+    .replace(/w/g, "v")
+    .replace(/[aeiou]/g, "")
+    .replace(/(.)\1+/g, "$1")
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2);
+}
+
+function hasCrossScriptSkeletonMatch(expected: string, candidateHaystack: string): boolean {
+  const expToks = toConsonantSkeletonTokens(expected);
+  const candToks = toConsonantSkeletonTokens(candidateHaystack);
+  if (expToks.length === 0 || candToks.length === 0) return false;
+  let hits = 0;
+  for (const e of expToks) {
+    if (
+      candToks.some(
+        (c) => c === e || (e.length >= 3 && c.length >= 3 && (c.includes(e) || e.includes(c))),
+      )
+    ) {
+      hits += 1;
+    }
+  }
+  return expToks.length === 1 ? hits === 1 : hits >= Math.ceil(expToks.length * 0.6);
+}
+
 function pickCrossScriptMirrorCandidates<
   T extends { title: string; artistName?: string; durationSec?: number },
->(candidates: T[], targetTitle: string, targetDurationSec?: number): T[] {
+>(candidates: T[], targetTitle: string, targetDurationSec?: number, targetArtist?: string): T[] {
   const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
+  const cleanTargetA = (targetArtist || "").trim();
+  const hasRealArtist =
+    cleanTargetA.length >= 2 &&
+    !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer|music)$/i.test(cleanTargetA);
+
   return candidates
     .filter((cand) => {
       if (!cand?.title) return false;
@@ -399,14 +458,20 @@ function pickCrossScriptMirrorCandidates<
         if (
           typeof targetDurationSec === "number" &&
           targetDurationSec > 20 &&
-          Math.abs(targetDurationSec - cand.durationSec) > 45
+          Math.abs(targetDurationSec - cand.durationSec) > 15
         ) {
           return false;
         }
       }
+      const candMeta = `${cand.artistName || ""} ${cand.title}`.trim();
+      const titleMatched = hasCrossScriptSkeletonMatch(targetTitle, cand.title);
+      if (!titleMatched) return false;
+      if (hasRealArtist && !hasCrossScriptSkeletonMatch(cleanTargetA, candMeta)) {
+        return false;
+      }
       return true;
     })
-    .slice(0, 4);
+    .slice(0, 3);
 }
 
 async function resolveDirectMirrorOnDevice(
@@ -452,7 +517,7 @@ async function resolveDirectMirrorOnDevice(
     if ((!scList || scList.length === 0) && fullQuery && fullQuery !== baseQuery) {
       scList = await searchSoundCloudDirect(fullQuery, 8).catch(() => null);
     }
-    if ((!scList || scList.length === 0) && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+    if ((!scList || scList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       scList = await searchSoundCloudDirect(titleOnlyQuery, 6).catch(() => null);
     }
     if (!scList || scList.length === 0) return null;
@@ -462,7 +527,7 @@ async function resolveDirectMirrorOnDevice(
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "soundcloud", hasPersianScript),
       }))
-      .filter((entry) => entry.score >= 65)
+      .filter((entry) => entry.score >= 77)
       .sort((a, b) => b.score - a.score);
 
     if (matchedSc.length === 0 && hasPersianScript) {
@@ -470,7 +535,8 @@ async function resolveDirectMirrorOnDevice(
         scList.filter((cand) => Boolean(cand.pageUrl)),
         track.title,
         track.durationSec,
-      ).map((cand) => ({ cand, score: 50 }));
+        cleanArtist,
+      ).map((cand) => ({ cand, score: 80 }));
     }
     for (const entry of matchedSc.slice(0, 3)) {
       const cand = entry.cand;
@@ -497,7 +563,7 @@ async function resolveDirectMirrorOnDevice(
     if (!ytList || ytList.length === 0) {
       ytList = await searchYouTubeDirect(`${baseQuery} audio`.trim(), 8).catch(() => null);
     }
-    if ((!ytList || ytList.length === 0) && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+    if ((!ytList || ytList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       ytList = await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null);
     }
     if (!ytList || ytList.length === 0) return null;
@@ -511,13 +577,13 @@ async function resolveDirectMirrorOnDevice(
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "youtube", hasPersianScript),
       }))
-      .filter((entry) => entry.score >= 65)
+      .filter((entry) => entry.score >= 77)
       .sort((a, b) => b.score - a.score);
 
     if (matchedYt.length === 0 && hasPersianScript) {
-      matchedYt = pickCrossScriptMirrorCandidates(validYt, track.title, track.durationSec).map((cand) => ({
+      matchedYt = pickCrossScriptMirrorCandidates(validYt, track.title, track.durationSec, cleanArtist).map((cand) => ({
         cand,
-        score: 50,
+        score: 80,
       }));
     }
     if (matchedYt.length === 0) return null;
@@ -551,14 +617,14 @@ async function resolveDirectMirrorOnDevice(
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript),
       }))
-      .filter((entry) => entry.score >= 65)
+      .filter((entry) => entry.score >= 77)
       .sort((a, b) => b.score - a.score);
 
     let orderedDirect = scoredDirect;
     if (orderedDirect.length === 0) {
-      orderedDirect = pickCrossScriptMirrorCandidates(portalList, track.title, track.durationSec).map((cand) => ({
+      orderedDirect = pickCrossScriptMirrorCandidates(portalList, track.title, track.durationSec, cleanArtist).map((cand) => ({
         cand,
-        score: 50,
+        score: 80,
       }));
     }
     for (const entry of orderedDirect.slice(0, 3)) {
@@ -1053,19 +1119,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const track = currentTrackRef.current;
     if (!track) return;
     try {
-      localStorage.setItem(
-        "soundify_player_state",
-        JSON.stringify({
-          track,
-          queue: queueRef.current,
-          volume: volumeRef.current,
-          muted: mutedRef.current,
-          repeat: repeatRef.current,
-          shuffle: shuffleRef.current,
-          playbackContextId: playbackContextIdRef.current,
-          currentTime: typeof timeOverride === "number" ? timeOverride : currentTimeRef.current,
-        }),
-      );
+      const payloadJson = JSON.stringify({
+        updatedAt: Date.now(),
+        track,
+        queue: queueRef.current,
+        volume: volumeRef.current,
+        muted: mutedRef.current,
+        repeat: repeatRef.current,
+        shuffle: shuffleRef.current,
+        playbackContextId: playbackContextIdRef.current,
+        currentTime: typeof timeOverride === "number" ? timeOverride : currentTimeRef.current,
+      });
+      localStorage.setItem("soundify_player_state", payloadJson);
+      if (isNativeAudioAvailable()) {
+        void nativeAudioSaveSnapshot(payloadJson);
+      }
     } catch {}
   }, []);
 
@@ -2926,9 +2994,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     isPlayingRef.current = false;
     setIsBuffering(false);
     isBufferingRef.current = false;
+    savePlayerState(currentTimeRef.current);
     broadcastLeaderState();
     broadcastCurrentState();
-  }, [broadcastCurrentState, broadcastLeaderState]);
+  }, [broadcastCurrentState, broadcastLeaderState, savePlayerState]);
 
   const pauseActivePlaybackRef = useRef(pauseActivePlayback);
   useEffect(() => {
@@ -3032,6 +3101,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTimeRef.current = startSec;
         lastAdvancingPlaybackPosRef.current = startSec;
         lastValidProgressRef.current = { trackId: normalizedTrack.id, sec: startSec };
+        lastSavedStateTimeRef.current = startSec;
+        savePlayerState(startSec);
         networkInterruptedResumeRef.current = null;
         setCurrentTime(startSec);
         durationRef.current = normalizedTrack.durationSec || 0;
@@ -3265,7 +3336,65 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (isStalePlay()) return;
           }
 
-          const isExplicitDirectUrl = Boolean(ytId) || Boolean(directAudioSource);
+          const isExplicitSoundCloudUrl = Boolean(
+            canonical && (canonical.includes("soundcloud.com/") || canonical.includes("api.soundcloud.com/tracks/")),
+          );
+          const isExplicitPortalUrl = Boolean(trackToPlay.source === "direct" && canonical && /^https?:\/\//i.test(canonical));
+          const isExplicitDirectUrl =
+            Boolean(ytId) || isExplicitSoundCloudUrl || isExplicitPortalUrl || Boolean(directAudioSource);
+
+          if (
+            !directAudioSource &&
+            !isExplicitDirectUrl &&
+            (trackToPlay.source === "spotify" || trackToPlay.source === "apple" || trackToPlay.source === "deezer")
+          ) {
+            if (!directAllowed) {
+              directAllowed = await verifyGlobalSearchAccessFromServer(() => api.me()).catch(() => false);
+            }
+            if (isStalePlay()) return;
+            if (directAllowed) {
+              try {
+                const spotifyResolved = await Promise.race([
+                  resolveSpotifyTrackStream(trackToPlay),
+                  new Promise<Track | null>((resolve) => setTimeout(() => resolve(null), 5500)),
+                ]);
+                if (isStalePlay()) return;
+                if (spotifyResolved) {
+                  trackToPlay = spotifyResolved;
+                  const spUrl = spotifyResolved.audioUrl || spotifyResolved.pageUrl || "";
+                  const spYtId = extractYouTubeIdClient(spUrl);
+                  if (spYtId) {
+                    const directYt = await resolveYouTubeStreamDirect(spYtId).catch(() => null);
+                    if (isStalePlay()) return;
+                    if (directYt?.url) {
+                      directAudioSource = directYt.url;
+                      directStreamMeta = { userAgent: directYt.userAgent, mimeType: directYt.mimeType };
+                    }
+                  } else if (spUrl.includes("soundcloud.com/") || spUrl.includes("api.soundcloud.com/tracks/")) {
+                    const directSc = await resolveSoundCloudStreamDirect(spUrl).catch(() => null);
+                    if (isStalePlay()) return;
+                    if (directSc?.url) {
+                      directAudioSource = directSc.url;
+                      directStreamMeta = {
+                        userAgent: directSc.userAgent,
+                        mimeType: directSc.mimeType,
+                        protocol: directSc.protocol,
+                      };
+                    }
+                  } else if (
+                    spotifyResolved.audioUrl &&
+                    /^https?:\/\//i.test(spotifyResolved.audioUrl) &&
+                    !spotifyResolved.audioUrl.includes("/api/stream/external") &&
+                    !spotifyResolved.audioUrl.includes("fallback-preview.mp3")
+                  ) {
+                    directAudioSource = spotifyResolved.audioUrl;
+                  }
+                }
+              } catch {}
+              if (isStalePlay()) return;
+            }
+          }
+
           if (!directAudioSource && !isExplicitDirectUrl) {
             try {
               if (!directAllowed) {
@@ -3294,53 +3423,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } catch {}
-          }
-
-          if (
-            !directAudioSource &&
-            directAllowed &&
-            !ytId &&
-            (trackToPlay.source === "spotify" || trackToPlay.source === "apple" || trackToPlay.source === "deezer")
-          ) {
-            try {
-              const spotifyResolved = await Promise.race([
-                resolveSpotifyTrackStream(trackToPlay),
-                new Promise<Track | null>((resolve) => setTimeout(() => resolve(null), 5500)),
-              ]);
-              if (isStalePlay()) return;
-              if (spotifyResolved) {
-                trackToPlay = spotifyResolved;
-                const spUrl = spotifyResolved.audioUrl || spotifyResolved.pageUrl || "";
-                const spYtId = extractYouTubeIdClient(spUrl);
-                if (spYtId) {
-                  const directYt = await resolveYouTubeStreamDirect(spYtId).catch(() => null);
-                  if (isStalePlay()) return;
-                  if (directYt?.url) {
-                    directAudioSource = directYt.url;
-                    directStreamMeta = { userAgent: directYt.userAgent, mimeType: directYt.mimeType };
-                  }
-                } else if (spUrl.includes("soundcloud.com/") || spUrl.includes("api.soundcloud.com/tracks/")) {
-                  const directSc = await resolveSoundCloudStreamDirect(spUrl).catch(() => null);
-                  if (isStalePlay()) return;
-                  if (directSc?.url) {
-                    directAudioSource = directSc.url;
-                    directStreamMeta = {
-                      userAgent: directSc.userAgent,
-                      mimeType: directSc.mimeType,
-                      protocol: directSc.protocol,
-                    };
-                  }
-                } else if (
-                  spotifyResolved.audioUrl &&
-                  /^https?:\/\//i.test(spotifyResolved.audioUrl) &&
-                  !spotifyResolved.audioUrl.includes("/api/stream/external") &&
-                  !spotifyResolved.audioUrl.includes("fallback-preview.mp3")
-                ) {
-                  directAudioSource = spotifyResolved.audioUrl;
-                }
-              }
-            } catch {}
-            if (isStalePlay()) return;
           }
 
           if (!directAudioSource && directAllowed) {
@@ -3742,6 +3824,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentTrack(trackToPlay);
       setCurrentTime(startSec);
       setDuration(trackToPlay.durationSec || track.durationSec || 0);
+      lastSavedStateTimeRef.current = startSec;
+      savePlayerState(startSec);
 
       const targetAbsSrc = getResolvedSourceUrl(audioSource);
       if (!willUseNativeStream) {
@@ -3802,7 +3886,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, initAudioGraph, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, sendRemoteCommand, setActiveDeviceId, shouldActAsRemoteController, t],
+    [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, initAudioGraph, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, sendRemoteCommand, setActiveDeviceId, shouldActAsRemoteController, t],
   );
 
   useEffect(() => {
@@ -4191,7 +4275,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!nativeAudioActiveRef.current) {
-        ensureAudioPrepared(curr);
+        ensureAudioPrepared(curr, resumeOffset);
       }
       if (lyricsRef.current.length === 0) {
         void loadLyricsForTrack(curr.id, false);
@@ -4262,10 +4346,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       isPlayingRef.current = false;
       setIsBuffering(false);
       isBufferingRef.current = false;
+      savePlayerState(pauseSec);
       broadcastLeaderState();
       broadcastCurrentState();
     }
-  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, ensureAudioPrepared, getTabId, initAudioGraph, loadLyricsForTrack, playTrack, sendRemoteCommand, shouldActAsRemoteController]);
+  }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, claimThisDevice, deviceId, ensureAudioPrepared, getTabId, initAudioGraph, loadLyricsForTrack, playTrack, savePlayerState, sendRemoteCommand, shouldActAsRemoteController]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -4311,6 +4396,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setCurrentTime(clamped);
+      lastSavedStateTimeRef.current = clamped;
+      savePlayerState(clamped);
       if (!nativeAudioActiveRef.current) {
         void updateAndroidPlaybackState({
           isPlaying: isPlayingRef.current,
@@ -4330,7 +4417,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [broadcastCurrentState, ensureAudioPrepared, getTabId, sendRemoteCommand, shouldActAsRemoteController],
+    [broadcastCurrentState, ensureAudioPrepared, getTabId, savePlayerState, sendRemoteCommand, shouldActAsRemoteController],
   );
 
   const setVolume = useCallback(
@@ -4990,13 +5077,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [loadLyricsForTrack, resetLyricsForTrackSwitch],
   );
 
-  // Immediate state restoration on mount (so refreshed page has track, dock, and audio prepared immediately)
+  // Immediate state restoration on mount (so refreshed or force-closed page has latest track, position, and queue immediately)
   useEffect(() => {
     const timer = setTimeout(() => {
+      let localUpdatedAt = 0;
       try {
         const saved = localStorage.getItem("soundify_player_state");
         if (saved) {
           const parsed = JSON.parse(saved);
+          localUpdatedAt = typeof parsed?.updatedAt === "number" ? parsed.updatedAt : 0;
           if (parsed.track && !currentTrackRef.current) {
             currentTrackRef.current = parsed.track;
             setCurrentTrack(parsed.track);
@@ -5005,6 +5094,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
             if (typeof parsed.currentTime === "number" && parsed.currentTime > 0) {
               currentTimeRef.current = parsed.currentTime;
+              lastValidProgressRef.current = { trackId: parsed.track.id, sec: parsed.currentTime };
               setCurrentTime(parsed.currentTime);
             }
 
@@ -5051,18 +5141,131 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (isNativeAudioAvailable()) {
         const mountSyncSeq = playRequestIdRef.current;
-        void nativeAudioGetState()
-          .then((st) => {
+        void Promise.all([nativeAudioGetState(), nativeAudioGetLastSnapshot()])
+          .then(([st, snap]) => {
             if (playRequestIdRef.current !== mountSyncSeq) return;
             if (st && st.active) {
               hydrateFromNativeAudioState(st);
+              return;
+            }
+            if (!snap || localSessionStartedRef.current) return;
+
+            let bestTrack: Track | null = currentTrackRef.current;
+            let bestQueue: Track[] = queueRef.current;
+            let bestTime = currentTimeRef.current || 0;
+            let clientTs = localUpdatedAt;
+
+            const nativeClientTs = typeof snap.clientUpdatedAt === "number" ? snap.clientUpdatedAt : 0;
+            if (snap.clientSnapshotJson && nativeClientTs > localUpdatedAt) {
+              try {
+                const parsedNative = JSON.parse(snap.clientSnapshotJson);
+                if (parsedNative?.track) {
+                  bestTrack = parsedNative.track;
+                  clientTs = nativeClientTs;
+                  if (typeof parsedNative.currentTime === "number" && parsedNative.currentTime >= 0) {
+                    bestTime = parsedNative.currentTime;
+                  }
+                  if (Array.isArray(parsedNative.queue) && parsedNative.queue.length > 0) {
+                    bestQueue = parsedNative.queue;
+                  }
+                  if (typeof parsedNative.volume === "number") {
+                    volumeRef.current = parsedNative.volume;
+                    setVolumeState(parsedNative.volume);
+                  }
+                  const nRepeat = parseRepeatMode(parsedNative.repeat);
+                  if (nRepeat) {
+                    repeatRef.current = nRepeat;
+                    setRepeat(nRepeat);
+                  }
+                  if (typeof parsedNative.shuffle === "boolean") {
+                    shuffleRef.current = parsedNative.shuffle;
+                    setShuffle(parsedNative.shuffle);
+                  }
+                  if (typeof parsedNative.playbackContextId === "string") {
+                    playbackContextIdRef.current = parsedNative.playbackContextId || null;
+                    setPlaybackContextId(parsedNative.playbackContextId || null);
+                  }
+                }
+              } catch {}
+            }
+
+            const liveId = typeof snap.liveTrackId === "string" ? snap.liveTrackId.trim() : "";
+            const liveTs = typeof snap.liveUpdatedAt === "number" ? snap.liveUpdatedAt : 0;
+            const livePos =
+              typeof snap.livePositionSec === "number" && Number.isFinite(snap.livePositionSec) && snap.livePositionSec >= 0
+                ? snap.livePositionSec
+                : 0;
+            if (liveId && liveTs >= clientTs - 2500) {
+              if (bestTrack && bestTrack.id === liveId) {
+                if (livePos > 0.5) {
+                  bestTime = livePos;
+                }
+              } else {
+                const liveMatch =
+                  bestQueue.find((t) => t.id === liveId) ||
+                  externalTracksCache.get(liveId) ||
+                  findTrackInAutoCatalogCache(liveId) ||
+                  (snap.liveTitle
+                    ? ({
+                        id: liveId,
+                        title: snap.liveTitle,
+                        titleFa: snap.liveTitle,
+                        artistId: "native-artist",
+                        artistName: snap.liveArtist || "",
+                        artistNameFa: snap.liveArtist || "",
+                        artistAvatarColor: "#4F46E5",
+                        album: "",
+                        albumFa: "",
+                        genre: "",
+                        mood: "",
+                        durationSec:
+                          typeof snap.liveDurationSec === "number" && snap.liveDurationSec > 0
+                            ? Math.round(snap.liveDurationSec)
+                            : 0,
+                        coverUrl: snap.liveCoverUrl || "",
+                        audioUrl: "",
+                        accentColor: "#4F46E5",
+                        waveform: [],
+                        hasLyrics: false,
+                        lyricsSource: "none",
+                        playsCount: 0,
+                        likesCount: 0,
+                        repostsCount: 0,
+                        likedByMe: false,
+                        repostedByMe: false,
+                        createdAt: new Date().toISOString(),
+                        qualityLabel: "Native",
+                      } as Track)
+                    : null);
+                if (liveMatch) {
+                  bestTrack = liveMatch;
+                  bestTime = livePos;
+                }
+              }
+            }
+
+            if (bestTrack && (!currentTrackRef.current || bestTrack.id !== currentTrackRef.current.id || Math.abs(bestTime - currentTimeRef.current) > 1.5)) {
+              currentTrackRef.current = bestTrack;
+              setCurrentTrack(bestTrack);
+              durationRef.current = bestTrack.durationSec || 0;
+              setDuration(bestTrack.durationSec || 0);
+              currentTimeRef.current = bestTime;
+              lastValidProgressRef.current = { trackId: bestTrack.id, sec: bestTime };
+              setCurrentTime(bestTime);
+              if (bestQueue.length > 0) {
+                queueRef.current = bestQueue;
+                setQueue(bestQueue);
+              }
+              ensureAudioPrepared(bestTrack, bestTime);
+              void loadLyricsForTrack(bestTrack.id, false);
+              savePlayerState(bestTime);
             }
           })
           .catch(() => {});
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [ensureAudioPrepared, hydrateFromNativeAudioState, loadLyricsForTrack]);
+  }, [ensureAudioPrepared, hydrateFromNativeAudioState, loadLyricsForTrack, savePlayerState]);
 
   // Listen for account reset on logout / token wipe to prevent leftover playback state
   useEffect(() => {
@@ -6154,8 +6357,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // Throttle localStorage updates to at most once every 5 seconds
-      if (Math.abs(playbackPos - lastSavedStateTimeRef.current) >= 5) {
+      // Throttle player state persistence updates to every 2 seconds
+      if (Math.abs(playbackPos - lastSavedStateTimeRef.current) >= 2) {
         lastSavedStateTimeRef.current = playbackPos;
         savePlayerState(playbackPos);
       }
@@ -6589,7 +6792,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     audio.addEventListener("error", onError);
 
     const unsubApp = subscribeToAppState((inFg) => {
-      if (!inFg) return;
+      if (!inFg) {
+        savePlayerState(currentTimeRef.current);
+        return;
+      }
       if (isNativeAudioAvailable()) {
         const syncSeq = playRequestIdRef.current;
         void nativeAudioGetState().then((st) => {
@@ -6614,10 +6820,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    const onPageHideOrVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        savePlayerState(currentTimeRef.current);
+      }
+    };
+    window.addEventListener("pagehide", onPageHideOrVisibility);
+    document.addEventListener("visibilitychange", onPageHideOrVisibility);
+
     return () => {
       // NOTE: Do not call audio.pause() here so soft client-side navigation
       // never stops playback!
       unsubApp();
+      window.removeEventListener("pagehide", onPageHideOrVisibility);
+      document.removeEventListener("visibilitychange", onPageHideOrVisibility);
       if (stallProbeTimerRef.current) {
         clearTimeout(stallProbeTimerRef.current);
         stallProbeTimerRef.current = null;
@@ -7165,7 +7381,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (inForeground) {
           setCurrentTime(stablePos);
         }
-        if (Math.abs(stablePos - lastSavedStateTimeRef.current) >= 5) {
+        if (Math.abs(stablePos - lastSavedStateTimeRef.current) >= 2) {
           lastSavedStateTimeRef.current = stablePos;
           savePlayerState(stablePos);
           if (curr && !userPausedIntentRef.current) {

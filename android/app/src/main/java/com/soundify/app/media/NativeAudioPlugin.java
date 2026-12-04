@@ -664,4 +664,18 @@ public class NativeAudioPlugin extends Plugin {
         ret.put("bandsDb", arr);
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void saveLastPlaybackSnapshot(PluginCall call) {
+        String stateJson = call.getString("stateJson", "");
+        if (stateJson != null && !stateJson.isEmpty()) {
+            SoundifyMediaService.saveClientSnapshotJson(getContext(), stateJson);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getLastPlaybackSnapshot(PluginCall call) {
+        call.resolve(SoundifyMediaService.getLastPlaybackSnapshot(getContext()));
+    }
 }

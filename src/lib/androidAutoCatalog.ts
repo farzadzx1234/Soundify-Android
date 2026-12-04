@@ -55,17 +55,37 @@ const registeredTrackLookup = new Map<string, Track>();
 let debounceTimer: number | null = null;
 let lastDispatchedHash = "";
 
-function normalizeAutoCoverUrl(rawCover?: string): string {
-  if (!rawCover) return "";
+function extractYouTubeVideoIdForCover(track?: { id?: string; pageUrl?: string }): string | null {
+  const candidates = [track?.pageUrl, track?.id];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== "string") continue;
+    const s = raw.trim();
+    const watchMatch = s.match(/(?:youtube\.com\/watch\?.*?\bv=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/embed\/)([A-Za-z0-9_-]{11})/);
+    if (watchMatch?.[1]) return watchMatch[1];
+    const prefixMatch = s.match(/^(?:yt|youtube)[_:-]([A-Za-z0-9_-]{11})$/i);
+    if (prefixMatch?.[1]) return prefixMatch[1];
+  }
+  return null;
+}
+
+function normalizeAutoCoverUrl(
+  rawCover?: string,
+  track?: { id?: string; pageUrl?: string },
+): string {
+  const ytFallbackId = extractYouTubeVideoIdForCover(track);
+  const ytFallbackUrl = ytFallbackId ? `https://i.ytimg.com/vi/${ytFallbackId}/hqdefault.jpg` : "";
+  if (!rawCover) return ytFallbackUrl;
   const trimmed = rawCover.trim();
-  if (!trimmed || trimmed.startsWith("blob:") || trimmed.startsWith("data:")) return "";
+  if (!trimmed || trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
+    return ytFallbackUrl;
+  }
   try {
     const resolved = resolveMediaUrl(trimmed);
     if (resolved && (resolved.startsWith("https://") || resolved.startsWith("http://"))) {
       return resolved;
     }
   } catch {}
-  return "";
+  return ytFallbackUrl;
 }
 
 function toAutoTrackEntry(track: {
@@ -87,7 +107,7 @@ function toAutoTrackEntry(track: {
     artist: track.artistName || "Soundify",
     artistFa: track.artistNameFa || undefined,
     album: track.album || undefined,
-    coverUrl: normalizeAutoCoverUrl(track.coverUrl) || undefined,
+    coverUrl: normalizeAutoCoverUrl(track.coverUrl, { id: track.id, pageUrl: track.pageUrl }) || undefined,
     durationSec: typeof track.durationSec === "number" && track.durationSec > 0 ? Math.round(track.durationSec) : undefined,
     pageUrl: track.pageUrl || undefined,
   };
@@ -197,21 +217,54 @@ export function buildAndroidAutoCatalogPayload(options?: {
   const lang = options?.lang || detectCurrentAppLang();
   const profile = getListeningProfile();
 
+  const customPls = getCustomPlaylists();
+  const findBestCoverAndPage = (trackId: string, preferred?: string, preferredPage?: string) => {
+    const cleanPref =
+      preferred && !preferred.startsWith("blob:") && !preferred.startsWith("data:") ? preferred : "";
+    const reg = registeredTrackLookup.get(trackId);
+    let playlistMatch: Track | undefined;
+    if (!cleanPref || !preferredPage) {
+      for (const pl of customPls) {
+        const found = pl.tracks.find((t) => t.id === trackId);
+        if (found) {
+          playlistMatch = found;
+          break;
+        }
+      }
+    }
+    const qMatch = (options?.queue || []).find((t) => t.id === trackId);
+    const resolvedCover =
+      cleanPref ||
+      reg?.coverUrl ||
+      qMatch?.coverUrl ||
+      playlistMatch?.coverUrl ||
+      profile.tracks[trackId]?.trackSnapshot?.coverUrl ||
+      "";
+    const resolvedPage =
+      preferredPage || reg?.pageUrl || qMatch?.pageUrl || playlistMatch?.pageUrl || undefined;
+    return { resolvedCover, resolvedPage };
+  };
+
   const recentEntries = Object.values(profile.tracks)
     .sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0))
     .slice(0, MAX_SECTION_TRACKS)
-    .map((stat) =>
-      toAutoTrackEntry({
+    .map((stat) => {
+      const { resolvedCover, resolvedPage } = findBestCoverAndPage(
+        stat.trackId,
+        stat.coverUrl || stat.trackSnapshot?.coverUrl,
+        stat.trackSnapshot?.pageUrl,
+      );
+      return toAutoTrackEntry({
         id: stat.trackId,
         title: stat.title,
         titleFa: stat.titleFa,
         artistName: stat.artistName,
         artistNameFa: stat.artistNameFa,
-        coverUrl: stat.coverUrl || stat.trackSnapshot?.coverUrl,
+        coverUrl: resolvedCover,
         durationSec: stat.trackSnapshot?.durationSec,
-        pageUrl: stat.trackSnapshot?.pageUrl,
-      }),
-    );
+        pageUrl: resolvedPage,
+      });
+    });
 
   const homeSeed = [
     ...registeredHomeTracks,
@@ -227,20 +280,21 @@ export function buildAndroidAutoCatalogPayload(options?: {
 
   const replaySummary = getReplaySummary("all", undefined, lang);
   const replayEntries = dedupeEntries(
-    replaySummary.topTracks.map((rt) =>
-      toAutoTrackEntry({
+    replaySummary.topTracks.map((rt) => {
+      const { resolvedCover, resolvedPage } = findBestCoverAndPage(rt.trackId, rt.coverUrl);
+      return toAutoTrackEntry({
         id: rt.trackId,
         title: rt.title,
         titleFa: rt.titleFa,
         artistName: rt.artistName,
         artistNameFa: rt.artistNameFa,
-        coverUrl: rt.coverUrl,
-      }),
-    ),
+        coverUrl: resolvedCover,
+        pageUrl: resolvedPage,
+      });
+    }),
     MAX_SECTION_TRACKS,
   );
 
-  const customPls = getCustomPlaylists();
   const mergedPlaylists = [
     ...customPls.map((pl) => ({
       id: pl.id,

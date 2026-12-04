@@ -8,6 +8,8 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -763,6 +765,8 @@ public final class LyricVideoExporter {
         private final Paint cardShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint cardHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint coverShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint barBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint barFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -806,21 +810,25 @@ public final class LyricVideoExporter {
 
             this.logoBitmap = loadLogoBitmap(
                 params.context,
-                isLightMinimal ? "public/images/logo-icon.png" : "public/images/logo-icon-white.png",
-                32
+                "public/images/logo-glyph-white.png",
+                26
             );
 
             if (isLightMinimal) {
                 primaryTextColor = Color.rgb(18, 20, 26);
-                secondaryTextColor = Color.argb(178, 42, 46, 58);
-                barBgPaint.setColor(Color.argb(28, 0, 0, 0));
+                secondaryTextColor = Color.argb(184, 42, 46, 58);
+                barBgPaint.setColor(Color.argb(26, 0, 0, 0));
                 barFillPaint.setColor(Color.rgb(24, 24, 27));
+                logoPaint.setColorFilter(new PorterDuffColorFilter(Color.rgb(22, 24, 31), PorterDuff.Mode.SRC_IN));
             } else {
                 primaryTextColor = Color.WHITE;
                 secondaryTextColor = Color.argb(192, 236, 239, 248);
                 barBgPaint.setColor(Color.argb(46, 255, 255, 255));
                 barFillPaint.setColor(Color.argb(235, 255, 255, 255));
+                logoPaint.setColorFilter(new PorterDuffColorFilter(Color.argb(235, 255, 255, 255), PorterDuff.Mode.SRC_IN));
             }
+            coverShadowPaint.setColor(Color.argb(isLightMinimal ? 40 : 120, 0, 0, 0));
+            coverShadowPaint.setShadowLayer(22f, 0f, 10f, Color.argb(isLightMinimal ? 44 : 135, 0, 0, 0));
 
             titlePaint.setColor(primaryTextColor);
             titlePaint.setTextSize(28f);
@@ -865,13 +873,13 @@ public final class LyricVideoExporter {
                 totalLyricsHeight = 64f;
             }
 
-            float coverSize = 116f;
-            float headerBlockHeight = coverSize + 18f + 34f + 26f;
+            float coverSize = 144f;
+            float headerBlockHeight = coverSize + 18f + 36f + 28f;
             float topGap = 44f;
-            float midGap = 34f;
+            float midGap = 32f;
             float footerGap = 36f;
-            float footerHeight = 64f;
-            float bottomPad = 30f;
+            float footerHeight = 68f;
+            float bottomPad = 28f;
 
             float computedCardH = topGap + headerBlockHeight + midGap + totalLyricsHeight + footerGap + footerHeight + bottomPad;
             float maxCardH = VIDEO_HEIGHT - 180f;
@@ -922,8 +930,8 @@ public final class LyricVideoExporter {
             if (isLightMinimal) {
                 scrimPaint.setShader(new LinearGradient(
                     0, 0, 0, VIDEO_HEIGHT,
-                    Color.argb(212, 245, 245, 247),
-                    Color.argb(236, 232, 234, 240),
+                    Color.argb(230, 248, 248, 251),
+                    Color.argb(242, 238, 240, 246),
                     Shader.TileMode.CLAMP
                 ));
             } else if ("obsidian".equals(theme)) {
@@ -950,19 +958,17 @@ public final class LyricVideoExporter {
             }
             canvas.drawRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT, scrimPaint);
 
-            if (!isLightMinimal) {
-                float orbX = (float) (VIDEO_WIDTH * (0.5 + 0.16 * Math.sin(progress * Math.PI * 2.0)));
-                float orbY = (float) (VIDEO_HEIGHT * (0.34 + 0.08 * Math.cos(progress * Math.PI * 2.0)));
-                glowPaint.setShader(new RadialGradient(
-                    orbX,
-                    orbY,
-                    520f,
-                    Color.argb("vibrant".equals(theme) ? 135 : 86, ar, ag, ab),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP
-                ));
-                canvas.drawRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT, glowPaint);
-            }
+            float orbX = (float) (VIDEO_WIDTH * (0.5 + 0.16 * Math.sin(progress * Math.PI * 2.0)));
+            float orbY = (float) (VIDEO_HEIGHT * (0.34 + 0.08 * Math.cos(progress * Math.PI * 2.0)));
+            glowPaint.setShader(new RadialGradient(
+                orbX,
+                orbY,
+                520f,
+                Color.argb(isLightMinimal ? 26 : ("vibrant".equals(theme) ? 135 : 86), ar, ag, ab),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            ));
+            canvas.drawRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT, glowPaint);
 
             // 3. Tightly-fitted centered Apple Liquid Glass card
             canvas.drawRoundRect(cardRect, 44f, 44f, cardShadowPaint);
@@ -1002,12 +1008,14 @@ public final class LyricVideoExporter {
             float contentLeft = cardRect.left + innerPadX;
             float centerX = VIDEO_WIDTH / 2f;
             float headerTop = cardRect.top + 44f;
-            float coverSize = 116f;
+            float coverSize = 144f;
             float coverLeft = centerX - coverSize / 2f;
+            RectF coverRect = new RectF(coverLeft, headerTop, coverLeft + coverSize, headerTop + coverSize);
+            canvas.drawRoundRect(coverRect, 26f, 26f, coverShadowPaint);
             if (roundedCover != null) {
-                canvas.drawBitmap(roundedCover, null, new RectF(coverLeft, headerTop, coverLeft + coverSize, headerTop + coverSize), bgPaint);
+                canvas.drawBitmap(roundedCover, null, coverRect, bgPaint);
             } else {
-                canvas.drawRoundRect(new RectF(coverLeft, headerTop, coverLeft + coverSize, headerTop + coverSize), 24f, 24f, barBgPaint);
+                canvas.drawRoundRect(coverRect, 26f, 26f, barBgPaint);
             }
 
             float availTitleW = cardWidth - (innerPadX * 2f);
@@ -1024,12 +1032,12 @@ public final class LyricVideoExporter {
                 TextUtils.TruncateAt.END
             ).toString();
             float titleY = headerTop + coverSize + 44f;
-            float artistY = titleY + 30f;
+            float artistY = titleY + 32f;
             canvas.drawText(titleStr, centerX, titleY, titlePaint);
             canvas.drawText(artistStr, centerX, artistY, artistPaint);
 
             // 5. Center Karaoke-Focused Lyrics with Crisp 220ms Glow & Center Scale Transition
-            float yCursor = headerTop + coverSize + 112f;
+            float yCursor = headerTop + coverSize + 114f;
             float lyricsMaxY = cardRect.bottom - 104f;
             List<StoryLyricLine> lines = params.lines;
             if (lines != null && !measuredBlocks.isEmpty()) {
@@ -1100,16 +1108,19 @@ public final class LyricVideoExporter {
             float fillRight = barLeft + (float) Math.max(0.015, Math.min(1.0, progress)) * barW;
             canvas.drawRoundRect(new RectF(barLeft, footerBarY, fillRight, footerBarY + 3.5f), 2f, 2f, barFillPaint);
 
-            float brandTop = cardRect.bottom - 64f;
+            float brandTop = cardRect.bottom - 58f;
             float wordW = brandPaint.measureText("Soundify");
             float logoW = logoBitmap != null ? logoBitmap.getWidth() : 0f;
+            float logoH = logoBitmap != null ? logoBitmap.getHeight() : 26f;
             float logoGap = logoBitmap != null ? 10f : 0f;
             float brandStartX = centerX - (logoW + logoGap + wordW) / 2f;
             if (logoBitmap != null) {
-                canvas.drawBitmap(logoBitmap, brandStartX, brandTop, bgPaint);
+                canvas.drawBitmap(logoBitmap, brandStartX, brandTop, logoPaint);
             }
-            brandPaint.setAlpha(isLightMinimal ? 210 : 215);
-            canvas.drawText("Soundify", brandStartX + logoW + logoGap, brandTop + 23f, brandPaint);
+            Paint.FontMetrics bfm = brandPaint.getFontMetrics();
+            float brandBaselineY = brandTop + (logoH / 2f) - ((bfm.ascent + bfm.descent) / 2f);
+            brandPaint.setColor(isLightMinimal ? Color.rgb(22, 24, 31) : Color.argb(228, 245, 247, 252));
+            canvas.drawText("Soundify", brandStartX + logoW + logoGap, brandBaselineY, brandPaint);
         }
 
         private static Typeface loadCustomTypeface(Context ctx, String assetPath) {

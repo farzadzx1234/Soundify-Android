@@ -104,10 +104,11 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.3";
-    private static final String APP_VERSION_HEADER = "1.2.3";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.4";
+    private static final String APP_VERSION_HEADER = "1.2.4";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
+    private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
     private static final int NOTIFICATION_ID = 2001;
     private static final String WAKE_LOCK_TAG = "Soundify:MediaPlaybackWakeLock";
     private static final String WIFI_LOCK_TAG = "Soundify:MediaPlaybackWifiLock";
@@ -158,6 +159,103 @@ public class SoundifyMediaService extends Service {
     private volatile String nativeLyricsFetchingTrackId = "";
     private long lastCarLyricPushElapsedMs = 0L;
     private long lastBluetoothCheckElapsedMs = 0L;
+    private long lastLiveSnapshotCommitElapsedMs = 0L;
+
+    public static void saveClientSnapshotJson(Context ctx, String stateJson) {
+        if (ctx == null || stateJson == null || stateJson.isEmpty()) return;
+        try {
+            ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE)
+                .edit()
+                .putString("client_snapshot_json", stateJson)
+                .putLong("client_updated_at", System.currentTimeMillis())
+                .commit();
+        } catch (Throwable ignored) {}
+    }
+
+    public static void saveLivePositionSnapshot(
+        Context ctx,
+        String trackId,
+        String title,
+        String artist,
+        String coverUrl,
+        double positionSec,
+        double durationSec
+    ) {
+        if (ctx == null || trackId == null || trackId.trim().isEmpty()) return;
+        try {
+            double safePos = Double.isFinite(positionSec) && positionSec >= 0.0 ? positionSec : 0.0;
+            double safeDur = Double.isFinite(durationSec) && durationSec > 0.0 ? durationSec : 0.0;
+            ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE)
+                .edit()
+                .putString("live_track_id", trackId.trim())
+                .putString("live_title", title != null ? title : "")
+                .putString("live_artist", artist != null ? artist : "")
+                .putString("live_cover_url", coverUrl != null ? coverUrl : "")
+                .putFloat("live_position_sec", (float) safePos)
+                .putFloat("live_duration_sec", (float) safeDur)
+                .putLong("live_updated_at", System.currentTimeMillis())
+                .commit();
+        } catch (Throwable ignored) {}
+    }
+
+    public static JSObject getLastPlaybackSnapshot(Context ctx) {
+        JSObject ret = new JSObject();
+        if (ctx == null) {
+            ret.put("clientSnapshotJson", "");
+            ret.put("clientUpdatedAt", 0L);
+            ret.put("liveTrackId", "");
+            ret.put("liveUpdatedAt", 0L);
+            return ret;
+        }
+        try {
+            android.content.SharedPreferences prefs = ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE);
+            ret.put("clientSnapshotJson", prefs.getString("client_snapshot_json", ""));
+            ret.put("clientUpdatedAt", prefs.getLong("client_updated_at", 0L));
+            ret.put("liveTrackId", prefs.getString("live_track_id", ""));
+            ret.put("liveTitle", prefs.getString("live_title", ""));
+            ret.put("liveArtist", prefs.getString("live_artist", ""));
+            ret.put("liveCoverUrl", prefs.getString("live_cover_url", ""));
+            ret.put("livePositionSec", (double) prefs.getFloat("live_position_sec", 0f));
+            ret.put("liveDurationSec", (double) prefs.getFloat("live_duration_sec", 0f));
+            ret.put("liveUpdatedAt", prefs.getLong("live_updated_at", 0L));
+        } catch (Throwable ignored) {
+            ret.put("clientSnapshotJson", "");
+            ret.put("clientUpdatedAt", 0L);
+            ret.put("liveTrackId", "");
+            ret.put("liveUpdatedAt", 0L);
+        }
+        return ret;
+    }
+
+    private void persistLiveSnapshotIfDue(boolean forceImmediate) {
+        String safeTrack = currentTrackId != null ? currentTrackId.trim() : "";
+        if (safeTrack.isEmpty()) return;
+        long nowMs = SystemClock.elapsedRealtime();
+        if (!forceImmediate && (nowMs - lastLiveSnapshotCommitElapsedMs) < 2000L) {
+            return;
+        }
+        lastLiveSnapshotCommitElapsedMs = nowMs;
+        double posToSave = currentPositionSec;
+        if (nativeAudioActive && nativePlayer != null && !isSwitchingNativeTrack) {
+            try {
+                long pMs = nativePlayer.getCurrentPosition();
+                if (pMs > 0L) {
+                    posToSave = pMs / 1000.0;
+                } else if (lastKnownGoodTrackId != null && safeTrack.equals(lastKnownGoodTrackId) && lastKnownGoodPositionMs > 500L) {
+                    posToSave = lastKnownGoodPositionMs / 1000.0;
+                }
+            } catch (Throwable ignored) {}
+        }
+        saveLivePositionSnapshot(
+            this,
+            safeTrack,
+            currentTitle,
+            currentArtist,
+            currentCoverUrl,
+            posToSave,
+            currentDurationSec
+        );
+    }
     private boolean cachedBluetoothConnected = false;
     private boolean playbackStateForceNext = true;
     private boolean lastPushedPlaybackPlaying = false;
@@ -539,6 +637,7 @@ public class SoundifyMediaService extends Service {
                     (quickRemSec <= 25.0) ||
                     (currentDurationSec <= 0.0 && currentPositionSec >= 8.0);
                 applyPlaybackState();
+                persistLiveSnapshotIfDue(false);
                 if (screenInteractive || transitionImminent || (nowMs - lastNativeBridgeStateEmitMs) >= 2000L) {
                     emitNativeState("state", null);
                 }
@@ -1427,7 +1526,14 @@ public class SoundifyMediaService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        persistLiveSnapshotIfDue(true);
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
+        persistLiveSnapshotIfDue(true);
         instance = null;
         mainHandler.removeCallbacks(nativeProgressTicker);
         mainHandler.removeCallbacks(crossfadeTicker);
@@ -3297,6 +3403,7 @@ public class SoundifyMediaService extends Service {
             }
             acquireWakeLock();
             ensureForegroundNotification();
+            persistLiveSnapshotIfDue(true);
             emitNativeState("buffering", null);
         });
     }
@@ -3636,6 +3743,7 @@ public class SoundifyMediaService extends Service {
         isCrossfading = true;
         mainHandler.removeCallbacks(crossfadeTicker);
         mainHandler.post(crossfadeTicker);
+        persistLiveSnapshotIfDue(true);
         emitNativeState("crossfadeStarted", null);
     }
 
@@ -3854,6 +3962,7 @@ public class SoundifyMediaService extends Service {
             }
             releaseWakeLock();
             updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
+            persistLiveSnapshotIfDue(true);
             if (nativeAudioActive) {
                 emitNativeState("state", null);
             }
@@ -4369,9 +4478,11 @@ public class SoundifyMediaService extends Service {
                 }
                 currentPositionSec = safePos;
                 updatePlaybackState(nativePlayer.isPlaying(), safePos, currentDurationSec, currentPlaybackRate);
+                persistLiveSnapshotIfDue(true);
                 emitNativeState("state", null);
             } else {
                 currentPositionSec = safePos;
+                persistLiveSnapshotIfDue(true);
             }
         });
     }

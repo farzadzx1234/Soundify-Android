@@ -484,7 +484,7 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
                 }
             }
         }
-        return drawableResourceUri(R.drawable.ic_auto_music_note);
+        return drawableResourceUri(R.drawable.auto_cover_placeholder);
     }
 
     private void prefetchArtworkToCache(
@@ -502,7 +502,11 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
             if (token != null && !token.isEmpty() && coverUrl.contains("soundify")) {
                 conn.setRequestProperty("Authorization", "Bearer " + token);
             }
-            conn.setRequestProperty("User-Agent", "SoundifyAndroidAuto/1.2.3");
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            );
+            conn.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,*/*");
             try {
                 conn.connect();
                 if (conn.getResponseCode() == 200) {
@@ -539,19 +543,25 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
                             bmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
                         }
                         bmp.recycle();
-                        if (notifyParentId != null && mediaLibrarySession != null) {
-                            mainHandler.post(() -> {
-                                try {
-                                    if (mediaLibrarySession != null) {
-                                        mediaLibrarySession.notifyChildrenChanged(
-                                            notifyParentId,
-                                            32,
-                                            new LibraryParams.Builder().build()
-                                        );
+                        mainHandler.post(() -> {
+                            try {
+                                if (mediaLibrarySession != null) {
+                                    LibraryParams emptyParams = new LibraryParams.Builder().build();
+                                    if (notifyParentId != null) {
+                                        mediaLibrarySession.notifyChildrenChanged(notifyParentId, 32, emptyParams);
                                     }
-                                } catch (Throwable ignored) {}
-                            });
-                        }
+                                    if (!NODE_HOME.equals(notifyParentId)) {
+                                        mediaLibrarySession.notifyChildrenChanged(NODE_HOME, 32, emptyParams);
+                                    }
+                                    if (!NODE_QUEUE.equals(notifyParentId)) {
+                                        mediaLibrarySession.notifyChildrenChanged(NODE_QUEUE, 32, emptyParams);
+                                    }
+                                }
+                                if (bridgePlayer != null) {
+                                    bridgePlayer.refreshFromService();
+                                }
+                            } catch (Throwable ignored) {}
+                        });
                         return;
                     }
                 }
@@ -679,7 +689,7 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
                 artUri = exposeLocalFileForCar(coverFile);
             }
             if (artUri == null) {
-                artUri = drawableResourceUri(R.drawable.ic_auto_music_note);
+                artUri = drawableResourceUri(R.drawable.auto_cover_placeholder);
             }
             out.add(buildPlayableItem("offline:" + trackId, title, artist, artUri, Uri.fromFile(f), groupTitle));
         }
@@ -721,7 +731,7 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
                 long albumId = c.getLong(albumCol);
                 Uri artUri = albumId > 0
                     ? ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
-                    : drawableResourceUri(R.drawable.ic_auto_music_note);
+                    : drawableResourceUri(R.drawable.auto_cover_placeholder);
                 out.add(buildPlayableItem(
                     "local:" + audioUri.toString(),
                     title != null && !title.isEmpty() ? title : "Track",

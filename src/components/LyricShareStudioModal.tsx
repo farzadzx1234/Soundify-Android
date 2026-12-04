@@ -476,10 +476,10 @@ function LyricShareStudioModalContent({
               }`}
             >
               <img
-                src={isMinimalTheme ? "/images/logo-icon.png" : "/images/logo-icon-white.png"}
+                src="/images/logo-glyph-white.png"
                 alt=""
                 aria-hidden="true"
-                className="h-3.5 w-3.5 rounded-sm object-contain"
+                className={`h-3.5 w-3.5 object-contain ${isMinimalTheme ? "brightness-0 opacity-85" : ""}`}
               />
               <span>Soundify</span>
               <span className="opacity-45">•</span>

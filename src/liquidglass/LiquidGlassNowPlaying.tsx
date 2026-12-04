@@ -592,6 +592,7 @@ export function LiquidGlassNowPlaying() {
     likesCount: number;
   } | null>(null);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [radioJustStarted, setRadioJustStarted] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
@@ -612,6 +613,7 @@ export function LiquidGlassNowPlaying() {
   const sheetWaapiRef = useRef<Animation | null>(null);
   const lastDragYRef = useRef(0);
   const shareTimerRef = useRef<number | null>(null);
+  const radioTimerRef = useRef<number | null>(null);
   const touchStartY = useRef(0);
   const touchStartX = useRef(0);
   const touchStartTimeRef = useRef(0);
@@ -729,13 +731,27 @@ export function LiquidGlassNowPlaying() {
       setMobileTab("queue");
     } else {
       setDesktopTab("lyrics");
-      setMobileTab("hero");
+      if (mobileTab === "queue") {
+        setMobileTab("hero");
+      }
     }
   }
+
+  const triggerQueueRadio = useCallback(async () => {
+    if (!currentTrack || radioLoading) return;
+    void triggerHapticFeedback("selection");
+    await startSongRadio(currentTrack);
+    setRadioJustStarted(true);
+    if (radioTimerRef.current) window.clearTimeout(radioTimerRef.current);
+    radioTimerRef.current = window.setTimeout(() => {
+      setRadioJustStarted(false);
+    }, 3500);
+  }, [currentTrack, radioLoading, startSongRadio]);
 
   useEffect(() => {
     return () => {
       if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
+      if (radioTimerRef.current) window.clearTimeout(radioTimerRef.current);
       stopSheetSpring();
     };
   }, [stopSheetSpring]);
@@ -1075,8 +1091,12 @@ export function LiquidGlassNowPlaying() {
     currentTrack.id.startsWith("device-");
 
   const hasGenuineAlbum = isGenuineAlbumLabel(album);
+  const isRadioActive = Boolean(playbackContextId?.startsWith("radio:")) || radioJustStarted;
 
   const playingFromLabel = (() => {
+    if (playbackContextId?.startsWith("radio:")) {
+      return lang === "fa" ? `رادیوی ${title}` : `${title} Radio`;
+    }
     if (playbackContextId === "downloads") {
       return lang === "fa" ? "در حال پخش از دانلودها" : "Playing from Downloads";
     }
@@ -2147,21 +2167,7 @@ export function LiquidGlassNowPlaying() {
                       </LiquidGlassTransportButton>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      {lyrics.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void triggerHapticFeedback("tap");
-                            window.dispatchEvent(new CustomEvent("soundify-open-lyric-studio"));
-                          }}
-                          aria-label={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
-                          title={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
-                          className="sf-lg-control-btn h-10 w-10 rounded-xl text-white/75 hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                        >
-                          <ShareNetworkIcon size={19} weight="bold" aria-hidden="true" />
-                        </button>
-                      )}
+                    <div className="flex items-center">
                       <button
                         type="button"
                         onClick={() => {
@@ -2230,50 +2236,73 @@ export function LiquidGlassNowPlaying() {
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setContextMenuOpen(true)}
-                    aria-label="Track options"
-                    className="sf-lg-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={radioLoading}
+                      aria-pressed={isRadioActive}
+                      onClick={() => {
+                        void triggerQueueRadio();
+                      }}
+                      className={`sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                        isRadioActive && !radioLoading
+                          ? "bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
+                          : "bg-white/14 hover:bg-white/22 border-white/15 text-white"
+                      }`}
+                    >
+                      {isRadioActive && !radioLoading ? (
+                        <CheckIcon size={13} weight="bold" aria-hidden="true" />
+                      ) : (
+                        <BroadcastIcon
+                          size={14}
+                          weight="bold"
+                          className={radioLoading ? "animate-pulse" : undefined}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="whitespace-nowrap">
+                        {radioLoading
+                          ? (lang === "fa" ? "در حال ساخت..." : "Starting...")
+                          : isRadioActive
+                            ? (lang === "fa" ? "رادیو فعال" : "Radio On")
+                            : (lang === "fa" ? "شروع رادیو" : "Start Radio")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setContextMenuOpen(true)}
+                      aria-label="Track options"
+                      className="sf-lg-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <h3 className="text-lg font-extrabold text-white">
-                      {lang === "fa" ? "صف پخش" : "Queue"}
-                    </h3>
-                    <span className="text-xs font-medium text-white/60 tabular-nums">
-                      {queue.length} {t("tracksCount")}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={radioLoading}
-                    onClick={() => {
-                      void triggerHapticFeedback("selection");
-                      void startSongRadio(currentTrack);
-                    }}
-                    className="sf-lg-control-btn inline-flex items-center gap-1.5 rounded-full bg-white/14 hover:bg-white/22 border border-white/15 px-3 py-1.5 text-[11.5px] font-bold text-white transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    <BroadcastIcon size={14} weight="bold" aria-hidden="true" />
-                    <span>{radioLoading ? (lang === "fa" ? "در حال ساخت..." : "Starting...") : lang === "fa" ? "شروع رادیو" : "Start Radio"}</span>
-                  </button>
+                <div className="flex items-baseline gap-2 pb-1 shrink-0 min-w-0">
+                  <h3 className="text-lg font-extrabold text-white">
+                    {lang === "fa" ? "صف پخش" : "Queue"}
+                  </h3>
+                  <span className="text-xs font-medium text-white/60 tabular-nums">
+                    {queue.length} {t("tracksCount")}
+                  </span>
                 </div>
                 <p className="text-xs font-medium text-white/60 pb-2 truncate shrink-0">
-                  {hasGenuineAlbum
+                  {isRadioActive
                     ? lang === "fa"
-                      ? `ادامه از: ${album}`
-                      : `Next from: ${album}`
-                    : isLocalOrDownloaded
+                      ? `رادیوی «${title}» فعال است (${queue.length} آهنگ در صف)`
+                      : `${title} Radio is active (${queue.length} tracks in queue)`
+                    : hasGenuineAlbum
                       ? lang === "fa"
-                        ? "ادامه از: دانلودها"
-                        : "Next from: Downloads"
-                      : lang === "fa"
-                        ? "قطعات بعدی صف"
-                        : "Up Next"}
+                        ? `ادامه از: ${album}`
+                        : `Next from: ${album}`
+                      : isLocalOrDownloaded
+                        ? lang === "fa"
+                          ? "ادامه از: دانلودها"
+                          : "Next from: Downloads"
+                        : lang === "fa"
+                          ? "قطعات بعدی صف"
+                          : "Up Next"}
                 </p>
 
                 <LiquidGlassQueueList

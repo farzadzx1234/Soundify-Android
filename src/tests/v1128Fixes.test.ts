@@ -190,7 +190,8 @@ describe("v1.1.28 regression fixes: auto-pause root cause, 4-platform links & do
   it("PlayerContext rescues encrypted SoundCloud & supports Apple Music alongside Spotify", () => {
     const playerSrc = fs.readFileSync(path.resolve(process.cwd(), "src/context/PlayerContext.tsx"), "utf8");
     expect(playerSrc).toContain('resolvedNext.source === "apple"');
-    expect(playerSrc).toContain("const isExplicitDirectUrl = Boolean(ytId) || Boolean(directAudioSource);");
+    expect(playerSrc).toContain("const isExplicitSoundCloudUrl =");
+    expect(playerSrc).toContain("const isExplicitDirectUrl =");
     expect(playerSrc).toContain("resolveYouTubeStreamDirect(skipYtId, true)");
     expect(playerSrc).toContain("if (state.active && (state.isPlaying || state.isBuffering || state.trackId))");
     expect(playerSrc).toContain("nativeAudioGetState()");

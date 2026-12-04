@@ -151,7 +151,7 @@ export function isMatchingExternalFallback(
     Number.isFinite(candidateDurationSec) &&
     targetDurationSec > 20 &&
     candidateDurationSec > 20 &&
-    Math.abs(targetDurationSec - candidateDurationSec) > 30
+    Math.abs(targetDurationSec - candidateDurationSec) > 20
   ) {
     return false;
   }

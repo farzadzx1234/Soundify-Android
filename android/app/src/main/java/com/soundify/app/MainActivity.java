@@ -82,6 +82,10 @@ public class MainActivity extends BridgeActivity {
         try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
+                try {
+                    WebSettings settings = wv.getSettings();
+                    settings.setOffscreenPreRaster(false);
+                } catch (Exception ignored) {}
                 wv.post(() -> {
                     try {
                         wv.evaluateJavascript("if (typeof window !== 'undefined' && window.__soundifySetBackground) { window.__soundifySetBackground(true); }", null);
@@ -97,6 +101,9 @@ public class MainActivity extends BridgeActivity {
         try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
+                try {
+                    wv.getSettings().setOffscreenPreRaster(true);
+                } catch (Exception ignored) {}
                 wv.post(() -> {
                     try {
                         wv.evaluateJavascript("if (typeof window !== 'undefined' && window.__soundifySetBackground) { window.__soundifySetBackground(false); }", null);
@@ -254,7 +261,7 @@ public class MainActivity extends BridgeActivity {
             }
         }
 
-        // Enable Hardware Acceleration and request highest available refresh rate (90Hz / 120Hz)
+        // Enable Hardware Acceleration and request highest native-resolution refresh rate (90Hz / 120Hz / 144Hz)
         try {
             getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -263,11 +270,16 @@ public class MainActivity extends BridgeActivity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 Display display = getDisplay();
                 if (display != null) {
+                    Display.Mode curMode = display.getMode();
                     Display.Mode[] modes = display.getSupportedModes();
                     Display.Mode bestMode = null;
-                    float maxRate = 60.0f;
+                    float maxRate = curMode != null ? curMode.getRefreshRate() : 60.0f;
                     for (Display.Mode mode : modes) {
-                        if (mode.getRefreshRate() > maxRate) {
+                        boolean sameRes = curMode == null || (
+                            mode.getPhysicalWidth() == curMode.getPhysicalWidth()
+                            && mode.getPhysicalHeight() == curMode.getPhysicalHeight()
+                        );
+                        if (sameRes && mode.getRefreshRate() > maxRate) {
                             maxRate = mode.getRefreshRate();
                             bestMode = mode;
                         }
@@ -282,11 +294,16 @@ public class MainActivity extends BridgeActivity {
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 Display display = getWindowManager().getDefaultDisplay();
                 if (display != null) {
+                    Display.Mode curMode = display.getMode();
                     Display.Mode[] modes = display.getSupportedModes();
                     Display.Mode bestMode = null;
-                    float maxRate = 60.0f;
+                    float maxRate = curMode != null ? curMode.getRefreshRate() : 60.0f;
                     for (Display.Mode mode : modes) {
-                        if (mode.getRefreshRate() > maxRate) {
+                        boolean sameRes = curMode == null || (
+                            mode.getPhysicalWidth() == curMode.getPhysicalWidth()
+                            && mode.getPhysicalHeight() == curMode.getPhysicalHeight()
+                        );
+                        if (sameRes && mode.getRefreshRate() > maxRate) {
                             maxRate = mode.getRefreshRate();
                             bestMode = mode;
                         }
@@ -347,8 +364,8 @@ public class MainActivity extends BridgeActivity {
 
                 webView.setLayerType(android.view.View.LAYER_TYPE_NONE, null);
                 WebSettings settings = webView.getSettings();
-                // Thermal & memory optimization: disable offscreen pre-rasterization to prevent GPU overheating during background playback
-                settings.setOffscreenPreRaster(false);
+                // Pre-rasterize offscreen Chromium tiles in foreground so 120Hz/144Hz flick-scrolling never stutters; disabled in onPause()
+                settings.setOffscreenPreRaster(true);
                 // Allow background autoplay between queue transitions without user gesture
                 settings.setMediaPlaybackRequiresUserGesture(false);
                 // Disable direct file access and content scheme access (OWASP MASVS / MSTG-PLATFORM-05)

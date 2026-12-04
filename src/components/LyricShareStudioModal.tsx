@@ -27,6 +27,7 @@ import {
 } from "@/lib/lyricStoryRenderer";
 import {
   exportNativeLyricVideo,
+  fetchNativeImageAsDataUrl,
   getCachedLocalDeviceCoverDataUrl,
   saveNativeStoryImage,
   shareNativeMediaFile,
@@ -229,10 +230,20 @@ function LyricShareStudioModalContent({
     setErrorMsg(null);
     setExportedResult(null);
     try {
+      let coverForCanvas = resolvedCover || track.coverUrl;
+      if (isAndroidNative() && (!coverForCanvas || !coverForCanvas.startsWith("data:"))) {
+        const nativeCover = await fetchNativeImageAsDataUrl(coverForCanvas, {
+          authToken: getApiToken() || undefined,
+          trackId: track.id,
+        }).catch(() => null);
+        if (nativeCover) {
+          coverForCanvas = nativeCover;
+        }
+      }
       const dataUrl = await renderLyricStoryCardPng({
         title: track.title,
         artist: track.artistName,
-        coverUrl: resolvedCover,
+        coverUrl: coverForCanvas,
         theme,
         lines: selectedLines,
         includeTranslation: includeTranslation && hasTranslations,
@@ -269,6 +280,8 @@ function LyricShareStudioModalContent({
     selectedLines,
     theme,
     track.artistName,
+    track.coverUrl,
+    track.id,
     track.title,
   ]);
 
@@ -424,8 +437,8 @@ function LyricShareStudioModalContent({
               </button>
             )}
 
-            <div className="relative z-10 flex flex-col items-center text-center mb-3">
-              <div className="h-11 w-11 rounded-xl overflow-hidden shadow-md border border-white/15 mb-1.5">
+            <div className="relative z-10 flex flex-col items-center text-center mb-2.5">
+              <div className="h-12 w-12 rounded-xl overflow-hidden shadow-md border border-black/10 dark:border-white/20 mb-1.5">
                 <OptimizedTrackImage
                   src={resolvedCover}
                   trackId={track.id}
@@ -441,6 +454,18 @@ function LyricShareStudioModalContent({
               </div>
               <div dir="auto" className="text-[11px] opacity-65 truncate max-w-full">
                 {track.artistName}
+              </div>
+              {/* Sculpted EQ wave divider */}
+              <div className="flex items-center justify-center gap-2 mt-2 w-full" aria-hidden="true">
+                <span className={`h-px w-12 bg-gradient-to-r from-transparent ${isMinimalTheme ? "to-black/15" : "to-white/25"}`} />
+                <span className="inline-flex items-center gap-[2px]">
+                  <span className={`w-[2px] h-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
+                  <span className={`w-[2px] h-2.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
+                  <span className={`w-[2px] h-3.5 rounded-full ${isMinimalTheme ? "bg-zinc-900/80" : "bg-white/90"}`} />
+                  <span className={`w-[2px] h-2.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
+                  <span className={`w-[2px] h-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-700/70" : "bg-white/75"}`} />
+                </span>
+                <span className={`h-px w-12 bg-gradient-to-l from-transparent ${isMinimalTheme ? "to-black/15" : "to-white/25"}`} />
               </div>
             </div>
 
@@ -470,10 +495,15 @@ function LyricShareStudioModalContent({
               )}
             </div>
 
+            {/* Unified Slim Progress Bar + Playhead Dot */}
+            <div className="relative z-10 mt-3 mx-auto w-[72%] h-[3px] rounded-full bg-black/10 dark:bg-white/15 flex items-center" aria-hidden="true">
+              <div className={`h-full w-[42%] rounded-full relative ${isMinimalTheme ? "bg-zinc-900" : "bg-white"}`}>
+                <span className={`absolute end-0 top-1/2 -translate-y-1/2 h-1.5 w-1.5 rounded-full ${isMinimalTheme ? "bg-zinc-900" : "bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)]"}`} />
+              </div>
+            </div>
+
             <div
-              className={`relative z-10 mt-3 pt-2 border-t flex items-center justify-center gap-2 text-[10.5px] font-semibold opacity-75 ${
-                isMinimalTheme ? "border-black/10" : "border-white/12"
-              }`}
+              className="relative z-10 mt-2.5 flex items-center justify-center gap-2 text-[10.5px] font-semibold opacity-75"
             >
               <img
                 src="/images/logo-glyph-white.png"

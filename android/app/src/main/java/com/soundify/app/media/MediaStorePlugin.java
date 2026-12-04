@@ -2156,14 +2156,14 @@ public class MediaStorePlugin extends Plugin {
                             ? resolvedUa
                             : (isExternal
                                 ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                                : "SoundifyAndroid/1.2.4");
+                                : "SoundifyAndroid/1.2.5");
                         if (isLikelyHlsUrl(trimmed)) {
                             downloadHlsAudioPlaylistToFile(
                                 trimmed,
                                 tempDownloadedAudio,
                                 ua,
                                 authToken,
-                                "1.2.4",
+                                "1.2.5",
                                 "",
                                 new AtomicBoolean(false),
                                 ""
@@ -2248,6 +2248,130 @@ public class MediaStorePlugin extends Plugin {
                 }
             }
         });
+    }
+
+    @PluginMethod
+    public void fetchImageAsDataUrl(PluginCall call) {
+        final Context ctx = getContext();
+        final String rawUrl = call.getString("url", "");
+        final String authToken = call.getString("authToken", "");
+        final String trackId = call.getString("trackId", "");
+        if (ctx == null) {
+            JSObject empty = new JSObject();
+            empty.put("dataUrl", "");
+            call.resolve(empty);
+            return;
+        }
+        ioExecutor.execute(() -> {
+            String resultDataUrl = "";
+            try {
+                byte[] rawBytes = null;
+                if (trackId != null && !trackId.trim().isEmpty()) {
+                    String safeId = sanitizeIdForFile(trackId);
+                    File offlineCover = new File(new File(ctx.getFilesDir(), "soundify_offline"), safeId + ".jpg");
+                    if (offlineCover.exists() && offlineCover.isFile() && offlineCover.length() > 128L) {
+                        rawBytes = readSmallFileBytes(offlineCover, 6 * 1024 * 1024);
+                    }
+                    if (rawBytes == null) {
+                        File autoCover = new File(new File(ctx.getCacheDir(), "auto_covers"), safeId + ".jpg");
+                        if (autoCover.exists() && autoCover.isFile() && autoCover.length() > 128L) {
+                            rawBytes = readSmallFileBytes(autoCover, 6 * 1024 * 1024);
+                        }
+                    }
+                }
+
+                String trimmed = rawUrl != null ? rawUrl.trim() : "";
+                if (rawBytes == null && (trimmed.startsWith("http://") || trimmed.startsWith("https://"))) {
+                    HttpURLConnection conn = null;
+                    try {
+                        URL url = new URL(trimmed);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setConnectTimeout(6000);
+                        conn.setReadTimeout(8000);
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                        );
+                        conn.setRequestProperty("Accept", "image/webp,image/jpeg,image/png,*/*");
+                        if (authToken != null && !authToken.isEmpty() && trimmed.contains("soundify")) {
+                            conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                        }
+                        conn.connect();
+                        if (conn.getResponseCode() == 200) {
+                            try (InputStream is = conn.getInputStream();
+                                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                                byte[] buf = new byte[8192];
+                                int n;
+                                int total = 0;
+                                while ((n = is.read(buf)) > 0 && total < 6 * 1024 * 1024) {
+                                    bos.write(buf, 0, n);
+                                    total += n;
+                                }
+                                rawBytes = bos.toByteArray();
+                            }
+                        }
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                } else if (rawBytes == null && trimmed.startsWith("content://")) {
+                    try (InputStream is = ctx.getContentResolver().openInputStream(Uri.parse(trimmed));
+                         ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                        if (is != null) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            int total = 0;
+                            while ((n = is.read(buf)) > 0 && total < 6 * 1024 * 1024) {
+                                bos.write(buf, 0, n);
+                                total += n;
+                            }
+                            rawBytes = bos.toByteArray();
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                if (rawBytes != null && rawBytes.length > 64) {
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, bounds);
+                    int sample = 1;
+                    int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                    while (maxDim / sample > 720) {
+                        sample *= 2;
+                    }
+                    BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+                    decodeOpts.inSampleSize = Math.max(1, sample);
+                    Bitmap bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, decodeOpts);
+                    if (bmp != null) {
+                        ByteArrayOutputStream jpegOut = new ByteArrayOutputStream();
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, jpegOut);
+                        bmp.recycle();
+                        resultDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP);
+                    }
+                }
+            } catch (Throwable ignored) {}
+
+            JSObject ret = new JSObject();
+            ret.put("dataUrl", resultDataUrl);
+            call.resolve(ret);
+        });
+    }
+
+    private static byte[] readSmallFileBytes(File f, int maxBytes) {
+        if (f == null || !f.exists() || !f.isFile()) return null;
+        try (FileInputStream fis = new FileInputStream(f);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = fis.read(buf)) > 0 && total < maxBytes) {
+                bos.write(buf, 0, n);
+                total += n;
+            }
+            return bos.toByteArray();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     @PluginMethod

@@ -774,6 +774,9 @@ public final class LyricVideoExporter {
         private final TextPaint lyricPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint transPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint brandPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint quotePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint coverBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         private final boolean isLightMinimal;
         private final int primaryTextColor;
@@ -830,6 +833,19 @@ public final class LyricVideoExporter {
             coverShadowPaint.setColor(Color.argb(isLightMinimal ? 40 : 120, 0, 0, 0));
             coverShadowPaint.setShadowLayer(22f, 0f, 10f, Color.argb(isLightMinimal ? 44 : 135, 0, 0, 0));
 
+            coverBorderPaint.setStyle(Paint.Style.STROKE);
+            coverBorderPaint.setStrokeWidth(1.4f);
+            coverBorderPaint.setColor(isLightMinimal ? Color.argb(24, 0, 0, 0) : Color.argb(56, 255, 255, 255));
+
+            wavePaint.setColor(isLightMinimal
+                ? Color.argb(200, coverAccentRgb[0], coverAccentRgb[1], coverAccentRgb[2])
+                : Color.argb(200, 255, 255, 255));
+
+            quotePaint.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            quotePaint.setTextSize(48f);
+            quotePaint.setTextAlign(Paint.Align.CENTER);
+            quotePaint.setColor(isLightMinimal ? Color.argb(22, 18, 20, 26) : Color.argb(22, 255, 255, 255));
+
             titlePaint.setColor(primaryTextColor);
             titlePaint.setTextSize(28f);
             titlePaint.setTypeface(baseBold);
@@ -852,17 +868,19 @@ public final class LyricVideoExporter {
             brandPaint.setTextSize(20f);
             brandPaint.setTypeface(baseBold);
 
-            // Pre-measure every selected lyric block cleanly centered
+            // Pre-measure every selected lyric block cleanly centered with orphan-word balancing
             float totalLyricsHeight = 0f;
             List<StoryLyricLine> lines = params.lines;
             if (lines != null && !lines.isEmpty()) {
                 for (int i = 0; i < lines.size(); i++) {
                     StoryLyricLine line = lines.get(i);
-                    StaticLayout tLayout = buildLayout(line.text, lyricPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
+                    String balancedMain = balanceOrphanLines(line.text, lyricPaint, lyricAreaWidth);
+                    StaticLayout tLayout = buildLayout(balancedMain, lyricPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
 
                     StaticLayout trLayout = null;
                     if (line.translation != null && !line.translation.trim().isEmpty()) {
-                        trLayout = buildLayout(line.translation.trim(), transPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
+                        String balancedTrans = balanceOrphanLines(line.translation.trim(), transPaint, lyricAreaWidth);
+                        trLayout = buildLayout(balancedTrans, transPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
                     }
                     MeasuredLyricBlock blk = new MeasuredLyricBlock(tLayout, trLayout);
                     measuredBlocks.add(blk);
@@ -873,13 +891,14 @@ public final class LyricVideoExporter {
                 totalLyricsHeight = 64f;
             }
 
-            float coverSize = 144f;
-            float headerBlockHeight = coverSize + 18f + 36f + 28f;
+            float coverSize = 148f;
+            float waveDividerH = 28f;
+            float headerBlockHeight = coverSize + 18f + 36f + 28f + waveDividerH;
             float topGap = 44f;
-            float midGap = 32f;
-            float footerGap = 36f;
-            float footerHeight = 68f;
-            float bottomPad = 28f;
+            float midGap = 24f;
+            float footerGap = 34f;
+            float footerHeight = 76f;
+            float bottomPad = 26f;
 
             float computedCardH = topGap + headerBlockHeight + midGap + totalLyricsHeight + footerGap + footerHeight + bottomPad;
             float maxCardH = VIDEO_HEIGHT - 180f;
@@ -958,13 +977,28 @@ public final class LyricVideoExporter {
             }
             canvas.drawRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT, scrimPaint);
 
-            float orbX = (float) (VIDEO_WIDTH * (0.5 + 0.16 * Math.sin(progress * Math.PI * 2.0)));
-            float orbY = (float) (VIDEO_HEIGHT * (0.34 + 0.08 * Math.cos(progress * Math.PI * 2.0)));
+            int ar2 = Math.min(255, ar + 38);
+            int ag2 = Math.min(255, Math.round(ag * 0.88f) + 28);
+            int ab2 = Math.min(255, ab + 54);
+            float orbX = (float) (VIDEO_WIDTH * (0.34 + 0.16 * Math.sin(progress * Math.PI * 2.0)));
+            float orbY = (float) (VIDEO_HEIGHT * (0.30 + 0.08 * Math.cos(progress * Math.PI * 2.0)));
             glowPaint.setShader(new RadialGradient(
                 orbX,
                 orbY,
                 520f,
-                Color.argb(isLightMinimal ? 26 : ("vibrant".equals(theme) ? 135 : 86), ar, ag, ab),
+                Color.argb(isLightMinimal ? 34 : ("vibrant".equals(theme) ? 138 : 92), ar, ag, ab),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            ));
+            canvas.drawRect(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT, glowPaint);
+
+            float orb2X = (float) (VIDEO_WIDTH * (0.72 - 0.14 * Math.sin(progress * Math.PI * 2.0)));
+            float orb2Y = (float) (VIDEO_HEIGHT * (0.68 - 0.06 * Math.cos(progress * Math.PI * 2.0)));
+            glowPaint.setShader(new RadialGradient(
+                orb2X,
+                orb2Y,
+                460f,
+                Color.argb(isLightMinimal ? 24 : ("vibrant".equals(theme) ? 84 : 54), ar2, ag2, ab2),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             ));
@@ -1004,12 +1038,22 @@ public final class LyricVideoExporter {
             canvas.drawRoundRect(cardRect, 44f, 44f, cardPaint);
             canvas.drawRoundRect(cardRect, 44f, 44f, cardHighlightPaint);
 
-            // 4. Centered Editorial Header (Cover + Title + Artist)
+            // 4. Centered Editorial Header (Cover + Halo + Specular Border + Title + Artist + Sculpted EQ Wave Divider)
             float contentLeft = cardRect.left + innerPadX;
             float centerX = VIDEO_WIDTH / 2f;
             float headerTop = cardRect.top + 44f;
-            float coverSize = 144f;
+            float coverSize = 148f;
             float coverLeft = centerX - coverSize / 2f;
+            glowPaint.setShader(new RadialGradient(
+                centerX,
+                headerTop + coverSize / 2f,
+                coverSize * 0.9f,
+                Color.argb(isLightMinimal ? 56 : 108, ar, ag, ab),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            ));
+            canvas.drawCircle(centerX, headerTop + coverSize / 2f, coverSize * 0.9f, glowPaint);
+
             RectF coverRect = new RectF(coverLeft, headerTop, coverLeft + coverSize, headerTop + coverSize);
             canvas.drawRoundRect(coverRect, 26f, 26f, coverShadowPaint);
             if (roundedCover != null) {
@@ -1017,6 +1061,7 @@ public final class LyricVideoExporter {
             } else {
                 canvas.drawRoundRect(coverRect, 26f, 26f, barBgPaint);
             }
+            canvas.drawRoundRect(coverRect, 26f, 26f, coverBorderPaint);
 
             float availTitleW = cardWidth - (innerPadX * 2f);
             String titleStr = TextUtils.ellipsize(
@@ -1031,14 +1076,38 @@ public final class LyricVideoExporter {
                 availTitleW,
                 TextUtils.TruncateAt.END
             ).toString();
-            float titleY = headerTop + coverSize + 44f;
+            float titleY = headerTop + coverSize + 42f;
             float artistY = titleY + 32f;
             canvas.drawText(titleStr, centerX, titleY, titlePaint);
             canvas.drawText(artistStr, centerX, artistY, artistPaint);
 
+            // Sculpted 5-bar EQ divider flanked by soft hairlines
+            float waveY = headerTop + coverSize + 96f;
+            Paint fadeLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fadeLinePaint.setStrokeWidth(1.3f);
+            int lineClr = isLightMinimal ? Color.argb(46, 18, 20, 26) : Color.argb(62, 255, 255, 255);
+            fadeLinePaint.setShader(new LinearGradient(centerX - 160f, waveY, centerX - 32f, waveY, Color.TRANSPARENT, lineClr, Shader.TileMode.CLAMP));
+            canvas.drawLine(centerX - 160f, waveY, centerX - 32f, waveY, fadeLinePaint);
+            fadeLinePaint.setShader(new LinearGradient(centerX + 32f, waveY, centerX + 160f, waveY, lineClr, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+            canvas.drawLine(centerX + 32f, waveY, centerX + 160f, waveY, fadeLinePaint);
+
+            float eqBarW = 3f;
+            float eqBarGap = 3.8f;
+            float[] baseH = new float[]{ 7f, 13f, 18f, 12f, 8f };
+            float eqTotalW = baseH.length * eqBarW + (baseH.length - 1) * eqBarGap;
+            float eqStartX = centerX - eqTotalW / 2f;
+            for (int b = 0; b < baseH.length; b++) {
+                float animScale = (float) (0.72 + 0.36 * Math.abs(Math.sin(progress * Math.PI * 10.0 + b * 1.1)));
+                float bh = baseH[b] * animScale;
+                float bx = eqStartX + b * (eqBarW + eqBarGap);
+                canvas.drawRoundRect(new RectF(bx, waveY - bh / 2f, bx + eqBarW, waveY + bh / 2f), 2f, 2f, wavePaint);
+            }
+
+            canvas.drawText("\u275D", centerX, waveY + 40f, quotePaint);
+
             // 5. Center Karaoke-Focused Lyrics with Crisp 220ms Glow & Center Scale Transition
-            float yCursor = headerTop + coverSize + 114f;
-            float lyricsMaxY = cardRect.bottom - 104f;
+            float yCursor = headerTop + coverSize + 132f;
+            float lyricsMaxY = cardRect.bottom - 108f;
             List<StoryLyricLine> lines = params.lines;
             if (lines != null && !measuredBlocks.isEmpty()) {
                 int activeIdx = 0;
@@ -1099,14 +1168,15 @@ public final class LyricVideoExporter {
                 }
             }
 
-            // 6. Centered Slim Progress Track & Real Soundify Logo Mark
+            // 6. Centered Slim Progress Track + Playhead Dot & Real Soundify Logo Mark
             float barW = cardWidth * 0.72f;
             float barLeft = centerX - barW / 2f;
             float footerBarY = cardRect.bottom - 88f;
             RectF trackBar = new RectF(barLeft, footerBarY, barLeft + barW, footerBarY + 3.5f);
             canvas.drawRoundRect(trackBar, 2f, 2f, barBgPaint);
-            float fillRight = barLeft + (float) Math.max(0.015, Math.min(1.0, progress)) * barW;
+            float fillRight = barLeft + (float) Math.max(0.02, Math.min(1.0, progress)) * barW;
             canvas.drawRoundRect(new RectF(barLeft, footerBarY, fillRight, footerBarY + 3.5f), 2f, 2f, barFillPaint);
+            canvas.drawCircle(fillRight, footerBarY + 1.75f, 4.4f, barFillPaint);
 
             float brandTop = cardRect.bottom - 58f;
             float wordW = brandPaint.measureText("Soundify");
@@ -1176,6 +1246,56 @@ public final class LyricVideoExporter {
             } catch (Throwable ignored) {
                 return new int[]{ 120, 128, 160 };
             }
+        }
+
+        private static String balanceOrphanLines(String rawText, TextPaint paint, float maxWidth) {
+            if (rawText == null) return "";
+            String[] words = rawText.trim().split("\\s+");
+            if (words.length <= 2) return rawText.trim();
+
+            List<List<String>> lines = new ArrayList<>();
+            List<String> current = new ArrayList<>();
+            current.add(words[0]);
+            for (int i = 1; i < words.length; i++) {
+                StringBuilder cand = new StringBuilder();
+                for (String w : current) {
+                    cand.append(w).append(' ');
+                }
+                cand.append(words[i]);
+                if (paint.measureText(cand.toString()) <= maxWidth) {
+                    current.add(words[i]);
+                } else {
+                    lines.add(current);
+                    current = new ArrayList<>();
+                    current.add(words[i]);
+                }
+            }
+            lines.add(current);
+
+            if (lines.size() >= 2) {
+                int lastIdx = lines.size() - 1;
+                List<String> lastLine = lines.get(lastIdx);
+                List<String> prevLine = lines.get(lastIdx - 1);
+                if (lastLine.size() == 1 && prevLine.size() >= 3) {
+                    String moved = prevLine.get(prevLine.size() - 1);
+                    String balancedLast = moved + " " + lastLine.get(0);
+                    if (paint.measureText(balancedLast) <= maxWidth) {
+                        prevLine.remove(prevLine.size() - 1);
+                        lastLine.add(0, moved);
+                    }
+                }
+            }
+
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < lines.size(); i++) {
+                if (i > 0) out.append('\n');
+                List<String> row = lines.get(i);
+                for (int j = 0; j < row.size(); j++) {
+                    if (j > 0) out.append(' ');
+                    out.append(row.get(j));
+                }
+            }
+            return out.toString();
         }
 
         private StaticLayout buildLayout(String text, TextPaint paint, int width, Layout.Alignment align) {

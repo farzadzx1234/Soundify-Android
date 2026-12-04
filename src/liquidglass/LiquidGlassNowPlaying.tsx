@@ -594,8 +594,6 @@ export function LiquidGlassNowPlaying() {
   const [copiedShare, setCopiedShare] = useState(false);
   const [radioJustStarted, setRadioJustStarted] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
-  const [dragY, setDragY] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [artworkDeltaX, setArtworkDeltaX] = useState(0);
   const [isSwipingArtwork, setIsSwipingArtwork] = useState(false);
@@ -607,6 +605,7 @@ export function LiquidGlassNowPlaying() {
 
   const containerRef = useRef<HTMLDialogElement>(null);
   const isClosingRef = useRef(false);
+  const isDraggingRef = useRef(false);
   const sheetPosRef = useRef(0);
   const sheetVelRef = useRef(0);
   const sheetRafRef = useRef<number | null>(null);
@@ -705,7 +704,6 @@ export function LiquidGlassNowPlaying() {
     setPrevExpandedState(expanded);
     if (expanded) {
       setIsClosing(false);
-      setDragY(0);
       setContextMenuOpen(false);
       setContextMenuPage("main");
       setSongInfoOpen(false);
@@ -762,6 +760,8 @@ export function LiquidGlassNowPlaying() {
     const dialog = containerRef.current;
     if (!expanded || !hasCurrentTrack || !dialog) return;
     isClosingRef.current = false;
+    isDraggingRef.current = false;
+    delete dialog.dataset.sheetDragging;
     if (!dialog.open) {
       try {
         dialog.showModal();
@@ -825,7 +825,10 @@ export function LiquidGlassNowPlaying() {
       isClosingRef.current = true;
       void triggerHapticFeedback("dismiss");
       setContextMenuOpen(false);
-      setIsDragging(false);
+      isDraggingRef.current = false;
+      if (containerRef.current) {
+        delete containerRef.current.dataset.sheetDragging;
+      }
       setIsClosing(true);
       const initialVelPxPerSec = typeof initialVelOrEvent === "number" ? initialVelOrEvent : 0;
       const travel = typeof window !== "undefined" ? Math.max(window.innerHeight, 640) : 800;
@@ -848,7 +851,6 @@ export function LiquidGlassNowPlaying() {
             setIsLyricsFullscreen(false);
             setExpanded(false);
             setIsClosing(false);
-            setDragY(0);
             lastDragYRef.current = 0;
           };
           return;
@@ -859,7 +861,6 @@ export function LiquidGlassNowPlaying() {
         setIsLyricsFullscreen(false);
         setExpanded(false);
         setIsClosing(false);
-        setDragY(0);
         lastDragYRef.current = 0;
       });
     },
@@ -898,24 +899,27 @@ export function LiquidGlassNowPlaying() {
     touchStartTimeRef.current = Date.now();
     handleDraggedRef.current = false;
     lastDragYRef.current = 0;
-    setIsDragging(true);
+    isDraggingRef.current = true;
+    if (containerRef.current) {
+      containerRef.current.dataset.sheetDragging = "true";
+    }
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDragging) return;
+    if (!isDraggingRef.current) return;
     if (e.touches.length !== 1) {
-      setIsDragging(false);
+      isDraggingRef.current = false;
+      if (containerRef.current) delete containerRef.current.dataset.sheetDragging;
       lastDragYRef.current = 0;
-      setDragY(0);
       runSheetSpring(0, 0);
       return;
     }
     const deltaY = e.touches[0].clientY - touchStartY.current;
     const deltaX = e.touches[0].clientX - touchStartX.current;
     if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10 && !handleDraggedRef.current) {
-      setIsDragging(false);
+      isDraggingRef.current = false;
+      if (containerRef.current) delete containerRef.current.dataset.sheetDragging;
       lastDragYRef.current = 0;
-      setDragY(0);
       runSheetSpring(0, 0);
       return;
     }
@@ -933,8 +937,9 @@ export function LiquidGlassNowPlaying() {
   };
 
   const handleTouchEnd = () => {
-    if (!isDragging) return;
-    setIsDragging(false);
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+    if (containerRef.current) delete containerRef.current.dataset.sheetDragging;
     const currentDrag = lastDragYRef.current;
     const dt = Math.max(1, Date.now() - touchStartTimeRef.current);
     const vY = calculateVelocity(currentDrag, dt); // px/ms
@@ -943,7 +948,6 @@ export function LiquidGlassNowPlaying() {
       dismissWithPhysics(vY * 1000);
     } else {
       lastDragYRef.current = 0;
-      setDragY(0);
       runSheetSpring(0, vY * 1000);
     }
   };
@@ -1157,17 +1161,14 @@ export function LiquidGlassNowPlaying() {
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={() => {
-        setIsDragging(false);
+        isDraggingRef.current = false;
+        if (containerRef.current) delete containerRef.current.dataset.sheetDragging;
         lastDragYRef.current = 0;
-        setDragY(0);
         runSheetSpring(0, 0);
       }}
       className={`dark fixed inset-0 z-50 m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#0d0d10] text-white overflow-hidden flex flex-col will-change-transform outline-none focus:outline-none ${
         isClosing ? "pointer-events-none" : ""
       }`}
-      style={{
-        "--sf-lg-drag-y": `${dragY}px`,
-      } as React.CSSProperties}
     >
       {/* Dynamic Atmospheric Artwork Backdrop (offline-safe via OptimizedTrackImage) */}
       <div

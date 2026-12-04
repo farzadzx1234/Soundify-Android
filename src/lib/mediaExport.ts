@@ -132,6 +132,11 @@ function getMediaStorePluginNative(): {
     base64DataUrl: string;
     fileName: string;
   }) => Promise<{ success?: boolean; filePath?: string; contentUri?: string }>;
+  fetchImageAsDataUrl?: (options: {
+    url?: string;
+    authToken?: string;
+    trackId?: string;
+  }) => Promise<{ dataUrl?: string }>;
   shareMediaFile?: (options: {
     filePath: string;
     mimeType: string;
@@ -847,6 +852,24 @@ export async function exportNativeLyricVideo(
     gallerySaved: Boolean(res?.gallerySaved),
     hasAudio: Boolean(res?.hasAudio),
   };
+}
+
+export async function fetchNativeImageAsDataUrl(
+  url?: string,
+  options?: { authToken?: string; trackId?: string },
+): Promise<string | null> {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.fetchImageAsDataUrl) return null;
+  try {
+    const res = await plugin.fetchImageAsDataUrl({
+      url: url || "",
+      authToken: options?.authToken || "",
+      trackId: options?.trackId || "",
+    });
+    return res?.dataUrl && res.dataUrl.startsWith("data:") ? res.dataUrl : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function saveNativeStoryImage(

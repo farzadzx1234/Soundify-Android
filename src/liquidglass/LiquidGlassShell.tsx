@@ -19,10 +19,12 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { AppLaunchSplash } from "@/components/AppLaunchSplash";
+import { AudioEffectsSheet } from "@/components/AudioEffectsSheet";
 import { DevicePickerPopover } from "@/components/DevicePickerPopover";
 import { Button, SearchField } from "@/components/GlassControls";
 import { InstallPwaButton } from "@/components/InstallPwaButton";
 import { PlaylistPickerSheet } from "@/components/PlaylistPickerSheet";
+import { ReplayModal } from "@/components/ReplayModal";
 import {
   PrimaryTabsHost,
   navigatePrimaryOrFallback,
@@ -441,7 +443,11 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
                   onClick={(e) => {
                     void triggerHapticFeedback("selection");
                     if (active && typeof window !== "undefined") {
+                      e.preventDefault();
                       window.scrollTo({ top: 0, behavior: "smooth" });
+                      window.dispatchEvent(
+                        new CustomEvent("soundify-tab-reselect", { detail: { href: item.href } }),
+                      );
                     } else if (!active) {
                       e.preventDefault();
                       const s = stateRef.current;
@@ -1160,6 +1166,8 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
       <LazyAuthDialog />
       <DevicePickerPopover />
       <PlaylistPickerSheet />
+      <AudioEffectsSheet />
+      <ReplayModal />
       <AppUpdateDialog />
       <AppLaunchSplash />
     </div>

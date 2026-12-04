@@ -48,9 +48,16 @@ describe("Module 5: Lyric Story Card PNG & Animated MP4 Video Exporter", () => {
     const modal = readRepoFile("src/components/LyricShareStudioModal.tsx");
     expect(modal).toContain("renderLyricStoryCardPng");
     expect(modal).toContain("exportNativeLyricVideo");
+    expect(modal).toContain("sf-picker-dialog");
+    expect(modal).toContain("showModal()");
 
     const panel = readRepoFile("src/components/LyricsPanel.tsx");
     expect(panel).toContain("LyricShareStudioModal");
     expect(panel).toContain("soundify-open-lyric-studio");
+
+    const lgPlayer = readRepoFile("src/liquidglass/LiquidGlassNowPlaying.tsx");
+    expect(lgPlayer).toContain("VideoCameraIcon");
+    expect(lgPlayer).toContain("soundify-open-lyric-studio");
+    expect(lgPlayer).toContain("startSongRadio");
   });
 });

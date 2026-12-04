@@ -36,8 +36,10 @@ import {
   SpeakerLowIcon,
   SpeakerSlashIcon,
   UserIcon,
+  VideoCameraIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { openAudioEffectsSheet } from "@/lib/audioEffects";
 import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { GlassSegmented } from "@/components/GlassControls";
 import { LyricsPanel } from "@/components/LyricsPanel";
@@ -554,6 +556,8 @@ export function LiquidGlassNowPlaying() {
     adjustLyricsOffset,
     saveLyricsOffset,
     updateTrackInQueue,
+    startSongRadio,
+    radioLoading,
   } = usePlayer();
   const {
     isRemotePlaybackActive,
@@ -1258,6 +1262,21 @@ export function LiquidGlassNowPlaying() {
                     >
                       <MagnifyingGlassIcon size={16} aria-hidden="true" />
                     </button>
+                    {lyrics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerHapticFeedback("tap");
+                          window.dispatchEvent(new CustomEvent("soundify-open-lyric-studio"));
+                        }}
+                        aria-label={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
+                        title={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
+                        className="sf-lg-control-btn h-10 px-3 rounded-full inline-flex items-center justify-center gap-1.5 border border-indigo-300/35 bg-indigo-500/30 hover:bg-indigo-500/40 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <VideoCameraIcon size={16} weight="duotone" aria-hidden="true" />
+                        <span>{lang === "fa" ? "ویدیو لیریک" : "Story"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setLyricsToolsOpen((p) => !p)}
@@ -2006,6 +2025,20 @@ export function LiquidGlassNowPlaying() {
                         )}
                       </button>
                     )}
+                    {lyrics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerHapticFeedback("tap");
+                          window.dispatchEvent(new CustomEvent("soundify-open-lyric-studio"));
+                        }}
+                        aria-label={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
+                        title={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
+                        className="sf-lg-control-btn h-9 w-9 rounded-full bg-indigo-500/35 border border-indigo-300/40 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <VideoCameraIcon size={16} weight="duotone" aria-hidden="true" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setLyricsSearchOpen((p) => !p)}
@@ -2203,13 +2236,27 @@ export function LiquidGlassNowPlaying() {
                   </button>
                 </div>
 
-                <div className="flex items-baseline justify-between pb-1 shrink-0">
-                  <h3 className="text-lg font-extrabold text-white">
-                    {lang === "fa" ? "صف پخش" : "Queue"}
-                  </h3>
-                  <span className="text-xs font-medium text-white/60 tabular-nums">
-                    {queue.length} {t("tracksCount")}
-                  </span>
+                <div className="flex items-center justify-between gap-2 pb-1 shrink-0">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <h3 className="text-lg font-extrabold text-white">
+                      {lang === "fa" ? "صف پخش" : "Queue"}
+                    </h3>
+                    <span className="text-xs font-medium text-white/60 tabular-nums">
+                      {queue.length} {t("tracksCount")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={radioLoading}
+                    onClick={() => {
+                      void triggerHapticFeedback("selection");
+                      void startSongRadio(currentTrack);
+                    }}
+                    className="sf-lg-control-btn inline-flex items-center gap-1.5 rounded-full bg-indigo-500/30 hover:bg-indigo-500/40 border border-indigo-300/35 px-3 py-1.5 text-[11.5px] font-bold text-white transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <BroadcastIcon size={14} weight="bold" aria-hidden="true" />
+                    <span>{radioLoading ? (lang === "fa" ? "در حال ساخت..." : "Starting...") : lang === "fa" ? "شروع رادیو" : "Start Radio"}</span>
+                  </button>
                 </div>
                 <p className="text-xs font-medium text-white/60 pb-2 truncate shrink-0">
                   {hasGenuineAlbum
@@ -2748,6 +2795,55 @@ export function LiquidGlassNowPlaying() {
                   >
                     <ListDashesIcon size={19} aria-hidden="true" />
                     <span>{t("lyricsSources")}</span>
+                  </button>
+
+                  {lyrics.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const alreadyOnLyrics = mobileTab === "lyrics" && !queueOpen;
+                        setContextMenuOpen(false);
+                        setQueueOpen(false);
+                        setMobileTab("lyrics");
+                        setDesktopTab("lyrics");
+                        if (alreadyOnLyrics) {
+                          window.dispatchEvent(new CustomEvent("soundify-open-lyric-studio"));
+                        } else {
+                          window.setTimeout(() => {
+                            window.dispatchEvent(new CustomEvent("soundify-open-lyric-studio"));
+                          }, 120);
+                        }
+                      }}
+                      className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
+                    >
+                      <VideoCameraIcon size={19} weight="duotone" className="text-indigo-300" aria-hidden="true" />
+                      <span>{lang === "fa" ? "ساخت استوری و ویدیو لیریک" : "Lyric Story & Video"}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenuOpen(false);
+                      openAudioEffectsSheet();
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
+                  >
+                    <FadersIcon size={19} className="text-indigo-300" aria-hidden="true" />
+                    <span>{lang === "fa" ? "اکولایزر ۵ بانده و یکسان‌ساز صدا" : "5-Band Equalizer & Loudness"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={radioLoading}
+                    onClick={() => {
+                      setContextMenuOpen(false);
+                      void startSongRadio(currentTrack);
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start disabled:opacity-50"
+                  >
+                    <BroadcastIcon size={19} className="text-emerald-300" aria-hidden="true" />
+                    <span>{lang === "fa" ? "شروع رادیو این آهنگ" : "Start Song Radio"}</span>
                   </button>
 
                   <button

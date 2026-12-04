@@ -44,14 +44,22 @@ describe("Module 4: Built-in 5-Band Equalizer & Smart Loudness Normalization", (
     const sheet = readRepoFile("src/components/AudioEffectsSheet.tsx");
     expect(sheet).toContain("syncSavedAudioEffectsToNative");
     expect(sheet).toContain("saveAndApplyAudioEffectsSettings");
+    expect(sheet).toContain("sf-picker-dialog");
+    expect(sheet).toContain("showModal()");
 
     const appShell = readRepoFile("src/components/AppShell.tsx");
     expect(appShell).toContain("<AudioEffectsSheet />");
+
+    const lgShell = readRepoFile("src/liquidglass/LiquidGlassShell.tsx");
+    expect(lgShell).toContain("<AudioEffectsSheet />");
 
     const settings = readRepoFile("src/app/settings/page.tsx");
     expect(settings).toContain("openAudioEffectsSheet()");
 
     const overlay = readRepoFile("src/components/NowPlayingOverlay.tsx");
     expect(overlay).toContain("openAudioEffectsSheet()");
+
+    const lgPlayer = readRepoFile("src/liquidglass/LiquidGlassNowPlaying.tsx");
+    expect(lgPlayer).toContain("openAudioEffectsSheet()");
   });
 });

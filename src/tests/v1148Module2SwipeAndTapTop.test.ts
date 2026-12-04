@@ -30,6 +30,9 @@ describe("Module 2: Swipe-to-Queue on track rows & Tap-to-Top on active bottom t
     const shell = readRepoFile("src/components/AppShell.tsx");
     expect(shell).toContain("soundify-tab-reselect");
 
+    const lgShell = readRepoFile("src/liquidglass/LiquidGlassShell.tsx");
+    expect(lgShell).toContain("soundify-tab-reselect");
+
     const host = readRepoFile("src/components/PrimaryTabsHost.tsx");
     expect(host).toContain("soundify-tab-reselect");
     expect(host).toContain("window.scrollTo");

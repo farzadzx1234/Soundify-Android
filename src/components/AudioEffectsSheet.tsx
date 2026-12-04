@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowCounterClockwiseIcon,
   FadersIcon,
@@ -87,6 +86,7 @@ export function AudioEffectsSheet() {
   const { lang, dir } = useI18n();
   const isFa = lang === "fa";
 
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<AudioEffectsSettings>(() => ({
     ...DEFAULT_AUDIO_EFFECTS,
@@ -111,6 +111,26 @@ export function AudioEffectsSheet() {
       window.removeEventListener(AUDIO_EFFECTS_OPEN_EVENT, onOpen);
     };
   }, []);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open) {
+      if (!dialog.open) {
+        try {
+          dialog.showModal();
+        } catch {
+          try {
+            dialog.setAttribute("open", "true");
+          } catch {}
+        }
+      }
+    } else if (dialog.open) {
+      try {
+        dialog.close();
+      } catch {}
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -184,21 +204,25 @@ export function AudioEffectsSheet() {
     });
   }, [applyUpdate, settings]);
 
-  if (!open || typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
+  return (
+    <dialog
+      ref={dialogRef}
       dir={dir}
-      className="fixed inset-0 z-[105] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[4px] p-0 sm:p-4"
-      onClick={() => setOpen(false)}
-      role="dialog"
-      aria-modal="true"
+      className="sf-picker-dialog"
       aria-label={isFa ? "اکولایزر و تنظیم صدا" : "Equalizer & Loudness"}
+      onCancel={(e) => {
+        e.preventDefault();
+        setOpen(false);
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) setOpen(false);
+      }}
     >
-      <div
-        className="w-full max-w-[460px] max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/95 dark:bg-[#141418]/95 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
-        onClick={(e) => e.stopPropagation()}
-      >
+      {open && (
+        <div
+          className="sf-picker-sheet w-full max-w-[460px] max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/95 dark:bg-[#141418]/95 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
+          onClick={(e) => e.stopPropagation()}
+        >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
 
         <div className="flex items-center justify-between gap-3 mb-4">
@@ -307,7 +331,7 @@ export function AudioEffectsSheet() {
                   onClick={() => handleSelectPreset(preset)}
                   className={`shrink-0 min-h-[38px] px-3 rounded-full text-[12px] font-semibold transition-all cursor-pointer border ${
                     active
-                      ? "bg-[var(--sf-accent)] text-white border-transparent shadow-sm"
+                      ? "bg-indigo-600 text-white dark:bg-white dark:text-slate-950 border-transparent shadow-sm"
                       : "bg-black/[0.05] dark:bg-white/[0.07] border-black/[0.05] dark:border-white/[0.09] text-[var(--sf-text)] hover:bg-black/[0.09] dark:hover:bg-white/[0.12]"
                   }`}
                 >
@@ -357,8 +381,8 @@ export function AudioEffectsSheet() {
             })}
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+        </div>
+      )}
+    </dialog>
   );
 }

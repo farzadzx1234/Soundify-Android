@@ -140,6 +140,13 @@ describe("Module 6: Soundify Replay (Monthly / Yearly / All-Time Summary)", () =
     const shell = readRepoFile("src/components/AppShell.tsx");
     expect(shell).toContain("<ReplayModal />");
 
+    const lgShell = readRepoFile("src/liquidglass/LiquidGlassShell.tsx");
+    expect(lgShell).toContain("<ReplayModal />");
+
+    const replayModal = readRepoFile("src/components/ReplayModal.tsx");
+    expect(replayModal).toContain("sf-picker-dialog");
+    expect(replayModal).toContain("showModal()");
+
     const library = readRepoFile("src/app/library/page.tsx");
     expect(library).toContain("openReplayModal()");
 

@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircleIcon,
   DownloadSimpleIcon,
@@ -64,6 +63,7 @@ function LyricShareStudioModalContent({
 }: LyricShareStudioModalProps) {
   const { lang, dir } = useI18n();
   const isFa = lang === "fa";
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const [selectedIndices, setSelectedIndices] = useState<number[]>(() => {
     if (!lyrics.length) return [];
@@ -93,6 +93,26 @@ function LyricShareStudioModalContent({
     () => translatedLines.some((line) => Boolean(line && line.trim())),
     [translatedLines],
   );
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      try {
+        dialog.showModal();
+      } catch {
+        try {
+          dialog.setAttribute("open", "true");
+        } catch {}
+      }
+    }
+    return () => {
+      if (dialog?.open) {
+        try {
+          dialog.close();
+        } catch {}
+      }
+    };
+  }, []);
 
   useEffect(() => {
     return registerBackButtonHandler(() => {
@@ -313,17 +333,22 @@ function LyricShareStudioModalContent({
           ? "bg-gradient-to-br from-[#0f172a] via-[#090d1c] to-black text-white border-white/15"
           : "bg-gradient-to-br from-slate-900/95 via-indigo-950/90 to-black text-white border-white/20";
 
-  return createPortal(
-    <div
+  return (
+    <dialog
+      ref={dialogRef}
       dir={dir}
-      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[5px] p-0 sm:p-4"
-      onClick={() => !busyMode && onClose()}
-      role="dialog"
-      aria-modal="true"
+      className="sf-picker-dialog"
       aria-label={isFa ? "استودیو استوری و ویدیو لیریک" : "Lyric Story & Video Studio"}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busyMode) onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dialogRef.current && !busyMode) onClose();
+      }}
     >
       <div
-        className="w-full max-w-[500px] max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#141418]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
+        className="sf-picker-sheet w-full max-w-[500px] max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#141418]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
@@ -595,6 +620,7 @@ function LyricShareStudioModalContent({
           </Button>
           <Button
             variant="filled"
+            tint="#4f46e5"
             disabled={!selectedLines.length || Boolean(busyMode)}
             icon={
               busyMode === "mp4" ? (
@@ -614,7 +640,6 @@ function LyricShareStudioModalContent({
           </Button>
         </div>
       </div>
-    </div>,
-    document.body,
+    </dialog>
   );
 }

@@ -107,9 +107,45 @@ function getMediaStorePluginNative(): {
   cancelAudioDownload?: (options: { trackId: string }) => Promise<{ ok?: boolean }>;
   saveCustomPlaylistsBackup?: (options: { playlistsJson: string }) => Promise<{ ok?: boolean }>;
   getCustomPlaylistsBackup?: () => Promise<{ ok?: boolean; playlistsJson?: string }>;
+  exportLyricVideo?: (options: {
+    trackId?: string;
+    audioUrl?: string;
+    coverUrl?: string;
+    coverBase64?: string;
+    authToken?: string;
+    title: string;
+    artist: string;
+    startMs: number;
+    durationMs: number;
+    theme: string;
+    lyrics: Array<{ timeMs: number; text: string; translation?: string }>;
+    saveToGallery?: boolean;
+  }) => Promise<{
+    success?: boolean;
+    filePath?: string;
+    fileName?: string;
+    contentUri?: string;
+    gallerySaved?: boolean;
+    hasAudio?: boolean;
+  }>;
+  saveImageToGallery?: (options: {
+    base64DataUrl: string;
+    fileName: string;
+  }) => Promise<{ success?: boolean; filePath?: string; contentUri?: string }>;
+  shareMediaFile?: (options: {
+    filePath: string;
+    mimeType: string;
+    title: string;
+  }) => Promise<{ ok?: boolean }>;
   addListener?: (
     eventName: string,
-    listenerFunc: (data: { trackId?: string; progress?: number; bytesDownloaded?: number; totalBytes?: number }) => void,
+    listenerFunc: (data: {
+      trackId?: string;
+      progress?: number;
+      stage?: string;
+      bytesDownloaded?: number;
+      totalBytes?: number;
+    }) => void,
   ) => Promise<{ remove: () => Promise<void> }> | { remove: () => void };
 } | null {
   if (!isAndroidNative()) return null;
@@ -768,5 +804,106 @@ export async function readNativePlaylistsBackupJson(): Promise<string | null> {
     return null;
   } catch {
     return null;
+  }
+}
+
+export interface NativeLyricVideoExportOptions {
+  trackId?: string;
+  audioUrl?: string;
+  coverUrl?: string;
+  coverBase64?: string;
+  authToken?: string;
+  title: string;
+  artist: string;
+  startMs: number;
+  durationMs: number;
+  theme: "glass" | "midnight" | "sunset" | "minimal";
+  lyrics: Array<{ timeMs: number; text: string; translation?: string }>;
+  saveToGallery?: boolean;
+}
+
+export interface NativeLyricVideoExportResult {
+  success: boolean;
+  filePath?: string;
+  fileName?: string;
+  contentUri?: string;
+  gallerySaved?: boolean;
+  hasAudio?: boolean;
+}
+
+export async function exportNativeLyricVideo(
+  options: NativeLyricVideoExportOptions,
+): Promise<NativeLyricVideoExportResult> {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.exportLyricVideo) {
+    throw new Error("Native lyric video exporter requires Android app");
+  }
+  const res = await plugin.exportLyricVideo(options);
+  return {
+    success: Boolean(res?.success),
+    filePath: res?.filePath,
+    fileName: res?.fileName,
+    contentUri: res?.contentUri,
+    gallerySaved: Boolean(res?.gallerySaved),
+    hasAudio: Boolean(res?.hasAudio),
+  };
+}
+
+export async function saveNativeStoryImage(
+  base64DataUrl: string,
+  fileName: string,
+): Promise<{ success: boolean; filePath?: string; contentUri?: string }> {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.saveImageToGallery) {
+    return { success: false };
+  }
+  const res = await plugin.saveImageToGallery({ base64DataUrl, fileName });
+  return {
+    success: Boolean(res?.success),
+    filePath: res?.filePath,
+    contentUri: res?.contentUri,
+  };
+}
+
+export async function shareNativeMediaFile(
+  filePath: string,
+  mimeType: "video/mp4" | "image/png",
+  title: string,
+): Promise<boolean> {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.shareMediaFile) return false;
+  try {
+    const res = await plugin.shareMediaFile({ filePath, mimeType, title });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeLyricVideoProgress(
+  listener: (data: { progress: number; stage?: string }) => void,
+): () => void {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.addListener) return () => {};
+  try {
+    const handlePromise = plugin.addListener("lyricVideoProgress", (ev) => {
+      listener({
+        progress: typeof ev.progress === "number" ? ev.progress : 0,
+        stage: ev.stage,
+      });
+    });
+    return () => {
+      try {
+        if (handlePromise && "then" in handlePromise) {
+          void (handlePromise as Promise<{ remove: () => Promise<void> }>)
+            .then((h) => h.remove())
+            .catch(() => {});
+        } else if (handlePromise && "remove" in handlePromise) {
+          (handlePromise as { remove: () => void }).remove();
+        }
+      } catch {}
+    };
+  } catch {
+    return () => {};
   }
 }

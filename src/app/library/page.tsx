@@ -30,10 +30,12 @@ import {
   SquareIcon,
   SquaresFourIcon,
   TrashIcon,
+  TrophyIcon,
   UserCircleIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { api, getPlaylistDetailHref } from "@/lib/api";
+import { openReplayModal } from "@/lib/listeningPersonalization";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n, type TranslationKey } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -594,28 +596,41 @@ export default function LibraryPage() {
               </p>
             </div>
 
-            {/* Quick Play & Shuffle actions for current section (44pt Apple HIG touch targets) */}
-            {tab !== "playlists" && !isGuestTabLocked && activeTracks.length > 0 && !selectMode && (
-              <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="filled"
-                  onClick={handlePlayAll}
-                  icon={<PlayIcon size={16} weight="fill" aria-hidden="true" />}
-                  className="!min-h-[40px] !px-4 text-xs font-bold"
-                >
-                  {t("playNow")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="glass"
-                  onClick={handleShuffle}
-                  icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
-                  aria-label={t("shuffle")}
-                  className="!min-h-[40px] !w-[40px] !p-0 text-xs font-bold"
-                />
-              </div>
-            )}
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <Button
+                type="button"
+                variant="glass"
+                onClick={() => openReplayModal()}
+                icon={<TrophyIcon size={16} weight="duotone" className="text-amber-500" aria-hidden="true" />}
+                className="sf-lg-pill-glass !min-h-[40px] !px-3.5 text-xs font-bold"
+                title="Soundify Replay"
+              >
+                {lang === "fa" ? "خلاصه گوش‌دادن" : "Replay"}
+              </Button>
+
+              {/* Quick Play & Shuffle actions for current section (44pt Apple HIG touch targets) */}
+              {tab !== "playlists" && !isGuestTabLocked && activeTracks.length > 0 && !selectMode && (
+                <>
+                  <Button
+                    type="button"
+                    variant="filled"
+                    onClick={handlePlayAll}
+                    icon={<PlayIcon size={16} weight="fill" aria-hidden="true" />}
+                    className="!min-h-[40px] !px-4 text-xs font-bold"
+                  >
+                    {t("playNow")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="glass"
+                    onClick={handleShuffle}
+                    icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
+                    aria-label={t("shuffle")}
+                    className="!min-h-[40px] !w-[40px] !p-0 text-xs font-bold"
+                  />
+                </>
+              )}
+            </div>
           </div>
 
           {/* Apple Music / Spotify Filter Chips */}

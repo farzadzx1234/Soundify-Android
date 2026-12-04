@@ -160,6 +160,7 @@ export function recordListeningEvent(track: Track | null | undefined): Listening
 
   profile.totalListens += 1;
   saveListeningProfile(profile);
+  recordReplayPlay(track);
   return profile;
 }
 
@@ -378,3 +379,374 @@ export function buildPersonalizedMixes(
   registerGeneratedMixes(finalMixes);
   return finalMixes;
 }
+
+// ==================== Soundify Replay Analytics Engine ====================
+
+export type ReplayPeriod = "month" | "year" | "all";
+
+export interface ReplayTrackEntry {
+  trackId: string;
+  title: string;
+  titleFa?: string;
+  artistName: string;
+  artistNameFa?: string;
+  canonicalArtistKey: string;
+  coverUrl?: string;
+  accentColor?: string;
+  genre?: string;
+  plays: number;
+  seconds: number;
+}
+
+export interface ReplayArtistEntry {
+  key: string;
+  displayName: string;
+  displayNameFa?: string;
+  coverUrl?: string;
+  plays: number;
+  seconds: number;
+}
+
+export interface ReplayMonthBucket {
+  secondsListened: number;
+  playsCount: number;
+  tracks: Record<string, ReplayTrackEntry>;
+  artists: Record<string, ReplayArtistEntry>;
+  genres: Record<string, number>;
+}
+
+export interface ReplayLogStore {
+  months: Record<string, ReplayMonthBucket>;
+}
+
+export interface ReplaySummary {
+  period: ReplayPeriod;
+  periodLabel: string;
+  monthKey?: string;
+  totalSeconds: number;
+  totalPlays: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  topTracks: ReplayTrackEntry[];
+  topArtists: ReplayArtistEntry[];
+  topGenres: Array<{ genre: string; plays: number }>;
+  estimatedFromLegacy: boolean;
+}
+
+const REPLAY_STORAGE_KEY = "soundify_replay_log_v1";
+export const REPLAY_OPEN_EVENT = "soundify-open-replay";
+
+export function getReplayMonthKey(timestampMs = Date.now()): string {
+  const d = new Date(timestampMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+export function getReplayLogStore(): ReplayLogStore {
+  if (typeof window === "undefined") return { months: {} };
+  try {
+    const raw = window.localStorage.getItem(REPLAY_STORAGE_KEY);
+    if (!raw) return { months: {} };
+    const parsed = JSON.parse(raw) as Partial<ReplayLogStore>;
+    return {
+      months: parsed.months && typeof parsed.months === "object" ? parsed.months : {},
+    };
+  } catch {
+    return { months: {} };
+  }
+}
+
+function saveReplayLogStore(store: ReplayLogStore): void {
+  if (typeof window === "undefined") return;
+  try {
+    const monthKeys = Object.keys(store.months).sort((a, b) => b.localeCompare(a));
+    if (monthKeys.length > 24) {
+      for (const oldKey of monthKeys.slice(24)) {
+        delete store.months[oldKey];
+      }
+    }
+    for (const mk of monthKeys.slice(0, 24)) {
+      const bucket = store.months[mk];
+      if (!bucket) continue;
+      const trackEntries = Object.entries(bucket.tracks);
+      if (trackEntries.length > 120) {
+        trackEntries.sort((a, b) => b[1].seconds - a[1].seconds || b[1].plays - a[1].plays);
+        bucket.tracks = Object.fromEntries(trackEntries.slice(0, 120));
+      }
+    }
+    window.localStorage.setItem(REPLAY_STORAGE_KEY, JSON.stringify(store));
+  } catch {}
+}
+
+function ensureMonthBucket(store: ReplayLogStore, monthKey: string): ReplayMonthBucket {
+  if (!store.months[monthKey]) {
+    store.months[monthKey] = {
+      secondsListened: 0,
+      playsCount: 0,
+      tracks: {},
+      artists: {},
+      genres: {},
+    };
+  }
+  return store.months[monthKey];
+}
+
+export function recordReplayPlay(track: Track, timestampMs = Date.now()): void {
+  if (!track?.id) return;
+  const store = getReplayLogStore();
+  const mk = getReplayMonthKey(timestampMs);
+  const bucket = ensureMonthBucket(store, mk);
+  const artistInfo = extractTrueArtist(track);
+  const aKey =
+    artistInfo.canonicalKey && artistInfo.canonicalKey !== "unknown"
+      ? artistInfo.canonicalKey
+      : (track.artistName || "unknown").trim().toLowerCase();
+
+  const existingTr = bucket.tracks[track.id];
+  bucket.tracks[track.id] = {
+    trackId: track.id,
+    title: track.title || existingTr?.title || "Track",
+    titleFa: track.titleFa || existingTr?.titleFa,
+    artistName: artistInfo.displayName || track.artistName || existingTr?.artistName || "Artist",
+    artistNameFa: artistInfo.displayNameFa || track.artistNameFa || existingTr?.artistNameFa,
+    canonicalArtistKey: aKey,
+    coverUrl:
+      track.coverUrl && !track.coverUrl.startsWith("blob:") && !track.coverUrl.startsWith("data:")
+        ? track.coverUrl
+        : existingTr?.coverUrl,
+    accentColor: track.accentColor || existingTr?.accentColor,
+    genre: track.genre || existingTr?.genre,
+    plays: (existingTr?.plays || 0) + 1,
+    seconds: existingTr?.seconds || 0,
+  };
+
+  if (aKey) {
+    const existingArt = bucket.artists[aKey];
+    bucket.artists[aKey] = {
+      key: aKey,
+      displayName: artistInfo.displayName || existingArt?.displayName || track.artistName || "Artist",
+      displayNameFa: artistInfo.displayNameFa || existingArt?.displayNameFa || track.artistNameFa,
+      coverUrl:
+        (track.coverUrl && !track.coverUrl.startsWith("blob:") && !track.coverUrl.startsWith("data:")
+          ? track.coverUrl
+          : undefined) || existingArt?.coverUrl,
+      plays: (existingArt?.plays || 0) + 1,
+      seconds: existingArt?.seconds || 0,
+    };
+  }
+
+  const gKey = (track.genre || "").trim();
+  if (gKey && gKey.toLowerCase() !== "all" && gKey.toLowerCase() !== "external") {
+    bucket.genres[gKey] = (bucket.genres[gKey] || 0) + 1;
+  }
+
+  bucket.playsCount += 1;
+  saveReplayLogStore(store);
+}
+
+export function recordReplaySeconds(track: Track, deltaSec: number, timestampMs = Date.now()): void {
+  if (!track?.id || !Number.isFinite(deltaSec) || deltaSec <= 0) return;
+  const clampedSec = Math.min(120, Math.round(deltaSec));
+  if (clampedSec <= 0) return;
+
+  const store = getReplayLogStore();
+  const mk = getReplayMonthKey(timestampMs);
+  const bucket = ensureMonthBucket(store, mk);
+  const artistInfo = extractTrueArtist(track);
+  const aKey =
+    artistInfo.canonicalKey && artistInfo.canonicalKey !== "unknown"
+      ? artistInfo.canonicalKey
+      : (track.artistName || "unknown").trim().toLowerCase();
+
+  bucket.secondsListened += clampedSec;
+
+  const existingTr = bucket.tracks[track.id];
+  bucket.tracks[track.id] = {
+    trackId: track.id,
+    title: track.title || existingTr?.title || "Track",
+    titleFa: track.titleFa || existingTr?.titleFa,
+    artistName: artistInfo.displayName || track.artistName || existingTr?.artistName || "Artist",
+    artistNameFa: artistInfo.displayNameFa || track.artistNameFa || existingTr?.artistNameFa,
+    canonicalArtistKey: aKey,
+    coverUrl:
+      track.coverUrl && !track.coverUrl.startsWith("blob:") && !track.coverUrl.startsWith("data:")
+        ? track.coverUrl
+        : existingTr?.coverUrl,
+    accentColor: track.accentColor || existingTr?.accentColor,
+    genre: track.genre || existingTr?.genre,
+    plays: existingTr?.plays || 0,
+    seconds: (existingTr?.seconds || 0) + clampedSec,
+  };
+
+  if (aKey) {
+    const existingArt = bucket.artists[aKey];
+    bucket.artists[aKey] = {
+      key: aKey,
+      displayName: artistInfo.displayName || existingArt?.displayName || track.artistName || "Artist",
+      displayNameFa: artistInfo.displayNameFa || existingArt?.displayNameFa || track.artistNameFa,
+      coverUrl:
+        (track.coverUrl && !track.coverUrl.startsWith("blob:") && !track.coverUrl.startsWith("data:")
+          ? track.coverUrl
+          : undefined) || existingArt?.coverUrl,
+      plays: existingArt?.plays || 0,
+      seconds: (existingArt?.seconds || 0) + clampedSec,
+    };
+  }
+
+  saveReplayLogStore(store);
+}
+
+export function getAvailableReplayMonths(storeOverride?: ReplayLogStore): string[] {
+  const store = storeOverride ?? getReplayLogStore();
+  const cur = getReplayMonthKey();
+  const keys = new Set([cur, ...Object.keys(store.months)]);
+  return Array.from(keys).sort((a, b) => b.localeCompare(a));
+}
+
+export function getReplaySummary(
+  period: ReplayPeriod,
+  monthKey?: string,
+  lang: "fa" | "en" = "fa",
+  storeOverride?: ReplayLogStore,
+  profileOverride?: ListeningProfile,
+): ReplaySummary {
+  const store = storeOverride ?? getReplayLogStore();
+  const curMonth = monthKey || getReplayMonthKey();
+  const curYear = curMonth.slice(0, 4);
+
+  const selectedKeys = Object.keys(store.months).filter((mk) => {
+    if (period === "month") return mk === curMonth;
+    if (period === "year") return mk.startsWith(`${curYear}-`);
+    return true;
+  });
+
+  let totalSeconds = 0;
+  let totalPlays = 0;
+  const trackAgg = new Map<string, ReplayTrackEntry>();
+  const artistAgg = new Map<string, ReplayArtistEntry>();
+  const genreAgg = new Map<string, number>();
+
+  for (const mk of selectedKeys) {
+    const b = store.months[mk];
+    if (!b) continue;
+    totalSeconds += b.secondsListened || 0;
+    totalPlays += b.playsCount || 0;
+
+    for (const tr of Object.values(b.tracks || {})) {
+      const prev = trackAgg.get(tr.trackId);
+      if (prev) {
+        prev.plays += tr.plays;
+        prev.seconds += tr.seconds;
+        if (!prev.coverUrl && tr.coverUrl) prev.coverUrl = tr.coverUrl;
+      } else {
+        trackAgg.set(tr.trackId, { ...tr });
+      }
+    }
+    for (const art of Object.values(b.artists || {})) {
+      const prev = artistAgg.get(art.key);
+      if (prev) {
+        prev.plays += art.plays;
+        prev.seconds += art.seconds;
+        if (!prev.coverUrl && art.coverUrl) prev.coverUrl = art.coverUrl;
+      } else {
+        artistAgg.set(art.key, { ...art });
+      }
+    }
+    for (const [g, count] of Object.entries(b.genres || {})) {
+      genreAgg.set(g, (genreAgg.get(g) || 0) + count);
+    }
+  }
+
+  let estimatedFromLegacy = false;
+  if (totalPlays === 0 && totalSeconds === 0 && (period === "all" || period === "year")) {
+    const profile = profileOverride ?? getListeningProfile();
+    const legacyTracks = Object.values(profile.tracks || {});
+    if (legacyTracks.length > 0) {
+      estimatedFromLegacy = true;
+      for (const st of legacyTracks) {
+        const estPerPlay = Math.max(90, Math.min(320, st.trackSnapshot?.durationSec || 185));
+        const estSec = st.plays * estPerPlay;
+        totalPlays += st.plays;
+        totalSeconds += estSec;
+        trackAgg.set(st.trackId, {
+          trackId: st.trackId,
+          title: st.title,
+          titleFa: st.titleFa,
+          artistName: st.artistName,
+          artistNameFa: st.artistNameFa,
+          canonicalArtistKey: st.canonicalArtistKey || st.artistName.trim().toLowerCase() || "unknown",
+          coverUrl: st.coverUrl,
+          accentColor: st.accentColor,
+          genre: st.genre,
+          plays: st.plays,
+          seconds: estSec,
+        });
+        const aKey = st.canonicalArtistKey || st.artistName.trim().toLowerCase();
+        if (aKey) {
+          const prevArt = artistAgg.get(aKey);
+          if (prevArt) {
+            prevArt.plays += st.plays;
+            prevArt.seconds += estSec;
+          } else {
+            artistAgg.set(aKey, {
+              key: aKey,
+              displayName: st.artistName,
+              displayNameFa: st.artistNameFa,
+              coverUrl: st.coverUrl,
+              plays: st.plays,
+              seconds: estSec,
+            });
+          }
+        }
+        if (st.genre) {
+          genreAgg.set(st.genre, (genreAgg.get(st.genre) || 0) + st.plays);
+        }
+      }
+    }
+  }
+
+  const topTracks = Array.from(trackAgg.values())
+    .sort((a, b) => b.seconds - a.seconds || b.plays - a.plays)
+    .slice(0, 8);
+
+  const topArtists = Array.from(artistAgg.values())
+    .sort((a, b) => b.seconds - a.seconds || b.plays - a.plays)
+    .slice(0, 6);
+
+  const topGenres = Array.from(genreAgg.entries())
+    .map(([genre, plays]) => ({ genre, plays }))
+    .sort((a, b) => b.plays - a.plays)
+    .slice(0, 5);
+
+  const periodLabel =
+    period === "month"
+      ? curMonth
+      : period === "year"
+        ? lang === "fa"
+          ? `سال ${curYear}`
+          : `${curYear} Replay`
+        : lang === "fa"
+          ? "کل تاریخچه"
+          : "All-Time Replay";
+
+  return {
+    period,
+    periodLabel,
+    monthKey: curMonth,
+    totalSeconds,
+    totalPlays,
+    uniqueTracks: trackAgg.size,
+    uniqueArtists: artistAgg.size,
+    topTracks,
+    topArtists,
+    topGenres,
+    estimatedFromLegacy,
+  };
+}
+
+export function openReplayModal(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(REPLAY_OPEN_EVENT));
+}
+

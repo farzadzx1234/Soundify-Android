@@ -21,11 +21,14 @@ import {
   SignOutIcon,
   SparkleIcon,
   TrashIcon,
+  TrophyIcon,
   UserCircleIcon,
   WaveformIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { api } from "@/lib/api";
+import { openAudioEffectsSheet } from "@/lib/audioEffects";
+import { openReplayModal } from "@/lib/listeningPersonalization";
 import type { AdminUser } from "@/lib/types";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n, type Lang } from "@/context/I18nContext";
@@ -894,6 +897,58 @@ export default function SettingsPage() {
               />
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              void triggerHapticFeedback("tap");
+              openAudioEffectsSheet();
+            }}
+            className="w-full min-h-[54px] px-3.5 py-3 flex items-center justify-between gap-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <FadersIcon size={20} className="text-[var(--sf-accent)] shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[14px] font-medium text-[var(--sf-text)] truncate">
+                  {lang === "fa" ? "اکولایزر ۵ بانده و یکسان‌ساز صدا" : "5-Band Equalizer & Loudness"}
+                </div>
+                <div className="text-[11.5px] text-[var(--sf-muted)] truncate">
+                  {lang === "fa"
+                    ? "تنظیم بیس، وکال، پریست‌ها و کنترل خودکار بلندی صدا"
+                    : "Custom EQ presets, 5-band tuning & smart loudness"}
+                </div>
+              </div>
+            </div>
+            <CaretLeftIcon
+              size={16}
+              className={`text-[var(--sf-muted)] shrink-0 ${lang === "fa" ? "" : "rotate-180"}`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void triggerHapticFeedback("tap");
+              openReplayModal();
+            }}
+            className="w-full min-h-[54px] px-3.5 py-3 flex items-center justify-between gap-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <TrophyIcon size={20} className="text-amber-500 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[14px] font-medium text-[var(--sf-text)] truncate">
+                  {lang === "fa" ? "خلاصه گوش‌دادن (Soundify Replay)" : "Listening Summary (Soundify Replay)"}
+                </div>
+                <div className="text-[11.5px] text-[var(--sf-muted)] truncate">
+                  {lang === "fa"
+                    ? "آمار ماهانه و سالانه آهنگ‌ها، خواننده‌های برتر و ساخت کارت اشتراک‌گذاری"
+                    : "Monthly/yearly top tracks, top artists & shareable summary card"}
+                </div>
+              </div>
+            </div>
+            <CaretLeftIcon
+              size={16}
+              className={`text-[var(--sf-muted)] shrink-0 ${lang === "fa" ? "" : "rotate-180"}`}
+            />
+          </button>
         </div>
         <p className="text-[11.5px] text-[var(--sf-muted)] px-3.5 leading-relaxed">
           {lang === "fa"

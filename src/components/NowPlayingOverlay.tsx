@@ -12,6 +12,7 @@ import {
   CheckIcon,
   CircleNotchIcon,
   FadersIcon,
+  VideoCameraIcon,
   HeartIcon,
   ListPlusIcon,
   MagnifyingGlassIcon,
@@ -30,6 +31,7 @@ import {
 import { api, getTrackDetailHref, getTrackShareUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
+import { openAudioEffectsSheet } from "@/lib/audioEffects";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { useDeviceSync } from "@/context/DeviceSyncContext";
 import {
@@ -409,7 +411,19 @@ function DockVolumeAndSpeed({
         </div>
       </div>
 
-      <div className="shrink-0">
+      <div className="shrink-0 flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            void triggerHapticFeedback("tap");
+            openAudioEffectsSheet();
+          }}
+          aria-label="Equalizer"
+          title="EQ"
+          className="h-8 w-8 rounded-full flex items-center justify-center bg-black/24 border border-white/[0.12] text-white/85 hover:text-white hover:bg-white/15 active:scale-95 transition-all cursor-pointer"
+        >
+          <FadersIcon size={15} weight="bold" />
+        </button>
         <GlassSegmented
           aria-label={speedLabel}
           size="xs"
@@ -795,6 +809,8 @@ export function NowPlayingOverlay() {
     cycleRepeat,
     setPlaybackRate,
     updateTrackInQueue,
+    startSongRadio,
+    radioLoading,
   } = usePlayer();
   const {
     isRemotePlaybackActive,
@@ -1448,6 +1464,19 @@ export function NowPlayingOverlay() {
                           <span className="absolute top-1.5 end-1.5 h-1.5 w-1.5 rounded-full bg-amber-400" />
                         )}
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerHapticFeedback("tap");
+                          window.dispatchEvent(new CustomEvent("soundify-open-lyric-studio"));
+                        }}
+                        aria-label={t("share")}
+                        title="Story Video / PNG"
+                        className="sf-1c-pill inline-flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/[0.16] text-white transition-all cursor-pointer active:scale-95"
+                      >
+                        <VideoCameraIcon size={16} weight="duotone" aria-hidden="true" />
+                      </button>
                     </>
                   )}
 
@@ -2032,6 +2061,29 @@ export function NowPlayingOverlay() {
 
             {mobileTab === "queue" && (
               <div key="tab-queue" className="sf-view-fade flex-1 min-h-0 flex flex-col rounded-3xl bg-white/[0.06] border border-white/[0.1] backdrop-blur-2xl p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)] overflow-hidden">
+                <div className="flex items-center justify-between gap-2 pb-2.5 mb-2 border-b border-white/10 shrink-0">
+                  <div className="flex items-center gap-2 text-xs font-bold text-white/80">
+                    <QueueIcon size={15} className="text-white/60" aria-hidden="true" />
+                    <span>{t("queue")}</span>
+                    <span className="text-[11px] font-mono tabular-nums text-white/50">({queue.length})</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={radioLoading}
+                    onClick={() => {
+                      void triggerHapticFeedback("selection");
+                      void startSongRadio(currentTrack);
+                    }}
+                    className="sf-press inline-flex items-center gap-1.5 rounded-full bg-indigo-500/22 hover:bg-indigo-500/32 border border-indigo-400/35 px-3 py-1.5 min-h-[34px] text-[11px] font-bold text-indigo-200 cursor-pointer disabled:opacity-60"
+                  >
+                    {radioLoading ? (
+                      <CircleNotchIcon size={13} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <BroadcastIcon size={13} weight="fill" aria-hidden="true" />
+                    )}
+                    <span>{pickText("Start Radio", "شروع رادیو")}</span>
+                  </button>
+                </div>
                 <NowPlayingQueueList
                   queue={queue}
                   currentTrackId={currentTrack.id}

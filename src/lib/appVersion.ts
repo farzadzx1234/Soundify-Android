@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.1.47";
-export const APP_BUILD_NUMBER = 98;
+export const APP_VERSION = "1.1.48";
+export const APP_BUILD_NUMBER = 99;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -66,6 +66,7 @@ export interface AppReleaseUpdateInfo {
   releaseNotes: string;
   assetName: string;
   assetSize: number;
+  assetSha256: string | null;
   publishedAt: string | null;
   hasUpdate: boolean;
 }
@@ -144,6 +145,12 @@ function notifyReleaseListeners(info: AppReleaseUpdateInfo | null): void {
   });
 }
 
+function normalizeSha256Hex(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim().replace(/^sha256:/i, "").trim();
+  return /^[a-f0-9]{64}$/i.test(clean) ? clean.toLowerCase() : null;
+}
+
 function buildUpdateInfo(raw: {
   latestVersion: string;
   tagName?: string;
@@ -152,6 +159,7 @@ function buildUpdateInfo(raw: {
   releaseNotes?: string;
   assetName?: string;
   assetSize?: number;
+  assetSha256?: string | null;
   publishedAt?: string | null;
 }): AppReleaseUpdateInfo | null {
   const cleanVer = (raw.latestVersion || "").replace(/^v/i, "").trim();
@@ -170,6 +178,7 @@ function buildUpdateInfo(raw: {
     releaseNotes: raw.releaseNotes || "",
     assetName: raw.assetName || `Soundify-v${cleanVer}.apk`,
     assetSize: typeof raw.assetSize === "number" ? raw.assetSize : 0,
+    assetSha256: normalizeSha256Hex(raw.assetSha256),
     publishedAt: raw.publishedAt ?? null,
     hasUpdate: compareSemver(cleanVer, APP_VERSION) > 0,
   };
@@ -194,7 +203,7 @@ export async function checkGitHubReleaseUpdate(
       html_url?: string;
       body?: string;
       published_at?: string;
-      assets?: Array<{ name?: string; size?: number; browser_download_url?: string }>;
+      assets?: Array<{ name?: string; size?: number; digest?: string; browser_download_url?: string }>;
     };
     const tag = (json.tag_name || "").trim();
     const ver = tag.replace(/^v/i, "").trim();
@@ -210,6 +219,7 @@ export async function checkGitHubReleaseUpdate(
       releaseNotes: typeof json.body === "string" ? json.body : "",
       assetName: apkAsset?.name,
       assetSize: apkAsset?.size,
+      assetSha256: apkAsset?.digest,
       publishedAt: json.published_at || null,
     });
   };
@@ -230,6 +240,7 @@ export async function checkGitHubReleaseUpdate(
       releaseNotes?: string;
       assetName?: string;
       assetSize?: number;
+      assetSha256?: string | null;
       publishedAt?: string | null;
     };
     if (!json.ok || !json.latestVersion) return null;
@@ -241,6 +252,7 @@ export async function checkGitHubReleaseUpdate(
       releaseNotes: json.releaseNotes,
       assetName: json.assetName,
       assetSize: json.assetSize,
+      assetSha256: json.assetSha256,
       publishedAt: json.publishedAt,
     });
   };
@@ -287,11 +299,14 @@ interface NativeAppUpdaterPlugin {
     url: string;
     fileName?: string;
     expectedBytes?: number;
+    expectedSha256?: string;
     autoInstall?: boolean;
   }) => Promise<{
     downloaded?: boolean;
     cancelled?: boolean;
     fileSize?: number;
+    sha256?: string;
+    sha256Verified?: boolean;
     canInstall?: boolean;
     installerStarted?: boolean;
     needsPermission?: boolean;
@@ -463,6 +478,7 @@ export async function startInAppApkDownload(info: {
   releasePageUrl?: string;
   assetName?: string;
   assetSize?: number;
+  assetSha256?: string | null;
   latestVersion?: string;
 }): Promise<{ mode: "native" | "browser"; started: boolean }> {
   const safeApkUrl = isTrustedReleaseUrl(info.apkUrl)
@@ -491,10 +507,12 @@ export async function startInAppApkDownload(info: {
   });
 
   try {
+    const normalizedExpectedSha = normalizeSha256Hex(info.assetSha256);
     const res = await plugin.downloadApk({
       url: safeApkUrl,
       fileName: info.assetName || `Soundify-v${info.latestVersion || "latest"}.apk`,
       expectedBytes: info.assetSize || 0,
+      ...(normalizedExpectedSha ? { expectedSha256: normalizedExpectedSha } : {}),
       autoInstall: true,
     });
     if (res?.cancelled) {

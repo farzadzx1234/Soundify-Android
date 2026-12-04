@@ -5,12 +5,14 @@ import Link from "next/link";
 import { Menu } from "@/components/GlassControls";
 import {
   ArrowsClockwiseIcon,
+  BroadcastIcon,
   ChatCircleTextIcon,
   CircleNotchIcon,
   HeartIcon,
   PauseIcon,
   PlayIcon,
   PlusCircleIcon,
+  QueueIcon,
   ShareNetworkIcon,
 } from "@phosphor-icons/react";
 import { DownloadButton } from "@/components/DownloadButton";
@@ -44,7 +46,7 @@ export const TrackCard = memo(function TrackCard({
 }: TrackCardProps) {
   const { user, openAuthDialog } = useAuth();
   const { pickText, formatNum, t } = useI18n();
-  const { currentTrack, isPlaying, isBuffering, playTrack, togglePlay, updateTrackInQueue, setExpanded } = usePlayer();
+  const { currentTrack, isPlaying, isBuffering, playTrack, togglePlay, updateTrackInQueue, setExpanded, playNextInQueue, startSongRadio } = usePlayer();
   const [prevTrack, setPrevTrack] = useState(track);
   const [localTrack, setLocalTrack] = useState(track);
   const [toast, setToast] = useState("");
@@ -109,6 +111,22 @@ export const TrackCard = memo(function TrackCard({
   };
 
   const menuItems = [
+    {
+      label: pickText("Start Song Radio", "شروع رادیو این آهنگ"),
+      icon: <BroadcastIcon size={16} aria-hidden="true" />,
+      onSelect: () => {
+        void triggerHapticFeedback("selection");
+        void startSongRadio(activeTrack);
+      },
+    },
+    {
+      label: pickText("Play Next", "پخش بعدی"),
+      icon: <QueueIcon size={16} aria-hidden="true" />,
+      onSelect: () => {
+        void triggerHapticFeedback("selection");
+        playNextInQueue(activeTrack);
+      },
+    },
     {
       label: t("addToPlaylist"),
       icon: <PlusCircleIcon size={16} aria-hidden="true" />,

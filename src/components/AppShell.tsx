@@ -27,6 +27,8 @@ import { InstallPwaButton } from "./InstallPwaButton";
 import { PlayerDock } from "./PlayerDock";
 import { DevicePickerPopover } from "./DevicePickerPopover";
 import { PlaylistPickerSheet } from "./PlaylistPickerSheet";
+import { AudioEffectsSheet } from "./AudioEffectsSheet";
+import { ReplayModal } from "./ReplayModal";
 import { checkBackendHealth } from "@/lib/api";
 import {
   subscribeServerConnectivity,
@@ -682,9 +684,13 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
                   href={item.href}
                   onClick={(e) => {
                     void triggerHapticFeedback("selection");
+                    e.preventDefault();
                     if (!active) {
-                      e.preventDefault();
                       navigatePrimaryOrFallback(item.href, (h) => router.push(h));
+                    } else if (typeof window !== "undefined") {
+                      window.dispatchEvent(
+                        new CustomEvent("soundify-tab-reselect", { detail: { href: item.href } }),
+                      );
                     }
                   }}
                   aria-label={item.label}
@@ -727,6 +733,8 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
       <LazyAuthDialog />
       <DevicePickerPopover />
       <PlaylistPickerSheet />
+      <AudioEffectsSheet />
+      <ReplayModal />
       <AppUpdateDialog />
       <AppLaunchSplash />
     </div>

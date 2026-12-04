@@ -45,6 +45,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 public class NativeAudioPlugin extends Plugin {
 
     private static NativeAudioPlugin instance;
+    private static volatile JSObject pendingExternalAudioOpen = null;
     private AudioManager audioManager;
     private AudioDeviceCallback audioDeviceCallback;
     private BroadcastReceiver outputReceiver;
@@ -591,5 +592,76 @@ public class NativeAudioPlugin extends Plugin {
             service.nativeReplay();
         }
         call.resolve();
+    }
+
+    public static void dispatchExternalAudioOpen(JSObject payload) {
+        if (payload == null) return;
+        pendingExternalAudioOpen = payload;
+        NativeAudioPlugin active = instance;
+        if (active != null) {
+            active.outputHandler.post(() -> {
+                try {
+                    active.notifyListeners("externalAudioOpen", payload, true);
+                } catch (Throwable ignored) {}
+            });
+        }
+    }
+
+    @PluginMethod
+    public void consumePendingExternalAudioIntent(PluginCall call) {
+        JSObject payload = pendingExternalAudioOpen;
+        pendingExternalAudioOpen = null;
+        JSObject ret = new JSObject();
+        ret.put("track", payload);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setAudioEffects(PluginCall call) {
+        boolean eqEnabled = Boolean.TRUE.equals(call.getBoolean("eqEnabled", false));
+        boolean normEnabled = Boolean.TRUE.equals(call.getBoolean("loudnessNormEnabled", false));
+        float[] bands = new float[] { 0f, 0f, 0f, 0f, 0f };
+        try {
+            com.getcapacitor.JSArray arr = call.getArray("bandsDb");
+            if (arr != null) {
+                for (int i = 0; i < Math.min(5, arr.length()); i++) {
+                    bands[i] = (float) arr.getDouble(i);
+                }
+            }
+        } catch (Throwable ignored) {}
+        SoundifyMediaService service = SoundifyMediaService.getInstance();
+        if (service != null) {
+            service.nativeSetAudioEffects(eqEnabled, bands, normEnabled);
+        } else {
+            AutoMixDspProcessor.setGlobalUserAudioEffects(eqEnabled, bands, normEnabled);
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("eqEnabled", AutoMixDspProcessor.isGlobalEqEnabled());
+        ret.put("loudnessNormEnabled", AutoMixDspProcessor.isGlobalLoudnessNormEnabled());
+        com.getcapacitor.JSArray retArr = new com.getcapacitor.JSArray();
+        for (float b : AutoMixDspProcessor.getGlobalEqBandsDb()) {
+            try {
+                retArr.put((double) b);
+            } catch (org.json.JSONException ignored) {}
+        }
+        ret.put("bandsDb", retArr);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getAudioEffects(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("eqEnabled", AutoMixDspProcessor.isGlobalEqEnabled());
+        ret.put("loudnessNormEnabled", AutoMixDspProcessor.isGlobalLoudnessNormEnabled());
+        float[] bands = AutoMixDspProcessor.getGlobalEqBandsDb();
+        com.getcapacitor.JSArray arr = new com.getcapacitor.JSArray();
+        for (float b : bands) {
+            try {
+                arr.put((double) b);
+            } catch (org.json.JSONException ignored) {}
+        }
+        ret.put("bandsDb", arr);
+        call.resolve(ret);
     }
 }

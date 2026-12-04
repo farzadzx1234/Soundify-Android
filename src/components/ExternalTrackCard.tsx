@@ -18,6 +18,7 @@ import { DownloadButton } from "@/components/DownloadButton";
 import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
+import { SwipeToQueueRow } from "@/components/SwipeToQueueRow";
 import { detectTrackExplicit } from "@/lib/explicitContent";
 import { formatDuration } from "@/lib/lrc";
 import { api } from "@/lib/api";
@@ -44,7 +45,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
 }: ExternalTrackCardProps) {
   const { user, openAuthDialog } = useAuth();
   const { pickText, t } = useI18n();
-  const { currentTrack, isPlaying, isBuffering, playTrack, togglePlay, setExpanded } = usePlayer();
+  const { currentTrack, isPlaying, isBuffering, playTrack, togglePlay, setExpanded, addToQueue, playNextInQueue } = usePlayer();
 
   const [isLiked, setIsLiked] = useState(track.likedByMe ?? false);
   const [likeBusy, setLikeBusy] = useState(false);
@@ -162,6 +163,7 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
   const isExplicit = detectTrackExplicit(track);
 
   return (
+    <SwipeToQueueRow track={track} onPlayNext={playNextInQueue} onAddToQueue={addToQueue}>
     <article
       className={`sf-scroll-row group relative flex items-center gap-3 rounded-2xl p-2.5 sm:p-3 transition-[background-color,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isCurrent
@@ -309,5 +311,6 @@ export const ExternalTrackCard = memo(function ExternalTrackCard({
         </button>
       </div>
     </article>
+    </SwipeToQueueRow>
   );
 });

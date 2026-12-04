@@ -16,8 +16,10 @@ import {
   MagicWandIcon,
   MagnifyingGlassIcon,
   MicrophoneStageIcon,
+  VideoCameraIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { LyricShareStudioModal } from "@/components/LyricShareStudioModal";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
@@ -210,7 +212,18 @@ export function LyricsPanel({
   );
   const [translatedLines, setTranslatedLines] = useState<string[]>([]);
   const [translatingLyrics, setTranslatingLyrics] = useState(false);
+  const [showShareStudio, setShowShareStudio] = useState(false);
   const translationCacheRef = useRef<Map<string, string[]>>(new Map());
+
+  useEffect(() => {
+    const onOpenStudio = () => {
+      if (lyrics.length > 0 && currentTrack) {
+        setShowShareStudio(true);
+      }
+    };
+    window.addEventListener("soundify-open-lyric-studio", onOpenStudio);
+    return () => window.removeEventListener("soundify-open-lyric-studio", onOpenStudio);
+  }, [currentTrack, lyrics.length]);
 
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [queryTitle, setQueryTitle] = useState(currentTrack?.title ?? "");
@@ -707,6 +720,28 @@ export function LyricsPanel({
               <MagicWandIcon size={borderless ? 14 : 15} aria-hidden="true" />
             </button>
 
+            {/* Lyric Story & MP4 Video Studio */}
+            {lyrics.length > 0 && currentTrack && (
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHapticFeedback("tap");
+                  setShowShareStudio(true);
+                }}
+                aria-label={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
+                title={lang === "fa" ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
+                className={`sf-btn inline-flex ${borderless ? "h-7 w-7" : "h-8 w-8"} items-center justify-center rounded-full cursor-pointer transition-colors shrink-0 ${
+                  darkSurface || isEffectiveFullScreen
+                    ? borderless
+                      ? "text-white/85 hover:text-white hover:bg-white/15"
+                      : "bg-white/10 text-white hover:bg-white/20 active:scale-95"
+                    : "bg-black/[0.06] hover:bg-black/[0.1] dark:bg-white/[0.1] dark:hover:bg-white/[0.16] active:scale-95"
+                }`}
+              >
+                <VideoCameraIcon size={borderless ? 14 : 15} weight="duotone" aria-hidden="true" />
+              </button>
+            )}
+
             {/* Full-Screen toggle */}
             {showFullScreenButton && !!onToggleFullScreen && (
               <button
@@ -847,6 +882,19 @@ export function LyricsPanel({
                   <ListDashesIcon size={13} aria-hidden="true" />
                   <span>{t("lyricsSources")}</span>
                 </button>
+                {lyrics.length > 0 && currentTrack && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHapticFeedback("tap");
+                      setShowShareStudio(true);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/30 font-medium flex items-center gap-1 cursor-pointer"
+                  >
+                    <VideoCameraIcon size={13} aria-hidden="true" />
+                    <span>{lang === "fa" ? "استوری و ویدیو" : "Story Video"}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -1294,6 +1342,16 @@ export function LyricsPanel({
             </div>
           </div>
         </div>
+      )}
+      {!isModal && currentTrack && lyrics.length > 0 && (
+        <LyricShareStudioModal
+          open={showShareStudio}
+          onClose={() => setShowShareStudio(false)}
+          track={currentTrack}
+          lyrics={lyrics}
+          translatedLines={translatedLines}
+          initialActiveIndex={activeLyricIndex}
+        />
       )}
     </div>
   );

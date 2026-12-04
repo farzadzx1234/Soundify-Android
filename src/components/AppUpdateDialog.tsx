@@ -180,6 +180,7 @@ export function AppUpdateDialog() {
       releasePageUrl: trustedReleasePage,
       assetName: releaseInfo?.assetName,
       assetSize: releaseInfo?.assetSize,
+      assetSha256: releaseInfo?.assetSha256,
       latestVersion: targetVersion,
     });
   };

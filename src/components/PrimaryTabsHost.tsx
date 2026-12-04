@@ -144,6 +144,21 @@ export function PrimaryTabsHost({
     prevTabRef.current = nextKey;
   }, [activeTab]);
 
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onTabReselect = () => {
+      if (activeTab) {
+        scrollPositionsRef.current[activeTab] = 0;
+      }
+      const prefersReduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: prefersReduced ? "auto" : "smooth" });
+    };
+    window.addEventListener("soundify-tab-reselect", onTabReselect);
+    return () => window.removeEventListener("soundify-tab-reselect", onTabReselect);
+  }, [activeTab]);
+
   return (
     <>
       {visitedTabs.map((tab) => (

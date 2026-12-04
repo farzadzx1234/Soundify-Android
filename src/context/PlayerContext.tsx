@@ -72,9 +72,11 @@ import {
   updateAndroidPlaybackState,
   blobUrlToJpegDataUrl,
 } from "@/lib/androidMediaSession";
-import { recordListeningEvent } from "@/lib/listeningPersonalization";
+import { recordListeningEvent, recordReplaySeconds } from "@/lib/listeningPersonalization";
+import { buildSongRadioQueue } from "@/lib/songRadio";
 import { needsSmartMetadataRepair, resolveSmartTrackMetadata } from "@/lib/smartMetadataResolver";
 import {
+  consumePendingExternalAudioIntent,
   isNativeAudioAvailable,
   nativeAudioCancelCrossfade,
   nativeAudioFadeOutAndStop,
@@ -92,7 +94,9 @@ import {
   nativeAudioStartCrossfade,
   nativeAudioStop,
   nativeAudioSyncQueue,
+  subscribeExternalAudioOpen,
   subscribeNativeAudioState,
+  type ExternalOpenAudioPayload,
   type NativeAudioStateEvent,
 } from "@/lib/nativeAudioBridge";
 import {
@@ -712,6 +716,11 @@ interface PlayerContextValue {
   ) => Promise<LyricsRefreshResult>;
   setLyricsLines: (lines: LyricLine[], source: string) => void;
   updateTrackInQueue: (updated: Track) => void;
+  addToQueue: (track: Track) => void;
+  playNextInQueue: (track: Track) => void;
+  removeFromQueue: (trackId: string) => void;
+  startSongRadio: (seedTrack: Track) => Promise<void>;
+  radioLoading: boolean;
   lyricsOffsetMs: number;
   adjustLyricsOffset: (deltaMs: number) => void;
   saveLyricsOffset: (targetOffsetMs?: number) => Promise<boolean>;
@@ -869,6 +878,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const recordedPlayForIdRef = useRef<string | null>(null);
+  const replaySecondsAccumRef = useRef<{ trackId: string; lastWallMs: number; pendingSec: number } | null>(null);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const currentTrackRef = useRef<Track | null>(null);
@@ -917,6 +927,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const isBufferingRef = useRef(false);
   const [isCrossfading, setIsCrossfading] = useState(false);
   const [crossfadeFromTrack, setCrossfadeFromTrack] = useState<Track | null>(null);
+  const [radioLoading, setRadioLoading] = useState(false);
   const [audioDeckVersion, setAudioDeckVersion] = useState(0);
   const [playbackContextId, setPlaybackContextId] = useState<string | null>(null);
   const playbackContextIdRef = useRef<string | null>(null);
@@ -3074,7 +3085,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       const matchedDownloadedId = await resolveDownloadedTrackIdAsync(normalizedTrack);
       if (isStalePlay()) return;
-      const localDeviceUri = resolveLocalDeviceAudioUri(normalizedTrack);
+      const directLocalIntentUri =
+        normalizedTrack.audioUrl &&
+        (normalizedTrack.audioUrl.startsWith("file://") || normalizedTrack.audioUrl.startsWith("content://"))
+          ? normalizedTrack.audioUrl
+          : null;
+      const localDeviceUri = resolveLocalDeviceAudioUri(normalizedTrack) || directLocalIntentUri;
       const isDownloaded = Boolean(matchedDownloadedId || localDeviceUri);
       const offlineStorageId = matchedDownloadedId || normalizedTrack.id;
 
@@ -4578,6 +4594,130 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [broadcastLeaderState],
   );
 
+  const emitQueueToast = useCallback(
+    (action: "playNext" | "addToQueue" | "radio", trackItem: Track) => {
+      if (typeof window === "undefined") return;
+      window.dispatchEvent(
+        new CustomEvent("soundify-queue-toast", {
+          detail: {
+            action,
+            trackId: trackItem.id,
+            title: lang === "fa" ? trackItem.titleFa || trackItem.title : trackItem.title,
+          },
+        }),
+      );
+    },
+    [lang],
+  );
+
+  const playNextInQueue = useCallback(
+    (trackItem: Track) => {
+      const normalized = normalizeTrack(trackItem);
+      const curr = currentTrackRef.current;
+      const existingQ = queueRef.current;
+      if (!curr || existingQ.length === 0) {
+        void handlersRef.current.playTrack(normalized, [normalized], 0, true);
+        return;
+      }
+      if (areTracksSameIdentity(curr, normalized)) {
+        emitQueueToast("playNext", normalized);
+        return;
+      }
+      const withoutDup = existingQ.filter(
+        (t) => t.id !== normalized.id && !areTracksSameIdentity(t, normalized),
+      );
+      const curIdx = withoutDup.findIndex(
+        (t) => t.id === curr.id || areTracksSameIdentity(t, curr),
+      );
+      const insertAt = curIdx >= 0 ? curIdx + 1 : 0;
+      const nextQ = [
+        ...withoutDup.slice(0, insertAt),
+        normalized,
+        ...withoutDup.slice(insertAt),
+      ];
+      queueRef.current = nextQ;
+      setQueue(nextQ);
+      savePlayerState(currentTimeRef.current);
+      broadcastLeaderState();
+      broadcastCurrentState();
+      emitQueueToast("playNext", normalized);
+    },
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, savePlayerState],
+  );
+
+  const addToQueue = useCallback(
+    (trackItem: Track) => {
+      const normalized = normalizeTrack(trackItem);
+      const curr = currentTrackRef.current;
+      const existingQ = queueRef.current;
+      if (!curr || existingQ.length === 0) {
+        void handlersRef.current.playTrack(normalized, [normalized], 0, true);
+        return;
+      }
+      const alreadyExists = existingQ.some(
+        (t) => t.id === normalized.id || areTracksSameIdentity(t, normalized),
+      );
+      const nextQ = alreadyExists ? existingQ : [...existingQ, normalized];
+      queueRef.current = nextQ;
+      setQueue(nextQ);
+      savePlayerState(currentTimeRef.current);
+      broadcastLeaderState();
+      broadcastCurrentState();
+      emitQueueToast("addToQueue", normalized);
+    },
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, savePlayerState],
+  );
+
+  const removeFromQueue = useCallback(
+    (trackId: string) => {
+      const existingQ = queueRef.current;
+      if (existingQ.length === 0) return;
+      const curr = currentTrackRef.current;
+      const nextQ = existingQ.filter((t) => {
+        if (curr && t.id === curr.id) return true;
+        return t.id !== trackId;
+      });
+      if (nextQ.length !== existingQ.length) {
+        queueRef.current = nextQ;
+        setQueue(nextQ);
+        savePlayerState(currentTimeRef.current);
+        broadcastLeaderState();
+        broadcastCurrentState();
+      }
+    },
+    [broadcastCurrentState, broadcastLeaderState, savePlayerState],
+  );
+
+  const startSongRadio = useCallback(
+    async (seedTrack: Track) => {
+      const normalizedSeed = normalizeTrack(seedTrack);
+      setRadioLoading(true);
+      try {
+        const radioQueue = await buildSongRadioQueue(normalizedSeed, queueRef.current, 18);
+        const curr = currentTrackRef.current;
+        const alreadyPlayingSeed =
+          Boolean(curr) && (curr!.id === normalizedSeed.id || areTracksSameIdentity(curr!, normalizedSeed));
+        const radioContextId = `radio:${normalizedSeed.id}`;
+        if (alreadyPlayingSeed && curr) {
+          const mergedQueue = [curr, ...radioQueue.slice(1)];
+          queueRef.current = mergedQueue;
+          setQueue(mergedQueue);
+          playbackContextIdRef.current = radioContextId;
+          setPlaybackContextId(radioContextId);
+          savePlayerState(currentTimeRef.current);
+          broadcastLeaderState();
+          broadcastCurrentState();
+        } else {
+          await handlersRef.current.playTrack(normalizedSeed, radioQueue, 0, true, radioContextId);
+        }
+        emitQueueToast("radio", normalizedSeed);
+      } finally {
+        setRadioLoading(false);
+      }
+    },
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, savePlayerState],
+  );
+
   const adjustLyricsOffset = useCallback((deltaMs: number) => {
     setLyricsOffsetMs((prev) => prev + deltaMs);
     setLyrics((prevLines) => {
@@ -6035,6 +6175,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       const curr = currentTrackRef.current;
+      if (curr && isPlayingRef.current && !audio.paused) {
+        const wallNow = Date.now();
+        const prevAcc = replaySecondsAccumRef.current;
+        if (!prevAcc || prevAcc.trackId !== curr.id) {
+          replaySecondsAccumRef.current = { trackId: curr.id, lastWallMs: wallNow, pendingSec: 0 };
+        } else {
+          const deltaSec = (wallNow - prevAcc.lastWallMs) / 1000;
+          prevAcc.lastWallMs = wallNow;
+          if (deltaSec > 0 && deltaSec <= 5) {
+            prevAcc.pendingSec += deltaSec;
+            if (prevAcc.pendingSec >= 10) {
+              const flush = Math.floor(prevAcc.pendingSec);
+              prevAcc.pendingSec -= flush;
+              recordReplaySeconds(curr, flush);
+            }
+          }
+        }
+      }
       if (curr && playbackPos >= 3 && recordedPlayForIdRef.current !== curr.id) {
         recordedPlayForIdRef.current = curr.id;
         recordListeningEvent(curr);
@@ -6929,6 +7087,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             preservePlaybackIntent(curr.id, stablePos, isPlayingRef.current);
           }
         }
+        if (curr && isPlayingRef.current) {
+          const wallNow = Date.now();
+          const prevAcc = replaySecondsAccumRef.current;
+          if (!prevAcc || prevAcc.trackId !== curr.id) {
+            replaySecondsAccumRef.current = { trackId: curr.id, lastWallMs: wallNow, pendingSec: 0 };
+          } else {
+            const deltaSec = (wallNow - prevAcc.lastWallMs) / 1000;
+            prevAcc.lastWallMs = wallNow;
+            if (deltaSec > 0 && deltaSec <= 5) {
+              prevAcc.pendingSec += deltaSec;
+              if (prevAcc.pendingSec >= 10) {
+                const flush = Math.floor(prevAcc.pendingSec);
+                prevAcc.pendingSec -= flush;
+                recordReplaySeconds(curr, flush);
+              }
+            }
+          }
+        }
         if (curr && stablePos >= 3 && recordedPlayForIdRef.current !== curr.id) {
           recordedPlayForIdRef.current = curr.id;
           recordListeningEvent(curr);
@@ -7114,6 +7290,54 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, [attemptPlayWithRetry, broadcastCurrentState, broadcastLeaderState, hydrateFromNativeAudioState, lang, loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState, startNativeStreamForTrack, triggerExternalFallback, updateTrackInQueue]);
 
+  // Open With Soundify: handle cold/warm ACTION_VIEW audio file intents from file managers & Telegram
+  useEffect(() => {
+    if (!isNativeAudioAvailable()) return;
+    const handleOpenedPayload = (payload: ExternalOpenAudioPayload | null | undefined) => {
+      if (!payload?.audioUri) return;
+      const trackId = payload.trackId || `extopen-${Date.now()}`;
+      const openedTrack: Track = normalizeTrack({
+        id: trackId,
+        title: payload.title || "Audio Track",
+        titleFa: payload.title || "Audio Track",
+        artistId: "local",
+        artistName: payload.artist || "Local Audio",
+        artistNameFa: payload.artist || "فایل صوتی",
+        artistAvatarColor: "#6366f1",
+        album: payload.album || "",
+        albumFa: payload.album || "",
+        genre: "Local",
+        mood: "calm",
+        durationSec: typeof payload.durationSec === "number" && payload.durationSec > 0 ? payload.durationSec : 0,
+        audioUrl: payload.audioUri,
+        coverUrl: payload.coverDataUrl || "",
+        accentColor: "#6366f1",
+        waveform: [],
+        hasLyrics: false,
+        lyricsSource: "none",
+        likesCount: 0,
+        repostsCount: 0,
+        likedByMe: false,
+        repostedByMe: false,
+        playsCount: 0,
+        createdAt: new Date().toISOString(),
+        source: "local",
+      });
+      void handlersRef.current.playTrack(openedTrack, [openedTrack], 0, true, `open:${trackId}`);
+      setExpanded(true);
+    };
+
+    void consumePendingExternalAudioIntent().then((pending) => {
+      if (pending) {
+        handleOpenedPayload(pending);
+      }
+    });
+    const unsubOpen = subscribeExternalAudioOpen((ev) => {
+      handleOpenedPayload(ev);
+    });
+    return unsubOpen;
+  }, []);
+
   // Synchronize Metadata whenever currentTrack changes
   useEffect(() => {
     if (!currentTrack) return;
@@ -7295,6 +7519,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       refreshLyrics,
       setLyricsLines,
       updateTrackInQueue,
+      addToQueue,
+      playNextInQueue,
+      removeFromQueue,
+      startSongRadio,
+      radioLoading,
       lyricsOffsetMs,
       adjustLyricsOffset,
       saveLyricsOffset,
@@ -7345,6 +7574,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       refreshLyrics,
       setLyricsLines,
       updateTrackInQueue,
+      addToQueue,
+      playNextInQueue,
+      removeFromQueue,
+      startSongRadio,
+      radioLoading,
       adjustLyricsOffset,
       saveLyricsOffset,
       applyLyricsSource,
@@ -7357,6 +7591,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       crossfadeFromTrack,
     ],
   );
+
+  const [queueToast, setQueueToast] = useState<{
+    action: "playNext" | "addToQueue" | "radio";
+    trackId?: string;
+    title: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onQueueToast = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ action?: "playNext" | "addToQueue" | "radio"; trackId?: string; title?: string }>)?.detail;
+      if (!detail?.title) return;
+      setQueueToast({
+        action: detail.action || "addToQueue",
+        trackId: detail.trackId,
+        title: detail.title,
+      });
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setQueueToast(null), 3200);
+    };
+    window.addEventListener("soundify-queue-toast", onQueueToast);
+    return () => {
+      window.removeEventListener("soundify-queue-toast", onQueueToast);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   const progressValue = useMemo<PlayerProgressContextValue>(
     () => ({
@@ -7371,6 +7632,44 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     <PlayerContext.Provider value={playerValue}>
       <PlayerProgressContext.Provider value={progressValue}>
         {children}
+        {queueToast && (
+          <aside
+            role="status"
+            aria-live="polite"
+            style={{
+              top: "calc(env(safe-area-inset-top, 0px) + 64px)",
+            }}
+            className="fixed inset-x-4 sm:inset-x-auto sm:start-1/2 sm:-translate-x-1/2 max-w-sm w-[calc(100%-32px)] sm:w-auto z-[9998] pointer-events-auto transition-all duration-200 animate-in fade-in slide-in-from-top-3"
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-full bg-slate-900/92 dark:bg-[#161925]/95 text-white text-xs font-semibold shadow-xl border border-white/15 backdrop-blur-2xl">
+              <span className="truncate">
+                {queueToast.action === "playNext"
+                  ? lang === "fa"
+                    ? `پخش بعدی: ${queueToast.title}`
+                    : `Playing next: ${queueToast.title}`
+                  : queueToast.action === "radio"
+                    ? lang === "fa"
+                      ? `رادیوی «${queueToast.title}» شروع شد`
+                      : `Started radio: ${queueToast.title}`
+                    : lang === "fa"
+                      ? `به صف اضافه شد: ${queueToast.title}`
+                      : `Added to queue: ${queueToast.title}`}
+              </span>
+              {queueToast.trackId && queueToast.action !== "radio" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (queueToast.trackId) removeFromQueue(queueToast.trackId);
+                    setQueueToast(null);
+                  }}
+                  className="shrink-0 rounded-full bg-white/15 hover:bg-white/25 px-2.5 py-1 text-[11px] font-bold text-indigo-300 cursor-pointer"
+                >
+                  {lang === "fa" ? "لغو" : "Undo"}
+                </button>
+              )}
+            </div>
+          </aside>
+        )}
         {offlineNotice && (
           <aside
             role="alert"
@@ -7405,6 +7704,10 @@ export function usePlayer() {
   const ctx = useContext(PlayerContext);
   if (!ctx) throw new Error("usePlayer must be used inside PlayerProvider");
   return ctx;
+}
+
+export function useOptionalPlayer() {
+  return useContext(PlayerContext);
 }
 
 export function usePlayerProgress() {

@@ -93,6 +93,16 @@ export interface AudioOutputDeviceInfo {
   permissionNeeded?: boolean;
 }
 
+export interface ExternalOpenAudioPayload {
+  trackId: string;
+  audioUri: string;
+  title: string;
+  artist?: string;
+  album?: string;
+  durationSec?: number;
+  coverDataUrl?: string;
+}
+
 interface NativeAudioPluginInterface {
   playStream?: (opts: NativePlayStreamOptions) => Promise<void>;
   prepareNextStream?: (opts: NativePrepareNextOptions) => Promise<void>;
@@ -121,6 +131,13 @@ interface NativeAudioPluginInterface {
   getState?: () => Promise<Record<string, unknown>>;
   getAudioOutputDevice?: () => Promise<AudioOutputDeviceInfo>;
   requestBluetoothPermission?: () => Promise<AudioOutputDeviceInfo>;
+  consumePendingExternalAudioIntent?: () => Promise<{ track?: ExternalOpenAudioPayload | null }>;
+  setAudioEffects?: (options: {
+    eqEnabled: boolean;
+    bandsDb: number[];
+    loudnessNormEnabled: boolean;
+  }) => Promise<NativeAudioEffectsConfig>;
+  getAudioEffects?: () => Promise<NativeAudioEffectsConfig>;
   addListener?: {
     (
       eventName: "nativeAudioState",
@@ -129,6 +146,10 @@ interface NativeAudioPluginInterface {
     (
       eventName: "audioOutputChanged",
       listener: (event: AudioOutputDeviceInfo) => void,
+    ): Promise<{ remove: () => Promise<void> }> | { remove: () => void };
+    (
+      eventName: "externalAudioOpen",
+      listener: (event: ExternalOpenAudioPayload) => void,
     ): Promise<{ remove: () => Promise<void> }> | { remove: () => void };
   };
 }
@@ -332,6 +353,38 @@ export async function requestNativeBluetoothPermission(): Promise<AudioOutputDev
   return getNativeAudioOutputDevice();
 }
 
+export interface NativeAudioEffectsConfig {
+  eqEnabled: boolean;
+  bandsDb: number[];
+  loudnessNormEnabled: boolean;
+}
+
+export async function nativeAudioSetAudioEffects(
+  config: NativeAudioEffectsConfig,
+): Promise<NativeAudioEffectsConfig | null> {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.setAudioEffects) return null;
+  try {
+    return await plugin.setAudioEffects({
+      eqEnabled: Boolean(config.eqEnabled),
+      bandsDb: Array.isArray(config.bandsDb) ? config.bandsDb.slice(0, 5) : [0, 0, 0, 0, 0],
+      loudnessNormEnabled: Boolean(config.loudnessNormEnabled),
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function nativeAudioGetAudioEffects(): Promise<NativeAudioEffectsConfig | null> {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.getAudioEffects) return null;
+  try {
+    return await plugin.getAudioEffects();
+  } catch {
+    return null;
+  }
+}
+
 export function subscribeNativeAudioOutput(
   listener: (event: AudioOutputDeviceInfo) => void,
 ): () => void {
@@ -339,6 +392,38 @@ export function subscribeNativeAudioOutput(
   if (!plugin?.addListener) return () => {};
   try {
     const res = plugin.addListener("audioOutputChanged", listener);
+    return () => {
+      try {
+        if (res && "then" in res) {
+          void (res as Promise<{ remove: () => Promise<void> }>).then((h) => h.remove()).catch(() => {});
+        } else if (res && "remove" in res) {
+          (res as { remove: () => void }).remove();
+        }
+      } catch {}
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function consumePendingExternalAudioIntent(): Promise<ExternalOpenAudioPayload | null> {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.consumePendingExternalAudioIntent) return null;
+  try {
+    const res = await plugin.consumePendingExternalAudioIntent();
+    return res?.track && res.track.audioUri ? res.track : null;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeExternalAudioOpen(
+  listener: (event: ExternalOpenAudioPayload) => void,
+): () => void {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.addListener) return () => {};
+  try {
+    const res = plugin.addListener("externalAudioOpen", listener);
     return () => {
       try {
         if (res && "then" in res) {

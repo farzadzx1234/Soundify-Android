@@ -2,14 +2,18 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BroadcastIcon,
   CheckCircleIcon,
+  ListPlusIcon,
   MagnifyingGlassIcon,
   PlusIcon,
+  QueueIcon,
   UploadSimpleIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
+import { useOptionalPlayer } from "@/context/PlayerContext";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
@@ -46,6 +50,7 @@ export function openPlaylistPicker(track: Track): void {
 export function PlaylistPickerSheet() {
   const { user } = useAuth();
   const { pickText, formatNum, t, lang } = useI18n();
+  const playerCtx = useOptionalPlayer();
   const customPlaylists = useCustomPlaylists();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -288,6 +293,47 @@ export function PlaylistPickerSheet() {
               <XIcon size={17} weight="bold" aria-hidden="true" />
             </button>
           </div>
+
+          {playerCtx && (
+            <div className="grid grid-cols-3 gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  void playerCtx.startSongRadio(targetTrack);
+                  setTargetTrack(null);
+                }}
+                className="sf-press flex items-center justify-center gap-1.5 rounded-xl bg-indigo-500/12 hover:bg-indigo-500/18 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20 px-2.5 py-2.5 min-h-[42px] text-[11px] font-bold cursor-pointer"
+              >
+                <BroadcastIcon size={15} weight="fill" aria-hidden="true" />
+                <span className="truncate">{pickText("Song Radio", "رادیو آهنگ")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  playerCtx.playNextInQueue(targetTrack);
+                  setTargetTrack(null);
+                }}
+                className="sf-press flex items-center justify-center gap-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-[var(--sf-text)] border border-black/[0.07] dark:border-white/[0.08] px-2.5 py-2.5 min-h-[42px] text-[11px] font-semibold cursor-pointer"
+              >
+                <QueueIcon size={15} weight="bold" aria-hidden="true" />
+                <span className="truncate">{pickText("Play Next", "پخش بعدی")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  playerCtx.addToQueue(targetTrack);
+                  setTargetTrack(null);
+                }}
+                className="sf-press flex items-center justify-center gap-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-[var(--sf-text)] border border-black/[0.07] dark:border-white/[0.08] px-2.5 py-2.5 min-h-[42px] text-[11px] font-semibold cursor-pointer"
+              >
+                <ListPlusIcon size={15} weight="bold" aria-hidden="true" />
+                <span className="truncate">{pickText("Add Queue", "به صف")}</span>
+              </button>
+            </div>
+          )}
 
           {/* Primary Actions Row */}
           {creating ? (

@@ -8,8 +8,10 @@ import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -22,6 +24,7 @@ import android.util.Size;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -33,6 +36,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
@@ -2060,6 +2064,462 @@ public class MediaStorePlugin extends Plugin {
             ret.put("playlistsJson", resultJson != null ? resultJson : "");
             call.resolve(ret);
         });
+    }
+
+    @PluginMethod
+    public void exportLyricVideo(PluginCall call) {
+        final Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("Context unavailable");
+            return;
+        }
+        final String trackId = call.getString("trackId", "");
+        final String audioUrl = call.getString("audioUrl", "");
+        final String coverUrl = call.getString("coverUrl", "");
+        final String coverBase64 = call.getString("coverBase64", "");
+        final String authToken = call.getString("authToken", "");
+        final String title = call.getString("title", "Soundify");
+        final String artist = call.getString("artist", "");
+        final String theme = call.getString("theme", "glass");
+        final long startMs = Math.max(0L, call.getLong("startMs", 0L));
+        final long durationMs = Math.max(5_000L, Math.min(35_000L, call.getLong("durationMs", 15_000L)));
+        final boolean saveToGallery = call.getBoolean("saveToGallery", true);
+        final JSArray lyricsArr = call.getArray("lyrics");
+
+        ioExecutor.execute(() -> {
+            File tempDownloadedAudio = null;
+            try {
+                emitLyricVideoProgress(4, "resolving_audio");
+                File sourceAudioFile = null;
+
+                // 1. Check private offline audio file first by trackId
+                if (trackId != null && !trackId.trim().isEmpty()) {
+                    File privateDir = getPrivateOfflineDir(ctx);
+                    String cleanId = sanitizeIdForFile(trackId);
+                    File[] candidates = privateDir.listFiles();
+                    if (candidates != null) {
+                        for (File f : candidates) {
+                            if (f.isFile() && f.length() > 512 && isSupportedAudioFileName(f.getName())) {
+                                String n = f.getName();
+                                int dot = n.lastIndexOf('.');
+                                String stem = dot > 0 ? n.substring(0, dot) : n;
+                                if (stem.equals(cleanId) || n.startsWith(cleanId + ".")) {
+                                    sourceAudioFile = f;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Else inspect audioUrl (file://, content://, or http(s)://)
+                File storyDir = new File(ctx.getCacheDir(), "lyric_stories");
+                if (!storyDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    storyDir.mkdirs();
+                }
+                if (sourceAudioFile == null && audioUrl != null && !audioUrl.trim().isEmpty()) {
+                    String trimmed = audioUrl.trim();
+                    if (trimmed.startsWith("file://")) {
+                        File f = new File(Uri.parse(trimmed).getPath());
+                        if (f.exists() && f.length() > 512) sourceAudioFile = f;
+                    } else if (trimmed.startsWith("/")) {
+                        File f = new File(trimmed);
+                        if (f.exists() && f.length() > 512) sourceAudioFile = f;
+                    } else if (trimmed.startsWith("content://")) {
+                        tempDownloadedAudio = File.createTempFile("story_audio_", ".tmp", storyDir);
+                        try (InputStream is = ctx.getContentResolver().openInputStream(Uri.parse(trimmed));
+                             OutputStream os = new BufferedOutputStream(new FileOutputStream(tempDownloadedAudio))) {
+                            if (is != null) {
+                                byte[] buf = new byte[64 * 1024];
+                                int n;
+                                long total = 0;
+                                while ((n = is.read(buf)) > 0 && total < 48L * 1024L * 1024L) {
+                                    os.write(buf, 0, n);
+                                    total += n;
+                                }
+                            }
+                        }
+                        if (tempDownloadedAudio.length() > 512) {
+                            sourceAudioFile = tempDownloadedAudio;
+                        }
+                    } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        tempDownloadedAudio = File.createTempFile("story_http_", ".tmp", storyDir);
+                        boolean isExternal = !YouTubeDirectPlugin.isSoundifyBackendUrl(trimmed)
+                            || trimmed.contains("sndcdn.com")
+                            || trimmed.contains("soundcloud.cloud");
+                        String resolvedUa = YouTubeDirectPlugin.isExternalCdnUrl(trimmed)
+                            ? YouTubeDirectPlugin.getUserAgentForStreamUrl(trimmed)
+                            : "";
+                        String ua = !resolvedUa.isEmpty()
+                            ? resolvedUa
+                            : (isExternal
+                                ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                                : "SoundifyAndroid/1.1.48");
+                        if (isLikelyHlsUrl(trimmed)) {
+                            downloadHlsAudioPlaylistToFile(
+                                trimmed,
+                                tempDownloadedAudio,
+                                ua,
+                                authToken,
+                                "1.1.48",
+                                "",
+                                new AtomicBoolean(false),
+                                ""
+                            );
+                        } else {
+                            downloadRemoteFileSimple(trimmed, tempDownloadedAudio, ua, authToken, 36L * 1024L * 1024L);
+                        }
+                        if (tempDownloadedAudio.length() > 512) {
+                            sourceAudioFile = tempDownloadedAudio;
+                        }
+                    }
+                }
+
+                // Resolve cover Bitmap
+                Bitmap coverBitmap = decodeStoryCoverBitmap(ctx, trackId, coverBase64, coverUrl, sourceAudioFile);
+
+                List<LyricVideoExporter.StoryLyricLine> lines = new ArrayList<>();
+                if (lyricsArr != null) {
+                    for (int i = 0; i < lyricsArr.length(); i++) {
+                        JSONObject item = lyricsArr.optJSONObject(i);
+                        if (item == null) continue;
+                        lines.add(new LyricVideoExporter.StoryLyricLine(
+                            item.optLong("timeMs", 0L),
+                            item.optString("text", ""),
+                            item.optString("translation", "")
+                        ));
+                    }
+                }
+
+                // Prune older story files (> 5) to keep cache trim
+                pruneOldStoryFiles(storyDir, 5);
+
+                String safeSlug = sanitizeIdForFile(title + "_" + artist);
+                if (safeSlug.length() > 36) safeSlug = safeSlug.substring(0, 36);
+                File outMp4 = new File(storyDir, "Soundify_" + safeSlug + "_" + System.currentTimeMillis() + ".mp4");
+
+                LyricVideoExporter.ExportParams ep = new LyricVideoExporter.ExportParams();
+                ep.audioFile = sourceAudioFile;
+                ep.outputFile = outMp4;
+                ep.coverBitmap = coverBitmap;
+                ep.title = title;
+                ep.artist = artist;
+                ep.startMs = startMs;
+                ep.durationMs = durationMs;
+                ep.theme = theme;
+                ep.lines = lines;
+                ep.callback = (pct, stage) -> emitLyricVideoProgress(pct, stage);
+
+                try {
+                    LyricVideoExporter.exportMp4(ep);
+                } finally {
+                    if (coverBitmap != null && !coverBitmap.isRecycled()) {
+                        coverBitmap.recycle();
+                    }
+                }
+
+                if (!outMp4.exists() || outMp4.length() < 1024) {
+                    call.reject("Exported video file is empty");
+                    return;
+                }
+
+                String galleryUri = "";
+                if (saveToGallery) {
+                    galleryUri = copyMp4ToGallery(ctx, outMp4);
+                }
+
+                JSObject res = new JSObject();
+                res.put("success", true);
+                res.put("filePath", outMp4.getAbsolutePath());
+                res.put("fileName", outMp4.getName());
+                res.put("contentUri", galleryUri);
+                res.put("gallerySaved", !galleryUri.isEmpty());
+                res.put("hasAudio", sourceAudioFile != null && sourceAudioFile.exists());
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Video export failed");
+            } finally {
+                if (tempDownloadedAudio != null && tempDownloadedAudio.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tempDownloadedAudio.delete();
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void saveImageToGallery(PluginCall call) {
+        final Context ctx = getContext();
+        final String base64DataUrl = call.getString("base64DataUrl", "");
+        final String rawName = call.getString("fileName", "Soundify_Story_" + System.currentTimeMillis() + ".png");
+        if (ctx == null || base64DataUrl == null || base64DataUrl.trim().isEmpty()) {
+            call.reject("Missing image payload");
+            return;
+        }
+        ioExecutor.execute(() -> {
+            try {
+                String cleanB64 = base64DataUrl;
+                int comma = cleanB64.indexOf(',');
+                if (comma >= 0) cleanB64 = cleanB64.substring(comma + 1);
+                byte[] bytes = Base64.decode(cleanB64, Base64.DEFAULT);
+                if (bytes == null || bytes.length < 64) {
+                    call.reject("Invalid image data");
+                    return;
+                }
+                File storyDir = new File(ctx.getCacheDir(), "lyric_stories");
+                if (!storyDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    storyDir.mkdirs();
+                }
+                pruneOldStoryFiles(storyDir, 6);
+                String safeName = sanitizeIdForFile(rawName);
+                if (!safeName.toLowerCase(Locale.US).endsWith(".png")) safeName += ".png";
+                File cacheImg = new File(storyDir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(cacheImg)) {
+                    fos.write(bytes);
+                }
+
+                String galleryUri = "";
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.Images.Media.DISPLAY_NAME, safeName);
+                        cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                        cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Soundify");
+                        cv.put(MediaStore.Images.Media.IS_PENDING, 1);
+                        ContentResolver resolver = ctx.getContentResolver();
+                        Uri uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                        if (uri != null) {
+                            try (OutputStream os = resolver.openOutputStream(uri)) {
+                                if (os != null) os.write(bytes);
+                            }
+                            cv.clear();
+                            cv.put(MediaStore.Images.Media.IS_PENDING, 0);
+                            resolver.update(uri, cv, null, null);
+                            galleryUri = uri.toString();
+                        }
+                    } else {
+                        File picDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Soundify");
+                        if (!picDir.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            picDir.mkdirs();
+                        }
+                        File dst = new File(picDir, safeName);
+                        try (FileOutputStream fos = new FileOutputStream(dst)) {
+                            fos.write(bytes);
+                        }
+                        MediaScannerConnection.scanFile(ctx, new String[]{ dst.getAbsolutePath() }, new String[]{ "image/png" }, null);
+                        galleryUri = Uri.fromFile(dst).toString();
+                    }
+                } catch (Exception ignored) {}
+
+                JSObject res = new JSObject();
+                res.put("success", true);
+                res.put("filePath", cacheImg.getAbsolutePath());
+                res.put("contentUri", galleryUri);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Image save failed");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void shareMediaFile(PluginCall call) {
+        final Context ctx = getContext();
+        final String filePath = call.getString("filePath", "");
+        final String mimeType = call.getString("mimeType", "video/mp4");
+        final String shareTitle = call.getString("title", "Soundify");
+        if (ctx == null || filePath == null || filePath.trim().isEmpty()) {
+            call.reject("Missing filePath");
+            return;
+        }
+        try {
+            File target = new File(filePath);
+            if (!target.exists()) {
+                call.reject("File not found");
+                return;
+            }
+            Uri shareUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", target);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType(mimeType);
+            intent.putExtra(Intent.EXTRA_STREAM, shareUri);
+            intent.putExtra(Intent.EXTRA_SUBJECT, shareTitle);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(intent, shareTitle);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(chooser);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject(e.getMessage() != null ? e.getMessage() : "Share failed");
+        }
+    }
+
+    private void emitLyricVideoProgress(int progress, String stage) {
+        JSObject ev = new JSObject();
+        ev.put("progress", progress);
+        ev.put("stage", stage != null ? stage : "");
+        notifyListeners("lyricVideoProgress", ev);
+    }
+
+    private static void pruneOldStoryFiles(File storyDir, int keepMax) {
+        File[] files = storyDir.listFiles();
+        if (files == null || files.length <= keepMax) return;
+        java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (int i = 0; i < files.length - keepMax; i++) {
+            //noinspection ResultOfMethodCallIgnored
+            files[i].delete();
+        }
+    }
+
+    private static void downloadRemoteFileSimple(
+        String urlStr,
+        File destFile,
+        String userAgent,
+        String authToken,
+        long maxBytes
+    ) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(25000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("Accept", "*/*");
+            if (userAgent != null && !userAgent.isEmpty()) {
+                conn.setRequestProperty("User-Agent", userAgent);
+            }
+            if (YouTubeDirectPlugin.isSoundifyBackendUrl(urlStr) && authToken != null && !authToken.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + authToken);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("Audio download HTTP " + code);
+            }
+            try (InputStream is = new BufferedInputStream(conn.getInputStream(), 64 * 1024);
+                 OutputStream os = new BufferedOutputStream(new FileOutputStream(destFile), 64 * 1024)) {
+                byte[] buf = new byte[32 * 1024];
+                int n;
+                long total = 0;
+                while ((n = is.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                    total += n;
+                    if (total >= maxBytes) break;
+                }
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static Bitmap decodeStoryCoverBitmap(
+        Context ctx,
+        String trackId,
+        String coverBase64,
+        String coverUrl,
+        File audioFile
+    ) {
+        try {
+            if (coverBase64 != null && !coverBase64.trim().isEmpty()) {
+                String clean = coverBase64;
+                int comma = clean.indexOf(',');
+                if (comma >= 0) clean = clean.substring(comma + 1);
+                byte[] bytes = Base64.decode(clean, Base64.DEFAULT);
+                Bitmap bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bm != null) return bm;
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            if (trackId != null && !trackId.trim().isEmpty()) {
+                File coverFile = new File(getPrivateOfflineDir(ctx), sanitizeIdForFile(trackId) + ".jpg");
+                if (coverFile.exists() && coverFile.length() > 100) {
+                    Bitmap bm = BitmapFactory.decodeFile(coverFile.getAbsolutePath());
+                    if (bm != null) return bm;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            if (coverUrl != null && (coverUrl.startsWith("http://") || coverUrl.startsWith("https://"))) {
+                HttpURLConnection conn = (HttpURLConnection) new URL(coverUrl).openConnection();
+                conn.setConnectTimeout(7000);
+                conn.setReadTimeout(9000);
+                conn.setInstanceFollowRedirects(true);
+                try {
+                    if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                        try (InputStream is = conn.getInputStream()) {
+                            Bitmap bm = BitmapFactory.decodeStream(is);
+                            if (bm != null) return bm;
+                        }
+                    }
+                } finally {
+                    conn.disconnect();
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        if (audioFile != null && audioFile.exists()) {
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(audioFile.getAbsolutePath());
+                byte[] art = mmr.getEmbeddedPicture();
+                if (art != null && art.length > 64) {
+                    return BitmapFactory.decodeByteArray(art, 0, art.length);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                try { mmr.release(); } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static String copyMp4ToGallery(Context ctx, File mp4File) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Video.Media.DISPLAY_NAME, mp4File.getName());
+                cv.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+                cv.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Soundify");
+                cv.put(MediaStore.Video.Media.IS_PENDING, 1);
+                ContentResolver resolver = ctx.getContentResolver();
+                Uri uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    try (InputStream is = new BufferedInputStream(new FileInputStream(mp4File));
+                         OutputStream os = resolver.openOutputStream(uri)) {
+                        if (os != null) {
+                            byte[] buf = new byte[64 * 1024];
+                            int n;
+                            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                        }
+                    }
+                    cv.clear();
+                    cv.put(MediaStore.Video.Media.IS_PENDING, 0);
+                    resolver.update(uri, cv, null, null);
+                    return uri.toString();
+                }
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Soundify");
+                if (!dir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    dir.mkdirs();
+                }
+                File dst = new File(dir, mp4File.getName());
+                try (InputStream is = new BufferedInputStream(new FileInputStream(mp4File));
+                     OutputStream os = new BufferedOutputStream(new FileOutputStream(dst))) {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                }
+                MediaScannerConnection.scanFile(ctx, new String[]{ dst.getAbsolutePath() }, new String[]{ "video/mp4" }, null);
+                return Uri.fromFile(dst).toString();
+            }
+        } catch (Exception ignored) {}
+        return "";
     }
 
     private static boolean isLikelyHlsUrl(String url) {

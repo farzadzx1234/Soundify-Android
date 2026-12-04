@@ -3,9 +3,11 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { PauseIcon, PlayIcon, TrashIcon } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
+import { useOptionalPlayer } from "@/context/PlayerContext";
 import { formatDuration } from "@/lib/lrc";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import { OptimizedTrackImage } from "./OptimizedTrackImage";
+import { SwipeToQueueRow } from "./SwipeToQueueRow";
 import type { Track } from "@/lib/types";
 
 interface VirtualizedTrackTableProps {
@@ -34,6 +36,7 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
   threshold = 15,
 }: VirtualizedTrackTableProps) {
   const { t, pickText } = useI18n();
+  const playerCtx = useOptionalPlayer();
   const containerRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
@@ -80,7 +83,7 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
       : Boolean(currentTrackId && (currentTrackId === tr.id || areTracksSameIdentity(tr, { id: currentTrackId })));
     const isPlayingNow = active && isPlaying;
 
-    return (
+    const rowNode = (
       <div
         key={tr.id}
         role="button"
@@ -165,6 +168,19 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
         </div>
       </div>
     );
+    if (playerCtx) {
+      return (
+        <SwipeToQueueRow
+          key={tr.id}
+          track={tr}
+          onPlayNext={playerCtx.playNextInQueue}
+          onAddToQueue={playerCtx.addToQueue}
+        >
+          {rowNode}
+        </SwipeToQueueRow>
+      );
+    }
+    return rowNode;
   };
 
   // Direct render for small playlists

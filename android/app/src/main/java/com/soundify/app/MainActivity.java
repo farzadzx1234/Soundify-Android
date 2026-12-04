@@ -1,9 +1,18 @@
 package com.soundify.app;
 
+import android.content.ContentResolver;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.view.Display;
 import android.view.WindowManager;
 import android.webkit.ServiceWorkerController;
@@ -15,6 +24,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.JSObject;
 import com.soundify.app.media.LyricsDirectPlugin;
 import com.soundify.app.media.MediaSessionPlugin;
 import com.soundify.app.media.MediaStorePlugin;
@@ -24,8 +34,17 @@ import com.soundify.app.media.YouTubeDirectPlugin;
 import com.soundify.app.security.SecurityIntegrityPlugin;
 import com.soundify.app.update.AppUpdaterPlugin;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends BridgeActivity {
 
@@ -351,5 +370,152 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
             // Safe fallback
         }
+
+        handleIncomingAudioIntent(getIntent());
+    }
+
+    private final ExecutorService externalOpenExecutor = Executors.newSingleThreadExecutor();
+    private volatile String lastHandledExternalUri = "";
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingAudioIntent(intent);
+    }
+
+    private void handleIncomingAudioIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
+            return;
+        }
+        if (intent.getBooleanExtra("_soundify_handled", false)) {
+            return;
+        }
+        final Uri data = intent.getData();
+        if (data == null) return;
+        String scheme = data.getScheme() != null ? data.getScheme().toLowerCase(Locale.ROOT) : "";
+        if (!"content".equals(scheme) && !"file".equals(scheme)) {
+            return;
+        }
+        final String uriKey = data.toString();
+        if (uriKey.equals(lastHandledExternalUri)) {
+            return;
+        }
+        lastHandledExternalUri = uriKey;
+        intent.putExtra("_soundify_handled", true);
+
+        final android.content.Context appCtx = getApplicationContext();
+        externalOpenExecutor.execute(() -> {
+            try {
+                File openDir = new File(appCtx.getCacheDir(), "external_open");
+                if (!openDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    openDir.mkdirs();
+                }
+                File[] existing = openDir.listFiles();
+                if (existing != null && existing.length >= 5) {
+                    Arrays.sort(existing, Comparator.comparingLong(File::lastModified));
+                    for (int i = 0; i < existing.length - 4; i++) {
+                        //noinspection ResultOfMethodCallIgnored
+                        existing[i].delete();
+                    }
+                }
+
+                ContentResolver resolver = appCtx.getContentResolver();
+                String displayName = "";
+                try (Cursor cursor = resolver.query(data, new String[]{ OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        displayName = cursor.getString(0);
+                    }
+                } catch (Throwable ignored) {}
+                if (displayName == null || displayName.trim().isEmpty()) {
+                    String seg = data.getLastPathSegment();
+                    displayName = seg != null ? seg : "Audio Track";
+                }
+                String ext = ".mp3";
+                String mime = resolver.getType(data);
+                String lowerName = displayName.toLowerCase(Locale.ROOT);
+                if (lowerName.endsWith(".m4a") || (mime != null && mime.contains("mp4"))) ext = ".m4a";
+                else if (lowerName.endsWith(".flac") || (mime != null && mime.contains("flac"))) ext = ".flac";
+                else if (lowerName.endsWith(".wav") || (mime != null && mime.contains("wav"))) ext = ".wav";
+                else if (lowerName.endsWith(".ogg") || (mime != null && mime.contains("ogg"))) ext = ".ogg";
+                else if (lowerName.endsWith(".aac") || (mime != null && mime.contains("aac"))) ext = ".aac";
+
+                long ts = System.currentTimeMillis();
+                File destFile = new File(openDir, "open_" + ts + ext);
+                try (InputStream is = resolver.openInputStream(data)) {
+                    if (is == null) return;
+                    try (BufferedInputStream bis = new BufferedInputStream(is, 64 * 1024);
+                         BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(destFile), 64 * 1024)) {
+                        byte[] buf = new byte[32 * 1024];
+                        int n;
+                        long copied = 0L;
+                        while ((n = bis.read(buf)) != -1) {
+                            copied += n;
+                            if (copied > 250L * 1024L * 1024L) break;
+                            bos.write(buf, 0, n);
+                        }
+                        bos.flush();
+                    }
+                }
+                if (!destFile.exists() || destFile.length() <= 0L) return;
+
+                String fallbackTitle = displayName.replaceFirst("\\.[^.]+$", "").trim();
+                if (fallbackTitle.isEmpty()) fallbackTitle = "Audio Track";
+                String title = fallbackTitle;
+                String artist = "";
+                String album = "";
+                int durationSec = 0;
+                String coverDataUrl = "";
+
+                MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+                try {
+                    mmr.setDataSource(destFile.getAbsolutePath());
+                    String mTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                    String mArtist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                    String mAlbum = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
+                    String mDur = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                    if (mTitle != null && !mTitle.trim().isEmpty()) title = mTitle.trim();
+                    if (mArtist != null && !mArtist.trim().isEmpty()) artist = mArtist.trim();
+                    if (mAlbum != null && !mAlbum.trim().isEmpty()) album = mAlbum.trim();
+                    if (mDur != null && !mDur.trim().isEmpty()) {
+                        long ms = Long.parseLong(mDur.trim());
+                        if (ms > 0L) durationSec = (int) Math.max(1L, Math.round(ms / 1000.0));
+                    }
+                    byte[] art = mmr.getEmbeddedPicture();
+                    if (art != null && art.length > 0 && art.length <= 4 * 1024 * 1024) {
+                        Bitmap decoded = BitmapFactory.decodeByteArray(art, 0, art.length);
+                        if (decoded != null) {
+                            int maxDim = 320;
+                            int w = decoded.getWidth();
+                            int h = decoded.getHeight();
+                            Bitmap thumb = decoded;
+                            if (w > maxDim || h > maxDim) {
+                                float scale = Math.min((float) maxDim / Math.max(1, w), (float) maxDim / Math.max(1, h));
+                                thumb = Bitmap.createScaledBitmap(decoded, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true);
+                            }
+                            ByteArrayOutputStream imgOut = new ByteArrayOutputStream();
+                            thumb.compress(Bitmap.CompressFormat.JPEG, 82, imgOut);
+                            if (thumb != decoded) thumb.recycle();
+                            decoded.recycle();
+                            coverDataUrl = "data:image/jpeg;base64," + Base64.encodeToString(imgOut.toByteArray(), Base64.NO_WRAP);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    try { mmr.release(); } catch (Throwable ignored) {}
+                }
+
+                JSObject payload = new JSObject();
+                payload.put("trackId", "extopen-" + ts);
+                payload.put("audioUri", Uri.fromFile(destFile).toString());
+                payload.put("title", title);
+                payload.put("artist", artist);
+                payload.put("album", album);
+                payload.put("durationSec", durationSec);
+                payload.put("coverDataUrl", coverDataUrl);
+                NativeAudioPlugin.dispatchExternalAudioOpen(payload);
+            } catch (Throwable ignored) {}
+        });
     }
 }

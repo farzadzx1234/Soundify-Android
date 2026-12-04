@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -125,6 +126,37 @@ public class AppUpdaterPlugin extends Plugin {
             return pm != null && pm.canRequestPackageInstalls();
         }
         return true;
+    }
+
+    private static String normalizeSha256Hex(String rawHash) {
+        if (rawHash == null) return "";
+        String clean = rawHash.trim();
+        if (clean.regionMatches(true, 0, "sha256:", 0, 7)) {
+            clean = clean.substring(7).trim();
+        }
+        return clean.matches("^[a-fA-F0-9]{64}$") ? clean.toLowerCase(Locale.ROOT) : "";
+    }
+
+    private static String computeFileSha256Hex(File file) {
+        if (file == null || !file.isFile()) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[64 * 1024];
+            try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(file), 64 * 1024)) {
+                int n;
+                while ((n = bis.read(buf)) != -1) {
+                    md.update(buf, 0, n);
+                }
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static boolean hasValidApkZipHeader(File file) {
@@ -316,6 +348,7 @@ public class AppUpdaterPlugin extends Plugin {
         final String url = call.getString("url", "");
         final String fileName = sanitizeApkFileName(call.getString("fileName", "Soundify-update.apk"));
         final long expectedBytesHint = Math.max(0L, call.getLong("expectedBytes", 0L));
+        final String expectedSha256 = normalizeSha256Hex(call.getString("expectedSha256", ""));
         final boolean autoInstall = !Boolean.FALSE.equals(call.getBoolean("autoInstall", true));
 
         if (!isTrustedReleaseUrl(url)) {
@@ -426,6 +459,12 @@ public class AppUpdaterPlugin extends Plugin {
                     finalFile.delete();
                     throw new IOException("Downloaded file failed APK integrity verification");
                 }
+                String actualSha256 = computeFileSha256Hex(finalFile);
+                if (!expectedSha256.isEmpty() && (actualSha256.isEmpty() || !actualSha256.equalsIgnoreCase(expectedSha256))) {
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.delete();
+                    throw new SecurityException("APK SHA-256 verification failed");
+                }
 
                 lastReadyApkPath = finalFile.getAbsolutePath();
                 long finalSize = finalFile.length();
@@ -434,6 +473,8 @@ public class AppUpdaterPlugin extends Plugin {
                 JSObject ret = new JSObject();
                 ret.put("downloaded", true);
                 ret.put("fileSize", finalSize);
+                ret.put("sha256", actualSha256);
+                ret.put("sha256Verified", !expectedSha256.isEmpty());
                 ret.put("canInstall", canInstall);
 
                 if (autoInstall) {

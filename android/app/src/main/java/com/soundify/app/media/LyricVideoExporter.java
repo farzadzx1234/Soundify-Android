@@ -796,64 +796,65 @@ public final class LyricVideoExporter {
             this.coverAccentRgb = extractAccentRgb(params.coverBitmap);
             this.isLightMinimal = "minimal".equals(this.theme);
 
+            Typeface iranBold = loadCustomTypeface(params.context, "fonts/IRANYekanX-Bold.ttf");
             Typeface sfArabicBold = loadCustomTypeface(params.context, "public/fonts/sf-arabic/SFArabic-Bold.ttf");
-            Typeface baseBold = sfArabicBold != null ? sfArabicBold : Typeface.create(Typeface.DEFAULT, Typeface.BOLD);
-            Typeface iranSans = loadCustomTypeface(params.context, "public/fonts/iranyekanx/IRANYekanXVF.woff2");
-            Typeface bodyFont = iranSans != null ? iranSans : Typeface.create(Typeface.DEFAULT, Typeface.NORMAL);
+            Typeface baseBold = iranBold != null
+                ? iranBold
+                : (sfArabicBold != null ? sfArabicBold : Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            Typeface iranMed = loadCustomTypeface(params.context, "fonts/IRANYekanX-Medium.ttf");
+            Typeface bodyFont = iranMed != null ? iranMed : baseBold;
 
             this.logoBitmap = loadLogoBitmap(
                 params.context,
                 isLightMinimal ? "public/images/logo-icon.png" : "public/images/logo-icon-white.png",
-                36
+                32
             );
 
             if (isLightMinimal) {
                 primaryTextColor = Color.rgb(18, 20, 26);
-                secondaryTextColor = Color.argb(175, 42, 46, 58);
+                secondaryTextColor = Color.argb(178, 42, 46, 58);
                 barBgPaint.setColor(Color.argb(28, 0, 0, 0));
                 barFillPaint.setColor(Color.rgb(24, 24, 27));
             } else {
                 primaryTextColor = Color.WHITE;
-                secondaryTextColor = Color.argb(188, 236, 239, 248);
+                secondaryTextColor = Color.argb(192, 236, 239, 248);
                 barBgPaint.setColor(Color.argb(46, 255, 255, 255));
                 barFillPaint.setColor(Color.argb(235, 255, 255, 255));
             }
 
             titlePaint.setColor(primaryTextColor);
-            titlePaint.setTextSize(29f);
+            titlePaint.setTextSize(28f);
             titlePaint.setTypeface(baseBold);
+            titlePaint.setTextAlign(Paint.Align.CENTER);
 
             artistPaint.setColor(secondaryTextColor);
-            artistPaint.setTextSize(22f);
+            artistPaint.setTextSize(21f);
             artistPaint.setTypeface(bodyFont);
+            artistPaint.setTextAlign(Paint.Align.CENTER);
 
             lyricPaint.setTypeface(baseBold);
             lyricPaint.setColor(primaryTextColor);
-            lyricPaint.setTextSize(40f);
+            lyricPaint.setTextSize(38f);
 
             transPaint.setTypeface(bodyFont);
             transPaint.setColor(secondaryTextColor);
-            transPaint.setTextSize(23f);
+            transPaint.setTextSize(22f);
 
             brandPaint.setColor(secondaryTextColor);
-            brandPaint.setTextSize(21f);
+            brandPaint.setTextSize(20f);
             brandPaint.setTypeface(baseBold);
 
-            // Pre-measure every selected lyric block to size the card tightly & cleanly centered
+            // Pre-measure every selected lyric block cleanly centered
             float totalLyricsHeight = 0f;
             List<StoryLyricLine> lines = params.lines;
             if (lines != null && !lines.isEmpty()) {
                 for (int i = 0; i < lines.size(); i++) {
                     StoryLyricLine line = lines.get(i);
-                    boolean rtl = containsRtl(line.text);
-                    Layout.Alignment align = rtl ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
-                    StaticLayout tLayout = buildLayout(line.text, lyricPaint, (int) lyricAreaWidth, align);
+                    StaticLayout tLayout = buildLayout(line.text, lyricPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
 
                     StaticLayout trLayout = null;
                     if (line.translation != null && !line.translation.trim().isEmpty()) {
-                        boolean tRtl = containsRtl(line.translation);
-                        Layout.Alignment trAlign = tRtl ? Layout.Alignment.ALIGN_OPPOSITE : Layout.Alignment.ALIGN_NORMAL;
-                        trLayout = buildLayout(line.translation.trim(), transPaint, (int) lyricAreaWidth, trAlign);
+                        trLayout = buildLayout(line.translation.trim(), transPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
                     }
                     MeasuredLyricBlock blk = new MeasuredLyricBlock(tLayout, trLayout);
                     measuredBlocks.add(blk);
@@ -864,16 +865,17 @@ public final class LyricVideoExporter {
                 totalLyricsHeight = 64f;
             }
 
-            float headerBlockHeight = 104f;
-            float topGap = 40f;
-            float midGap = 38f;
+            float coverSize = 116f;
+            float headerBlockHeight = coverSize + 18f + 34f + 26f;
+            float topGap = 44f;
+            float midGap = 34f;
             float footerGap = 36f;
-            float footerHeight = 46f;
-            float bottomPad = 32f;
+            float footerHeight = 64f;
+            float bottomPad = 30f;
 
             float computedCardH = topGap + headerBlockHeight + midGap + totalLyricsHeight + footerGap + footerHeight + bottomPad;
-            float maxCardH = VIDEO_HEIGHT - 220f;
-            float minCardH = 440f;
+            float maxCardH = VIDEO_HEIGHT - 180f;
+            float minCardH = 480f;
             float finalCardH = Math.max(minCardH, Math.min(maxCardH, computedCardH));
             float cardTop = (VIDEO_HEIGHT - finalCardH) / 2f;
             float cardLeft = (VIDEO_WIDTH - cardWidth) / 2f;
@@ -996,18 +998,19 @@ public final class LyricVideoExporter {
             canvas.drawRoundRect(cardRect, 44f, 44f, cardPaint);
             canvas.drawRoundRect(cardRect, 44f, 44f, cardHighlightPaint);
 
-            // 4. Compact Editorial Header (104px cover + title + artist)
+            // 4. Centered Editorial Header (Cover + Title + Artist)
             float contentLeft = cardRect.left + innerPadX;
-            float headerTop = cardRect.top + 40f;
-            float coverSize = 104f;
+            float centerX = VIDEO_WIDTH / 2f;
+            float headerTop = cardRect.top + 44f;
+            float coverSize = 116f;
+            float coverLeft = centerX - coverSize / 2f;
             if (roundedCover != null) {
-                canvas.drawBitmap(roundedCover, null, new RectF(contentLeft, headerTop, contentLeft + coverSize, headerTop + coverSize), bgPaint);
+                canvas.drawBitmap(roundedCover, null, new RectF(coverLeft, headerTop, coverLeft + coverSize, headerTop + coverSize), bgPaint);
             } else {
-                canvas.drawRoundRect(new RectF(contentLeft, headerTop, contentLeft + coverSize, headerTop + coverSize), 20f, 20f, barBgPaint);
+                canvas.drawRoundRect(new RectF(coverLeft, headerTop, coverLeft + coverSize, headerTop + coverSize), 24f, 24f, barBgPaint);
             }
 
-            float textLeft = contentLeft + coverSize + 22f;
-            float availTitleW = cardRect.right - innerPadX - textLeft;
+            float availTitleW = cardWidth - (innerPadX * 2f);
             String titleStr = TextUtils.ellipsize(
                 params.title != null ? params.title : "Soundify",
                 titlePaint,
@@ -1020,12 +1023,14 @@ public final class LyricVideoExporter {
                 availTitleW,
                 TextUtils.TruncateAt.END
             ).toString();
-            canvas.drawText(titleStr, textLeft, headerTop + 44f, titlePaint);
-            canvas.drawText(artistStr, textLeft, headerTop + 78f, artistPaint);
+            float titleY = headerTop + coverSize + 44f;
+            float artistY = titleY + 30f;
+            canvas.drawText(titleStr, centerX, titleY, titlePaint);
+            canvas.drawText(artistStr, centerX, artistY, artistPaint);
 
-            // 5. Center Karaoke-Focused Lyrics with Smooth 240ms Transitions
-            float yCursor = headerTop + coverSize + 38f;
-            float lyricsMaxY = cardRect.bottom - 94f;
+            // 5. Center Karaoke-Focused Lyrics with Crisp 220ms Glow & Center Scale Transition
+            float yCursor = headerTop + coverSize + 112f;
+            float lyricsMaxY = cardRect.bottom - 104f;
             List<StoryLyricLine> lines = params.lines;
             if (lines != null && !measuredBlocks.isEmpty()) {
                 int activeIdx = 0;
@@ -1041,29 +1046,33 @@ public final class LyricVideoExporter {
                     boolean isActive = (i == activeIdx);
                     boolean passed = currentSongMs >= line.timeMs;
 
-                    // Smooth alpha ramp over 240ms when line activates
                     float activeAlphaFactor;
+                    float scaleFactor = 1.0f;
                     if (isActive) {
                         long sinceActive = Math.max(0L, currentSongMs - line.timeMs);
-                        float ramp = Math.min(1f, sinceActive / 240f);
-                        activeAlphaFactor = 0.55f + 0.45f * ramp;
+                        float ramp = Math.min(1f, sinceActive / 220f);
+                        activeAlphaFactor = 0.65f + 0.35f * ramp;
+                        scaleFactor = 1.0f + 0.04f * ramp;
                     } else if (passed) {
-                        activeAlphaFactor = 0.58f;
+                        activeAlphaFactor = 0.65f;
                     } else {
-                        activeAlphaFactor = 0.34f;
+                        activeAlphaFactor = 0.46f;
                     }
 
-                    int textAlpha = Math.max(40, Math.min(255, Math.round(activeAlphaFactor * 255f)));
+                    int textAlpha = Math.max(70, Math.min(255, Math.round(activeAlphaFactor * 255f)));
                     lyricPaint.setColor(primaryTextColor);
                     lyricPaint.setAlpha(textAlpha);
                     if (isActive && !isLightMinimal) {
-                        lyricPaint.setShadowLayer(16f, 0f, 0f, Color.argb(95, 255, 255, 255));
+                        lyricPaint.setShadowLayer(14f, 0f, 0f, Color.argb(90, 255, 255, 255));
                     } else {
                         lyricPaint.clearShadowLayer();
                     }
 
                     canvas.save();
                     canvas.translate(contentLeft, yCursor);
+                    if (scaleFactor > 1.001f) {
+                        canvas.scale(scaleFactor, scaleFactor, lyricAreaWidth / 2f, blk.textHeight / 2f);
+                    }
                     blk.textLayout.draw(canvas);
                     canvas.restore();
                     yCursor += blk.textHeight;
@@ -1071,7 +1080,7 @@ public final class LyricVideoExporter {
                     if (blk.transLayout != null && (yCursor + 8f + blk.transHeight) <= lyricsMaxY) {
                         yCursor += 8f;
                         transPaint.setColor(secondaryTextColor);
-                        transPaint.setAlpha(isActive ? 225 : 120);
+                        transPaint.setAlpha(isActive ? 225 : 135);
                         canvas.save();
                         canvas.translate(contentLeft, yCursor);
                         blk.transLayout.draw(canvas);
@@ -1082,21 +1091,25 @@ public final class LyricVideoExporter {
                 }
             }
 
-            // 6. Subtle Hairline Progress & Real Soundify Logo Mark (Zero blue bar, zero timer clutter)
-            float footerBarY = cardRect.bottom - 76f;
-            RectF trackBar = new RectF(contentLeft, footerBarY, cardRect.right - innerPadX, footerBarY + 4f);
+            // 6. Centered Slim Progress Track & Real Soundify Logo Mark
+            float barW = cardWidth * 0.72f;
+            float barLeft = centerX - barW / 2f;
+            float footerBarY = cardRect.bottom - 88f;
+            RectF trackBar = new RectF(barLeft, footerBarY, barLeft + barW, footerBarY + 3.5f);
             canvas.drawRoundRect(trackBar, 2f, 2f, barBgPaint);
-            float fillRight = contentLeft + (float) Math.max(0.015, Math.min(1.0, progress)) * trackBar.width();
-            canvas.drawRoundRect(new RectF(contentLeft, footerBarY, fillRight, footerBarY + 4f), 2f, 2f, barFillPaint);
+            float fillRight = barLeft + (float) Math.max(0.015, Math.min(1.0, progress)) * barW;
+            canvas.drawRoundRect(new RectF(barLeft, footerBarY, fillRight, footerBarY + 3.5f), 2f, 2f, barFillPaint);
 
-            float brandTop = cardRect.bottom - 56f;
-            float wordLeft = contentLeft;
+            float brandTop = cardRect.bottom - 64f;
+            float wordW = brandPaint.measureText("Soundify");
+            float logoW = logoBitmap != null ? logoBitmap.getWidth() : 0f;
+            float logoGap = logoBitmap != null ? 10f : 0f;
+            float brandStartX = centerX - (logoW + logoGap + wordW) / 2f;
             if (logoBitmap != null) {
-                canvas.drawBitmap(logoBitmap, contentLeft, brandTop, bgPaint);
-                wordLeft += logoBitmap.getWidth() + 12f;
+                canvas.drawBitmap(logoBitmap, brandStartX, brandTop, bgPaint);
             }
             brandPaint.setAlpha(isLightMinimal ? 210 : 215);
-            canvas.drawText("Soundify", wordLeft, brandTop + 25f, brandPaint);
+            canvas.drawText("Soundify", brandStartX + logoW + logoGap, brandTop + 23f, brandPaint);
         }
 
         private static Typeface loadCustomTypeface(Context ctx, String assetPath) {

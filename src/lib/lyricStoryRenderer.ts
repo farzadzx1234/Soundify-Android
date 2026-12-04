@@ -220,34 +220,36 @@ export async function renderLyricStoryCardPng(options: {
 
   const textMain = isLight ? "#12141a" : "#ffffff";
   const textSub = isLight ? "rgba(42,46,58,0.72)" : "rgba(236,239,248,0.74)";
-  const fontStackMain = `'SF Arabic Pro', 'IRANYekanXVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
-  const fontStackBody = `'IRANYekanXVF', 'Google Sans', 'SF Arabic Pro', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
+  const fontStackMain = `'IRANYekanXVFaNumVF', 'IRANYekanXVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
+  const fontStackBody = `'IRANYekanXVF', 'IRANYekanXVFaNumVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
 
-  // 3. Measure lyrics first so the glass card hugs its content cleanly with zero bottom void
+  // 3. Measure lyrics first so the glass card hugs its content cleanly centered with zero bottom void
   const cw = W - 140;
-  const padX = 60;
+  const padX = 64;
   const lyricMaxW = cw - padX * 2;
-  const lineGap = 36;
+  const lineGap = 32;
+  const centerX = W / 2;
   const measuredBlocks: Array<{ textLines: string[]; transLines: string[]; height: number }> = [];
   let totalLyricsH = 0;
 
   for (let i = 0; i < options.lines.length; i++) {
     const item = options.lines[i];
-    ctx.font = `800 56px ${fontStackMain}`;
+    ctx.font = `800 54px ${fontStackMain}`;
     const textLines = wrapTextLines(ctx, item.text, lyricMaxW);
     let transLines: string[] = [];
     if (options.includeTranslation && item.translation?.trim()) {
-      ctx.font = `500 33px ${fontStackBody}`;
+      ctx.font = `500 32px ${fontStackBody}`;
       transLines = wrapTextLines(ctx, item.translation.trim(), lyricMaxW);
     }
-    const blkH = textLines.length * 76 + (transLines.length > 0 ? 10 + transLines.length * 46 : 0);
+    const blkH = textLines.length * 74 + (transLines.length > 0 ? 10 + transLines.length * 44 : 0);
     measuredBlocks.push({ textLines, transLines, height: blkH });
     totalLyricsH += blkH;
     if (i < options.lines.length - 1) totalLyricsH += lineGap;
   }
 
-  const coverDim = 152;
-  const ch = Math.max(640, Math.min(H - 320, 60 + coverDim + 58 + totalLyricsH + 54 + 54 + 52));
+  const coverDim = 160;
+  const headerTotalH = coverDim + 24 + 52 + 40;
+  const ch = Math.max(720, Math.min(H - 260, 64 + headerTotalH + 48 + totalLyricsH + 56 + 64));
   const cx = (W - cw) / 2;
   const cy = Math.round((H - ch) / 2);
 
@@ -289,10 +291,10 @@ export async function renderLyricStoryCardPng(options: {
   ctx.strokeStyle = rimGrad;
   ctx.stroke();
 
-  // 5. Header cover + title + artist
-  const innerLeft = cx + padX;
-  const headY = cy + 60;
-  drawRoundedRect(ctx, innerLeft, headY, coverDim, coverDim, 28);
+  // 5. Centered Header Cover + Track Title + Artist
+  const coverX = centerX - coverDim / 2;
+  const headY = cy + 64;
+  drawRoundedRect(ctx, coverX, headY, coverDim, coverDim, 32);
   if (img) {
     ctx.save();
     ctx.clip();
@@ -303,7 +305,7 @@ export async function renderLyricStoryCardPng(options: {
       (img.height - minSide) / 2,
       minSide,
       minSide,
-      innerLeft,
+      coverX,
       headY,
       coverDim,
       coverDim,
@@ -314,24 +316,23 @@ export async function renderLyricStoryCardPng(options: {
     ctx.fill();
   }
 
-  const textX = innerLeft + coverDim + 32;
-  const availHeadW = cx + cw - padX - textX;
   ctx.textBaseline = "top";
-  ctx.textAlign = "left";
-  ctx.direction = "ltr";
-
-  ctx.fillStyle = textMain;
-  ctx.font = `800 42px ${fontStackMain}`;
+  ctx.textAlign = "center";
   const titleStr = (options.title || "Soundify").trim();
-  ctx.fillText(titleStr, textX, headY + 26, availHeadW);
+  ctx.direction = hasRtlCharacters(titleStr) ? "rtl" : "ltr";
+  ctx.fillStyle = textMain;
+  ctx.font = `800 40px ${fontStackMain}`;
+  ctx.fillText(titleStr, centerX, headY + coverDim + 24, lyricMaxW);
 
+  const artistStr = (options.artist || "").trim();
+  ctx.direction = hasRtlCharacters(artistStr) ? "rtl" : "ltr";
   ctx.fillStyle = textSub;
-  ctx.font = `600 32px ${fontStackBody}`;
-  ctx.fillText((options.artist || "").trim(), textX, headY + 84, availHeadW);
+  ctx.font = `600 30px ${fontStackBody}`;
+  ctx.fillText(artistStr, centerX, headY + coverDim + 76, lyricMaxW);
 
-  // 6. Lyrics
-  let yCursor = headY + coverDim + 58;
-  const maxLyricY = cy + ch - 110;
+  // 6. Centered Lyrics
+  let yCursor = headY + headerTotalH + 44;
+  const maxLyricY = cy + ch - 116;
   for (let i = 0; i < measuredBlocks.length; i++) {
     const blk = measuredBlocks[i];
     const item = options.lines[i];
@@ -339,46 +340,46 @@ export async function renderLyricStoryCardPng(options: {
 
     const rtl = hasRtlCharacters(item.text);
     ctx.direction = rtl ? "rtl" : "ltr";
-    ctx.textAlign = rtl ? "right" : "left";
-    const anchorX = rtl ? cx + cw - padX : innerLeft;
+    ctx.textAlign = "center";
 
     ctx.fillStyle = textMain;
-    ctx.font = `800 56px ${fontStackMain}`;
+    ctx.font = `800 54px ${fontStackMain}`;
     for (const wl of blk.textLines) {
       if (yCursor >= maxLyricY) break;
-      ctx.fillText(wl, anchorX, yCursor, lyricMaxW);
-      yCursor += 76;
+      ctx.fillText(wl, centerX, yCursor, lyricMaxW);
+      yCursor += 74;
     }
 
     if (blk.transLines.length > 0 && item.translation) {
       yCursor += 10;
       const tRtl = hasRtlCharacters(item.translation);
       ctx.direction = tRtl ? "rtl" : "ltr";
-      ctx.textAlign = tRtl ? "right" : "left";
-      const tX = tRtl ? cx + cw - padX : innerLeft;
+      ctx.textAlign = "center";
       ctx.fillStyle = textSub;
-      ctx.font = `500 33px ${fontStackBody}`;
+      ctx.font = `500 32px ${fontStackBody}`;
       for (const tw of blk.transLines) {
         if (yCursor >= maxLyricY) break;
-        ctx.fillText(tw, tX, yCursor, lyricMaxW);
-        yCursor += 46;
+        ctx.fillText(tw, centerX, yCursor, lyricMaxW);
+        yCursor += 44;
       }
     }
     yCursor += lineGap;
   }
 
-  // 7. Real Soundify Logo Mark + Wordmark (Zero blue rectangle!)
+  // 7. Centered Soundify Logo Mark + Wordmark
   ctx.direction = "ltr";
   ctx.textAlign = "left";
-  const footY = cy + ch - 88;
-  let brandTextX = innerLeft;
+  const footY = cy + ch - 84;
+  ctx.font = `700 28px ${fontStackMain}`;
+  const wordW = ctx.measureText("Soundify").width;
+  const logoSize = logoImg ? 38 : 0;
+  const gap = logoImg ? 14 : 0;
+  const startX = centerX - (logoSize + gap + wordW) / 2;
   if (logoImg) {
-    ctx.drawImage(logoImg, innerLeft, footY, 44, 44);
-    brandTextX += 58;
+    ctx.drawImage(logoImg, startX, footY, logoSize, logoSize);
   }
   ctx.fillStyle = textSub;
-  ctx.font = `700 30px ${fontStackMain}`;
-  ctx.fillText("Soundify", brandTextX, footY + 7);
+  ctx.fillText("Soundify", startX + logoSize + gap, footY + 5);
 
   return canvas.toDataURL("image/png");
 }

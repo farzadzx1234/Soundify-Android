@@ -502,7 +502,7 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
             if (token != null && !token.isEmpty() && coverUrl.contains("soundify")) {
                 conn.setRequestProperty("Authorization", "Bearer " + token);
             }
-            conn.setRequestProperty("User-Agent", "SoundifyAndroidAuto/1.2.2");
+            conn.setRequestProperty("User-Agent", "SoundifyAndroidAuto/1.2.3");
             try {
                 conn.connect();
                 if (conn.getResponseCode() == 200) {

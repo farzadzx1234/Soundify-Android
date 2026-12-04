@@ -33,7 +33,8 @@ describe("Module 5: Lyric Story Card PNG & Animated MP4 Video Exporter", () => {
     expect(exporter).toContain("MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)");
     expect(exporter).toContain("encodeAudioSegmentM4a");
     expect(exporter).toContain("remuxVideoAndAudio");
-    expect(exporter).toContain("SFArabic-Bold.ttf");
+    expect(exporter).toContain("IRANYekanX-Bold.ttf");
+    expect(exporter).toContain("Layout.Alignment.ALIGN_CENTER");
     expect(exporter).toContain("seekTargetUs");
 
     const mediaStore = readRepoFile("android/app/src/main/java/com/soundify/app/media/MediaStorePlugin.java");
@@ -53,6 +54,7 @@ describe("Module 5: Lyric Story Card PNG & Animated MP4 Video Exporter", () => {
     expect(modal).toContain("exportNativeLyricVideo");
     expect(modal).toContain("sf-picker-dialog");
     expect(modal).toContain("showModal()");
+    expect(modal).toContain("--safe-area-bottom");
 
     const panel = readRepoFile("src/components/LyricsPanel.tsx");
     expect(panel).toContain("LyricShareStudioModal");

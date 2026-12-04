@@ -220,7 +220,7 @@ export function AudioEffectsSheet() {
     >
       {open && (
         <div
-          className="sf-picker-sheet w-full max-w-[460px] max-h-[88dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/95 dark:bg-[#141418]/95 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
+          className="sf-picker-sheet w-full max-w-[460px] max-h-[84dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/95 dark:bg-[#141418]/95 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-4 pb-[calc(1.5rem+var(--safe-area-bottom,0px))] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />

@@ -5,19 +5,16 @@ import {
   ClockIcon,
   FlameIcon,
   MusicNotesIcon,
-  PlayIcon,
   ShareNetworkIcon,
   SparkleIcon,
   TrophyIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
-import { useOptionalPlayer } from "@/context/PlayerContext";
 import { isAndroidNative, registerBackButtonHandler } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
   getAvailableReplayMonths,
-  getListeningProfile,
   getReplaySummary,
   REPLAY_OPEN_EVENT,
   type ReplayPeriod,
@@ -86,9 +83,9 @@ async function renderReplayCardPng(summary: ReplaySummary, lang: "fa" | "en"): P
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas unavailable");
 
-  const fontFamily = '"SF Arabic Pro", "IRANYekanXVF", system-ui, -apple-system, sans-serif';
+  const fontFamily = '"IRANYekanXVFaNumVF", "IRANYekanXVF", "Google Sans", system-ui, -apple-system, sans-serif';
+  const centerX = W / 2;
 
-  // Deep Apple Obsidian canvas with clean neutral radial illumination
   const grad = ctx.createLinearGradient(0, 0, W, H);
   grad.addColorStop(0, "#0a0a0d");
   grad.addColorStop(0.55, "#111217");
@@ -96,7 +93,7 @@ async function renderReplayCardPng(summary: ReplaySummary, lang: "fa" | "en"): P
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  const orb = ctx.createRadialGradient(540, 380, 30, 540, 380, 620);
+  const orb = ctx.createRadialGradient(centerX, 420, 30, centerX, 420, 620);
   orb.addColorStop(0, "rgba(255, 255, 255, 0.14)");
   orb.addColorStop(0.5, "rgba(255, 255, 255, 0.04)");
   orb.addColorStop(1, "rgba(255, 255, 255, 0)");
@@ -104,85 +101,86 @@ async function renderReplayCardPng(summary: ReplaySummary, lang: "fa" | "en"): P
   ctx.fillRect(0, 0, W, H);
 
   ctx.textBaseline = "top";
+  ctx.textAlign = "center";
   ctx.fillStyle = "rgba(255,255,255,0.62)";
-  ctx.font = `700 32px ${fontFamily}`;
-  ctx.fillText("SOUNDIFY REPLAY", 88, 136);
+  ctx.font = `700 30px ${fontFamily}`;
+  ctx.fillText("SOUNDIFY REPLAY", centerX, 200);
 
   ctx.fillStyle = "#ffffff";
-  ctx.font = `900 70px ${fontFamily}`;
-  ctx.fillText(summary.periodLabel, 88, 190, W - 176);
+  ctx.font = `900 72px ${fontFamily}`;
+  ctx.fillText(summary.periodLabel, centerX, 256, W - 160);
 
-  // Frosted monochrome summary box
   ctx.fillStyle = "rgba(255,255,255,0.075)";
   ctx.strokeStyle = "rgba(255,255,255,0.18)";
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.roundRect(88, 326, W - 176, 236, 40);
+  ctx.roundRect(100, 410, W - 200, 260, 44);
   ctx.fill();
   ctx.stroke();
 
   const durationText = formatListeningDuration(summary.totalSeconds, lang);
   ctx.fillStyle = "#ffffff";
-  ctx.font = `900 76px ${fontFamily}`;
-  ctx.fillText(durationText, 136, 372, W - 272);
+  ctx.font = `900 80px ${fontFamily}`;
+  ctx.fillText(durationText, centerX, 464, W - 260);
 
   ctx.fillStyle = "rgba(255,255,255,0.72)";
-  ctx.font = `600 30px ${fontFamily}`;
+  ctx.font = `600 32px ${fontFamily}`;
   const subStats =
     lang === "fa"
       ? `${summary.totalPlays} پخش  •  ${summary.uniqueArtists} خواننده`
       : `${summary.totalPlays} plays  •  ${summary.uniqueArtists} artists`;
-  ctx.fillText(subStats, 136, 476, W - 272);
+  ctx.fillText(subStats, centerX, 574, W - 260);
 
-  let y = 636;
+  let y = 760;
   if (summary.topArtists[0]) {
     ctx.fillStyle = "rgba(255,255,255,0.58)";
     ctx.font = `700 28px ${fontFamily}`;
-    ctx.fillText(lang === "fa" ? "#۱ خواننده اول شما" : "#1 TOP ARTIST", 88, y);
-    y += 44;
+    ctx.fillText(lang === "fa" ? "#۱ خواننده اول شما" : "#1 TOP ARTIST", centerX, y);
+    y += 50;
     ctx.fillStyle = "#ffffff";
-    ctx.font = `900 54px ${fontFamily}`;
-    ctx.fillText(summary.topArtists[0].displayName, 88, y, W - 176);
-    y += 108;
+    ctx.font = `900 58px ${fontFamily}`;
+    ctx.fillText(summary.topArtists[0].displayName, centerX, y, W - 160);
+    y += 120;
   }
 
-  ctx.fillStyle = "rgba(255,255,255,0.58)";
-  ctx.font = `700 28px ${fontFamily}`;
-  ctx.fillText(lang === "fa" ? "پربازدیدترین آهنگ‌ها" : "TOP TRACKS", 88, y);
-  y += 56;
-
-  summary.topTracks.slice(0, 5).forEach((tr, idx) => {
-    ctx.fillStyle = idx === 0 ? "#ffffff" : "rgba(255,255,255,0.88)";
-    ctx.font = `800 38px ${fontFamily}`;
-    ctx.fillText(`${idx + 1}. ${tr.title}`, 88, y, W - 176);
-    y += 52;
+  if (summary.topArtists.length > 1) {
     ctx.fillStyle = "rgba(255,255,255,0.58)";
-    ctx.font = `500 26px ${fontFamily}`;
-    const trackTime = tr.seconds >= 60 ? `${Math.round(tr.seconds / 60)}m` : `${Math.max(1, Math.round(tr.seconds))}s`;
-    ctx.fillText(`${tr.artistName} • ${tr.plays} ${lang === "fa" ? "پخش" : "plays"} • ${trackTime}`, 136, y, W - 224);
-    y += 66;
-  });
-
-  // Brand footer with Soundify icon
-  const logoImg = await loadBitmap("/images/logo-icon-white.png");
-  const footerY = H - 150;
-  if (logoImg) {
-    ctx.drawImage(logoImg, 88, footerY, 46, 46);
-    ctx.fillStyle = "rgba(255,255,255,0.84)";
-    ctx.font = `700 32px ${fontFamily}`;
-    ctx.fillText("Soundify", 150, footerY + 6);
-  } else {
-    ctx.fillStyle = "rgba(255,255,255,0.84)";
-    ctx.font = `700 32px ${fontFamily}`;
-    ctx.fillText("Soundify", 88, footerY + 6);
+    ctx.font = `700 28px ${fontFamily}`;
+    ctx.fillText(lang === "fa" ? "خواننده‌های برتر شما" : "TOP ARTISTS", centerX, y);
+    y += 56;
+    summary.topArtists.slice(1, 5).forEach((art, idx) => {
+      ctx.fillStyle = "rgba(255,255,255,0.88)";
+      ctx.font = `700 38px ${fontFamily}`;
+      ctx.fillText(
+        `${idx + 2}. ${art.displayName} (${art.plays})`,
+        centerX,
+        y,
+        W - 180,
+      );
+      y += 66;
+    });
   }
+
+  // Centered Brand Footer
+  const logoImg = await loadBitmap("/images/logo-icon-white.png");
+  const footerY = H - 170;
+  ctx.textAlign = "left";
+  ctx.font = `700 32px ${fontFamily}`;
+  const wordW = ctx.measureText("Soundify").width;
+  const logoDim = logoImg ? 44 : 0;
+  const gap = logoImg ? 14 : 0;
+  const startX = centerX - (logoDim + gap + wordW) / 2;
+  if (logoImg) {
+    ctx.drawImage(logoImg, startX, footerY, logoDim, logoDim);
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.84)";
+  ctx.fillText("Soundify", startX + logoDim + gap, footerY + 6);
 
   return canvas.toDataURL("image/png");
 }
 
 export function ReplayModal() {
   const { lang, dir, pickText, formatNum } = useI18n();
-  const player = useOptionalPlayer();
   const isFa = lang === "fa";
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -238,20 +236,6 @@ export function ReplayModal() {
     return getReplaySummary(period, selectedMonth, lang);
   }, [lang, period, selectedMonth, refreshTick]);
 
-  const handlePlayTopTrack = useCallback(
-    (trackId: string) => {
-      if (!player) return;
-      const profile = getListeningProfile();
-      const snapshot = profile.tracks[trackId]?.trackSnapshot;
-      if (snapshot) {
-        void triggerHapticFeedback("tap");
-        void player.playTrack(snapshot);
-        setOpen(false);
-      }
-    },
-    [player],
-  );
-
   const handleShareCard = useCallback(async () => {
     if (sharing) return;
     void triggerHapticFeedback("tap");
@@ -296,229 +280,186 @@ export function ReplayModal() {
     >
       {open && (
         <div
-          className="sf-picker-sheet w-full max-w-[500px] max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
+          className="sf-picker-sheet w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
-
-          {/* Header */}
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="h-10 w-10 rounded-2xl bg-black/[0.06] dark:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.12] text-[var(--sf-text)] flex items-center justify-center shrink-0">
-                <TrophyIcon size={19} weight="bold" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-[17px] font-black tracking-tight truncate">
-                  Soundify Replay
-                </h2>
-                <p className="text-[11.5px] text-[var(--sf-muted)] truncate">
-                  {isFa ? "خلاصه هوشمند عادت‌های شنیداری شما" : "Your personal listening highlights"}
-                </p>
+          {/* Fixed Header */}
+          <div className="shrink-0 px-5 pt-3 pb-2">
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="h-9 w-9 rounded-2xl bg-black/[0.06] dark:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.12] text-[var(--sf-text)] flex items-center justify-center shrink-0">
+                  <TrophyIcon size={18} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-[16.5px] font-black tracking-tight truncate">
+                    Soundify Replay
+                  </h2>
+                  <p className="text-[11px] text-[var(--sf-muted)] truncate">
+                    {isFa ? "خلاصه شنیداری شما" : "Your listening highlights"}
+                  </p>
+                </div>
               </div>
+              <Button
+                variant="ghost"
+                icon={<XIcon size={18} weight="bold" />}
+                onClick={() => setOpen(false)}
+                aria-label={isFa ? "بستن" : "Close"}
+              />
             </div>
-            <Button
-              variant="ghost"
-              icon={<XIcon size={18} weight="bold" />}
-              onClick={() => setOpen(false)}
-              aria-label={isFa ? "بستن" : "Close"}
-            />
           </div>
 
-          {/* Period Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <GlassSegmented
-              aria-label={isFa ? "بازه زمانی" : "Replay period"}
-              size="sm"
-              value={period}
-              onValueChange={(v) => {
-                void triggerHapticFeedback("selection");
-                setPeriod(v as ReplayPeriod);
-              }}
-              items={[
-                { value: "month", label: isFa ? "این ماه" : "Month" },
-                { value: "year", label: isFa ? "امسال" : "Year" },
-                { value: "all", label: isFa ? "کل تاریخ" : "All Time" },
-              ]}
-            />
-            {period === "month" && availableMonths.length > 1 && (
-              <select
-                value={selectedMonth || availableMonths[0]}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                aria-label={isFa ? "انتخاب ماه" : "Select month"}
-                className="h-9 rounded-full px-3 text-xs font-mono bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] text-[var(--sf-text)]"
-              >
-                {availableMonths.map((mk) => (
-                  <option key={mk} value={mk}>
-                    {mk}
-                  </option>
-                ))}
-              </select>
+          {/* Scrollable Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-3 space-y-3.5">
+            {/* Period Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <GlassSegmented
+                aria-label={isFa ? "بازه زمانی" : "Replay period"}
+                size="sm"
+                value={period}
+                onValueChange={(v) => {
+                  void triggerHapticFeedback("selection");
+                  setPeriod(v as ReplayPeriod);
+                }}
+                items={[
+                  { value: "month", label: isFa ? "این ماه" : "Month" },
+                  { value: "year", label: isFa ? "امسال" : "Year" },
+                  { value: "all", label: isFa ? "کل تاریخ" : "All Time" },
+                ]}
+              />
+              {period === "month" && availableMonths.length > 1 && (
+                <select
+                  value={selectedMonth || availableMonths[0]}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  aria-label={isFa ? "انتخاب ماه" : "Select month"}
+                  className="h-9 rounded-full px-3 text-xs font-mono bg-black/[0.05] dark:bg-white/[0.08] border border-black/[0.08] dark:border-white/[0.12] text-[var(--sf-text)]"
+                >
+                  {availableMonths.map((mk) => (
+                    <option key={mk} value={mk}>
+                      {mk}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {/* Monochrome Apple Glass Stat Bento Row */}
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-2xl p-3 bg-black/[0.04] dark:bg-white/[0.055] border border-black/[0.07] dark:border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                <ClockIcon size={16} className="text-[var(--sf-text)] opacity-65 mb-1.5" aria-hidden="true" />
+                <div className="text-[14px] font-black leading-tight tabular-nums truncate">
+                  {formatListeningDuration(summary.totalSeconds, lang)}
+                </div>
+                <div className="text-[10.5px] text-[var(--sf-muted)] mt-0.5">
+                  {isFa ? "مدت شنیدن" : "Time Listened"}
+                </div>
+              </div>
+
+              <div className="rounded-2xl p-3 bg-black/[0.04] dark:bg-white/[0.055] border border-black/[0.07] dark:border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                <FlameIcon size={16} className="text-[var(--sf-text)] opacity-65 mb-1.5" aria-hidden="true" />
+                <div className="text-[15.5px] font-black leading-tight tabular-nums">
+                  {formatNum(summary.totalPlays)}
+                </div>
+                <div className="text-[10.5px] text-[var(--sf-muted)] mt-0.5">
+                  {isFa ? "تعداد پخش" : "Total Plays"}
+                </div>
+              </div>
+
+              <div className="rounded-2xl p-3 bg-black/[0.04] dark:bg-white/[0.055] border border-black/[0.07] dark:border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                <SparkleIcon size={16} className="text-[var(--sf-text)] opacity-65 mb-1.5" aria-hidden="true" />
+                <div className="text-[15.5px] font-black leading-tight tabular-nums">
+                  {formatNum(summary.uniqueArtists)}
+                </div>
+                <div className="text-[10.5px] text-[var(--sf-muted)] mt-0.5">
+                  {isFa ? "خواننده" : "Artists"}
+                </div>
+              </div>
+            </div>
+
+            {/* Empty State or #1 Top Artist + Ranked Artists */}
+            {summary.totalPlays === 0 && summary.totalSeconds === 0 ? (
+              <div className="rounded-3xl bg-black/[0.035] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] p-6 text-center space-y-2">
+                <MusicNotesIcon size={28} className="mx-auto text-[var(--sf-text)] opacity-60" aria-hidden="true" />
+                <p className="text-[14px] font-semibold">
+                  {isFa
+                    ? "هنوز داده‌ای برای این بازه ثبت نشده است"
+                    : "No listening data recorded for this period yet"}
+                </p>
+                <p className="text-[12px] text-[var(--sf-muted)]">
+                  {isFa
+                    ? "با پخش آهنگ‌ها، آمار دقیق دقیقه‌ها و خواننده‌های محبوبتان به‌صورت خودکار ثبت می‌شود."
+                    : "Play a few tracks and your minutes and top artists will appear here."}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {/* #1 Top Artist Highlight */}
+                {topArtist && (
+                  <div className="rounded-3xl p-3.5 bg-black/[0.045] dark:bg-white/[0.065] border border-black/[0.08] dark:border-white/[0.12] flex items-center gap-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                    <div className="h-14 w-14 rounded-2xl overflow-hidden shadow-md shrink-0 border border-black/[0.06] dark:border-white/15">
+                      <OptimizedTrackImage
+                        src={topArtist.coverUrl || topArtistTrack?.coverUrl}
+                        trackId={topArtistTrack?.trackId}
+                        trackTitle={topArtistTrack?.title}
+                        artistName={topArtist.displayName}
+                        accentColor={topArtistTrack?.accentColor}
+                        alt={topArtist.displayName}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--sf-muted)]">
+                        {isFa ? "خواننده اول شما" : "#1 Top Artist"}
+                      </div>
+                      <div dir="auto" className="text-[16px] font-black truncate">
+                        {pickText(topArtist.displayName, topArtist.displayNameFa)}
+                      </div>
+                      <div className="text-[11.5px] text-[var(--sf-muted)] tabular-nums">
+                        {formatNum(topArtist.plays)} {isFa ? "پخش" : "plays"}
+                        {topArtist.seconds > 0 ? ` • ${formatListeningDuration(topArtist.seconds, lang)}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Other Top Artists */}
+                {summary.topArtists.length > 1 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {summary.topArtists.slice(1, 7).map((art, i) => (
+                      <span
+                        key={art.key}
+                        className="px-3 py-1.5 rounded-full text-[11.5px] font-semibold bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.09]"
+                      >
+                        #{formatNum(i + 2)} {pickText(art.displayName, art.displayNameFa)} (
+                        {formatNum(art.plays)})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Monochrome Apple Glass Stat Bento Row */}
-          <div className="grid grid-cols-3 gap-2.5 mb-4">
-            <div className="rounded-2xl p-3 bg-black/[0.04] dark:bg-white/[0.055] border border-black/[0.07] dark:border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
-              <ClockIcon size={17} className="text-[var(--sf-text)] opacity-65 mb-1.5" aria-hidden="true" />
-              <div className="text-[14.5px] font-black leading-tight tabular-nums truncate">
-                {formatListeningDuration(summary.totalSeconds, lang)}
-              </div>
-              <div className="text-[10.5px] text-[var(--sf-muted)] mt-0.5">
-                {isFa ? "مدت شنیدن" : "Time Listened"}
-              </div>
-            </div>
-
-            <div className="rounded-2xl p-3 bg-black/[0.04] dark:bg-white/[0.055] border border-black/[0.07] dark:border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
-              <FlameIcon size={17} className="text-[var(--sf-text)] opacity-65 mb-1.5" aria-hidden="true" />
-              <div className="text-[16px] font-black leading-tight tabular-nums">
-                {formatNum(summary.totalPlays)}
-              </div>
-              <div className="text-[10.5px] text-[var(--sf-muted)] mt-0.5">
-                {isFa ? "تعداد پخش" : "Total Plays"}
-              </div>
-            </div>
-
-            <div className="rounded-2xl p-3 bg-black/[0.04] dark:bg-white/[0.055] border border-black/[0.07] dark:border-white/[0.1] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
-              <SparkleIcon size={17} className="text-[var(--sf-text)] opacity-65 mb-1.5" aria-hidden="true" />
-              <div className="text-[16px] font-black leading-tight tabular-nums">
-                {formatNum(summary.uniqueArtists)}
-              </div>
-              <div className="text-[10.5px] text-[var(--sf-muted)] mt-0.5">
-                {isFa ? "خواننده" : "Artists"}
-              </div>
-            </div>
+          {/* Sticky Bottom Footer Clearing Android Navigation Bar */}
+          <div className="shrink-0 px-5 pt-2.5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] border-t border-black/[0.06] dark:border-white/[0.08]">
+            <button
+              type="button"
+              disabled={sharing || (summary.totalPlays === 0 && summary.totalSeconds === 0)}
+              onClick={() => void handleShareCard()}
+              className="sf-btn sf-btn-filled w-full min-h-[46px] px-5 py-2.5 rounded-full inline-flex items-center justify-center gap-2 text-sm font-semibold bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:opacity-92 active:scale-[0.96] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ShareNetworkIcon size={17} weight="bold" aria-hidden="true" />
+              <span>
+                {sharing
+                  ? isFa
+                    ? "در حال ساخت کارت..."
+                    : "Generating Card..."
+                  : isFa
+                    ? "ساخت و اشتراک کارت Replay"
+                    : "Share Replay Story Card"}
+              </span>
+            </button>
           </div>
-
-          {/* Empty State */}
-          {summary.totalPlays === 0 && summary.totalSeconds === 0 ? (
-            <div className="rounded-3xl bg-black/[0.035] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] p-6 text-center space-y-2 mb-4">
-              <MusicNotesIcon size={28} className="mx-auto text-[var(--sf-text)] opacity-60" aria-hidden="true" />
-              <p className="text-[14px] font-semibold">
-                {isFa
-                  ? "هنوز داده‌ای برای این بازه ثبت نشده است"
-                  : "No listening data recorded for this period yet"}
-              </p>
-              <p className="text-[12px] text-[var(--sf-muted)]">
-                {isFa
-                  ? "با پخش آهنگ‌ها، آمار دقیق دقیقه‌ها و خواننده‌های محبوبتان به‌صورت خودکار ثبت می‌شود."
-                  : "Play a few tracks and your minutes, top artists, and top tracks will appear here."}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3.5 mb-4">
-              {/* #1 Top Artist Highlight */}
-              {topArtist && (
-                <div className="rounded-3xl p-3.5 bg-black/[0.045] dark:bg-white/[0.065] border border-black/[0.08] dark:border-white/[0.12] flex items-center gap-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
-                  <div className="h-14 w-14 rounded-2xl overflow-hidden shadow-md shrink-0 border border-black/[0.06] dark:border-white/15">
-                    <OptimizedTrackImage
-                      src={topArtist.coverUrl || topArtistTrack?.coverUrl}
-                      trackId={topArtistTrack?.trackId}
-                      trackTitle={topArtistTrack?.title}
-                      artistName={topArtist.displayName}
-                      accentColor={topArtistTrack?.accentColor}
-                      alt={topArtist.displayName}
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--sf-muted)]">
-                      {isFa ? "خواننده اول شما" : "#1 Top Artist"}
-                    </div>
-                    <div className="text-[16px] font-black truncate">
-                      {pickText(topArtist.displayName, topArtist.displayNameFa)}
-                    </div>
-                    <div className="text-[11.5px] text-[var(--sf-muted)] tabular-nums">
-                      {formatNum(topArtist.plays)} {isFa ? "پخش" : "plays"}
-                      {topArtist.seconds > 0 ? ` • ${formatListeningDuration(topArtist.seconds, lang)}` : ""}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Top Tracks List */}
-              {summary.topTracks.length > 0 && (
-                <div className="rounded-3xl bg-black/[0.03] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.09] p-3.5">
-                  <div className="flex items-center justify-between mb-2 px-1">
-                    <h3 className="text-[13px] font-bold">
-                      {isFa ? "پربازدیدترین آهنگ‌ها" : "Top Tracks"}
-                    </h3>
-                    <span className="text-[11px] text-[var(--sf-muted)]">
-                      {isFa ? "برای پخش ضربه بزنید" : "Tap to play"}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    {summary.topTracks.slice(0, 5).map((tr, idx) => (
-                      <button
-                        key={tr.trackId}
-                        type="button"
-                        onClick={() => handlePlayTopTrack(tr.trackId)}
-                        className="w-full min-h-[50px] px-2 py-1.5 rounded-2xl flex items-center gap-3 text-start hover:bg-black/[0.05] dark:hover:bg-white/[0.08] active:scale-[0.985] transition-all cursor-pointer"
-                      >
-                        <span className="w-5 text-center text-[12px] font-black text-[var(--sf-muted)] tabular-nums shrink-0">
-                          {formatNum(idx + 1)}
-                        </span>
-                        <div className="h-10 w-10 rounded-xl overflow-hidden shrink-0 border border-black/[0.06] dark:border-white/10">
-                          <OptimizedTrackImage
-                            src={tr.coverUrl}
-                            trackId={tr.trackId}
-                            trackTitle={tr.title}
-                            artistName={tr.artistName}
-                            accentColor={tr.accentColor}
-                            alt={tr.title}
-                            className="h-full w-full object-cover"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[13px] font-bold truncate">
-                            {pickText(tr.title, tr.titleFa)}
-                          </div>
-                          <div className="text-[11px] text-[var(--sf-muted)] truncate">
-                            {pickText(tr.artistName, tr.artistNameFa)} • {formatNum(tr.plays)}{" "}
-                            {isFa ? "بار" : "plays"}
-                          </div>
-                        </div>
-                        <PlayIcon size={15} weight="fill" className="text-[var(--sf-text)] opacity-70 shrink-0" aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Top Artists Chips */}
-              {summary.topArtists.length > 1 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {summary.topArtists.slice(1, 6).map((art, i) => (
-                    <span
-                      key={art.key}
-                      className="px-3 py-1.5 rounded-full text-[11.5px] font-semibold bg-black/[0.045] dark:bg-white/[0.07] border border-black/[0.06] dark:border-white/[0.09]"
-                    >
-                      #{formatNum(i + 2)} {pickText(art.displayName, art.displayNameFa)} (
-                      {formatNum(art.plays)})
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Share Card Button — Explicit Monochrome High-Contrast Apple CTA */}
-          <button
-            type="button"
-            disabled={sharing || (summary.totalPlays === 0 && summary.totalSeconds === 0)}
-            onClick={() => void handleShareCard()}
-            className="sf-btn sf-btn-filled w-full min-h-[48px] px-5 py-2.5 rounded-full inline-flex items-center justify-center gap-2 text-sm font-semibold bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:opacity-92 active:scale-[0.96] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <ShareNetworkIcon size={17} weight="bold" aria-hidden="true" />
-            <span>
-              {sharing
-                ? isFa
-                  ? "در حال ساخت کارت..."
-                  : "Generating Card..."
-                : isFa
-                  ? "ساخت و اشتراک کارت Replay"
-                  : "Share Replay Story Card"}
-            </span>
-          </button>
         </div>
       )}
     </dialog>

@@ -16,7 +16,7 @@ describe("Module 5: Lyric Story Card PNG & Animated MP4 Video Exporter", () => {
       15,
       200,
     );
-    expect(win.startMs).toBe(40_800);
+    expect(win.startMs).toBe(41_650);
     expect(win.durationMs).toBe(15_000);
 
     // Clamps cleanly near the end of shorter tracks
@@ -33,9 +33,12 @@ describe("Module 5: Lyric Story Card PNG & Animated MP4 Video Exporter", () => {
     expect(exporter).toContain("MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)");
     expect(exporter).toContain("encodeAudioSegmentM4a");
     expect(exporter).toContain("remuxVideoAndAudio");
+    expect(exporter).toContain("SFArabic-Bold.ttf");
+    expect(exporter).toContain("seekTargetUs");
 
     const mediaStore = readRepoFile("android/app/src/main/java/com/soundify/app/media/MediaStorePlugin.java");
     expect(mediaStore).toContain("public void exportLyricVideo(");
+    expect(mediaStore).toContain("optLong(\"startMs\"");
     expect(mediaStore).toContain("public void saveImageToGallery(");
     expect(mediaStore).toContain("public void shareMediaFile(");
     expect(mediaStore).toContain("FileProvider.getUriForFile(");
@@ -54,6 +57,7 @@ describe("Module 5: Lyric Story Card PNG & Animated MP4 Video Exporter", () => {
     const panel = readRepoFile("src/components/LyricsPanel.tsx");
     expect(panel).toContain("LyricShareStudioModal");
     expect(panel).toContain("soundify-open-lyric-studio");
+    expect(panel).toContain("shareAnchorIndex");
 
     const lgPlayer = readRepoFile("src/liquidglass/LiquidGlassNowPlaying.tsx");
     expect(lgPlayer).toContain("VideoCameraIcon");

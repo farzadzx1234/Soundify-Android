@@ -817,7 +817,7 @@ export interface NativeLyricVideoExportOptions {
   artist: string;
   startMs: number;
   durationMs: number;
-  theme: "glass" | "midnight" | "sunset" | "minimal";
+  theme: "glass" | "vibrant" | "obsidian" | "minimal";
   lyrics: Array<{ timeMs: number; text: string; translation?: string }>;
   saveToGallery?: boolean;
 }

@@ -1,4 +1,4 @@
-export type StoryThemeId = "glass" | "midnight" | "sunset" | "minimal";
+export type StoryThemeId = "glass" | "vibrant" | "obsidian" | "minimal";
 
 export interface StoryLyricLineInput {
   timeMs: number;
@@ -18,8 +18,8 @@ export function hasRtlCharacters(text: string): boolean {
 }
 
 /**
- * Computes a well-paced [startMs, durationMs] window covering selected lyrics lines
- * with ~1.2s lead-in padding and user-chosen clip length (15s / 20s / 30s).
+ * Computes a tight [startMs, durationMs] window centered around the selected lyrics
+ * with a crisp 350ms lead-in so playback & MP4 export start right on the selected vocal cue.
  */
 export function computeClipWindowForLines(
   selectedLines: StoryLyricLineInput[],
@@ -38,7 +38,7 @@ export function computeClipWindowForLines(
 
   const sorted = [...selectedLines].sort((a, b) => a.timeMs - b.timeMs);
   const firstMs = Math.max(0, sorted[0].timeMs);
-  let startMs = Math.max(0, firstMs - 1200);
+  let startMs = Math.max(0, firstMs - 350);
 
   if (trackMaxMs > targetDurationMs && startMs + targetDurationMs > trackMaxMs) {
     startMs = Math.max(0, trackMaxMs - targetDurationMs);
@@ -73,11 +73,10 @@ function wrapTextLines(
 }
 
 async function loadImageForCanvas(src?: string): Promise<HTMLImageElement | null> {
-  if (!src) return null;
-  if (typeof Image === "undefined") return null;
+  if (!src || typeof Image === "undefined") return null;
   return new Promise((resolve) => {
     const img = new Image();
-    if (!src.startsWith("data:") && !src.startsWith("blob:")) {
+    if (!src.startsWith("data:") && !src.startsWith("blob:") && !src.startsWith("/")) {
       img.crossOrigin = "anonymous";
     }
     const timer = setTimeout(() => resolve(null), 6000);
@@ -91,6 +90,42 @@ async function loadImageForCanvas(src?: string): Promise<HTMLImageElement | null
     };
     img.src = src;
   });
+}
+
+function extractDominantCoverRgb(img: HTMLImageElement | null): [number, number, number] {
+  if (!img) return [124, 130, 168];
+  try {
+    const sample = document.createElement("canvas");
+    sample.width = 16;
+    sample.height = 16;
+    const sctx = sample.getContext("2d");
+    if (!sctx) return [124, 130, 168];
+    sctx.drawImage(img, 0, 0, 16, 16);
+    const data = sctx.getImageData(0, 0, 16, 16).data;
+    let rSum = 0;
+    let gSum = 0;
+    let bSum = 0;
+    let wSum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      const w = 1 + chroma * 3;
+      rSum += r * w;
+      gSum += g * w;
+      bSum += b * w;
+      wSum += w;
+    }
+    if (wSum <= 0) return [124, 130, 168];
+    return [
+      Math.max(40, Math.min(240, Math.round(rSum / wSum))),
+      Math.max(40, Math.min(240, Math.round(gSum / wSum))),
+      Math.max(40, Math.min(240, Math.round(bSum / wSum))),
+    ];
+  } catch {
+    return [124, 130, 168];
+  }
 }
 
 function drawRoundedRect(
@@ -119,6 +154,12 @@ export async function renderLyricStoryCardPng(options: {
   lines: StoryLyricLineInput[];
   includeTranslation: boolean;
 }): Promise<string> {
+  if (typeof document !== "undefined" && "fonts" in document) {
+    try {
+      await document.fonts.ready;
+    } catch {}
+  }
+
   const W = 1080;
   const H = 1920;
   const canvas = document.createElement("canvas");
@@ -127,149 +168,217 @@ export async function renderLyricStoryCardPng(options: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D unavailable");
 
-  const img = await loadImageForCanvas(options.coverUrl);
+  const isLight = options.theme === "minimal";
+  const [img, logoImg] = await Promise.all([
+    loadImageForCanvas(options.coverUrl),
+    loadImageForCanvas(isLight ? "/images/logo-icon.png" : "/images/logo-icon-white.png"),
+  ]);
+  const [ar, ag, ab] = extractDominantCoverRgb(img);
 
-  // 1. Background fill / cover art blur
+  // 1. Saturated blurred cover canvas
   if (img) {
     ctx.save();
-    ctx.filter = "blur(54px) saturate(1.35) brightness(0.72)";
-    const scale = Math.max(W / img.width, H / img.height) * 1.15;
+    ctx.filter = "blur(68px) saturate(1.65) brightness(0.76)";
+    const scale = Math.max(W / img.width, H / img.height) * 1.2;
     const dw = img.width * scale;
     const dh = img.height * scale;
     ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
     ctx.restore();
   } else {
     const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-    bgGrad.addColorStop(0, "#1c1f2e");
-    bgGrad.addColorStop(1, "#0d0f17");
+    bgGrad.addColorStop(0, "#181922");
+    bgGrad.addColorStop(1, "#090a0e");
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 2. Theme gradient scrim
+  // 2. Editorial scrim + ambient radial glow derived from album artwork
   const scrim = ctx.createLinearGradient(0, 0, 0, H);
-  if (options.theme === "minimal") {
-    scrim.addColorStop(0, "rgba(242,244,249,0.74)");
-    scrim.addColorStop(1, "rgba(222,226,238,0.88)");
-  } else if (options.theme === "sunset") {
-    scrim.addColorStop(0, "rgba(74,20,48,0.58)");
-    scrim.addColorStop(1, "rgba(20,10,22,0.84)");
-  } else if (options.theme === "midnight") {
-    scrim.addColorStop(0, "rgba(8,12,28,0.74)");
-    scrim.addColorStop(1, "rgba(6,8,16,0.92)");
+  if (isLight) {
+    scrim.addColorStop(0, "rgba(245,245,247,0.82)");
+    scrim.addColorStop(1, "rgba(232,234,240,0.92)");
+  } else if (options.theme === "obsidian") {
+    scrim.addColorStop(0, "rgba(6,7,10,0.78)");
+    scrim.addColorStop(1, "rgba(4,4,6,0.94)");
+  } else if (options.theme === "vibrant") {
+    scrim.addColorStop(0, `rgba(${Math.round(ar * 0.5)},${Math.round(ag * 0.5)},${Math.round(ab * 0.5)},0.58)`);
+    scrim.addColorStop(1, "rgba(10,11,16,0.88)");
   } else {
-    scrim.addColorStop(0, "rgba(14,16,24,0.48)");
-    scrim.addColorStop(1, "rgba(8,10,16,0.82)");
+    scrim.addColorStop(0, "rgba(10,12,18,0.48)");
+    scrim.addColorStop(1, "rgba(6,8,12,0.82)");
   }
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, W, H);
 
-  const isLight = options.theme === "minimal";
-  const accent =
-    options.theme === "sunset"
-      ? "#ff8a5c"
-      : options.theme === "midnight"
-        ? "#818cf8"
-        : options.theme === "minimal"
-          ? "#4f46e5"
-          : "#6366f1";
-  const textMain = isLight ? "#16181e" : "#ffffff";
-  const textSub = isLight ? "rgba(22,24,30,0.68)" : "rgba(235,239,255,0.72)";
+  if (!isLight) {
+    const glow = ctx.createRadialGradient(W * 0.5, H * 0.36, 40, W * 0.5, H * 0.36, 760);
+    glow.addColorStop(0, `rgba(${ar},${ag},${ab},${options.theme === "vibrant" ? 0.52 : 0.34})`);
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+  }
 
-  // 3. Center glass card
-  const cx = 74;
-  const cy = 240;
-  const cw = W - 148;
-  const ch = H - 480;
+  const textMain = isLight ? "#12141a" : "#ffffff";
+  const textSub = isLight ? "rgba(42,46,58,0.72)" : "rgba(236,239,248,0.74)";
+  const fontStackMain = `'SF Arabic Pro', 'IRANYekanXVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
+  const fontStackBody = `'IRANYekanXVF', 'Google Sans', 'SF Arabic Pro', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
 
-  drawRoundedRect(ctx, cx, cy, cw, ch, 58);
-  ctx.fillStyle = isLight ? "rgba(255,255,255,0.88)" : "rgba(16,18,26,0.62)";
+  // 3. Measure lyrics first so the glass card hugs its content cleanly with zero bottom void
+  const cw = W - 140;
+  const padX = 60;
+  const lyricMaxW = cw - padX * 2;
+  const lineGap = 36;
+  const measuredBlocks: Array<{ textLines: string[]; transLines: string[]; height: number }> = [];
+  let totalLyricsH = 0;
+
+  for (let i = 0; i < options.lines.length; i++) {
+    const item = options.lines[i];
+    ctx.font = `800 56px ${fontStackMain}`;
+    const textLines = wrapTextLines(ctx, item.text, lyricMaxW);
+    let transLines: string[] = [];
+    if (options.includeTranslation && item.translation?.trim()) {
+      ctx.font = `500 33px ${fontStackBody}`;
+      transLines = wrapTextLines(ctx, item.translation.trim(), lyricMaxW);
+    }
+    const blkH = textLines.length * 76 + (transLines.length > 0 ? 10 + transLines.length * 46 : 0);
+    measuredBlocks.push({ textLines, transLines, height: blkH });
+    totalLyricsH += blkH;
+    if (i < options.lines.length - 1) totalLyricsH += lineGap;
+  }
+
+  const coverDim = 152;
+  const ch = Math.max(640, Math.min(H - 320, 60 + coverDim + 58 + totalLyricsH + 54 + 54 + 52));
+  const cx = (W - cw) / 2;
+  const cy = Math.round((H - ch) / 2);
+
+  // 4. Floating Apple Liquid Glass Card with Specular Rim Highlight
+  ctx.save();
+  ctx.shadowColor = isLight ? "rgba(0,0,0,0.18)" : "rgba(0,0,0,0.58)";
+  ctx.shadowBlur = 64;
+  ctx.shadowOffsetY = 26;
+  drawRoundedRect(ctx, cx, cy, cw, ch, 64);
+
+  const cardFill = ctx.createLinearGradient(cx, cy, cx, cy + ch);
+  if (isLight) {
+    cardFill.addColorStop(0, "rgba(255,255,255,0.94)");
+    cardFill.addColorStop(1, "rgba(246,247,251,0.88)");
+  } else if (options.theme === "vibrant") {
+    cardFill.addColorStop(0, `rgba(${Math.max(18, Math.round(ar * 0.42))},${Math.max(18, Math.round(ag * 0.42))},${Math.max(24, Math.round(ab * 0.42))},0.82)`);
+    cardFill.addColorStop(1, "rgba(14,15,20,0.9)");
+  } else if (options.theme === "obsidian") {
+    cardFill.addColorStop(0, "rgba(16,17,22,0.9)");
+    cardFill.addColorStop(1, "rgba(10,10,14,0.96)");
+  } else {
+    cardFill.addColorStop(0, "rgba(24,26,32,0.68)");
+    cardFill.addColorStop(1, "rgba(12,13,18,0.8)");
+  }
+  ctx.fillStyle = cardFill;
   ctx.fill();
+  ctx.restore();
+
+  drawRoundedRect(ctx, cx, cy, cw, ch, 64);
+  const rimGrad = ctx.createLinearGradient(cx, cy, cx, cy + ch);
+  if (isLight) {
+    rimGrad.addColorStop(0, "rgba(255,255,255,0.9)");
+    rimGrad.addColorStop(1, "rgba(0,0,0,0.1)");
+  } else {
+    rimGrad.addColorStop(0, "rgba(255,255,255,0.34)");
+    rimGrad.addColorStop(1, "rgba(255,255,255,0.08)");
+  }
   ctx.lineWidth = 3;
-  ctx.strokeStyle = isLight ? "rgba(0,0,0,0.09)" : "rgba(255,255,255,0.18)";
+  ctx.strokeStyle = rimGrad;
   ctx.stroke();
 
-  // 4. Header cover + title/artist
-  const padX = cx + 56;
-  const headY = cy + 56;
-  const coverDim = 186;
-  drawRoundedRect(ctx, padX, headY, coverDim, coverDim, 32);
+  // 5. Header cover + title + artist
+  const innerLeft = cx + padX;
+  const headY = cy + 60;
+  drawRoundedRect(ctx, innerLeft, headY, coverDim, coverDim, 28);
   if (img) {
     ctx.save();
     ctx.clip();
     const minSide = Math.min(img.width, img.height);
-    const sx = (img.width - minSide) / 2;
-    const sy = (img.height - minSide) / 2;
-    ctx.drawImage(img, sx, sy, minSide, minSide, padX, headY, coverDim, coverDim);
+    ctx.drawImage(
+      img,
+      (img.width - minSide) / 2,
+      (img.height - minSide) / 2,
+      minSide,
+      minSide,
+      innerLeft,
+      headY,
+      coverDim,
+      coverDim,
+    );
     ctx.restore();
   } else {
-    ctx.fillStyle = accent;
+    ctx.fillStyle = isLight ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.14)";
     ctx.fill();
   }
 
-  const textX = padX + coverDim + 36;
-  const availHeadW = cx + cw - 56 - textX;
+  const textX = innerLeft + coverDim + 32;
+  const availHeadW = cx + cw - padX - textX;
   ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  ctx.direction = "ltr";
+
   ctx.fillStyle = textMain;
-  ctx.font = "800 44px system-ui, -apple-system, 'Vazirmatn', sans-serif";
-  const titleLines = wrapTextLines(ctx, options.title || "Soundify", availHeadW).slice(0, 2);
-  titleLines.forEach((line, idx) => {
-    ctx.fillText(line, textX, headY + 18 + idx * 52, availHeadW);
-  });
+  ctx.font = `800 42px ${fontStackMain}`;
+  const titleStr = (options.title || "Soundify").trim();
+  ctx.fillText(titleStr, textX, headY + 26, availHeadW);
 
   ctx.fillStyle = textSub;
-  ctx.font = "600 34px system-ui, -apple-system, 'Vazirmatn', sans-serif";
-  ctx.fillText(options.artist || "", textX, headY + 18 + titleLines.length * 52 + 8, availHeadW);
+  ctx.font = `600 32px ${fontStackBody}`;
+  ctx.fillText((options.artist || "").trim(), textX, headY + 84, availHeadW);
 
-  // 5. Lyric quotes
-  let yCursor = headY + coverDim + 88;
-  const maxLyricY = cy + ch - 130;
-  const lyricMaxW = cw - 112;
-
-  for (const item of options.lines) {
+  // 6. Lyrics
+  let yCursor = headY + coverDim + 58;
+  const maxLyricY = cy + ch - 110;
+  for (let i = 0; i < measuredBlocks.length; i++) {
+    const blk = measuredBlocks[i];
+    const item = options.lines[i];
     if (yCursor >= maxLyricY) break;
+
     const rtl = hasRtlCharacters(item.text);
     ctx.direction = rtl ? "rtl" : "ltr";
     ctx.textAlign = rtl ? "right" : "left";
-    const anchorX = rtl ? cx + cw - 56 : padX;
+    const anchorX = rtl ? cx + cw - padX : innerLeft;
 
     ctx.fillStyle = textMain;
-    ctx.font = "800 54px system-ui, -apple-system, 'Vazirmatn', sans-serif";
-    const wrapped = wrapTextLines(ctx, item.text, lyricMaxW);
-    for (const wl of wrapped) {
+    ctx.font = `800 56px ${fontStackMain}`;
+    for (const wl of blk.textLines) {
       if (yCursor >= maxLyricY) break;
       ctx.fillText(wl, anchorX, yCursor, lyricMaxW);
-      yCursor += 72;
+      yCursor += 76;
     }
 
-    if (options.includeTranslation && item.translation?.trim()) {
+    if (blk.transLines.length > 0 && item.translation) {
+      yCursor += 10;
       const tRtl = hasRtlCharacters(item.translation);
       ctx.direction = tRtl ? "rtl" : "ltr";
       ctx.textAlign = tRtl ? "right" : "left";
-      const tX = tRtl ? cx + cw - 56 : padX;
+      const tX = tRtl ? cx + cw - padX : innerLeft;
       ctx.fillStyle = textSub;
-      ctx.font = "500 34px system-ui, -apple-system, 'Vazirmatn', sans-serif";
-      const tWrapped = wrapTextLines(ctx, item.translation.trim(), lyricMaxW);
-      for (const tw of tWrapped) {
+      ctx.font = `500 33px ${fontStackBody}`;
+      for (const tw of blk.transLines) {
         if (yCursor >= maxLyricY) break;
         ctx.fillText(tw, tX, yCursor, lyricMaxW);
         yCursor += 46;
       }
     }
-    yCursor += 30;
+    yCursor += lineGap;
   }
 
-  // 6. Footer Soundify mark + accent pill
+  // 7. Real Soundify Logo Mark + Wordmark (Zero blue rectangle!)
   ctx.direction = "ltr";
   ctx.textAlign = "left";
-  const footY = cy + ch - 82;
-  ctx.fillStyle = accent;
-  drawRoundedRect(ctx, padX, footY, 16, 40, 8);
-  ctx.fill();
-
-  ctx.fillStyle = textMain;
-  ctx.font = "700 32px system-ui, -apple-system, sans-serif";
-  ctx.fillText("Soundify", padX + 32, footY + 3);
+  const footY = cy + ch - 88;
+  let brandTextX = innerLeft;
+  if (logoImg) {
+    ctx.drawImage(logoImg, innerLeft, footY, 44, 44);
+    brandTextX += 58;
+  }
+  ctx.fillStyle = textSub;
+  ctx.font = `700 30px ${fontStackMain}`;
+  ctx.fillText("Soundify", brandTextX, footY + 7);
 
   return canvas.toDataURL("image/png");
 }

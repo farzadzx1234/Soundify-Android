@@ -5,11 +5,14 @@ import {
   CheckCircleIcon,
   DownloadSimpleIcon,
   ImageIcon,
+  PauseIcon,
+  PlayIcon,
   ShareNetworkIcon,
   VideoCameraIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
+import { useOptionalPlayer } from "@/context/PlayerContext";
 import { api, getApiToken } from "@/lib/api";
 import { isAndroidNative, registerBackButtonHandler } from "@/lib/androidBridge";
 import { resolveLocalDeviceAudioUri } from "@/lib/downloadManager";
@@ -32,6 +35,7 @@ import {
 import { getVerifiedPlayableStream } from "@/lib/verifiedStreamCache";
 import type { LyricLine, Track } from "@/lib/types";
 import { Button, GlassSegmented, Switch } from "./GlassControls";
+import { OptimizedTrackImage } from "./OptimizedTrackImage";
 
 export interface LyricShareStudioModalProps {
   open: boolean;
@@ -43,10 +47,10 @@ export interface LyricShareStudioModalProps {
 }
 
 const THEME_ITEMS: Array<{ id: StoryThemeId; labelFa: string; labelEn: string; swatch: string }> = [
-  { id: "glass", labelFa: "شیشه‌ای", labelEn: "Glass", swatch: "from-indigo-500/70 to-slate-900" },
-  { id: "midnight", labelFa: "نیمه‌شب", labelEn: "Midnight", swatch: "from-slate-800 to-black" },
-  { id: "sunset", labelFa: "غروب", labelEn: "Sunset", swatch: "from-rose-500/80 to-amber-900" },
-  { id: "minimal", labelFa: "مینیمال", labelEn: "Minimal", swatch: "from-slate-100 to-slate-300" },
+  { id: "glass", labelFa: "شیشه‌ای", labelEn: "Glass", swatch: "from-zinc-500/75 to-zinc-900" },
+  { id: "vibrant", labelFa: "پرنور", labelEn: "Vibrant", swatch: "from-neutral-600 to-zinc-950" },
+  { id: "obsidian", labelFa: "تیره", labelEn: "Obsidian", swatch: "from-zinc-900 to-black" },
+  { id: "minimal", labelFa: "مینیمال", labelEn: "Minimal", swatch: "from-zinc-100 to-zinc-300" },
 ];
 
 export function LyricShareStudioModal(props: LyricShareStudioModalProps) {
@@ -62,6 +66,7 @@ function LyricShareStudioModalContent({
   initialActiveIndex = 0,
 }: LyricShareStudioModalProps) {
   const { lang, dir } = useI18n();
+  const player = useOptionalPlayer();
   const isFa = lang === "fa";
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -175,6 +180,25 @@ function LyricShareStudioModalContent({
       return next;
     });
   }, []);
+
+  const handlePreviewAudioClip = useCallback(() => {
+    if (!player || player.currentTrack?.id !== track.id) return;
+    void triggerHapticFeedback("tap");
+    if (player.isPlaying) {
+      const currentPosMs = (player.getCurrentTime?.() ?? 0) * 1000;
+      const withinClip =
+        currentPosMs >= Math.max(0, clipWindow.startMs - 500) &&
+        currentPosMs <= clipWindow.startMs + clipWindow.durationMs;
+      if (withinClip) {
+        player.togglePlay();
+        return;
+      }
+    }
+    player.seek(clipWindow.startMs / 1000);
+    if (!player.isPlaying) {
+      player.togglePlay();
+    }
+  }, [clipWindow.durationMs, clipWindow.startMs, player, track.id]);
 
   const resolveAudioSourceForVideo = useCallback(async (): Promise<string> => {
     const localUri = resolveLocalDeviceAudioUri(track);
@@ -326,12 +350,15 @@ function LyricShareStudioModalContent({
 
   const previewCardClasses =
     theme === "minimal"
-      ? "bg-gradient-to-br from-slate-100 to-slate-200 text-slate-900 border-black/10"
-      : theme === "sunset"
-        ? "bg-gradient-to-br from-[#4a1430] via-[#2b1024] to-[#120914] text-white border-white/15"
-        : theme === "midnight"
-          ? "bg-gradient-to-br from-[#0f172a] via-[#090d1c] to-black text-white border-white/15"
-          : "bg-gradient-to-br from-slate-900/95 via-indigo-950/90 to-black text-white border-white/20";
+      ? "bg-gradient-to-b from-zinc-50 to-zinc-100 text-zinc-950 border-black/10"
+      : theme === "obsidian"
+        ? "bg-[#09090d] text-white border-white/14"
+        : theme === "vibrant"
+          ? "bg-gradient-to-br from-zinc-800 via-zinc-900 to-black text-white border-white/18"
+          : "bg-gradient-to-b from-zinc-900/94 via-[#101015]/95 to-black text-white border-white/18";
+
+  const isMinimalTheme = theme === "minimal";
+  const canPreviewClip = Boolean(player && player.currentTrack?.id === track.id);
 
   return (
     <dialog
@@ -348,24 +375,24 @@ function LyricShareStudioModalContent({
       }}
     >
       <div
-        className="sf-picker-sheet w-full max-w-[500px] max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#141418]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
+        className="sf-picker-sheet w-full max-w-[500px] max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] px-5 pt-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] text-[var(--sf-text)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
 
         <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="h-10 w-10 rounded-2xl bg-[var(--sf-accent)]/15 text-[var(--sf-accent)] flex items-center justify-center shrink-0">
-              <VideoCameraIcon size={20} weight="duotone" />
+            <span className="h-10 w-10 rounded-2xl bg-black/[0.06] dark:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.1] text-[var(--sf-text)] flex items-center justify-center shrink-0">
+              <VideoCameraIcon size={19} weight="bold" aria-hidden="true" />
             </span>
             <div className="min-w-0">
               <h2 className="text-[16.5px] font-bold tracking-tight truncate">
-                {isFa ? "ساخت استوری و ویدیو لیریک" : "Lyric Story & Video Studio"}
+                {isFa ? "استودیو استوری و ویدیو لیریک" : "Lyric Story & Video"}
               </h2>
               <p className="text-[11.5px] text-[var(--sf-muted)] truncate">
                 {isFa
-                  ? "۱ تا ۴ خط را انتخاب کنید؛ خروجی عکس PNG یا ویدیو MP4 با صدا"
-                  : "Pick 1–4 lines and export as PNG Story or synced MP4 video clip"}
+                  ? "۱ تا ۴ خط انتخاب کنید • خروجی PNG یا MP4"
+                  : "Pick 1–4 lines • PNG Story or MP4 Video"}
               </p>
             </div>
           </div>
@@ -378,30 +405,52 @@ function LyricShareStudioModalContent({
           />
         </div>
 
-        {/* Visual Story Card Preview */}
+        {/* Apple Editorial Tight-Hugged Card Preview */}
         <div
-          className={`rounded-3xl border p-4 mb-4 shadow-lg transition-all ${previewCardClasses}`}
+          className={`relative overflow-hidden rounded-[24px] border p-4 mb-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_12px_32px_rgba(0,0,0,0.28)] transition-all ${previewCardClasses}`}
         >
-          <div className="flex items-center gap-3 mb-3">
-            {resolvedCover ? (
-              <img
+          {theme !== "minimal" && theme !== "obsidian" && track.accentColor && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-16 -end-16 h-48 w-48 rounded-full opacity-35 blur-3xl"
+              style={{ backgroundColor: track.accentColor }}
+            />
+          )}
+
+          <div className="relative z-10 flex items-center gap-3 mb-3.5">
+            <div className="h-12 w-12 rounded-[14px] overflow-hidden shrink-0 shadow-md border border-white/15">
+              <OptimizedTrackImage
                 src={resolvedCover}
+                trackId={track.id}
+                trackTitle={track.title}
+                artistName={track.artistName}
+                accentColor={track.accentColor}
                 alt={track.title}
-                className="h-12 w-12 rounded-xl object-cover shrink-0 shadow-md"
+                className="h-full w-full object-cover"
               />
-            ) : (
-              <div className="h-12 w-12 rounded-xl bg-white/15 shrink-0" />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="text-[14px] font-bold truncate">{track.title}</div>
-              <div className="text-[12px] opacity-75 truncate">{track.artistName}</div>
             </div>
-            <span dir="ltr" className="text-[11px] font-mono opacity-75 shrink-0">
-              {formatDuration(clipWindow.startMs / 1000)}–{formatDuration((clipWindow.startMs + clipWindow.durationMs) / 1000)}
-            </span>
+            <div className="min-w-0 flex-1" dir="auto">
+              <div className="text-[14px] font-bold tracking-tight truncate">{track.title}</div>
+              <div className="text-[12px] opacity-70 truncate">{track.artistName}</div>
+            </div>
+            {canPreviewClip && (
+              <button
+                type="button"
+                onClick={handlePreviewAudioClip}
+                aria-label={isFa ? "پخش آزمایشی بخش انتخاب‌شده" : "Preview selected audio segment"}
+                className={`min-h-[34px] px-2.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-semibold border transition-all cursor-pointer shrink-0 ${
+                  isMinimalTheme
+                    ? "bg-black/[0.06] hover:bg-black/[0.1] border-black/10 text-zinc-900"
+                    : "bg-white/12 hover:bg-white/20 border-white/18 text-white"
+                }`}
+              >
+                {player?.isPlaying ? <PauseIcon size={12} weight="fill" /> : <PlayIcon size={12} weight="fill" />}
+                <span>{isFa ? "تست صدا" : "Preview"}</span>
+              </button>
+            )}
           </div>
 
-          <div className="space-y-2 py-1">
+          <div className="relative z-10 space-y-2 py-1">
             {selectedLines.length > 0 ? (
               selectedLines.map((line, i) => (
                 <div
@@ -409,11 +458,11 @@ function LyricShareStudioModalContent({
                   dir={hasRtlCharacters(line.text) ? "rtl" : "ltr"}
                   className="space-y-0.5"
                 >
-                  <p className="text-[14.5px] font-extrabold leading-snug">{line.text}</p>
+                  <p className="text-[15px] font-black leading-[1.45]">{line.text}</p>
                   {includeTranslation && line.translation?.trim() && (
                     <p
                       dir={hasRtlCharacters(line.translation) ? "rtl" : "ltr"}
-                      className="text-[11.5px] opacity-75 leading-snug"
+                      className="text-[11.5px] opacity-70 leading-snug"
                     >
                       {line.translation}
                     </p>
@@ -426,16 +475,31 @@ function LyricShareStudioModalContent({
               </p>
             )}
           </div>
-          <div className="mt-3 pt-2 border-t border-current/10 flex items-center justify-between text-[11px] font-bold opacity-80">
-            <span>Soundify</span>
-            <span>9:16 Story • {Math.round(clipWindow.durationMs / 1000)}s</span>
+
+          <div
+            className={`relative z-10 mt-3.5 pt-2.5 border-t flex items-center justify-between text-[11px] font-semibold opacity-75 ${
+              isMinimalTheme ? "border-black/10" : "border-white/12"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <img
+                src={isMinimalTheme ? "/images/logo-icon.png" : "/images/logo-icon-white.png"}
+                alt=""
+                aria-hidden="true"
+                className="h-3.5 w-3.5 rounded-sm object-contain"
+              />
+              <span>Soundify</span>
+            </span>
+            <span dir="ltr" className="font-mono tabular-nums">
+              {formatDuration(clipWindow.startMs / 1000)}–{formatDuration((clipWindow.startMs + clipWindow.durationMs) / 1000)} • 9:16
+            </span>
           </div>
         </div>
 
         {/* Theme Pills */}
         <div className="mb-3.5">
           <div className="text-[12px] font-semibold text-[var(--sf-muted)] mb-1.5">
-            {isFa ? "تم کارت و ویدیو" : "Story Theme"}
+            {isFa ? "استایل کارت و ویدیو" : "Card & Video Style"}
           </div>
           <div className="grid grid-cols-4 gap-2">
             {THEME_ITEMS.map((item) => {
@@ -448,13 +512,13 @@ function LyricShareStudioModalContent({
                     void triggerHapticFeedback("selection");
                     setTheme(item.id);
                   }}
-                  className={`min-h-[42px] rounded-2xl px-2 py-1.5 text-[12px] font-semibold flex flex-col items-center justify-center gap-1 border transition-all cursor-pointer ${
+                  className={`min-h-[44px] rounded-2xl px-2 py-1.5 text-[12px] font-semibold flex flex-col items-center justify-center gap-1 border transition-all cursor-pointer ${
                     active
-                      ? "border-[var(--sf-accent)] bg-[var(--sf-accent)]/12 text-[var(--sf-text)] shadow-sm"
-                      : "border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.04] text-[var(--sf-muted)]"
+                      ? "border-slate-950 dark:border-white bg-black/[0.07] dark:bg-white/[0.14] text-[var(--sf-text)] shadow-sm"
+                      : "border-black/[0.08] dark:border-white/[0.1] bg-black/[0.025] dark:bg-white/[0.035] text-[var(--sf-muted)]"
                   }`}
                 >
-                  <span className={`h-3 w-7 rounded-full bg-gradient-to-r ${item.swatch} border border-white/20`} />
+                  <span className={`h-2.5 w-7 rounded-full bg-gradient-to-r ${item.swatch} border border-black/10 dark:border-white/25`} />
                   <span>{isFa ? item.labelFa : item.labelEn}</span>
                 </button>
               );
@@ -463,7 +527,7 @@ function LyricShareStudioModalContent({
         </div>
 
         {/* Duration & Audio Segment Controls */}
-        <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] p-3 mb-3.5 space-y-2.5">
+        <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.09] p-3 mb-3.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-semibold">
               {isFa ? "مدت برش صوت و ویدیو" : "Clip Duration"}
@@ -483,31 +547,31 @@ function LyricShareStudioModalContent({
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] text-[var(--sf-muted)]">
-              {isFa ? "تنظیم بازه زمانی شروع بخش انتخابی" : "Fine-tune clip start"}
+              {isFa ? "تنظیم نقطه شروع برش" : "Clip Start Cue"}
             </span>
             <div dir="ltr" className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setOffsetAdjustMs((v) => v - 2000)}
-                className="min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-mono font-semibold bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] cursor-pointer"
+                onClick={() => setOffsetAdjustMs((v) => v - 1000)}
+                className="min-h-[36px] min-w-[40px] px-2.5 rounded-xl text-[11.5px] font-mono font-semibold bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.1] dark:hover:bg-white/[0.15] cursor-pointer"
               >
-                -2s
+                -1s
               </button>
-              <span className="text-[11.5px] font-mono min-w-[44px] text-center">
+              <span className="text-[11.5px] font-mono tabular-nums min-w-[44px] text-center font-semibold">
                 {formatDuration(clipWindow.startMs / 1000)}
               </span>
               <button
                 type="button"
-                onClick={() => setOffsetAdjustMs((v) => v + 2000)}
-                className="min-h-[34px] px-2.5 rounded-xl text-[11.5px] font-mono font-semibold bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.1] dark:hover:bg-white/[0.14] cursor-pointer"
+                onClick={() => setOffsetAdjustMs((v) => v + 1000)}
+                className="min-h-[36px] min-w-[40px] px-2.5 rounded-xl text-[11.5px] font-mono font-semibold bg-black/[0.06] dark:bg-white/[0.09] hover:bg-black/[0.1] dark:hover:bg-white/[0.15] cursor-pointer"
               >
-                +2s
+                +1s
               </button>
             </div>
           </div>
 
           {hasTranslations && (
-            <div className="flex items-center justify-between gap-2 pt-1 border-t border-black/[0.05] dark:border-white/[0.08]">
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.08]">
               <span className="text-[12.5px] font-semibold">
                 {isFa ? "نمایش زیرنویس ترجمه در استوری" : "Include Translation Subtitle"}
               </span>
@@ -523,10 +587,10 @@ function LyricShareStudioModalContent({
         {/* Lyric Line Picker */}
         <div className="mb-4">
           <div className="flex items-center justify-between text-[12px] font-semibold text-[var(--sf-muted)] mb-1.5">
-            <span>{isFa ? "انتخاب خطوط لیریک (حداکثر ۴ خط)" : "Select Lyric Lines (max 4)"}</span>
-            <span>{selectedIndices.length}/4</span>
+            <span>{isFa ? "انتخاب خطوط لیریک (۱ تا ۴ خط)" : "Select Lyric Lines (1–4)"}</span>
+            <span dir="ltr" className="font-mono tabular-nums">{selectedIndices.length}/4</span>
           </div>
-          <div className="max-h-[170px] overflow-y-auto overscroll-contain space-y-1.5 pe-1">
+          <div className="max-h-[168px] overflow-y-auto overscroll-contain space-y-1.5 pe-1">
             {lyrics.map((line, idx) => {
               const selected = selectedIndices.includes(idx);
               return (
@@ -534,16 +598,16 @@ function LyricShareStudioModalContent({
                   key={`${idx}-${line.timeMs}`}
                   type="button"
                   onClick={() => toggleLineSelection(idx)}
-                  className={`w-full text-start px-3 py-2 rounded-2xl text-[12.5px] flex items-center justify-between gap-2 border transition-all cursor-pointer ${
+                  className={`w-full min-h-[42px] text-start px-3 py-2 rounded-2xl text-[12.5px] flex items-center justify-between gap-2 border transition-all cursor-pointer ${
                     selected
-                      ? "bg-[var(--sf-accent)]/15 border-[var(--sf-accent)]/60 text-[var(--sf-text)] font-semibold"
+                      ? "bg-slate-950 text-white border-slate-950 dark:bg-white dark:text-slate-950 dark:border-white font-bold shadow-sm"
                       : "bg-black/[0.03] dark:bg-white/[0.04] border-transparent text-[var(--sf-muted)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
                   }`}
                 >
                   <span className="truncate flex-1" dir={hasRtlCharacters(line.text) ? "rtl" : "ltr"}>
                     {line.text}
                   </span>
-                  <span dir="ltr" className="text-[10.5px] font-mono opacity-65 shrink-0">
+                  <span dir="ltr" className={`text-[10.5px] font-mono tabular-nums shrink-0 ${selected ? "opacity-80" : "opacity-65"}`}>
                     {formatDuration(line.timeMs / 1000)}
                   </span>
                 </button>
@@ -554,14 +618,14 @@ function LyricShareStudioModalContent({
 
         {/* Progress / Error / Done */}
         {busyMode === "mp4" && (
-          <div className="mb-3 rounded-2xl bg-[var(--sf-accent)]/10 border border-[var(--sf-accent)]/25 p-3">
+          <div className="mb-3 rounded-2xl bg-black/[0.04] dark:bg-white/[0.07] border border-black/[0.08] dark:border-white/[0.12] p-3">
             <div className="flex items-center justify-between text-[12px] font-semibold mb-1.5">
-              <span>{isFa ? "در حال رندر ویدیو MP4 با صدا..." : "Rendering MP4 Video..."}</span>
-              <span className="font-mono">{videoProgress}%</span>
+              <span>{isFa ? "در حال رندر ویدیو MP4 با صدا..." : "Rendering Synced MP4 Video..."}</span>
+              <span className="font-mono tabular-nums">{videoProgress}%</span>
             </div>
-            <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+            <div className="h-2 rounded-full bg-black/10 dark:bg-white/12 overflow-hidden">
               <div
-                className="h-full bg-[var(--sf-accent)] transition-all duration-200"
+                className="h-full bg-slate-950 dark:bg-white transition-all duration-200 rounded-full"
                 style={{ width: `${Math.max(4, videoProgress)}%` }}
               />
             </div>
@@ -581,7 +645,7 @@ function LyricShareStudioModalContent({
               <span className="truncate">
                 {exportedResult.kind === "mp4"
                   ? isFa
-                    ? "ویدیو لیریک با صدا در گالری (Movies/Soundify) ذخیره شد"
+                    ? "ویدیو لیریک در گالری (Movies/Soundify) ذخیره شد"
                     : "MP4 saved to Movies/Soundify"
                   : isFa
                     ? "کارت استوری در گالری (Pictures/Soundify) ذخیره شد"
@@ -589,14 +653,14 @@ function LyricShareStudioModalContent({
               </span>
             </div>
             {exportedResult.filePath && (
-              <Button
-                variant="filled"
-                icon={<ShareNetworkIcon size={15} weight="bold" />}
+              <button
+                type="button"
                 onClick={() => void handleShareResult()}
-                className="shrink-0 !min-h-[38px] !px-3.5 text-xs"
+                className="sf-btn sf-btn-filled min-h-[36px] px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold bg-slate-950 text-white dark:bg-white dark:text-slate-950 cursor-pointer shrink-0 active:scale-[0.96]"
               >
-                {isFa ? "اشتراک" : "Share"}
-              </Button>
+                <ShareNetworkIcon size={14} weight="bold" aria-hidden="true" />
+                <span>{isFa ? "اشتراک" : "Share"}</span>
+              </button>
             )}
           </div>
         )}
@@ -615,29 +679,28 @@ function LyricShareStudioModalContent({
                 ? "در حال ساخت..."
                 : "Creating..."
               : isFa
-                ? "کارت عکس PNG"
-                : "PNG Story Card"}
+                ? "کارت PNG"
+                : "PNG Story"}
           </Button>
-          <Button
-            variant="filled"
-            tint="#4f46e5"
+          <button
+            type="button"
             disabled={!selectedLines.length || Boolean(busyMode)}
-            icon={
-              busyMode === "mp4" ? (
-                <DownloadSimpleIcon size={17} weight="bold" />
-              ) : (
-                <VideoCameraIcon size={17} weight="bold" />
-              )
-            }
             onClick={() => void handleExportVideo()}
-            className="w-full"
+            className="sf-btn sf-btn-filled w-full min-h-[44px] px-4 py-2 rounded-full inline-flex items-center justify-center gap-2 text-sm font-semibold bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:opacity-92 active:scale-[0.96] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {busyMode === "mp4"
-              ? `${videoProgress}%`
-              : isFa
-                ? "ویدیو MP4 با صدا"
-                : "MP4 Lyric Video"}
-          </Button>
+            {busyMode === "mp4" ? (
+              <DownloadSimpleIcon size={17} weight="bold" aria-hidden="true" />
+            ) : (
+              <VideoCameraIcon size={17} weight="bold" aria-hidden="true" />
+            )}
+            <span className="truncate">
+              {busyMode === "mp4"
+                ? `${videoProgress}%`
+                : isFa
+                  ? "ویدیو MP4"
+                  : "MP4 Video"}
+            </span>
+          </button>
         </div>
       </div>
     </dialog>

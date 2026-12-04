@@ -651,7 +651,7 @@
 :root[data-ui-skin="liquid-glass"] .sf-dialog,
 :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div,
 :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div {
-  background: rgba(22, 22, 28, 0.78) !important;
+  background: rgba(18, 18, 22, 0.94) !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
@@ -662,7 +662,7 @@
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark),
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark) {
-  background: rgba(252, 252, 255, 0.84) !important;
+  background: rgba(252, 252, 255, 0.94) !important;
   border-color: rgba(15, 23, 42, 0.1) !important;
   box-shadow:
     inset 0 1.25px 0 rgba(255, 255, 255, 0.96),

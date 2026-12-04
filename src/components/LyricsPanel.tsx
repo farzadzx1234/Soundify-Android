@@ -213,16 +213,31 @@ export function LyricsPanel({
   const [translatedLines, setTranslatedLines] = useState<string[]>([]);
   const [translatingLyrics, setTranslatingLyrics] = useState(false);
   const [showShareStudio, setShowShareStudio] = useState(false);
+  const [shareAnchorIndex, setShareAnchorIndex] = useState<number | null>(null);
+  const longPressRef = useRef<{ timer: number | null; fired: boolean; startX: number; startY: number }>({
+    timer: null,
+    fired: false,
+    startX: 0,
+    startY: 0,
+  });
   const translationCacheRef = useRef<Map<string, string[]>>(new Map());
 
   useEffect(() => {
-    const onOpenStudio = () => {
+    const longPressState = longPressRef.current;
+    const onOpenStudio = (ev: Event) => {
       if (lyrics.length > 0 && currentTrack) {
+        const customDetail = (ev as CustomEvent<{ anchorIndex?: number }>).detail;
+        setShareAnchorIndex(typeof customDetail?.anchorIndex === "number" ? customDetail.anchorIndex : null);
         setShowShareStudio(true);
       }
     };
     window.addEventListener("soundify-open-lyric-studio", onOpenStudio);
-    return () => window.removeEventListener("soundify-open-lyric-studio", onOpenStudio);
+    return () => {
+      window.removeEventListener("soundify-open-lyric-studio", onOpenStudio);
+      if (longPressState.timer !== null) {
+        window.clearTimeout(longPressState.timer);
+      }
+    };
   }, [currentTrack, lyrics.length]);
 
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
@@ -1118,7 +1133,57 @@ export function LyricsPanel({
                 ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
                 data-active={isActive ? "true" : undefined}
                 type="button"
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || isModal || !currentTrack || lyrics.length === 0) return;
+                  if (longPressRef.current.timer !== null) {
+                    window.clearTimeout(longPressRef.current.timer);
+                  }
+                  longPressRef.current.fired = false;
+                  longPressRef.current.startX = e.clientX;
+                  longPressRef.current.startY = e.clientY;
+                  longPressRef.current.timer = window.setTimeout(() => {
+                    longPressRef.current.timer = null;
+                    longPressRef.current.fired = true;
+                    void triggerHapticFeedback("medium");
+                    setShareAnchorIndex(index);
+                    setShowShareStudio(true);
+                  }, 450);
+                }}
+                onPointerMove={(e) => {
+                  if (longPressRef.current.timer === null) return;
+                  if (
+                    Math.abs(e.clientX - longPressRef.current.startX) > 10 ||
+                    Math.abs(e.clientY - longPressRef.current.startY) > 10
+                  ) {
+                    window.clearTimeout(longPressRef.current.timer);
+                    longPressRef.current.timer = null;
+                  }
+                }}
+                onPointerUp={() => {
+                  if (longPressRef.current.timer !== null) {
+                    window.clearTimeout(longPressRef.current.timer);
+                    longPressRef.current.timer = null;
+                  }
+                }}
+                onPointerCancel={() => {
+                  if (longPressRef.current.timer !== null) {
+                    window.clearTimeout(longPressRef.current.timer);
+                    longPressRef.current.timer = null;
+                  }
+                }}
+                onContextMenu={(e) => {
+                  if (!isModal && currentTrack && lyrics.length > 0) {
+                    e.preventDefault();
+                    void triggerHapticFeedback("medium");
+                    setShareAnchorIndex(index);
+                    setShowShareStudio(true);
+                  }
+                }}
                 onClick={() => {
+                  if (longPressRef.current.fired) {
+                    longPressRef.current.fired = false;
+                    return;
+                  }
                   seek(line.timeMs / 1000);
                   setAutoScroll(true);
                   setUserHasScrolled(false);
@@ -1346,11 +1411,14 @@ export function LyricsPanel({
       {!isModal && currentTrack && lyrics.length > 0 && (
         <LyricShareStudioModal
           open={showShareStudio}
-          onClose={() => setShowShareStudio(false)}
+          onClose={() => {
+            setShowShareStudio(false);
+            setShareAnchorIndex(null);
+          }}
           track={currentTrack}
           lyrics={lyrics}
           translatedLines={translatedLines}
-          initialActiveIndex={activeLyricIndex}
+          initialActiveIndex={shareAnchorIndex !== null ? shareAnchorIndex : activeLyricIndex}
         />
       )}
     </div>

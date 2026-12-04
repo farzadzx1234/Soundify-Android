@@ -878,7 +878,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const recordedPlayForIdRef = useRef<string | null>(null);
-  const replaySecondsAccumRef = useRef<{ trackId: string; lastWallMs: number; pendingSec: number } | null>(null);
+  const replaySecondsAccumRef = useRef<{ trackId: string; track: Track; lastWallMs: number; pendingSec: number } | null>(null);
   const currentTimeRef = useRef(0);
   const durationRef = useRef(0);
   const currentTrackRef = useRef<Track | null>(null);
@@ -6179,13 +6179,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const wallNow = Date.now();
         const prevAcc = replaySecondsAccumRef.current;
         if (!prevAcc || prevAcc.trackId !== curr.id) {
-          replaySecondsAccumRef.current = { trackId: curr.id, lastWallMs: wallNow, pendingSec: 0 };
+          if (prevAcc && prevAcc.pendingSec >= 2) {
+            recordReplaySeconds(prevAcc.track, Math.round(prevAcc.pendingSec));
+          }
+          replaySecondsAccumRef.current = { trackId: curr.id, track: curr, lastWallMs: wallNow, pendingSec: 0 };
         } else {
           const deltaSec = (wallNow - prevAcc.lastWallMs) / 1000;
           prevAcc.lastWallMs = wallNow;
           if (deltaSec > 0 && deltaSec <= 5) {
             prevAcc.pendingSec += deltaSec;
-            if (prevAcc.pendingSec >= 10) {
+            if (prevAcc.pendingSec >= 5) {
               const flush = Math.floor(prevAcc.pendingSec);
               prevAcc.pendingSec -= flush;
               recordReplaySeconds(curr, flush);
@@ -7091,13 +7094,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const wallNow = Date.now();
           const prevAcc = replaySecondsAccumRef.current;
           if (!prevAcc || prevAcc.trackId !== curr.id) {
-            replaySecondsAccumRef.current = { trackId: curr.id, lastWallMs: wallNow, pendingSec: 0 };
+            if (prevAcc && prevAcc.pendingSec >= 2) {
+              recordReplaySeconds(prevAcc.track, Math.round(prevAcc.pendingSec));
+            }
+            replaySecondsAccumRef.current = { trackId: curr.id, track: curr, lastWallMs: wallNow, pendingSec: 0 };
           } else {
             const deltaSec = (wallNow - prevAcc.lastWallMs) / 1000;
             prevAcc.lastWallMs = wallNow;
             if (deltaSec > 0 && deltaSec <= 5) {
               prevAcc.pendingSec += deltaSec;
-              if (prevAcc.pendingSec >= 10) {
+              if (prevAcc.pendingSec >= 5) {
                 const flush = Math.floor(prevAcc.pendingSec);
                 prevAcc.pendingSec -= flush;
                 recordReplaySeconds(curr, flush);

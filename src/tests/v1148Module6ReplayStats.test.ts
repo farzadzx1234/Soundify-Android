@@ -146,6 +146,7 @@ describe("Module 6: Soundify Replay (Monthly / Yearly / All-Time Summary)", () =
     const replayModal = readRepoFile("src/components/ReplayModal.tsx");
     expect(replayModal).toContain("sf-picker-dialog");
     expect(replayModal).toContain("showModal()");
+    expect(replayModal).toContain("OptimizedTrackImage");
 
     const library = readRepoFile("src/app/library/page.tsx");
     expect(library).toContain("openReplayModal()");

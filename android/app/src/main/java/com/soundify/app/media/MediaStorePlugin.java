@@ -2073,6 +2073,7 @@ public class MediaStorePlugin extends Plugin {
             call.reject("Context unavailable");
             return;
         }
+        org.json.JSONObject rawData = call.getData();
         final String trackId = call.getString("trackId", "");
         final String audioUrl = call.getString("audioUrl", "");
         final String coverUrl = call.getString("coverUrl", "");
@@ -2081,8 +2082,8 @@ public class MediaStorePlugin extends Plugin {
         final String title = call.getString("title", "Soundify");
         final String artist = call.getString("artist", "");
         final String theme = call.getString("theme", "glass");
-        final long startMs = Math.max(0L, call.getLong("startMs", 0L));
-        final long durationMs = Math.max(5_000L, Math.min(35_000L, call.getLong("durationMs", 15_000L)));
+        final long startMs = Math.max(0L, rawData != null ? rawData.optLong("startMs", 0L) : 0L);
+        final long durationMs = Math.max(5_000L, Math.min(35_000L, rawData != null ? rawData.optLong("durationMs", 15_000L) : 15_000L));
         final boolean saveToGallery = call.getBoolean("saveToGallery", true);
         final JSArray lyricsArr = call.getArray("lyrics");
 
@@ -2155,14 +2156,14 @@ public class MediaStorePlugin extends Plugin {
                             ? resolvedUa
                             : (isExternal
                                 ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                                : "SoundifyAndroid/1.2.0");
+                                : "SoundifyAndroid/1.2.1");
                         if (isLikelyHlsUrl(trimmed)) {
                             downloadHlsAudioPlaylistToFile(
                                 trimmed,
                                 tempDownloadedAudio,
                                 ua,
                                 authToken,
-                                "1.2.0",
+                                "1.2.1",
                                 "",
                                 new AtomicBoolean(false),
                                 ""
@@ -2200,6 +2201,7 @@ public class MediaStorePlugin extends Plugin {
                 File outMp4 = new File(storyDir, "Soundify_" + safeSlug + "_" + System.currentTimeMillis() + ".mp4");
 
                 LyricVideoExporter.ExportParams ep = new LyricVideoExporter.ExportParams();
+                ep.context = ctx;
                 ep.audioFile = sourceAudioFile;
                 ep.outputFile = outMp4;
                 ep.coverBitmap = coverBitmap;

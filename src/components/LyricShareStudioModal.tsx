@@ -151,7 +151,10 @@ function LyricShareStudioModalContent({
   }, [hasTranslations, includeTranslation, lyrics, selectedIndices, translatedLines]);
 
   const clipWindow = useMemo(() => {
-    const base = computeClipWindowForLines(selectedLines, clipSec, track.durationSec);
+    const sortedIndices = [...selectedIndices].sort((a, b) => a - b);
+    const lastIdx = sortedIndices.length > 0 ? sortedIndices[sortedIndices.length - 1] : -1;
+    const nextUnselectedMs = lastIdx >= 0 && lyrics[lastIdx + 1] ? lyrics[lastIdx + 1].timeMs : -1;
+    const base = computeClipWindowForLines(selectedLines, clipSec, track.durationSec, nextUnselectedMs);
     const shiftedStart = Math.max(0, base.startMs + offsetAdjustMs);
     const maxStart =
       track.durationSec > 0
@@ -161,7 +164,7 @@ function LyricShareStudioModalContent({
       startMs: Math.min(shiftedStart, maxStart),
       durationMs: base.durationMs,
     };
-  }, [clipSec, offsetAdjustMs, selectedLines, track.durationSec]);
+  }, [clipSec, lyrics, offsetAdjustMs, selectedIndices, selectedLines, track.durationSec]);
 
   const resolvedCover = useMemo(() => {
     return getCachedLocalDeviceCoverDataUrl(track.id) || track.coverUrl || undefined;

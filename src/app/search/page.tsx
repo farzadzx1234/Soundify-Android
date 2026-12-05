@@ -170,6 +170,7 @@ function SearchPageInner() {
   const [extSubSource, setExtSubSource] = useState<ExternalSubSource>(urlExtSource);
   const [inputValue, setInputValue] = useState(urlQ);
   const [debouncedQuery, setDebouncedQuery] = useState(urlQ);
+  const [submitNonce, setSubmitNonce] = useState(0);
   const [mood, setMood] = useState("all");
 
   // Pure in-place URL synchronization without triggering Next.js route navigation
@@ -418,6 +419,7 @@ function SearchPageInner() {
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setDebouncedQuery(inputValue);
+    setSubmitNonce((n) => n + 1);
     syncUrl(inputValue, searchSource, extSubSource);
     if (inputValue.trim()) {
       saveRecentSearch(inputValue.trim());
@@ -456,7 +458,7 @@ function SearchPageInner() {
       active = false;
       clearTimeout(timer);
     };
-  }, [debouncedQuery, mood, searchSource, user?.id]);
+  }, [debouncedQuery, mood, searchSource, submitNonce, user?.id]);
 
   // External search effect (YouTube / SoundCloud / Spotify)
   useEffect(() => {
@@ -489,6 +491,7 @@ function SearchPageInner() {
       const searchLimit = extSubSource === "all" ? 48 : 32;
       api
         .searchExternal(cleanQ, extSubSource, searchLimit, {
+          forceRefresh: submitNonce > 0,
           onPartialResults: (partial) => {
             if (!active) return;
             const cleanPartial = filterSensitiveTracks(partial || []);
@@ -569,7 +572,7 @@ function SearchPageInner() {
       active = false;
       clearTimeout(timer);
     };
-  }, [canAccessGlobal, debouncedQuery, searchSource, extSubSource, syncUrl, t]);
+  }, [canAccessGlobal, debouncedQuery, searchSource, extSubSource, submitNonce, syncUrl, t]);
 
   const handleSourceChange = (newSource: string) => {
     const next = newSource as SearchSource;

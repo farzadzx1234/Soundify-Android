@@ -501,30 +501,37 @@ public final class AutoMixPcmAnalyzer {
         double[] vadProb = new double[numVad];
         double[] vadRms = new double[numVad];
         double a300 = 1.0 - Math.exp((-2.0 * Math.PI * 300.0) / sr);
+        double a180 = 1.0 - Math.exp((-2.0 * Math.PI * 180.0) / sr);
         double a3500 = 1.0 - Math.exp((-2.0 * Math.PI * 3500.0) / sr);
-        double lp300 = 0.0, lp3500 = 0.0;
+        double lp180 = 0.0, lp300 = 0.0, lp3500 = 0.0;
         int gStep = Math.max(1, sr / 11025);
 
         for (int w = 0; w < numVad; w++) {
             int start = w * vadHopSamples;
             int end = Math.min(buf.length, start + vadHopSamples);
-            double sqAll = 0.0, sqVoc = 0.0;
+            double sqAll = 0.0, sqLow = 0.0, sqVoc = 0.0;
             for (int i = start; i < end; i++) {
                 double x = buf[i];
+                lp180 += a180 * (x - lp180);
                 lp300 += a300 * (x - lp300);
                 lp3500 += a3500 * (x - lp3500);
                 double voc = lp3500 - lp300;
                 sqAll += x * x;
+                sqLow += lp180 * lp180;
                 sqVoc += voc * voc;
             }
             int len = Math.max(1, end - start);
             double rms = Math.sqrt(sqAll / len);
+            double vocRms = Math.sqrt(sqVoc / len);
+            double lowRms = Math.sqrt(sqLow / len);
             vadRms[w] = rms;
-            if (rms < 0.01) {
+            // Detect soft / whispered ("under-breath") vocals down to -52 dBFS when vocal-band dominates sub-bass
+            if (rms < 0.0022) {
                 vadProb[w] = 0.0;
                 continue;
             }
-            double fRatio = Math.sqrt(sqVoc / len) / Math.max(1e-6, rms);
+            double fRatio = vocRms / Math.max(1e-6, rms);
+            double vocOverBass = vocRms / Math.max(1e-5, lowRms);
             double logSum = 0.0, ariSum = 0.0;
             for (double hz : VOCAL_FREQS) {
                 double p = goertzelPower(buf, start, end - start, sr, hz, gStep) + 1e-12;
@@ -535,9 +542,13 @@ public final class AutoMixPcmAnalyzer {
             double tonality = Math.max(0.0, Math.min(1.0, 1.0 - flatness * 1.45));
             double trans = w < onsetEnv.length ? onsetEnv[w] : 0.0;
             double hpr = Math.max(0.0, Math.min(1.0, rms / (rms + trans * 0.08 + 1e-4)));
-            double formantScore = Math.max(0.0, Math.min(1.0, (fRatio - 0.32) / 0.42));
-            vadProb[w] = Math.max(0.0, Math.min(1.0,
-                formantScore * (0.55 + 0.25 * tonality + 0.20 * hpr)));
+            double formantScore = Math.max(0.0, Math.min(1.0, (fRatio - 0.28) / 0.40));
+            double voicedProb = formantScore * (0.55 + 0.25 * tonality + 0.20 * hpr);
+            // Whispered/under-breath vocals have weaker periodicity (lower tonality) yet strong 300-3500Hz presence over sub-bass
+            double whisperScore = (vocRms >= 0.0018 && fRatio >= 0.42 && vocOverBass >= 1.35)
+                ? Math.min(1.0, ((fRatio - 0.36) / 0.34) * Math.min(1.0, (vocOverBass - 1.1) / 1.4))
+                : 0.0;
+            vadProb[w] = Math.max(0.0, Math.min(1.0, Math.max(voicedProb, whisperScore * 0.85)));
         }
 
         double firstAudibleSec = seg.segmentStartSec;
@@ -583,9 +594,9 @@ public final class AutoMixPcmAnalyzer {
             int streak = 0;
             boolean found = false;
             for (int w = numVad - 1; w >= 0; w--) {
-                if (vadProb[w] >= 0.5) {
-                    if (++streak >= 3) {
-                        tVocalEnd = seg.segmentStartSec + (w + 3) * VAD_HOP_SEC;
+                if (vadProb[w] >= 0.42) {
+                    if (++streak >= 2 || vadProb[w] >= 0.65) {
+                        tVocalEnd = seg.segmentStartSec + Math.min(numVad, w + 3) * VAD_HOP_SEC;
                         found = true;
                         break;
                     }
@@ -832,10 +843,13 @@ public final class AutoMixPcmAnalyzer {
                 }
             }
         }
-        if (segA.tVocalEndSec > minOutA && segA.tVocalEndSec <= segA.effectiveEndSec - 2.6) {
-            bestOutA = Math.max(bestOutA, segA.tVocalEndSec);
+        if (segA.tVocalEndSec > minOutA) {
+            // Never advance transition cue earlier than vocal/whisper completion; leave a clean breath margin after vocals end
+            double protectedOut = Math.min(segA.effectiveEndSec - 0.85, segA.tVocalEndSec + 0.30);
+            bestOutA = Math.max(bestOutA, protectedOut);
         }
-        bestOutA = Math.max(minOutA, Math.min(maxOutA, bestOutA));
+        double upperOutA = Math.max(maxOutA, Math.min(segA.effectiveEndSec - 0.85, segA.tVocalEndSec + 0.30));
+        bestOutA = Math.max(minOutA, Math.min(upperOutA, bestOutA));
         return new double[]{bestOutA, bestInB};
     }
 
@@ -854,8 +868,9 @@ public final class AutoMixPcmAnalyzer {
         double[] freqPair = findFrequencyMatchPair(segA, segB);
         double freqOutA = freqPair[0];
         double freqInB = freqPair[1];
-        double minCueOutA = Math.max(segA.segmentStartSec, Math.min(segA.effectiveEndSec - 7.0, freqOutA));
-        double defaultRoom = Math.max(2.8, Math.min(5.2, segA.effectiveEndSec - freqOutA - 0.15));
+        double minCueOutA = Math.max(segA.segmentStartSec, Math.min(segA.effectiveEndSec - 0.85, Math.max(freqOutA, segA.tVocalEndSec + 0.30)));
+        double roomAfterVocal = Math.max(0.85, segA.effectiveEndSec - minCueOutA - 0.10);
+        double defaultRoom = Math.max(Math.min(1.6, roomAfterVocal), Math.min(5.2, roomAfterVocal));
 
         if (bpmDiff > 0.08 || (bpmDiff > 0.04 && camDist > 2)) {
             double fadeSec = defaultRoom;

@@ -121,7 +121,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
 
   const markReadyIfRendering = useCallback(
     (el: HTMLVideoElement) => {
-      if (playingTrackId !== trackId && el.readyState >= 2 && el.videoWidth > 0 && el.currentTime > 0) {
+      if (playingTrackId !== trackId && el.readyState >= 2 && el.videoWidth > 0) {
         setPlayingTrackId(trackId);
       }
     },

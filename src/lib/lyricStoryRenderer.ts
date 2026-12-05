@@ -18,30 +18,51 @@ export function hasRtlCharacters(text: string): boolean {
 }
 
 /**
- * Computes a tight [startMs, durationMs] window centered around the selected lyrics
- * with a crisp 350ms lead-in so playback & MP4 export start right on the selected vocal cue.
+ * Computes a tight [startMs, durationMs] window starting at the first selected lyric
+ * and automatically expanding when necessary so the final selected lyric line finishes
+ * being sung completely (with breath tail) before the exported video ends.
  */
 export function computeClipWindowForLines(
   selectedLines: StoryLyricLineInput[],
   requestedDurationSec: 15 | 20 | 30,
   trackDurationSec = 0,
+  nextUnselectedLineTimeMs?: number,
 ): ClipWindowResult {
   const trackMaxMs = trackDurationSec > 0 ? Math.round(trackDurationSec * 1000) : 0;
-  const targetDurationMs =
+  const baseTargetMs =
     trackMaxMs > 0
       ? Math.max(5_000, Math.min(requestedDurationSec * 1000, trackMaxMs))
       : requestedDurationSec * 1000;
 
   if (!selectedLines.length) {
-    return { startMs: 0, durationMs: targetDurationMs };
+    return { startMs: 0, durationMs: baseTargetMs };
   }
 
   const sorted = [...selectedLines].sort((a, b) => a.timeMs - b.timeMs);
   const firstMs = Math.max(0, sorted[0].timeMs);
+  const lastLine = sorted[sorted.length - 1];
+  const lastMs = Math.max(firstMs, lastLine.timeMs);
   let startMs = Math.max(0, firstMs - 350);
+
+  let targetDurationMs = baseTargetMs;
+  if (typeof nextUnselectedLineTimeMs === "number" && Number.isFinite(nextUnselectedLineTimeMs)) {
+    // Cover the complete duration of the final selected line plus a brief natural breath tail.
+    const nextMs = nextUnselectedLineTimeMs > lastMs ? nextUnselectedLineTimeMs : 0;
+    const estLastLineDurMs = Math.max(2_800, Math.min(8_500, (lastLine.text || "").trim().length * 115 + 1_600));
+    const neededEndMs =
+      nextMs > lastMs
+        ? Math.min(nextMs + 450, lastMs + 9_500)
+        : lastMs + estLastLineDurMs;
+    const minWindowForVocals = Math.max(baseTargetMs, neededEndMs - startMs);
+    const maxCapMs = trackMaxMs > 0 ? Math.min(45_000, trackMaxMs) : 45_000;
+    targetDurationMs = Math.min(maxCapMs, minWindowForVocals);
+  }
 
   if (trackMaxMs > targetDurationMs && startMs + targetDurationMs > trackMaxMs) {
     startMs = Math.max(0, trackMaxMs - targetDurationMs);
+  } else if (trackMaxMs > 0 && targetDurationMs >= trackMaxMs) {
+    startMs = 0;
+    targetDurationMs = trackMaxMs;
   }
 
   return {

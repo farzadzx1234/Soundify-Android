@@ -3135,6 +3135,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isPlayingRef.current = true;
         setIsBuffering(true);
         isBufferingRef.current = true;
+        // Reset retry counters when user explicitly clicks Play again on a previously failed track
+        nativeErrorRetryCountRef.current[normalizedTrack.id] = 0;
+        streamFallbackAttemptsRef.current[normalizedTrack.id] = false;
+        refreshAttemptsRef.current[normalizedTrack.id] = 0;
+        delete triedFallbackUrlsRef.current[normalizedTrack.id];
+        delete fallbackCandidatesRef.current[normalizedTrack.id];
         if (typeof startTime === "number" && startTime > 0.5) {
           currentTimeRef.current = startTime;
           lastAdvancingPlaybackPosRef.current = startTime;
@@ -5860,12 +5866,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         userPausedIntentRef.current;
 
       const attempts = refreshAttemptsRef.current[curr.id] || 0;
-      if (attempts >= 2) return false;
+      const pendingMirrors = fallbackCandidatesRef.current[curr.id]?.length || 0;
+      const maxAttempts = pendingMirrors > 0 ? 5 : 3;
+      if (attempts >= maxAttempts) return false;
       refreshAttemptsRef.current[curr.id] = attempts + 1;
 
       const tried = triedFallbackUrlsRef.current[curr.id] ?? (triedFallbackUrlsRef.current[curr.id] = new Set());
       if (curr.audioUrl) tried.add(curr.audioUrl);
       if (curr.pageUrl) tried.add(curr.pageUrl);
+      if (lastNativeStreamUrlRef.current) tried.add(lastNativeStreamUrlRef.current);
 
       setIsBuffering(true);
       isBufferingRef.current = true;
@@ -7529,7 +7538,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         if (curr && isExternalTrack(curr)) {
           const retryCount = nativeErrorRetryCountRef.current[curr.id] || 0;
-          if (retryCount < 2) {
+          const remainingCandidates = fallbackCandidatesRef.current[curr.id]?.length || 0;
+          const maxRetries = remainingCandidates > 0 ? 5 : 3;
+          if (retryCount < maxRetries) {
             nativeErrorRetryCountRef.current[curr.id] = retryCount + 1;
             const errSeq = playRequestIdRef.current;
             void triggerExternalFallback(curr, resumePos).then((recovered) => {

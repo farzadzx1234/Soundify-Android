@@ -391,8 +391,9 @@ public final class LyricVideoExporter {
             int curCh = inCh;
             long writtenOutSamples = 0L;
             final long targetOutSamples = (durationMs * TARGET_AUDIO_SAMPLE_RATE) / 1000L;
-            final long fadeInSamples = (350L * TARGET_AUDIO_SAMPLE_RATE) / 1000L;
-            final long fadeOutSamples = (600L * TARGET_AUDIO_SAMPLE_RATE) / 1000L;
+            final long fadeInSamples = (240L * TARGET_AUDIO_SAMPLE_RATE) / 1000L;
+            // Short smooth cosine tail fade only in the final 220ms so final lyrics play at full volume
+            final long fadeOutSamples = (220L * TARGET_AUDIO_SAMPLE_RATE) / 1000L;
 
             while (!encoderDone) {
                 if (Thread.currentThread().isInterrupted()) {
@@ -406,7 +407,7 @@ public final class LyricVideoExporter {
                         ByteBuffer inBuf = decoder.getInputBuffer(inIdx);
                         int sampleSize = inBuf != null ? extractor.readSampleData(inBuf, 0) : -1;
                         long sampleTime = extractor.getSampleTime();
-                        if (sampleSize < 0 || sampleTime > endUs + 200_000L) {
+                        if (sampleSize < 0 || sampleTime > endUs + 500_000L) {
                             decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                             extractorDone = true;
                         } else {
@@ -471,11 +472,13 @@ public final class LyricVideoExporter {
                                             long globalSample = writtenOutSamples + i;
                                             double env = 1.0;
                                             if (globalSample < fadeInSamples && fadeInSamples > 0) {
-                                                env *= (double) globalSample / fadeInSamples;
+                                                double tIn = (double) globalSample / fadeInSamples;
+                                                env *= 0.5 * (1.0 - Math.cos(Math.PI * tIn));
                                             }
                                             long distFromEnd = targetOutSamples - 1L - globalSample;
                                             if (distFromEnd < fadeOutSamples && fadeOutSamples > 0) {
-                                                env *= Math.max(0.0, (double) distFromEnd / fadeOutSamples);
+                                                double tOut = Math.max(0.0, (double) distFromEnd / fadeOutSamples);
+                                                env *= 0.5 * (1.0 - Math.cos(Math.PI * tOut));
                                             }
                                             short sl = (short) Math.max(-32768, Math.min(32767, Math.round(l * env)));
                                             short sr = (short) Math.max(-32768, Math.min(32767, Math.round(r * env)));

@@ -38,9 +38,12 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.datasource.TransferListener;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -104,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.6";
-    private static final String APP_VERSION_HEADER = "1.2.6";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.7";
+    private static final String APP_VERSION_HEADER = "1.2.7";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -299,7 +302,7 @@ public class SoundifyMediaService extends Service {
     private AutoMixDspProcessor nativeDeckDsp = null;
     private AutoMixDspProcessor nextDeckDsp = null;
     private AutoMixDspProcessor fadingOutDsp = null;
-    private DefaultHttpDataSource.Factory nativeHttpFactory = null;
+    private DataSource.Factory nativeHttpFactory = null;
     private volatile boolean nativeAudioActive = false;
     private volatile boolean isCrossfading = false;
     private volatile boolean isSwitchingNativeTrack = false;
@@ -654,6 +657,12 @@ public class SoundifyMediaService extends Service {
                 }
 
                 // Sample-Accurate Stage 2 Native Plan Trigger (zero JS timer jitter)
+                long syncedVocalEndMs = getLastSyncedVocalMsForActiveTrack();
+                if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET && syncedVocalEndMs > durMs - 400L) {
+                    syncedVocalEndMs = Math.max(0L, durMs - 400L);
+                }
+                boolean lrcVocalsStillActive = syncedVocalEndMs > 0L && posMs < syncedVocalEndMs && quickRemSec > 0.9;
+
                 AutoMixPcmAnalyzer.AutoMixPlanNative activePlan = scheduledAutoMixPlan;
                 boolean hasValidPlanForPair =
                     nativeAutoMixEnabled &&
@@ -667,6 +676,7 @@ public class SoundifyMediaService extends Service {
                     !isCrossfading &&
                     !pendingCrossfade &&
                     !"one".equals(nativeRepeatMode) &&
+                    !lrcVocalsStillActive &&
                     hasValidPlanForPair &&
                     nextDeckPlayer != null &&
                     nextDeckPlayer.getPlaybackState() == Player.STATE_READY
@@ -675,11 +685,14 @@ public class SoundifyMediaService extends Service {
                     if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
                         planStartMsA = Math.max(planStartMsA, Math.max(0L, durMs - 20000L));
                     }
+                    if (syncedVocalEndMs > 0L) {
+                        planStartMsA = Math.max(planStartMsA, syncedVocalEndMs);
+                    }
                     long planDurMs = Math.min(7000L, Math.max(1200L, (activePlan.durationSamples * 1000L) / Math.max(8000, activePlan.sampleRate)));
-                    if (posMs >= planStartMsA || (currentDurationSec >= 12.0 && quickRemSec <= 3.8 && quickRemSec >= 1.0)) {
+                    if (posMs >= planStartMsA || (currentDurationSec >= 12.0 && quickRemSec <= 2.4 && quickRemSec >= 0.8)) {
                         long effectivePlanDurMs = posMs >= planStartMsA
                             ? planDurMs
-                            : Math.max(1800L, Math.min(planDurMs, (long) ((quickRemSec - 0.18) * 1000.0)));
+                            : Math.max(1200L, Math.min(planDurMs, (long) ((quickRemSec - 0.18) * 1000.0)));
                         resetOutroCounters();
                         executeReadyNativeCrossfade(
                             effectivePlanDurMs,
@@ -696,12 +709,13 @@ public class SoundifyMediaService extends Service {
                     }
                 }
 
-                // Live DSP Fade-Out & Zero-Skip Tail Safety Net (runs even when screen is off or track has strong outro)
+                // Live DSP Fade-Out & Zero-Skip Tail Safety Net (protects quiet & whispered outro vocals)
                 if (
                     nativeAutoMixEnabled &&
                     !isCrossfading &&
                     !pendingCrossfade &&
                     !"one".equals(nativeRepeatMode) &&
+                    !lrcVocalsStillActive &&
                     nextDeckPlayer != null &&
                     !nextDeckTrackId.isEmpty() &&
                     currentDurationSec >= 12.0
@@ -719,24 +733,28 @@ public class SoundifyMediaService extends Service {
                         abortNextDeckIntroScanOnMainThread();
                     }
 
-                    if (!nextDeckIntroScanning && nextState == Player.STATE_READY && nativeDeckDsp != null && nativeDeckDsp.getProcessedBlocks() >= 16) {
-                        boolean vocalSafeNow = (bodyVocal <= 0.02f || vocal < bodyVocal * 0.48f);
+                    // Protect low-level & whispered vocals (vocal mid >= 22% of body vocal or dominating bass)
+                    boolean whisperedVocalPresent =
+                        vocal >= 0.0032f &&
+                        ((bodyVocal > 0.012f && vocal >= bodyVocal * 0.22f) || vocal >= Math.max(0.003f, bass * 0.52f));
+                    boolean vocalSafeNow = !whisperedVocalPresent && (bodyVocal <= 0.018f || vocal < bodyVocal * 0.34f);
 
-                        // 1. Near-silence / whisper fade-out tail (catches slow fades even with activePlan != null)
-                        if (remSec <= 18.0 && remSec >= 1.0 && live < Math.max(0.014f, body * 0.14f)) {
+                    if (!nextDeckIntroScanning && nextState == Player.STATE_READY && nativeDeckDsp != null && nativeDeckDsp.getProcessedBlocks() >= 16) {
+                        // 1. Near-silence tail only when whispered vocals are truly finished
+                        if (remSec <= 18.0 && remSec >= 1.0 && vocalSafeNow && live < Math.max(0.010f, body * 0.11f)) {
                             silenceOutroTicks++;
                         } else {
                             silenceOutroTicks = 0;
                         }
 
-                        // 2. Sustained monotonic fade-out slope (catches 7..15s fade-outs cleanly)
+                        // 2. Sustained monotonic fade-out slope (catches 7..15s fade-outs cleanly when vocals finished)
                         if (
                             remSec <= 15.0 &&
                             remSec >= 2.0 &&
                             body > 0.025f &&
                             live < body * 0.42f &&
                             (live <= prevFadeLiveRms * 1.04f || live < body * 0.24f) &&
-                            (vocalSafeNow || live < body * 0.26f)
+                            vocalSafeNow
                         ) {
                             fadeOutSlopeTicks++;
                         } else {
@@ -764,7 +782,7 @@ public class SoundifyMediaService extends Service {
                                 instrumentalOutroTicks = 0;
                             }
 
-                            if (remSec <= 6.5 && remSec >= 2.6 && bodyVocal > 0.02f && vocal < bodyVocal * 0.44f) {
+                            if (remSec <= 6.5 && remSec >= 2.6 && vocalSafeNow && bodyVocal > 0.02f && vocal < bodyVocal * 0.34f) {
                                 vocalDipTicks++;
                             } else {
                                 vocalDipTicks = 0;
@@ -775,7 +793,7 @@ public class SoundifyMediaService extends Service {
                             vocalDipTicks = 0;
                         }
 
-                        long maxSafeMs = Math.max(1800L, Math.min(6800L, (long) ((remSec - 0.22) * 1000.0)));
+                        long maxSafeMs = Math.max(1200L, Math.min(6800L, (long) ((remSec - 0.22) * 1000.0)));
                         long triggerCrossfadeMs = -1L;
                         if (silenceOutroTicks >= 3) {
                             triggerCrossfadeMs = Math.min(4200L, maxSafeMs);
@@ -787,9 +805,9 @@ public class SoundifyMediaService extends Service {
                             triggerCrossfadeMs = Math.min(6500L, maxSafeMs);
                         } else if (!hasValidPlanForPair && vocalDipTicks >= 3) {
                             triggerCrossfadeMs = Math.min(5400L, maxSafeMs);
-                        } else if (remSec <= 4.3 && remSec >= 1.1) {
-                            // Guaranteed zero-skip AutoMix fallback for songs with dense loud/vocal endings
-                            triggerCrossfadeMs = Math.max(1800L, Math.min(4200L, maxSafeMs));
+                        } else if (((vocalSafeNow && remSec <= 4.3) || (!vocalSafeNow && remSec <= 1.5)) && remSec >= 0.65) {
+                            // Delay fallback tail mix until <=1.5s if vocals/whispers persisted near the end
+                            triggerCrossfadeMs = Math.max(900L, Math.min(4200L, maxSafeMs));
                         }
 
                         if (triggerCrossfadeMs > 0L) {
@@ -810,11 +828,10 @@ public class SoundifyMediaService extends Service {
                     } else if (
                         !nextDeckIntroScanning &&
                         nextState == Player.STATE_READY &&
-                        remSec <= 4.3 &&
-                        remSec >= 1.1
+                        ((vocalSafeNow && remSec <= 4.3) || (!vocalSafeNow && remSec <= 1.5)) &&
+                        remSec >= 0.65
                     ) {
-                        // Even if DSP hasn't accumulated 12 blocks (e.g. seeked straight into outro), still mix smoothly
-                        long maxSafeMs = Math.max(1800L, Math.min(4200L, (long) ((remSec - 0.22) * 1000.0)));
+                        long maxSafeMs = Math.max(900L, Math.min(4200L, (long) ((remSec - 0.22) * 1000.0)));
                         resetOutroCounters();
                         executeReadyNativeCrossfade(
                             maxSafeMs,
@@ -831,10 +848,10 @@ public class SoundifyMediaService extends Service {
                     } else if (
                         !nextDeckIntroScanning &&
                         nextState == Player.STATE_BUFFERING &&
-                        remSec <= 4.3 &&
-                        remSec >= 0.9
+                        ((vocalSafeNow && remSec <= 4.3) || (!vocalSafeNow && remSec <= 1.5)) &&
+                        remSec >= 0.65
                     ) {
-                        long waitFadeMs = Math.max(1800L, Math.min(4200L, (long) ((remSec - 0.2) * 1000.0)));
+                        long waitFadeMs = Math.max(900L, Math.min(4200L, (long) ((remSec - 0.2) * 1000.0)));
                         startNativeCrossfade(
                             waitFadeMs,
                             currentNativeVolume,
@@ -994,6 +1011,11 @@ public class SoundifyMediaService extends Service {
 
         @Override
         public void onPlayerError(PlaybackException error) {
+            try {
+                if (lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty() && YouTubeDirectPlugin.isExternalCdnUrl(lastNativeStreamUrl)) {
+                    YouTubeDirectPlugin.invalidateCachedUrl(lastNativeStreamUrl);
+                }
+            } catch (Throwable ignored) {}
             try {
                 if (!nativeAudioActive || isCrossfading) return;
                 mainHandler.removeCallbacks(nativeProgressTicker);
@@ -2245,6 +2267,17 @@ public class SoundifyMediaService extends Service {
         }
     }
 
+    private long getLastSyncedVocalMsForActiveTrack() {
+        List<NativeLyricLine> lines = this.nativeSyncedLyrics;
+        String activeId = this.currentTrackId != null ? this.currentTrackId : "";
+        if (lines == null || lines.isEmpty() || (!this.nativeSyncedLyricsTrackId.isEmpty() && !activeId.equals(this.nativeSyncedLyricsTrackId))) {
+            return -1L;
+        }
+        long lastLineMs = lines.get(lines.size() - 1).timeMs;
+        if (lastLineMs <= 0L) return -1L;
+        return lastLineMs + this.nativeLyricsOffsetMs + 3100L;
+    }
+
     public void setSyncedLyricsForTrack(final String trackId, final String lyricsJson, final long offsetMs, final boolean enabled) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post(() -> setSyncedLyricsForTrack(trackId, lyricsJson, offsetMs, enabled));
@@ -2252,11 +2285,6 @@ public class SoundifyMediaService extends Service {
         }
         this.carLiveLyricsEnabled = enabled;
         this.nativeLyricsOffsetMs = offsetMs;
-        if (!enabled) {
-            this.lastCarLyricPushElapsedMs = 0L;
-            setCarLyricLine("");
-            return;
-        }
         String safeId = trackId != null ? trackId : "";
         List<NativeLyricLine> parsed = parseLyricsJson(lyricsJson);
         if (!safeId.isEmpty() && !parsed.isEmpty()) {
@@ -2267,6 +2295,13 @@ public class SoundifyMediaService extends Service {
         if (safeId.isEmpty() || safeId.equals(this.currentTrackId)) {
             this.nativeSyncedLyricsTrackId = safeId;
             this.nativeSyncedLyrics = parsed;
+        }
+        if (!enabled) {
+            this.lastCarLyricPushElapsedMs = 0L;
+            setCarLyricLine("");
+            return;
+        }
+        if (safeId.isEmpty() || safeId.equals(this.currentTrackId)) {
             syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
         }
     }
@@ -3123,6 +3158,85 @@ public class SoundifyMediaService extends Service {
         };
     }
 
+    private DataSource.Factory buildUrlAwareDataSourceFactory() {
+        return () -> new DataSource() {
+            private final List<TransferListener> listeners = new ArrayList<>();
+            private DataSource delegate = null;
+
+            @Override
+            public void addTransferListener(TransferListener transferListener) {
+                if (transferListener != null && !listeners.contains(transferListener)) {
+                    listeners.add(transferListener);
+                }
+            }
+
+            @Override
+            public long open(DataSpec dataSpec) throws java.io.IOException {
+                String uriStr = dataSpec.uri != null ? dataSpec.uri.toString() : "";
+                boolean isExternal = YouTubeDirectPlugin.isExternalCdnUrl(uriStr);
+                DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                    .setUserAgent(
+                        isExternal
+                            ? YouTubeDirectPlugin.getUserAgentForStreamUrl(uriStr)
+                            : APP_USER_AGENT
+                    )
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(6_000)
+                    .setReadTimeoutMs(60_000);
+                Map<String, String> headers = new HashMap<>();
+                if (isExternal) {
+                    String lower = uriStr.toLowerCase(java.util.Locale.ROOT);
+                    if (lower.contains("soundcloud") || lower.contains("sndcdn")) {
+                        headers.put("Referer", "https://soundcloud.com/");
+                        headers.put("Origin", "https://soundcloud.com");
+                    } else if (lower.contains("youtube") || lower.contains("googlevideo")) {
+                        headers.put("Origin", "https://www.youtube.com");
+                    }
+                } else {
+                    headers.put("X-App-Version", APP_VERSION_HEADER);
+                    String tok = lastNativeAuthToken;
+                    if (tok != null && !tok.trim().isEmpty()) {
+                        headers.put("Authorization", "Bearer " + tok.trim());
+                    }
+                }
+                if (!headers.isEmpty()) {
+                    httpFactory.setDefaultRequestProperties(headers);
+                }
+                delegate = httpFactory.createDataSource();
+                for (TransferListener tl : listeners) {
+                    delegate.addTransferListener(tl);
+                }
+                return delegate.open(dataSpec);
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+                return delegate != null ? delegate.read(buffer, offset, length) : C.RESULT_END_OF_INPUT;
+            }
+
+            @Override
+            public android.net.Uri getUri() {
+                return delegate != null ? delegate.getUri() : null;
+            }
+
+            @Override
+            public Map<String, List<String>> getResponseHeaders() {
+                return delegate != null ? delegate.getResponseHeaders() : java.util.Collections.emptyMap();
+            }
+
+            @Override
+            public void close() throws java.io.IOException {
+                if (delegate != null) {
+                    try {
+                        delegate.close();
+                    } finally {
+                        delegate = null;
+                    }
+                }
+            }
+        };
+    }
+
     private ExoPlayer buildDspExoPlayer(final AutoMixDspProcessor dspProcessor) {
         DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this) {
             @Override
@@ -3171,28 +3285,12 @@ public class SoundifyMediaService extends Service {
     }
 
     private void ensureNativePlayerOnMainThread(String authToken, String targetStreamUrl) {
-        boolean isExternalCdn = YouTubeDirectPlugin.isExternalCdnUrl(targetStreamUrl);
-        Map<String, String> headers = new HashMap<>();
-        if (!isExternalCdn) {
-            headers.put("X-App-Version", APP_VERSION_HEADER);
-            if (authToken != null && !authToken.trim().isEmpty()) {
-                headers.put("Authorization", "Bearer " + authToken.trim());
-            }
+        if (authToken != null && !authToken.trim().isEmpty()) {
+            lastNativeAuthToken = authToken.trim();
         }
-
         if (nativeHttpFactory == null) {
-            nativeHttpFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(APP_USER_AGENT)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(6_000)
-                .setReadTimeoutMs(60_000);
+            nativeHttpFactory = buildUrlAwareDataSourceFactory();
         }
-        nativeHttpFactory.setUserAgent(
-            isExternalCdn
-                ? YouTubeDirectPlugin.getUserAgentForStreamUrl(targetStreamUrl)
-                : APP_USER_AGENT
-        );
-        nativeHttpFactory.setDefaultRequestProperties(headers);
 
         if (nativePlayer == null) {
             nativeDeckDsp = new AutoMixDspProcessor();

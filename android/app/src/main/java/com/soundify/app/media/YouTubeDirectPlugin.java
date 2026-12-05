@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -218,6 +219,59 @@ public class YouTubeDirectPlugin extends Plugin {
         "https://pipedapi.leptons.xyz",
         "https://pipedapi-libre.kavin.rocks",
     };
+
+    private static volatile String[] discoveredInvidiousHosts = new String[0];
+    private static volatile long discoveredInvidiousExpiresAtMs = 0L;
+    private static final long DISCOVERED_HOSTS_TTL_MS = 20L * 60L * 1000L;
+
+    private static String[] getInvidiousHosts() {
+        long now = System.currentTimeMillis();
+        String[] extra = discoveredInvidiousHosts;
+        if (now >= discoveredInvidiousExpiresAtMs) {
+            try {
+                String raw = getText("https://api.invidious.io/instances.json", WEB_USER_AGENT, null, 2500, 3200);
+                JSONArray arr = new JSONArray(raw);
+                List<String> found = new ArrayList<>();
+                for (int i = 0; i < arr.length() && found.size() < 8; i++) {
+                    JSONArray row = arr.optJSONArray(i);
+                    if (row == null || row.length() < 2) continue;
+                    String domain = row.optString(0, "").trim();
+                    JSONObject meta = row.optJSONObject(1);
+                    if (domain.isEmpty() || meta == null) continue;
+                    if (meta.optBoolean("api", false) && "https".equalsIgnoreCase(meta.optString("type", ""))) {
+                        found.add("https://" + domain);
+                    }
+                }
+                if (!found.isEmpty()) {
+                    extra = found.toArray(new String[0]);
+                    discoveredInvidiousHosts = extra;
+                }
+            } catch (Throwable ignored) {}
+            discoveredInvidiousExpiresAtMs = now + DISCOVERED_HOSTS_TTL_MS;
+        }
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        for (String h : extra) merged.add(h);
+        for (String h : INVIDIOUS_BRIDGE_HOSTS) merged.add(h);
+        return merged.toArray(new String[0]);
+    }
+
+    public static void invalidateCachedUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        String target = url.trim();
+        STREAM_UA_BY_URL.remove(target);
+        for (Iterator<Map.Entry<String, CachedStream>> it = STREAM_CACHE.entrySet().iterator(); it.hasNext();) {
+            CachedStream cs = it.next().getValue();
+            if (cs != null && target.equals(cs.url)) it.remove();
+        }
+        for (Iterator<Map.Entry<String, CachedStream>> it = PROGRESSIVE_CACHE.entrySet().iterator(); it.hasNext();) {
+            CachedStream cs = it.next().getValue();
+            if (cs != null && target.equals(cs.url)) it.remove();
+        }
+        for (Iterator<Map.Entry<String, CachedSoundCloudStream>> it = SC_STREAM_CACHE.entrySet().iterator(); it.hasNext();) {
+            CachedSoundCloudStream sc = it.next().getValue();
+            if (sc != null && target.equals(sc.url)) it.remove();
+        }
+    }
 
     public static boolean isSoundifyBackendUrl(String url) {
         if (url == null) return true;
@@ -471,11 +525,18 @@ public class YouTubeDirectPlugin extends Plugin {
                     if (out.size() >= limit) return;
                 }
             }
+            if (obj.has("compactVideoRenderer")) {
+                JSONObject cvr = obj.optJSONObject("compactVideoRenderer");
+                if (cvr != null) {
+                    out.add(cvr);
+                    if (out.size() >= limit) return;
+                }
+            }
             JSONArray names = obj.names();
             if (names != null) {
                 for (int i = 0; i < names.length() && out.size() < limit; i++) {
                     String key = names.optString(i, "");
-                    if (!key.isEmpty() && !"videoRenderer".equals(key)) {
+                    if (!key.isEmpty() && !"videoRenderer".equals(key) && !"compactVideoRenderer".equals(key)) {
                         collectVideoRenderers(obj.opt(key), out, limit);
                     }
                 }
@@ -713,7 +774,7 @@ public class YouTubeDirectPlugin extends Plugin {
             JSONObject body = new JSONObject();
             body.put("context", context);
             body.put("query", query);
-            body.put("params", "EgIQAQ%3D%3D");
+            body.put("params", "EgIQAQ==");
 
             Map<String, String> headers = new java.util.HashMap<>();
             headers.put("Origin", "https://www.youtube.com");
@@ -735,9 +796,10 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static List<JSObject> searchWithInvidiousBridge(String query, int limit) {
+        String[] hosts = getInvidiousHosts();
         CompletionService<List<JSObject>> ecs = new ExecutorCompletionService<>(SEARCH_EXECUTOR);
-        List<Future<List<JSObject>>> futures = new ArrayList<>(INVIDIOUS_BRIDGE_HOSTS.length);
-        for (final String host : INVIDIOUS_BRIDGE_HOSTS) {
+        List<Future<List<JSObject>>> futures = new ArrayList<>(hosts.length);
+        for (final String host : hosts) {
             futures.add(ecs.submit(() -> {
                 List<JSObject> items = new ArrayList<>();
                 try {
@@ -1148,13 +1210,20 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static CachedStream resolveWithInvidiousBridge(String videoId) {
+        String[] hosts = getInvidiousHosts();
         CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
-        List<Future<CachedStream>> futures = new ArrayList<>(INVIDIOUS_BRIDGE_HOSTS.length);
-        for (final String host : INVIDIOUS_BRIDGE_HOSTS) {
+        List<Future<CachedStream>> futures = new ArrayList<>(hosts.length);
+        for (final String host : hosts) {
             futures.add(ecs.submit(() -> {
                 try {
-                    String endpoint = host + "/api/v1/videos/" + URLEncoder.encode(videoId, "UTF-8") + "?local=true";
-                    String raw = getText(endpoint, WEB_USER_AGENT, null, 4000, 5000);
+                    String encodedId = URLEncoder.encode(videoId, "UTF-8");
+                    String raw = null;
+                    try {
+                        raw = getText(host + "/api/v1/videos/" + encodedId + "?local=true", WEB_USER_AGENT, null, 3800, 4600);
+                    } catch (Throwable ignored) {}
+                    if (raw == null || raw.isEmpty()) {
+                        raw = getText(host + "/api/v1/videos/" + encodedId, WEB_USER_AGENT, null, 3800, 4600);
+                    }
                     JSONObject json = new JSONObject(raw);
                     JSONArray formats = json.optJSONArray("adaptiveFormats");
                     if (formats == null || formats.length() == 0) return null;
@@ -1487,13 +1556,17 @@ public class YouTubeDirectPlugin extends Plugin {
         CachedStream resolved = null;
         CachedStream hlsFallback = null;
         try {
-            // Probe all profiles in parallel on PROBE_EXECUTOR (never IO_EXECUTOR, which outer callers occupy).
-            // Do not block resolveYouTubeInternal on a cold visitorData fetch; IOS works without it and
-            // warm cache populates asynchronously.
-            final String visitorData = cachedVisitorData;
-            if (visitorData == null || visitorData.isEmpty()) {
-                PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(ctx, false));
+            // Fetch cold visitorData briefly (or use cached) so bot-checked InnerTube clients stand a clean chance
+            String vd = cachedVisitorData;
+            if (vd == null || vd.isEmpty()) {
+                try {
+                    Future<String> vdFuture = PREFETCH_EXECUTOR.submit(() -> getYouTubeVisitorData(ctx, false));
+                    vd = vdFuture.get(900L, TimeUnit.MILLISECONDS);
+                } catch (Throwable ignored) {
+                    vd = cachedVisitorData;
+                }
             }
+            final String visitorData = vd;
             CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
             List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length + 2);
 

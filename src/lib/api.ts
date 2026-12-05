@@ -1538,6 +1538,40 @@ export const api = {
       const fetchProviderSmartBatch = async (qStr: string, src: string, lim: number): Promise<ExternalSearchPayload> => {
         if (useDirectYouTube) {
           try {
+            if (src === "all") {
+              // Parallel direct fan-out fallback when fast race timed out or returned sparse results
+              const [ytSettled, scSettled, apSettled, dzSettled] = await Promise.allSettled([
+                searchYouTubeDirect(qStr, Math.min(20, lim)).catch(() => null),
+                searchSoundCloudDirect(qStr, Math.min(16, lim)).catch(() => null),
+                searchAppleDirect(qStr, Math.min(12, lim)).catch(() => null),
+                searchDeezerDirect(qStr, Math.min(12, lim)).catch(() => null),
+              ]);
+              const bYt = ytSettled.status === "fulfilled" && Array.isArray(ytSettled.value) ? ytSettled.value : [];
+              const bSc = scSettled.status === "fulfilled" && Array.isArray(scSettled.value) ? scSettled.value : [];
+              const bAp = apSettled.status === "fulfilled" && Array.isArray(apSettled.value) ? apSettled.value : [];
+              const bDz = dzSettled.status === "fulfilled" && Array.isArray(dzSettled.value) ? dzSettled.value : [];
+              const mergedAll: Track[] = [];
+              const seenAll = new Set<string>();
+              const maxL = Math.max(bYt.length, bSc.length, bAp.length, bDz.length);
+              for (let i = 0; i < maxL; i++) {
+                for (const bucket of [bAp, bYt, bSc, bDz]) {
+                  const cand = bucket[i];
+                  if (!cand) continue;
+                  const canon = (cand.pageUrl || "").split("?")[0].toLowerCase();
+                  if (seenAll.has(cand.id) || (canon && seenAll.has(canon))) continue;
+                  seenAll.add(cand.id);
+                  if (canon) seenAll.add(canon);
+                  mergedAll.push(cand);
+                  if (mergedAll.length >= lim) break;
+                }
+                if (mergedAll.length >= lim) break;
+              }
+              if (mergedAll.length > 0) {
+                return { query: qStr, source: "all", results: mergedAll, total: mergedAll.length };
+              }
+              // Fall back to backend external search only if all on-device providers yielded empty
+              return await fetchSourceBatch(qStr, "all", lim);
+            }
             if (src === "youtube") {
               const directResults = await searchYouTubeDirect(qStr, lim);
               if (directResults !== null) {
@@ -1597,9 +1631,13 @@ export const api = {
               }
             }
           } catch {
-            // Fall through cleanly only if device bridge itself threw unexpectedly
+            // Fall through cleanly to backend search if on-device bridge threw unexpectedly
           }
-          return { query: qStr, source: src, results: [], total: 0 };
+          try {
+            return await fetchSourceBatch(qStr, src, lim);
+          } catch {
+            return { query: qStr, source: src, results: [], total: 0 };
+          }
         }
         return fetchSourceBatch(qStr, src, lim);
       };
@@ -1806,7 +1844,7 @@ export const api = {
             else resolveRace();
           };
 
-          hardTimer = setTimeout(() => finish(), 3100);
+          hardTimer = setTimeout(() => finish(), 6200);
 
           for (const key of providerKeys) {
             fetchProviderSmartBatch(effectiveQuery, key, providerLimits[key])

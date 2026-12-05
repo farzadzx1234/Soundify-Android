@@ -79,7 +79,7 @@ public class MotionArtworkPlugin extends Plugin {
     private static final String CANVAS_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-    private static final long TOKEN_RETRY_BACKOFF_MS = 30_000L;
+    private static final long TOKEN_RETRY_BACKOFF_MS = 8_000L;
     private static final long COMMUNITY_TTL_MS = 30L * 60L * 1000L;
     private static final long COMMUNITY_FAIL_RETRY_MS = 60_000L;
     private static final int MIN_APPLE_SCORE = 20;
@@ -101,7 +101,7 @@ public class MotionArtworkPlugin extends Plugin {
         Pattern.CASE_INSENSITIVE
     );
     private static final Pattern NOISE_PATTERN = Pattern.compile(
-        "\\((?:from|official|lyrical?|video|audio|live|explicit|clean|visualizer|music\\s+video|feat\\.?|ft\\.?)[^)]*\\)|\\[[^]]*\\]|\\b(?:official\\s+(?:video|audio|music\\s+video)|lyrical?|visualizer|explicit|clean|full\\s+song|4k\\s+video|hd\\s+video)\\b",
+        "\\((?:from|official|lyrical?|video|audio|live|explicit|clean|visualizer|music\\s+video|feat\\.?|ft\\.?|with)\\s*[^)]*\\)|\\[[^]]*\\]|\\b(?:official\\s+(?:video|audio|music\\s+video)|lyrical?|visualizer|explicit|clean|full\\s+song|4k\\s+video|hd\\s+video)\\b",
         Pattern.CASE_INSENSITIVE
     );
     private static final Pattern APPLE_SCRIPT_PATTERN = Pattern.compile("/assets/index(?:-legacy)?[~-][A-Za-z0-9_-]+\\.js");
@@ -110,6 +110,8 @@ public class MotionArtworkPlugin extends Plugin {
     private static final Pattern HLS_RES_PATTERN = Pattern.compile("RESOLUTION=(\\d+)x(\\d+)");
     private static final Pattern HLS_BW_PATTERN = Pattern.compile("(?:AVERAGE-)?BANDWIDTH=(\\d+)");
     private static final Pattern HLS_MAP_URI_PATTERN = Pattern.compile("#EXT-X-MAP:[^\\n]*URI=\"([^\"]+)\"");
+    private static final Pattern HLS_MAP_BYTERANGE_PATTERN = Pattern.compile("#EXT-X-MAP:[^\\n]*BYTERANGE=\"(\\d+)(?:@(\\d+))?\"");
+    private static final Pattern HLS_BYTERANGE_PATTERN = Pattern.compile("#EXT-X-BYTERANGE:(\\d+)(?:@(\\d+))?");
     private static final Pattern ARTIST_VIDEO_REGEX = Pattern.compile(
         "(?:motionArtistSquare1x1|motionArtistWide16x9|motionArtistFullscreen16x9).{0,600}?(https://[^\"\\\\\\s]+\\.m3u8)",
         Pattern.DOTALL
@@ -720,6 +722,16 @@ public class MotionArtworkPlugin extends Plugin {
     }
 
     private static int downloadUrlIntoStream(String urlStr, OutputStream out, int maxBytes) throws Exception {
+        return downloadRangeUrlIntoStream(urlStr, out, maxBytes, -1L, -1L);
+    }
+
+    private static int downloadRangeUrlIntoStream(
+        String urlStr,
+        OutputStream out,
+        int maxBytes,
+        long rangeLen,
+        long rangeOffset
+    ) throws Exception {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
@@ -730,6 +742,10 @@ public class MotionArtworkPlugin extends Plugin {
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", CANVAS_UA);
             conn.setRequestProperty("Accept", "*/*");
+            if (rangeLen > 0L && rangeOffset >= 0L) {
+                long rangeEnd = rangeOffset + rangeLen - 1L;
+                conn.setRequestProperty("Range", "bytes=" + rangeOffset + "-" + rangeEnd);
+            }
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
                 return -1;
@@ -1027,24 +1043,54 @@ public class MotionArtworkPlugin extends Plugin {
 
             boolean hasByteRange = variantBody.contains("#EXT-X-BYTERANGE:");
             String initUrl = null;
+            long initRangeLen = -1L;
+            long initRangeOffset = 0L;
             Matcher mapM = HLS_MAP_URI_PATTERN.matcher(variantBody);
             if (mapM.find()) {
                 String rawInit = mapM.group(1);
                 if (rawInit != null && !rawInit.trim().isEmpty()) {
                     initUrl = new URL(new URL(variantUrl), rawInit.trim()).toString();
                 }
+                Matcher mapBr = HLS_MAP_BYTERANGE_PATTERN.matcher(variantBody);
+                if (mapBr.find()) {
+                    try {
+                        initRangeLen = Long.parseLong(mapBr.group(1));
+                        if (mapBr.group(2) != null) initRangeOffset = Long.parseLong(mapBr.group(2));
+                    } catch (Throwable ignored) {}
+                }
             }
 
+            List<String[]> segmentSpecs = new ArrayList<>();
             LinkedHashSet<String> uniqueMediaUrls = new LinkedHashSet<>();
             String[] varLines = variantBody.split("\\r?\\n");
+            long pendingBrLen = -1L;
+            long pendingBrOff = -1L;
+            long rollingOffset = 0L;
             for (String rawLine : varLines) {
                 String line = rawLine.trim();
-                if (line.isEmpty() || line.startsWith("#")) continue;
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#EXT-X-BYTERANGE:")) {
+                    Matcher brM = HLS_BYTERANGE_PATTERN.matcher(line);
+                    if (brM.find()) {
+                        try {
+                            pendingBrLen = Long.parseLong(brM.group(1));
+                            pendingBrOff = brM.group(2) != null ? Long.parseLong(brM.group(2)) : rollingOffset;
+                        } catch (Throwable ignored) {}
+                    }
+                    continue;
+                }
+                if (line.startsWith("#")) continue;
                 String lower = line.toLowerCase(Locale.ROOT);
                 if (lower.contains(".m4s") || lower.contains(".mp4") || lower.contains(".m4v") || lower.contains(".ts")) {
                     String segUrl = new URL(new URL(variantUrl), line).toString();
                     uniqueMediaUrls.add(segUrl);
-                    if (uniqueMediaUrls.size() >= MAX_ASSEMBLE_SEGMENTS) break;
+                    segmentSpecs.add(new String[] { segUrl, String.valueOf(pendingBrLen), String.valueOf(pendingBrOff) });
+                    if (pendingBrLen > 0L && pendingBrOff >= 0L) {
+                        rollingOffset = pendingBrOff + pendingBrLen;
+                    }
+                    pendingBrLen = -1L;
+                    pendingBrOff = -1L;
+                    if (segmentSpecs.size() >= MAX_ASSEMBLE_SEGMENTS) break;
                 }
             }
 
@@ -1062,7 +1108,7 @@ public class MotionArtworkPlugin extends Plugin {
                 }
             }
 
-            if (ctx == null || hasByteRange) return null;
+            if (ctx == null) return null;
             File motionDir = new File(ctx.getCacheDir(), "motion_art");
             if (!motionDir.exists() && !motionDir.mkdirs()) {
                 return null;
@@ -1075,20 +1121,26 @@ public class MotionArtworkPlugin extends Plugin {
                 return "http://127.0.0.1:" + port + "/" + cachedFile.getName();
             }
 
-            List<String> downloadList = new ArrayList<>();
-            if (initUrl != null && !uniqueMediaUrls.contains(initUrl)) {
-                downloadList.add(initUrl);
+            List<String[]> downloadSpecs = new ArrayList<>();
+            if (initUrl != null && (hasByteRange || !uniqueMediaUrls.contains(initUrl))) {
+                downloadSpecs.add(new String[] { initUrl, String.valueOf(initRangeLen), String.valueOf(initRangeOffset) });
             }
-            downloadList.addAll(uniqueMediaUrls);
+            downloadSpecs.addAll(segmentSpecs);
 
             File tmpFile = new File(motionDir, hashName + ".tmp");
             long totalBytes = 0L;
             boolean ok = true;
             try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(tmpFile))) {
-                for (String u : downloadList) {
+                for (String[] spec : downloadSpecs) {
                     int remBudget = MAX_ASSEMBLE_BYTES - (int) totalBytes;
                     if (remBudget <= 0) break;
-                    int written = downloadUrlIntoStream(u, fos, remBudget);
+                    long rLen = -1L;
+                    long rOff = -1L;
+                    try {
+                        rLen = Long.parseLong(spec[1]);
+                        rOff = Long.parseLong(spec[2]);
+                    } catch (Throwable ignored) {}
+                    int written = downloadRangeUrlIntoStream(spec[0], fos, remBudget, rLen, rOff);
                     if (written <= 0) {
                         ok = false;
                         break;
@@ -1179,7 +1231,7 @@ public class MotionArtworkPlugin extends Plugin {
             for (String sf : storefronts) {
                 String url = APPLE_AMP_URL + "/" + sf + "/search"
                     + "?term=" + URLEncoder.encode(term.toString().trim(), "UTF-8")
-                    + "&types=songs&limit=10&extend=editorialVideo&include=albums";
+                    + "&types=songs,albums&limit=10&extend=editorialVideo&include=albums";
 
                 String body;
                 try {
@@ -1277,6 +1329,38 @@ public class MotionArtworkPlugin extends Plugin {
                             }
                         }
                     } catch (Throwable ignored) {}
+                }
+
+                // Also inspect returned album hits from types=songs,albums when relationships.albums wasn't populated
+                JSONObject albumsObj = results.optJSONObject("albums");
+                JSONArray albumData = albumsObj != null ? albumsObj.optJSONArray("data") : null;
+                if (albumData != null) {
+                    for (int i = 0; i < Math.min(albumData.length(), 4); i++) {
+                        JSONObject alb = albumData.optJSONObject(i);
+                        if (alb == null) continue;
+                        JSONObject albAttrs = alb.optJSONObject("attributes");
+                        if (albAttrs == null) continue;
+                        String albArtist = albAttrs.optString("artistName", "");
+                        String albName = albAttrs.optString("name", "");
+                        if (isCompilation(albName)) continue;
+                        if (!artist.isEmpty() && !isArtistMatch(artist, splitArtists(albArtist))) continue;
+                        if (!isGenericAlbumLabel(album) && !normalizeForMatch(album).equals(normalizeForMatch(albName))) {
+                            continue;
+                        }
+                        JSONObject albVideo = albAttrs.optJSONObject("editorialVideo");
+                        String videoUrl = extractEditorialVideoUrl(albVideo, TRACK_VIDEO_KEYS);
+                        if (videoUrl != null) {
+                            String resolvedMp4 = assembleAppleHlsToLocalMp4(ctx, videoUrl);
+                            if (resolvedMp4 != null) {
+                                String tallRaw = extractEditorialVideoUrl(albVideo, TRACK_PORTRAIT_KEYS);
+                                String tallMp4 = (tallRaw != null && !tallRaw.equals(videoUrl))
+                                    ? assembleAppleHlsToLocalMp4(ctx, tallRaw)
+                                    : "";
+                                if (tallMp4 == null) tallMp4 = "";
+                                return new CacheEntry(true, resolvedMp4, tallMp4, tallMp4, "apple", false, hasAlbum);
+                            }
+                        }
+                    }
                 }
             }
         } catch (Throwable ignored) {}
@@ -1658,6 +1742,9 @@ public class MotionArtworkPlugin extends Plugin {
             }
             if (entry == null) {
                 entry = searchCommunityCanvas(appCtx, title, artist, album, anyProviderResponded);
+            }
+            if (entry == null && artist.length() >= 3) {
+                entry = searchAppleMusicArtistViaAmpApi(appCtx, artist, anyProviderResponded);
             }
 
             if (entry != null) {

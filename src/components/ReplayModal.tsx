@@ -1,26 +1,23 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ClockIcon,
   FlameIcon,
   MusicNotesIcon,
-  ShareNetworkIcon,
   SparkleIcon,
   TrophyIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
-import { isAndroidNative, registerBackButtonHandler } from "@/lib/androidBridge";
+import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
   getAvailableReplayMonths,
   getReplaySummary,
   REPLAY_OPEN_EVENT,
   type ReplayPeriod,
-  type ReplaySummary,
 } from "@/lib/listeningPersonalization";
-import { saveNativeStoryImage, shareNativeMediaFile } from "@/lib/mediaExport";
 import { Button, GlassSegmented } from "./GlassControls";
 import { OptimizedTrackImage } from "./OptimizedTrackImage";
 
@@ -48,137 +45,6 @@ function formatListeningDuration(totalSec: number, lang: "fa" | "en"): string {
   return "0 min";
 }
 
-function loadBitmap(src: string): Promise<HTMLImageElement | null> {
-  if (!src) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    const img = new Image();
-    if (!src.startsWith("data:") && !src.startsWith("/")) {
-      img.crossOrigin = "anonymous";
-    }
-    const timer = window.setTimeout(() => resolve(null), 4000);
-    img.onload = () => {
-      window.clearTimeout(timer);
-      resolve(img);
-    };
-    img.onerror = () => {
-      window.clearTimeout(timer);
-      resolve(null);
-    };
-    img.src = src;
-  });
-}
-
-async function renderReplayCardPng(summary: ReplaySummary, lang: "fa" | "en"): Promise<string> {
-  if (typeof document !== "undefined" && document.fonts?.ready) {
-    try {
-      await document.fonts.ready;
-    } catch {}
-  }
-
-  const W = 1080;
-  const H = 1920;
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas unavailable");
-
-  const fontFamily = '"IRANYekanXVFaNumVF", "IRANYekanXVF", "Google Sans", system-ui, -apple-system, sans-serif';
-  const centerX = W / 2;
-
-  const grad = ctx.createLinearGradient(0, 0, W, H);
-  grad.addColorStop(0, "#0a0a0d");
-  grad.addColorStop(0.55, "#111217");
-  grad.addColorStop(1, "#060608");
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
-
-  const orb = ctx.createRadialGradient(centerX, 420, 30, centerX, 420, 620);
-  orb.addColorStop(0, "rgba(255, 255, 255, 0.14)");
-  orb.addColorStop(0.5, "rgba(255, 255, 255, 0.04)");
-  orb.addColorStop(1, "rgba(255, 255, 255, 0)");
-  ctx.fillStyle = orb;
-  ctx.fillRect(0, 0, W, H);
-
-  ctx.textBaseline = "top";
-  ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(255,255,255,0.62)";
-  ctx.font = `700 30px ${fontFamily}`;
-  ctx.fillText("SOUNDIFY REPLAY", centerX, 200);
-
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `900 72px ${fontFamily}`;
-  ctx.fillText(summary.periodLabel, centerX, 256, W - 160);
-
-  ctx.fillStyle = "rgba(255,255,255,0.075)";
-  ctx.strokeStyle = "rgba(255,255,255,0.18)";
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.roundRect(100, 410, W - 200, 260, 44);
-  ctx.fill();
-  ctx.stroke();
-
-  const durationText = formatListeningDuration(summary.totalSeconds, lang);
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `900 80px ${fontFamily}`;
-  ctx.fillText(durationText, centerX, 464, W - 260);
-
-  ctx.fillStyle = "rgba(255,255,255,0.72)";
-  ctx.font = `600 32px ${fontFamily}`;
-  const subStats =
-    lang === "fa"
-      ? `${summary.totalPlays} پخش  •  ${summary.uniqueArtists} خواننده`
-      : `${summary.totalPlays} plays  •  ${summary.uniqueArtists} artists`;
-  ctx.fillText(subStats, centerX, 574, W - 260);
-
-  let y = 760;
-  if (summary.topArtists[0]) {
-    ctx.fillStyle = "rgba(255,255,255,0.58)";
-    ctx.font = `700 28px ${fontFamily}`;
-    ctx.fillText(lang === "fa" ? "#۱ خواننده اول شما" : "#1 TOP ARTIST", centerX, y);
-    y += 50;
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `900 58px ${fontFamily}`;
-    ctx.fillText(summary.topArtists[0].displayName, centerX, y, W - 160);
-    y += 120;
-  }
-
-  if (summary.topArtists.length > 1) {
-    ctx.fillStyle = "rgba(255,255,255,0.58)";
-    ctx.font = `700 28px ${fontFamily}`;
-    ctx.fillText(lang === "fa" ? "خواننده‌های برتر شما" : "TOP ARTISTS", centerX, y);
-    y += 56;
-    summary.topArtists.slice(1, 5).forEach((art, idx) => {
-      ctx.fillStyle = "rgba(255,255,255,0.88)";
-      ctx.font = `700 38px ${fontFamily}`;
-      ctx.fillText(
-        `${idx + 2}. ${art.displayName} (${art.plays})`,
-        centerX,
-        y,
-        W - 180,
-      );
-      y += 66;
-    });
-  }
-
-  // Centered Brand Footer
-  const logoImg = await loadBitmap("/images/logo-icon-white.png");
-  const footerY = H - 170;
-  ctx.textAlign = "left";
-  ctx.font = `700 32px ${fontFamily}`;
-  const wordW = ctx.measureText("Soundify").width;
-  const logoDim = logoImg ? 44 : 0;
-  const gap = logoImg ? 14 : 0;
-  const startX = centerX - (logoDim + gap + wordW) / 2;
-  if (logoImg) {
-    ctx.drawImage(logoImg, startX, footerY, logoDim, logoDim);
-  }
-  ctx.fillStyle = "rgba(255,255,255,0.84)";
-  ctx.fillText("Soundify", startX + logoDim + gap, footerY + 6);
-
-  return canvas.toDataURL("image/png");
-}
-
 export function ReplayModal() {
   const { lang, dir, pickText, formatNum } = useI18n();
   const isFa = lang === "fa";
@@ -189,7 +55,6 @@ export function ReplayModal() {
   const [period, setPeriod] = useState<ReplayPeriod>("month");
   const [selectedMonth, setSelectedMonth] = useState<string | undefined>(undefined);
   const [availableMonths, setAvailableMonths] = useState<string[]>([]);
-  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     const onOpen = () => {
@@ -235,28 +100,6 @@ export function ReplayModal() {
     void refreshTick;
     return getReplaySummary(period, selectedMonth, lang);
   }, [lang, period, selectedMonth, refreshTick]);
-
-  const handleShareCard = useCallback(async () => {
-    if (sharing) return;
-    void triggerHapticFeedback("tap");
-    setSharing(true);
-    try {
-      const png = await renderReplayCardPng(summary, lang);
-      if (isAndroidNative()) {
-        const res = await saveNativeStoryImage(png, `Soundify_Replay_${summary.period}_${Date.now()}.png`);
-        if (res.filePath) {
-          await shareNativeMediaFile(res.filePath, "image/png", `Soundify Replay • ${summary.periodLabel}`);
-        }
-      } else {
-        const a = document.createElement("a");
-        a.href = png;
-        a.download = `soundify-replay-${summary.period}.png`;
-        a.click();
-      }
-    } finally {
-      setSharing(false);
-    }
-  }, [lang, sharing, summary]);
 
   const topArtist = summary.topArtists[0];
   const topArtistTrack = useMemo(() => {
@@ -310,7 +153,7 @@ export function ReplayModal() {
           </div>
 
           {/* Scrollable Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-3 space-y-3.5">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] space-y-3.5">
             {/* Period Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <GlassSegmented
@@ -438,27 +281,6 @@ export function ReplayModal() {
                 )}
               </div>
             )}
-          </div>
-
-          {/* Sticky Bottom Footer Clearing Android Navigation Bar */}
-          <div className="shrink-0 px-5 pt-2.5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] border-t border-black/[0.06] dark:border-white/[0.08]">
-            <button
-              type="button"
-              disabled={sharing || (summary.totalPlays === 0 && summary.totalSeconds === 0)}
-              onClick={() => void handleShareCard()}
-              className="sf-btn sf-btn-filled w-full min-h-[46px] px-5 py-2.5 rounded-full inline-flex items-center justify-center gap-2 text-sm font-semibold bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:opacity-92 active:scale-[0.96] transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <ShareNetworkIcon size={17} weight="bold" aria-hidden="true" />
-              <span>
-                {sharing
-                  ? isFa
-                    ? "در حال ساخت کارت..."
-                    : "Generating Card..."
-                  : isFa
-                    ? "ساخت و اشتراک کارت Replay"
-                    : "Share Replay Story Card"}
-              </span>
-            </button>
           </div>
         </div>
       )}

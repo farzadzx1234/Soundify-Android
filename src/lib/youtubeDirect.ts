@@ -160,6 +160,23 @@ interface YouTubeDirectNativePlugin {
     ok?: boolean;
     audioUrl?: string;
   }>;
+  searchMonochromeDirect?: (options: { query: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: Array<{
+      id: string;
+      trackId?: string;
+      title: string;
+      artistName: string;
+      album?: string;
+      durationSec: number;
+      coverUrl: string;
+      audioUrl: string;
+      pageUrl: string;
+      isrc?: string;
+      isExplicit?: boolean;
+      source?: string;
+    }>;
+  }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -872,6 +889,64 @@ export async function resolveDirectPortalAudio(pageUrl: string): Promise<string 
   try {
     const res = await plugin.resolveDirectPortalAudio({ pageUrl });
     return res?.ok && res.audioUrl ? res.audioUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchMonochromeDirect(query: string, limit = 8): Promise<Track[] | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchMonochromeDirect) return null;
+  const cleanQ = query.trim();
+  if (cleanQ.length < 2) return [];
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 5000);
+    });
+    const res = await Promise.race([
+      plugin.searchMonochromeDirect({ query: cleanQ, limit }),
+      timeoutPromise,
+    ]);
+    if (!res?.ok || !Array.isArray(res.results)) return null;
+    return res.results
+      .filter((item) => Boolean(item?.title && item?.audioUrl && /^https?:\/\//i.test(item.audioUrl)))
+      .map((item) => {
+        const cleanId = item.id || `ext-mono-${item.trackId || Date.now()}`;
+        const title = item.title.trim();
+        const artist = (item.artistName || "Artist").trim();
+        const streamUrl = item.audioUrl.trim();
+        return {
+          id: cleanId,
+          title,
+          titleFa: title,
+          artistId: `ext-mono-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "artist"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: "#06B6D4",
+          album: item.album || "Lossless Studio",
+          albumFa: item.album || "کیفیت استودیویی",
+          genre: "Lossless Studio",
+          mood: "Lossless",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: streamUrl,
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: "#06B6D4",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: "direct",
+          createdAt: new Date().toISOString(),
+          isExplicit: Boolean(item.isExplicit),
+          source: "direct" as const,
+          pageUrl: item.pageUrl || streamUrl,
+          qualityLabel: "Lossless FLAC",
+        };
+      });
   } catch {
     return null;
   }

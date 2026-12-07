@@ -9,6 +9,7 @@ import {
   resolveDirectPortalAudio,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
+  searchMonochromeDirect,
   searchSoundCloudDirect,
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
@@ -212,6 +213,50 @@ async function resolveProgressiveDownloadFallback(
 
   let hlsBackup: { url: string; userAgent: string; durationSec?: number } | null = null;
   try {
+    // 1. Check Monochrome Lossless direct progressive FLAC mirror first (instant download, no YouTube bot check)
+    const monoList = (await searchMonochromeDirect(query, 6).catch(() => null)) || [];
+    const monoMatched: Track[] = [];
+    for (const m of monoList) {
+      if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
+      if (
+        isMatchingExternalFallback(
+          targetTitleForMatch,
+          targetArtistForMatch,
+          m.title,
+          m.artistName,
+          track.durationSec,
+          m.durationSec,
+        )
+      ) {
+        monoMatched.push(m);
+      }
+    }
+    if (monoMatched.length === 0 && isCrossScriptTarget) {
+      for (const m of monoList) {
+        if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
+        if (
+          track.durationSec > 20 &&
+          m.durationSec > 20 &&
+          Math.abs(track.durationSec - m.durationSec) > 25
+        ) {
+          continue;
+        }
+        if (m.durationSec <= 0 || (m.durationSec >= 35 && m.durationSec <= 600)) {
+          monoMatched.push(m);
+        }
+      }
+    }
+    monoMatched.sort((a, b) => scoreFallbackCandidate(b) - scoreFallbackCandidate(a));
+    for (const m of monoMatched.slice(0, 2)) {
+      if (m.audioUrl && isProgressiveDownloadableAudio(m.audioUrl, "audio/flac")) {
+        return {
+          url: m.audioUrl,
+          userAgent: "",
+          durationSec: m.durationSec || track.durationSec,
+        };
+      }
+    }
+
     const candidates = (await searchYouTubeDirect(query, 8)) || [];
     const ordered: Track[] = [];
     const seen = new Set<string>();

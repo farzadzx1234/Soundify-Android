@@ -69,7 +69,8 @@ public class YouTubeDirectPlugin extends Plugin {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(16);
-    private static final ExecutorService PROBE_EXECUTOR = Executors.newFixedThreadPool(14);
+    private static final ExecutorService PROBE_EXECUTOR = Executors.newCachedThreadPool();
+    private static final ExecutorService BRIDGE_EXECUTOR = Executors.newCachedThreadPool();
     private static final ExecutorService SEARCH_EXECUTOR = Executors.newCachedThreadPool();
     private static final ExecutorService PREFETCH_EXECUTOR = Executors.newFixedThreadPool(4);
     private static final long SEARCH_CACHE_TTL_MS = 120_000L;
@@ -339,6 +340,7 @@ public class YouTubeDirectPlugin extends Plugin {
         final String deviceMake;
         final String deviceModel;
         final String androidSdkVersion;
+        final boolean useMusicEndpoint;
 
         InnerTubeClientProfile(
             String clientName,
@@ -349,7 +351,8 @@ public class YouTubeDirectPlugin extends Plugin {
             String osVersion,
             String deviceMake,
             String deviceModel,
-            String androidSdkVersion
+            String androidSdkVersion,
+            boolean useMusicEndpoint
         ) {
             this.clientName = clientName;
             this.clientNameId = clientNameId;
@@ -360,6 +363,7 @@ public class YouTubeDirectPlugin extends Plugin {
             this.deviceMake = deviceMake;
             this.deviceModel = deviceModel;
             this.androidSdkVersion = androidSdkVersion;
+            this.useMusicEndpoint = useMusicEndpoint;
         }
     }
 
@@ -367,57 +371,50 @@ public class YouTubeDirectPlugin extends Plugin {
         new InnerTubeClientProfile(
             "IOS",
             "5",
-            "20.10.4",
-            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "21.26.4",
+            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             "iPhone",
             "18.3.2.22D82",
             "Apple",
             "iPhone16,2",
-            null
+            null,
+            false
         ),
         new InnerTubeClientProfile(
             "ANDROID_VR",
             "28",
             "1.65.10",
-            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
             "Android",
-            "12L",
+            "12",
             "Oculus",
             "Quest 3",
-            "32"
+            "32",
+            true
         ),
         new InnerTubeClientProfile(
-            "ANDROID_MUSIC",
-            "21",
-            "7.29.52",
-            "com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
+            "ANDROID_VR",
+            "28",
+            "1.61.48",
+            "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
             "Android",
-            "14",
-            "Google",
-            "Pixel 8",
-            "34"
+            "12",
+            "Oculus",
+            "Quest 3",
+            "32",
+            true
         ),
         new InnerTubeClientProfile(
-            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            "85",
-            "2.0",
-            "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36",
-            "Tizen",
-            "7.0",
-            "Samsung",
-            "SmartTV",
-            null
-        ),
-        new InnerTubeClientProfile(
-            "ANDROID",
-            "3",
-            "20.10.38",
-            "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP2A.240905.003) gzip",
-            "Android",
-            "14",
-            "Google",
-            "Pixel 8",
-            "34"
+            "VISIONOS",
+            "101",
+            "1.02",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            "visionOS",
+            "26.5.23O471",
+            "Apple",
+            "RealityDevice17,1",
+            null,
+            true
         ),
         new InnerTubeClientProfile(
             "ANDROID_VR",
@@ -428,7 +425,8 @@ public class YouTubeDirectPlugin extends Plugin {
             "12",
             "Oculus",
             "Quest 3",
-            "31"
+            "32",
+            true
         ),
     };
 
@@ -835,7 +833,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }));
         }
         try {
-            long deadline = System.currentTimeMillis() + 3400L;
+            long deadline = System.currentTimeMillis() + 2000L;
             for (int i = 0; i < futures.size(); i++) {
                 long rem = Math.max(150L, deadline - System.currentTimeMillis());
                 try {
@@ -1121,21 +1119,28 @@ public class YouTubeDirectPlugin extends Plugin {
             Map<String, String> headers = new java.util.HashMap<>();
             headers.put("X-YouTube-Client-Name", profile.clientNameId);
             headers.put("X-YouTube-Client-Version", profile.clientVersion);
+            String endpointOrigin = profile.useMusicEndpoint ? "https://music.youtube.com" : "https://www.youtube.com";
+            headers.put("Origin", endpointOrigin);
+            headers.put("Referer", endpointOrigin + "/");
             if (visitorData != null && !visitorData.isEmpty()) {
                 headers.put("X-Goog-Visitor-Id", visitorData);
             }
 
             String raw = postJson(
-                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                endpointOrigin + "/youtubei/v1/player?prettyPrint=false",
                 body,
                 profile.userAgent,
                 headers,
-                4500,
-                5500
+                3800,
+                4500
             );
             JSONObject json = new JSONObject(raw);
             JSONObject playability = json.optJSONObject("playabilityStatus");
             String status = playability != null ? playability.optString("status", "").trim() : "";
+            String reason = playability != null ? playability.optString("reason", "").trim() : "";
+            if ("LOGIN_REQUIRED".equalsIgnoreCase(status) && reason.toLowerCase(Locale.ROOT).contains("not a bot")) {
+                return null;
+            }
 
             boolean needsVisitorRetry = "LOGIN_REQUIRED".equalsIgnoreCase(status)
                 || ((visitorData == null || visitorData.isEmpty()) && !status.isEmpty() && !"OK".equalsIgnoreCase(status));
@@ -1211,7 +1216,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static CachedStream resolveWithInvidiousBridge(String videoId) {
         String[] hosts = getInvidiousHosts();
-        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(BRIDGE_EXECUTOR);
         List<Future<CachedStream>> futures = new ArrayList<>(hosts.length);
         for (final String host : hosts) {
             futures.add(ecs.submit(() -> {
@@ -1288,7 +1293,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }));
         }
         try {
-            long deadline = System.currentTimeMillis() + 3200L;
+            long deadline = System.currentTimeMillis() + 2000L;
             for (int i = 0; i < futures.size(); i++) {
                 long rem = Math.max(150L, deadline - System.currentTimeMillis());
                 try {
@@ -1309,7 +1314,7 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static CachedStream resolveWithPipedBridge(String videoId) {
-        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+        CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(BRIDGE_EXECUTOR);
         List<Future<CachedStream>> futures = new ArrayList<>(PIPED_BRIDGE_HOSTS.length);
         for (final String host : PIPED_BRIDGE_HOSTS) {
             futures.add(ecs.submit(() -> {
@@ -1377,7 +1382,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }));
         }
         try {
-            long deadline = System.currentTimeMillis() + 3400L;
+            long deadline = System.currentTimeMillis() + 2000L;
             for (int i = 0; i < futures.size(); i++) {
                 long rem = Math.max(150L, deadline - System.currentTimeMillis());
                 try {
@@ -1578,7 +1583,7 @@ public class YouTubeDirectPlugin extends Plugin {
             futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithPipedBridge(videoId)));
 
             try {
-                long deadlineMs = System.currentTimeMillis() + 7500L;
+                long deadlineMs = System.currentTimeMillis() + 4200L;
                 for (int i = 0; i < futures.size(); i++) {
                     long remainingMs = (!preferProgressive && hlsFallback != null)
                         ? Math.min(1600L, Math.max(150L, deadlineMs - System.currentTimeMillis()))
@@ -3038,6 +3043,94 @@ public class YouTubeDirectPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", !bestMp3.isEmpty());
             ret.put("audioUrl", bestMp3);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void searchMonochromeDirect(PluginCall call) {
+        final String query = call.getString("query", "").trim();
+        final int limit = Math.max(4, Math.min(call.getInt("limit", 8), 24));
+        if (query.length() < 2) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("results", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+        final String monoCacheKey = "mono::" + query.toLowerCase(Locale.ROOT) + "::" + limit;
+        JSArray monoCached = getCachedSearch(monoCacheKey);
+        if (monoCached != null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", monoCached);
+            call.resolve(ret);
+            return;
+        }
+        SEARCH_EXECUTOR.execute(() -> {
+            JSArray out = new JSArray();
+            boolean ok = false;
+            try {
+                String url = "https://tracks.monochrome.st/search/tracks?q="
+                    + URLEncoder.encode(query, "UTF-8")
+                    + "&limit=" + limit;
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Accept", "application/json");
+                String raw = getText(url, WEB_USER_AGENT, headers, 3500, 4500);
+                JSONObject json = new JSONObject(raw);
+                JSONArray items = json.optJSONArray("tracks");
+                if (items != null) {
+                    ok = true;
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject r = items.optJSONObject(i);
+                        if (r == null) continue;
+                        if (r.has("playable") && !r.optBoolean("playable", true)) continue;
+                        String tid = r.optString("id", "").trim();
+                        if (tid.isEmpty()) tid = r.optString("trackId", "").trim();
+                        String title = r.optString("title", "").trim();
+                        if (tid.isEmpty() || title.isEmpty()) continue;
+
+                        StringBuilder artistBuf = new StringBuilder();
+                        JSONArray artistArr = r.optJSONArray("artistNames");
+                        if (artistArr != null) {
+                            for (int j = 0; j < artistArr.length(); j++) {
+                                String an = artistArr.optString(j, "").trim();
+                                if (!an.isEmpty()) {
+                                    if (artistBuf.length() > 0) artistBuf.append(", ");
+                                    artistBuf.append(an);
+                                }
+                            }
+                        }
+                        String artist = artistBuf.length() > 0 ? artistBuf.toString() : "Artist";
+                        String album = r.optString("albumTitle", "Lossless Studio").trim();
+                        if (album.isEmpty()) album = "Lossless Studio";
+                        long durMs = r.optLong("duration", 0L);
+                        int durSec = Math.max(1, (int) Math.round(durMs / 1000.0));
+                        String artwork = r.optString("artwork", "").trim();
+                        String cover = artwork.startsWith("http") ? artwork : "";
+                        String streamUrl = "https://tracks.monochrome.st/track/" + URLEncoder.encode(tid, "UTF-8");
+
+                        JSObject tr = new JSObject();
+                        tr.put("id", "ext-mono-" + tid);
+                        tr.put("trackId", tid);
+                        tr.put("title", title);
+                        tr.put("artistName", artist);
+                        tr.put("album", album);
+                        tr.put("durationSec", durSec);
+                        tr.put("coverUrl", cover);
+                        tr.put("audioUrl", streamUrl);
+                        tr.put("pageUrl", streamUrl);
+                        tr.put("isrc", r.optString("isrc", "").trim());
+                        tr.put("isExplicit", r.optBoolean("explicit", false));
+                        tr.put("source", "monochrome");
+                        out.put(tr);
+                    }
+                }
+            } catch (Throwable ignored) {}
+            putCachedSearch(monoCacheKey, out);
+            JSObject ret = new JSObject();
+            ret.put("ok", ok && out.length() > 0);
+            ret.put("results", out);
             call.resolve(ret);
         });
     }

@@ -12,7 +12,7 @@ describe("v1.1.43 direct playback mirror matching & Spotify-style playlist artwo
     expect(javaSrc).toContain("conn.setConnectTimeout(3800);");
     expect(javaSrc).toContain("conn.setReadTimeout(4500);");
     expect(javaSrc).toContain("long deadline = System.currentTimeMillis() + 5500L;");
-    expect(javaSrc).toContain("long deadlineMs = System.currentTimeMillis() + 7500L;");
+    expect(javaSrc).toContain("long deadlineMs = System.currentTimeMillis() + 4200L;");
     expect(javaSrc).toContain("long deadline = System.currentTimeMillis() + 4500L;");
     expect(javaSrc).toContain('getText(apiUrl, WEB_USER_AGENT, null, 4500, 5500)');
   });
@@ -24,8 +24,8 @@ describe("v1.1.43 direct playback mirror matching & Spotify-style playlist artwo
     expect(playerSrc).toContain("function buildPrimaryMirrorSearchQuery");
     expect(playerSrc).toContain("function pickCrossScriptMirrorCandidates");
     expect(playerSrc).toContain("filter((w) => w.length >= 2)");
-    expect(playerSrc).toContain("hasPersianScript ? tryResolveDirectPortalsPipeline()");
-    expect(playerSrc).toContain("}, 13500);");
+    expect(playerSrc).toContain("hasPersianScript || isLikelyPersianLatin");
+    expect(playerSrc).toContain("}, 8500);");
   });
 
   it("renders bold Spotify-style typography directly on playlist artwork without pill boxes or borders", () => {

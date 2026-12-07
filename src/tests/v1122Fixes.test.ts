@@ -66,7 +66,7 @@ describe("v1.1.22 Fixes: Verified Artist Playlists, Polished Playlist Importer &
       "utf8",
     );
     expect(apiSrc).toContain("const mappedYtId = extractYouTubeIdClient(track.pageUrl || track.audioUrl || track.id);");
-    expect(apiSrc).toContain("await searchYouTubeDirect(query, 10)");
+    expect(apiSrc).toContain("searchYouTubeDirect(query,");
 
     const playerCtx = fs.readFileSync(
       path.resolve(__dirname, "../context/PlayerContext.tsx"),

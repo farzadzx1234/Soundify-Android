@@ -406,11 +406,12 @@ public class MediaStorePlugin extends Plugin {
                                 try {
                                     raf.seek(offset);
                                     URL u = new URL(currentUrl);
+                                    boolean isMono = currentUrl.toLowerCase(Locale.ROOT).contains("tracks.monochrome.st");
                                     conn = (HttpURLConnection) u.openConnection();
                                     conn.setConnectTimeout(10000);
-                                    conn.setReadTimeout(20000);
+                                    conn.setReadTimeout(isMono ? 45000 : 20000);
                                     conn.setInstanceFollowRedirects(true);
-                                    conn.setRequestProperty("Accept", "*/*");
+                                    conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "*/*");
                                     conn.setRequestProperty("User-Agent", effectiveUa);
                                     long rangeEnd = totalBytes > 0L
                                         ? Math.min(offset + CHUNK_SIZE - 1L, totalBytes - 1L)
@@ -571,11 +572,12 @@ public class MediaStorePlugin extends Plugin {
                             return;
                         }
                         URL u = new URL(currentUrl);
+                        boolean isMono = currentUrl.toLowerCase(Locale.ROOT).contains("tracks.monochrome.st");
                         conn = (HttpURLConnection) u.openConnection();
                         conn.setConnectTimeout(12000);
-                        conn.setReadTimeout(25000);
+                        conn.setReadTimeout(isMono ? 45000 : 25000);
                         conn.setInstanceFollowRedirects(false);
-                        conn.setRequestProperty("Accept", "audio/*, */*");
+                        conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "audio/*, */*");
                         conn.setRequestProperty("User-Agent", effectiveUa);
                         if (!isExternal) {
                             if (appVersion != null && !appVersion.isEmpty()) {
@@ -895,6 +897,35 @@ public class MediaStorePlugin extends Plugin {
         });
     }
 
+    private static String sniffAudioMagicMime(File file) {
+        if (file == null || !file.exists() || !file.isFile()) return null;
+        byte[] hdr = new byte[12];
+        int read = 0;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            while (read < hdr.length) {
+                int n = fis.read(hdr, read, hdr.length - read);
+                if (n <= 0) break;
+                read += n;
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+        if (read >= 4 && hdr[0] == 0x66 && hdr[1] == 0x4C && hdr[2] == 0x61 && hdr[3] == 0x43) {
+            return "audio/flac";
+        }
+        if (read >= 8 && hdr[4] == 'f' && hdr[5] == 't' && hdr[6] == 'y' && hdr[7] == 'p') {
+            return "audio/mp4";
+        }
+        if (read >= 4 && hdr[0] == 'O' && hdr[1] == 'g' && hdr[2] == 'g' && hdr[3] == 'S') {
+            return "audio/ogg";
+        }
+        if ((read >= 3 && hdr[0] == 'I' && hdr[1] == 'D' && hdr[2] == '3')
+            || (read >= 2 && (hdr[0] & 0xFF) == 0xFF && ((hdr[1] & 0xE0) == 0xE0))) {
+            return "audio/mpeg";
+        }
+        return null;
+    }
+
     private JSObject persistAudioFileFromSource(
         File rawSourceFile,
         String fileName,
@@ -908,13 +939,24 @@ public class MediaStorePlugin extends Plugin {
         String mimeType,
         int passedDurationSec
     ) throws Exception {
-        String lowerMime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "audio/mpeg";
+        String lowerMime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "";
         if (lowerMime.contains(";")) {
             lowerMime = lowerMime.substring(0, lowerMime.indexOf(";")).trim();
         }
+        if (lowerMime.isEmpty() || "application/octet-stream".equals(lowerMime) || "binary/octet-stream".equals(lowerMime)) {
+            String sniffedMime = sniffAudioMagicMime(rawSourceFile);
+            if (sniffedMime != null) {
+                lowerMime = sniffedMime;
+            } else if (lowerMime.isEmpty()) {
+                lowerMime = "audio/mpeg";
+            }
+        }
         String audioExt = ".mp3";
         String resolvedMime = "audio/mpeg";
-        if (lowerMime.equals("audio/aac") || lowerMime.equals("audio/aacp") || lowerMime.equals("audio/adts")) {
+        if (lowerMime.contains("flac")) {
+            audioExt = ".flac";
+            resolvedMime = "audio/flac";
+        } else if (lowerMime.equals("audio/aac") || lowerMime.equals("audio/aacp") || lowerMime.equals("audio/adts")) {
             audioExt = ".aac";
             resolvedMime = "audio/aac";
         } else if (lowerMime.contains("mp4") || lowerMime.contains("m4a") || lowerMime.contains("aac")) {

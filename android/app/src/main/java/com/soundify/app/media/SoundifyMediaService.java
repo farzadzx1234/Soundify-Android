@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.8";
-    private static final String APP_VERSION_HEADER = "1.2.8";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.9";
+    private static final String APP_VERSION_HEADER = "1.2.9";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -3174,6 +3174,8 @@ public class SoundifyMediaService extends Service {
             public long open(DataSpec dataSpec) throws java.io.IOException {
                 String uriStr = dataSpec.uri != null ? dataSpec.uri.toString() : "";
                 boolean isExternal = YouTubeDirectPlugin.isExternalCdnUrl(uriStr);
+                String lower = uriStr.toLowerCase(java.util.Locale.ROOT);
+                boolean isMonochrome = lower.contains("tracks.monochrome.st");
                 DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                     .setUserAgent(
                         isExternal
@@ -3181,12 +3183,13 @@ public class SoundifyMediaService extends Service {
                             : APP_USER_AGENT
                     )
                     .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(6_000)
+                    .setConnectTimeoutMs(isMonochrome ? 10_000 : 6_000)
                     .setReadTimeoutMs(60_000);
                 Map<String, String> headers = new HashMap<>();
                 if (isExternal) {
-                    String lower = uriStr.toLowerCase(java.util.Locale.ROOT);
-                    if (lower.contains("soundcloud") || lower.contains("sndcdn")) {
+                    if (isMonochrome) {
+                        headers.put("Accept", "application/octet-stream");
+                    } else if (lower.contains("soundcloud") || lower.contains("sndcdn")) {
                         headers.put("Referer", "https://soundcloud.com/");
                         headers.put("Origin", "https://soundcloud.com");
                     } else if (lower.contains("youtube") || lower.contains("googlevideo")) {

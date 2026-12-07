@@ -10,12 +10,13 @@ describe("v1.1.38 Direct Playback Speed, Reconnect Resume & Artist Sheet Paralle
     const ytJava = fs.readFileSync(path.join(mediaDir, "YouTubeDirectPlugin.java"), "utf8");
     expect(ytJava).toContain("searchWithInvidiousBridge");
     expect(ytJava).toContain("IO_EXECUTOR = Executors.newFixedThreadPool(16)");
-    expect(ytJava).toContain("PROBE_EXECUTOR = Executors.newFixedThreadPool(14)");
+    expect(ytJava).toContain("PROBE_EXECUTOR = Executors.newCachedThreadPool()");
+    expect(ytJava).toContain("BRIDGE_EXECUTOR = Executors.newCachedThreadPool()");
     // resolveWithInvidiousBridge uses ExecutorCompletionService instead of sequential for-loop stalls
     const invBlock =
       ytJava.match(/private static CachedStream resolveWithInvidiousBridge[\s\S]*?private static boolean probePlayableUrl/)?.[0] ||
       "";
-    expect(invBlock).toContain("new ExecutorCompletionService<>(PROBE_EXECUTOR)");
+    expect(invBlock).toContain("new ExecutorCompletionService<>(BRIDGE_EXECUTOR)");
     expect(invBlock).toContain("ecs.poll(");
   });
 

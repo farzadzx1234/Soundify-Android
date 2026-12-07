@@ -94,6 +94,7 @@ import {
   searchAppleDirect,
   searchDeezerDirect,
   searchDirectPortals,
+  searchMonochromeDirect,
   searchSoundCloudDirect,
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
@@ -653,11 +654,17 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
 
   try {
     let candidates: Track[] = [];
-    if (isYouTubeDirectAvailable()) {
-      const directList = await searchYouTubeDirect(query, 10);
-      if (directList && directList.length > 0) {
-        candidates = directList;
-      }
+    const hasDirectEngine = isYouTubeDirectAvailable();
+    if (hasDirectEngine) {
+      const [monoSettled, scSettled, ytSettled] = await Promise.allSettled([
+        searchMonochromeDirect(query, 6),
+        searchSoundCloudDirect(query, 6),
+        searchYouTubeDirect(query, 8),
+      ]);
+      const monoList = monoSettled.status === "fulfilled" && monoSettled.value ? monoSettled.value : [];
+      const scList = scSettled.status === "fulfilled" && scSettled.value ? scSettled.value : [];
+      const ytList = ytSettled.status === "fulfilled" && ytSettled.value ? ytSettled.value : [];
+      candidates = [...monoList, ...scList, ...ytList];
     }
     if (candidates.length === 0) {
       const searchRes = await api.searchExternal(query, "youtube", 10);
@@ -752,50 +759,76 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
 
       let bestMatch: Track | undefined = rankedCandidates[0];
       if (isYouTubeDirectAvailable() && rankedCandidates.length > 0) {
-        // Probe up to top 3 candidates to confirm an actual non-403 playable stream URL before caching.
         let verifiedMatch: Track | undefined;
-        for (const cand of rankedCandidates.slice(0, 3)) {
-          const candYtId = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
-          if (candYtId) {
-            const probed = await resolveYouTubeStreamDirect(candYtId).catch(() => null);
-            if (probed?.url) {
-              verifiedMatch = {
-                ...cand,
-                durationSec: probed.durationSec > 0 ? probed.durationSec : cand.durationSec,
-              };
-              break;
+        // 1. Prefer verified direct Monochrome Lossless candidates immediately without slow YouTube probing
+        const monoMatch = rankedCandidates.find(
+          (cand) =>
+            cand.audioUrl &&
+            cand.audioUrl.includes("tracks.monochrome.st/track/") &&
+            !hasMismatchedVersionQualifier(effectiveTitle, cand.title),
+        );
+        if (monoMatch) {
+          verifiedMatch = monoMatch;
+        }
+        // 2. Otherwise probe top YouTube candidates first
+        if (!verifiedMatch) {
+          for (const cand of rankedCandidates.slice(0, 3)) {
+            const candYtId = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+            if (candYtId) {
+              const probed = await resolveYouTubeStreamDirect(candYtId).catch(() => null);
+              if (probed?.url) {
+                verifiedMatch = {
+                  ...cand,
+                  durationSec: probed.durationSec > 0 ? probed.durationSec : cand.durationSec,
+                };
+                break;
+              }
             }
           }
         }
-        if (!verifiedMatch && candidates[0]?.source !== "soundcloud") {
-          try {
-            const scMirrors = await searchSoundCloudDirect(query, 6);
-            if (scMirrors && scMirrors.length > 0) {
-              const strictSc = scMirrors.find((sc) =>
-                !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
-                isMatchingExternalFallback(
-                  effectiveTitle,
-                  cleanArtist,
-                  sc.title,
-                  sc.artistName,
-                  isInitiallyGenericTitle ? undefined : track.durationSec,
-                  sc.durationSec,
-                ),
-              );
-              verifiedMatch =
-                strictSc ||
-                scMirrors.find(
-                  (sc) =>
-                    !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
-                    (sc.durationSec <= 0 ||
-                      track.durationSec <= 20 ||
-                      Math.abs(track.durationSec - sc.durationSec) <= 45),
+        // 3. Fall back to matched SoundCloud candidate if neither Monochrome nor YouTube resolved
+        if (!verifiedMatch) {
+          const matchedSc = rankedCandidates.find(
+            (cand) => cand.source === "soundcloud" && !hasMismatchedVersionQualifier(effectiveTitle, cand.title),
+          );
+          if (matchedSc) {
+            verifiedMatch = matchedSc;
+          } else {
+            try {
+              const scMirrors = await searchSoundCloudDirect(query, 6);
+              if (scMirrors && scMirrors.length > 0) {
+                const strictSc = scMirrors.find((sc) =>
+                  !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
+                  isMatchingExternalFallback(
+                    effectiveTitle,
+                    cleanArtist,
+                    sc.title,
+                    sc.artistName,
+                    isInitiallyGenericTitle ? undefined : track.durationSec,
+                    sc.durationSec,
+                  ),
                 );
-            }
-          } catch {}
+                verifiedMatch =
+                  strictSc ||
+                  scMirrors.find(
+                    (sc) =>
+                      !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
+                      (sc.durationSec <= 0 ||
+                        track.durationSec <= 20 ||
+                        Math.abs(track.durationSec - sc.durationSec) <= 45),
+                  );
+              }
+            } catch {}
+          }
         }
         if (verifiedMatch) {
           bestMatch = verifiedMatch;
+        } else if (
+          bestMatch &&
+          extractYouTubeIdClient(bestMatch.pageUrl || bestMatch.audioUrl || bestMatch.id)
+        ) {
+          // Never return an unverified failed YouTube candidate as resolved
+          return track;
         }
       }
 

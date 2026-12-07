@@ -179,8 +179,8 @@ describe("Soundify v1.1.45 Comprehensive Fixes Suite", () => {
       expect(playerCode).toContain("matchedYt.length === 0 && hasPersianScript");
       expect(playerCode).toContain("این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید");
 
-      expect(ytJava).toContain("ANDROID_MUSIC");
-      expect(ytJava).toContain("TVHTML5_SIMPLY_EMBEDDED_PLAYER");
+      expect(ytJava).toContain("ANDROID_VR");
+      expect(ytJava).toContain("VISIONOS");
       expect(ytJava).toContain('thirdParty.put("embedUrl"');
       expect(ytJava).toContain("probePlayableUrl(resolvedChild, userAgent, childIsHls, hlsDepth + 1)");
     });

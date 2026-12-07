@@ -110,6 +110,7 @@ import {
 } from "@/lib/nativeAudioBridge";
 import {
   hasGlobalSearchPrivilege,
+  hasPersistedGlobalAccess,
   invalidateYouTubeStreamCache,
   isYouTubeDirectAvailable,
   prefetchExternalStreamDirect,
@@ -3273,13 +3274,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!directAudioSource && useDirectMobileEngine) {
           const ytId = extractYouTubeIdClient(canonical || trackToPlay.audioUrl || trackToPlay.id);
           const fastAllowed = hasGlobalSearchPrivilege(userRef.current);
-          let directAllowed = fastAllowed;
-          if (fastAllowed) {
+          let directAllowed = fastAllowed || hasPersistedGlobalAccess();
+          if (directAllowed) {
             void verifyGlobalSearchAccessFromServer(() => api.me()).catch(() => {});
           }
           if (ytId) {
             try {
-              const [allowed, directYt] = fastAllowed
+              const [allowed, directYt] = directAllowed
                 ? [true, await resolveYouTubeStreamDirect(ytId)]
                 : await Promise.all([
                     verifyGlobalSearchAccessFromServer(() => api.me()),
@@ -3304,7 +3305,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             (canonical.includes("soundcloud.com/") || canonical.includes("api.soundcloud.com/tracks/"))
           ) {
             try {
-              const [allowed, directSc] = fastAllowed
+              const [allowed, directSc] = directAllowed
                 ? [true, await resolveSoundCloudStreamDirect(canonical)]
                 : await Promise.all([
                     verifyGlobalSearchAccessFromServer(() => api.me()),
@@ -3327,7 +3328,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (isStalePlay()) return;
           } else if (trackToPlay.source === "direct" && canonical && /^https?:\/\//i.test(canonical)) {
             try {
-              const [allowed, portalAudio] = fastAllowed
+              const [allowed, portalAudio] = directAllowed
                 ? [true, await resolveDirectPortalAudio(canonical)]
                 : await Promise.all([
                     verifyGlobalSearchAccessFromServer(() => api.me()),
@@ -5901,6 +5902,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 const refreshedYt = await resolveYouTubeStreamDirect(skipYtId, true).catch(() => null);
                 if (isStaleFallback()) return false;
                 if (refreshedYt?.url) {
+                  rememberVerifiedPlayableStream(curr.id, {
+                    url: refreshedYt.url,
+                    userAgent: refreshedYt.userAgent,
+                    mimeType: refreshedYt.mimeType,
+                    source: "youtube",
+                    pageUrl: canonical || curr.pageUrl,
+                    durationSec: refreshedYt.durationSec || curr.durationSec,
+                  });
                   await startNativeStreamForTrack(curr, refreshedYt.url, resumePosSec, fallbackSeq);
                   if (isStaleFallback()) return false;
                   setIsPlaying(true);
@@ -5917,6 +5926,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 const refreshedSc = await resolveSoundCloudStreamDirect(canonical, true).catch(() => null);
                 if (isStaleFallback()) return false;
                 if (refreshedSc?.url) {
+                  rememberVerifiedPlayableStream(curr.id, {
+                    url: refreshedSc.url,
+                    userAgent: refreshedSc.userAgent,
+                    mimeType: refreshedSc.mimeType,
+                    protocol: refreshedSc.protocol,
+                    source: "soundcloud",
+                    pageUrl: canonical || curr.pageUrl,
+                    durationSec: refreshedSc.durationSec || curr.durationSec,
+                  });
                   await startNativeStreamForTrack(curr, refreshedSc.url, resumePosSec, fallbackSeq);
                   if (isStaleFallback()) return false;
                   setIsPlaying(true);
@@ -5987,6 +6005,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setCurrentTrack(rescuedTrack);
                 updateTrackInQueue(rescuedTrack);
                 externalTracksCache.set(curr.id, rescuedTrack);
+                const rescuedStreamPayload = {
+                  url: directMirror.url,
+                  userAgent: directMirror.userAgent,
+                  mimeType: directMirror.mimeType,
+                  protocol: directMirror.protocol,
+                  source: directMirror.source,
+                  pageUrl: directMirror.pageUrl || curr.pageUrl,
+                  durationSec: rescuedTrack.durationSec,
+                };
+                rememberVerifiedPlayableStream(rescuedTrack.id, rescuedStreamPayload);
+                if (curr.id !== rescuedTrack.id) {
+                  rememberVerifiedPlayableStream(curr.id, rescuedStreamPayload);
+                }
                 await startNativeStreamForTrack(rescuedTrack, directMirror.url, resumePosSec, fallbackSeq);
                 if (isStaleFallback()) return false;
                 setIsPlaying(true);

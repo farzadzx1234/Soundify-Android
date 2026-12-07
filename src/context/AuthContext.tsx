@@ -3,6 +3,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, onAuthTokensChanged, setApiTokens } from "@/lib/api";
 import { clearCachedUserSync, getCachedUserSync, syncUserData } from "@/lib/mobileSync";
+import {
+  clearGlobalAccessCache,
+  hasGlobalSearchPrivilege,
+  seedGlobalSearchAccess,
+} from "@/lib/youtubeDirect";
 import type { ChangePasswordPayload, User, UserProfileUpdatePayload, UserSyncData } from "@/lib/types";
 
 interface AuthContextValue {
@@ -40,7 +45,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { data } = await syncUserData();
       if (data) {
         setUserSyncData(data);
-        if (data.user) setUser(data.user);
+        if (data.user) {
+          setUser(data.user);
+          seedGlobalSearchAccess(hasGlobalSearchPrivilege(data.user), data.user.id);
+        }
       }
       return data;
     } catch {
@@ -54,7 +62,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (cached) {
       queueMicrotask(() => {
         setUserSyncData(cached);
-        if (cached.user) setUser(cached.user);
+        if (cached.user) {
+          setUser(cached.user);
+          if (hasGlobalSearchPrivilege(cached.user)) {
+            seedGlobalSearchAccess(true, cached.user.id);
+          }
+        }
       });
     }
 
@@ -66,6 +79,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             window.dispatchEvent(new CustomEvent("soundify:account-reset"));
           } catch {}
         }
+        clearGlobalAccessCache();
         setUser(null);
         setUserSyncData(null);
         clearCachedUserSync();
@@ -77,8 +91,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((res) => {
         setUser(res.user);
         if (res.user) {
+          seedGlobalSearchAccess(hasGlobalSearchPrivilege(res.user), res.user.id);
           void syncUser();
         } else {
+          clearGlobalAccessCache();
           setUserSyncData(null);
           clearCachedUserSync();
         }
@@ -92,6 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               window.dispatchEvent(new CustomEvent("soundify:account-reset"));
             } catch {}
           }
+          clearGlobalAccessCache();
           setUser(null);
           setUserSyncData(null);
           clearCachedUserSync();
@@ -119,6 +136,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.login(identifier, password);
       setApiTokens(res.token, res.refreshToken);
       setUser(res.user);
+      if (res.user) {
+        seedGlobalSearchAccess(hasGlobalSearchPrivilege(res.user), res.user.id);
+      }
       setAuthDialogOpen(false);
       void syncUser();
     },
@@ -136,6 +156,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.register(payload);
       setApiTokens(res.token, res.refreshToken);
       setUser(res.user);
+      if (res.user) {
+        seedGlobalSearchAccess(hasGlobalSearchPrivilege(res.user), res.user.id);
+      }
       setAuthDialogOpen(false);
       void syncUser();
     },
@@ -156,6 +179,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           window.dispatchEvent(new CustomEvent("soundify:account-reset"));
         } catch {}
       }
+      clearGlobalAccessCache();
       setApiTokens(null, null);
       setUser(null);
       setUserSyncData(null);
@@ -167,6 +191,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (payload: UserProfileUpdatePayload) => {
       const res = await api.updateUserProfile(payload);
       setUser(res.user);
+      if (res.user) {
+        seedGlobalSearchAccess(hasGlobalSearchPrivilege(res.user), res.user.id);
+      }
       void syncUser();
     },
     [syncUser],

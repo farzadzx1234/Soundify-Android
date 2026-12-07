@@ -27,7 +27,13 @@ import {
 } from "@phosphor-icons/react";
 import { api, ApiError, extractYouTubeIdClient } from "@/lib/api";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
-import { isYouTubeDirectAvailable, prefetchExternalStreamDirect, resolveDirectPortalAudio } from "@/lib/youtubeDirect";
+import {
+  hasGlobalSearchPrivilege,
+  hasPersistedGlobalAccess,
+  isYouTubeDirectAvailable,
+  prefetchExternalStreamDirect,
+  resolveDirectPortalAudio,
+} from "@/lib/youtubeDirect";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -152,7 +158,7 @@ function SearchPageInner() {
   const { currentTrack, isPlaying, playTrack, setExpanded } = usePlayer();
 
   const canAccessGlobal = Boolean(
-    user && (user.canAccessGlobalSearch || user.role === "admin" || user.isAdmin),
+    hasGlobalSearchPrivilege(user) || (isYouTubeDirectAvailable() && hasPersistedGlobalAccess()),
   );
 
   const urlQ = searchParams.get("q") ?? "";
@@ -747,8 +753,11 @@ function SearchPageInner() {
     try {
       if (searchSource === "external") {
         if (debouncedQuery.trim()) {
-          const res = await api.searchExternal(debouncedQuery.trim());
-          setExternalTracks(res.results);
+          const searchLimit = extSubSource === "all" ? 48 : 32;
+          const res = await api.searchExternal(debouncedQuery.trim(), extSubSource, searchLimit, {
+            forceRefresh: true,
+          });
+          setExternalTracks(filterSensitiveTracks(res.results || []));
         }
       } else {
         const [tRes, pRes] = await Promise.all([

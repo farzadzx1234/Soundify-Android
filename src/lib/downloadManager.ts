@@ -3,8 +3,10 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isAndroidNative } from "./androidBridge";
 import {
+  hasPersistedGlobalAccess,
   invalidateYouTubeStreamCache,
   isYouTubeDirectAvailable,
+  resolveDirectPortalAudio,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
   searchSoundCloudDirect,
@@ -155,6 +157,19 @@ const canonicalSnapshotCache = new Map<string, TrackDownloadState>();
 const EMPTY_SNAPSHOT: TrackDownloadState = Object.freeze({ trackId: "", status: "idle", progress: 0 });
 let initialized = false;
 let initPromise: Promise<void> | null = null;
+
+async function isDirectDownloadAllowed(): Promise<boolean> {
+  if (hasPersistedGlobalAccess()) return true;
+  try {
+    const result = await Promise.race<boolean>([
+      verifyGlobalSearchAccessFromServer(() => api.me()),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(hasPersistedGlobalAccess()), 2200)),
+    ]);
+    return Boolean(result);
+  } catch {
+    return hasPersistedGlobalAccess();
+  }
+}
 
 function isProgressiveDownloadableAudio(url?: string | null, mime?: string | null, protocol?: string | null): boolean {
   const cleanUrl = (url || "").trim().toLowerCase();
@@ -1032,7 +1047,9 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     }
 
     let workingTrack = track;
+    const cachedVerifiedEarly = isAndroidNative() ? getVerifiedPlayableStream(track.id) : null;
     if (
+      !cachedVerifiedEarly &&
       (workingTrack.source === "spotify" || workingTrack.source === "apple" || workingTrack.source === "deezer") &&
       (!extractYouTubeIdClient(workingTrack.pageUrl || workingTrack.audioUrl || workingTrack.id) ||
         !workingTrack.audioUrl ||
@@ -1109,9 +1126,98 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
           ? resolveMediaUrl(trackToSave.coverUrl)
           : "";
 
-      let nativeUrl = resolvedAudioUrl;
-      let nativeUserAgent = "";
-      let resolvedDirectCdn = false;
+      let lastNativeError = "";
+      const attemptedUrls = new Set<string>();
+      let nativeRes: Awaited<ReturnType<typeof downloadTrackAudioDirectNative>> = null;
+
+      const runNativeAttempt = async (targetUrl: string, targetUa?: string) => {
+        const cleanTarget = (targetUrl || "").trim();
+        if (!cleanTarget || attemptedUrls.has(cleanTarget)) return null;
+        attemptedUrls.add(cleanTarget);
+        try {
+          return await downloadTrackAudioDirectNative({
+            url: cleanTarget,
+            track: trackToSave,
+            coverUrl: coverHttpUrl,
+            authToken: token,
+            ...(targetUa ? { userAgent: targetUa } : {}),
+            appVersion: APP_VERSION,
+            lyricsText: "",
+            onProgress: (ev) => {
+              if (signal.aborted) return;
+              const cur = activeDownloads.get(trackId);
+              if (cur) {
+                cur.progress = ev.progress;
+                cur.bytesDownloaded = ev.bytesDownloaded;
+                cur.totalBytes = ev.totalBytes;
+                notifyListeners();
+              }
+            },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err || "");
+          if (msg) lastNativeError = msg;
+          return null;
+        }
+      };
+
+      if (signal.aborted) {
+        throw new DOMException("Download cancelled", "AbortError");
+      }
+
+      // Priority 1: Verified stream already playing or pre-resolved in ExoPlayer
+      const cachedVerified =
+        cachedVerifiedEarly || getVerifiedPlayableStream(track.id) || getVerifiedPlayableStream(trackToSave.id);
+      if (
+        cachedVerified?.url &&
+        isNativeDownloadableStreamUrl(cachedVerified.url, cachedVerified.mimeType, cachedVerified.protocol)
+      ) {
+        if (
+          cachedVerified.durationSec &&
+          cachedVerified.durationSec > 0 &&
+          (!trackToSave.durationSec || trackToSave.durationSec === 210)
+        ) {
+          trackToSave = { ...trackToSave, durationSec: cachedVerified.durationSec };
+        }
+        nativeRes = await runNativeAttempt(cachedVerified.url, cachedVerified.userAgent || "");
+        if (signal.aborted) {
+          throw new DOMException("Download cancelled", "AbortError");
+        }
+        if (!nativeRes) {
+          invalidateVerifiedPlayableStream(track.id);
+          if (trackToSave.id !== track.id) {
+            invalidateVerifiedPlayableStream(trackToSave.id);
+          }
+        }
+      }
+
+      // Priority 2: Metadata/Source mapping for unmapped Spotify/Apple/Deezer tracks (only if Priority 1 was absent or failed)
+      if (
+        !nativeRes &&
+        (trackToSave.source === "spotify" || trackToSave.source === "apple" || trackToSave.source === "deezer") &&
+        (!extractYouTubeIdClient(trackToSave.pageUrl || trackToSave.audioUrl || trackToSave.id) ||
+          !trackToSave.audioUrl ||
+          trackToSave.audioUrl.includes("open.spotify.com") ||
+          trackToSave.audioUrl.includes("music.apple.com") ||
+          trackToSave.audioUrl.includes("ext-spotify-") ||
+          trackToSave.audioUrl.includes("ext-apple-") ||
+          trackToSave.audioUrl.includes("fallback-preview.mp3"))
+      ) {
+        try {
+          const mapped = await resolveSpotifyTrackStream(trackToSave);
+          if (mapped && mapped !== trackToSave) {
+            workingTrack = mapped;
+            trackToSave = sanitizeTrackTitleAndArtist(mapped);
+            if (mapped.audioUrl) {
+              rawAudioUrl = mapped.audioUrl;
+            }
+          }
+        } catch {}
+        if (signal.aborted) {
+          throw new DOMException("Download cancelled", "AbortError");
+        }
+      }
+
       const directYtId = isYouTubeDirectAvailable()
         ? extractYouTubeIdClient(trackToSave.pageUrl || rawAudioUrl || trackToSave.id)
         : null;
@@ -1122,78 +1228,110 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         canonicalScUrl && (canonicalScUrl.includes("soundcloud.com/") || canonicalScUrl.includes("soundcloud.cloud/")),
       );
 
-      if (signal.aborted) {
-        throw new DOMException("Download cancelled", "AbortError");
-      }
+      // Priority 3: On-device direct stream resolution for YouTube / SoundCloud / Direct Portals
+      if (
+        !nativeRes &&
+        isYouTubeDirectAvailable() &&
+        (directYtId || isSoundCloudDownload || trackToSave.source === "direct")
+      ) {
+        try {
+          const allowed = await isDirectDownloadAllowed();
+          if (signal.aborted) {
+            throw new DOMException("Download cancelled", "AbortError");
+          }
+          if (allowed) {
+            if (directYtId) {
+              // Step 3a: try progressive non-HLS stream without evicting working playback cache
+              const progYt = await resolveYouTubeStreamDirect(directYtId, false, true).catch(() => null);
+              if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+              if (
+                progYt?.url &&
+                isProgressiveDownloadableAudio(progYt.url, progYt.mimeType) &&
+                isNativeDownloadableStreamUrl(progYt.url, progYt.mimeType)
+              ) {
+                if (progYt.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
+                  trackToSave = { ...trackToSave, durationSec: progYt.durationSec };
+                }
+                nativeRes = await runNativeAttempt(progYt.url, progYt.userAgent || "");
+              }
 
-      if (directYtId) {
-        try {
-          const allowed = await Promise.race([
-            verifyGlobalSearchAccessFromServer(() => api.me()),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3500)),
-          ]);
-          if (signal.aborted) {
-            throw new DOMException("Download cancelled", "AbortError");
-          }
-          if (allowed) {
-            let directYt = await resolveYouTubeStreamDirect(directYtId, false, true);
-            if (!directYt?.url || !isProgressiveDownloadableAudio(directYt.url, directYt.mimeType)) {
-              const firstHlsCandidate =
-                directYt?.url && isNativeDownloadableStreamUrl(directYt.url, directYt.mimeType)
-                  ? directYt
-                  : null;
-              if (signal.aborted) {
-                throw new DOMException("Download cancelled", "AbortError");
+              // Step 3b: try cached/IOS HLS downloadable stream before invalidating cache
+              if (!nativeRes) {
+                const anyYt =
+                  progYt?.url && isNativeDownloadableStreamUrl(progYt.url, progYt.mimeType)
+                    ? progYt
+                    : await resolveYouTubeStreamDirect(directYtId, false, false).catch(() => null);
+                if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+                if (anyYt?.url && isNativeDownloadableStreamUrl(anyYt.url, anyYt.mimeType)) {
+                  if (anyYt.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
+                    trackToSave = { ...trackToSave, durationSec: anyYt.durationSec };
+                  }
+                  nativeRes = await runNativeAttempt(anyYt.url, anyYt.userAgent || "");
+                }
               }
-              await invalidateYouTubeStreamCache({ videoId: directYtId }).catch(() => {});
-              const refreshedYt = await resolveYouTubeStreamDirect(directYtId, true, true);
-              if (refreshedYt?.url && isProgressiveDownloadableAudio(refreshedYt.url, refreshedYt.mimeType)) {
-                directYt = refreshedYt;
-              } else if (refreshedYt?.url && isNativeDownloadableStreamUrl(refreshedYt.url, refreshedYt.mimeType)) {
-                directYt = refreshedYt;
-              } else {
-                directYt = firstHlsCandidate || (await resolveYouTubeStreamDirect(directYtId, false, false));
+
+              // Step 3c: invalidate stale cache and force-refresh progressive/HLS once if still failing
+              if (!nativeRes && directYtId) {
+                invalidateVerifiedPlayableStream(trackId);
+                await invalidateYouTubeStreamCache({ videoId: directYtId }).catch(() => {});
+                const refreshedProg = await resolveYouTubeStreamDirect(directYtId, true, true).catch(() => null);
+                if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+                const refreshedDirect =
+                  refreshedProg?.url && isNativeDownloadableStreamUrl(refreshedProg.url, refreshedProg.mimeType)
+                    ? refreshedProg
+                    : await resolveYouTubeStreamDirect(directYtId, true, false).catch(() => null);
+                if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+                if (
+                  refreshedDirect?.url &&
+                  isNativeDownloadableStreamUrl(refreshedDirect.url, refreshedDirect.mimeType)
+                ) {
+                  if (
+                    refreshedDirect.durationSec > 0 &&
+                    (!trackToSave.durationSec || trackToSave.durationSec === 210)
+                  ) {
+                    trackToSave = { ...trackToSave, durationSec: refreshedDirect.durationSec };
+                  }
+                  nativeRes = await runNativeAttempt(refreshedDirect.url, refreshedDirect.userAgent || "");
+                }
               }
-            }
-            if (directYt?.url && isNativeDownloadableStreamUrl(directYt.url, directYt.mimeType)) {
-              nativeUrl = directYt.url;
-              nativeUserAgent = directYt.userAgent || "";
-              resolvedDirectCdn = true;
-              if (directYt.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
-                trackToSave = { ...trackToSave, durationSec: directYt.durationSec };
+            } else if (isSoundCloudDownload && canonicalScUrl) {
+              const directSc = await resolveSoundCloudStreamDirect(canonicalScUrl, false).catch(() => null);
+              if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+              if (directSc?.url && isNativeDownloadableStreamUrl(directSc.url, directSc.mimeType, directSc.protocol)) {
+                if (directSc.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
+                  trackToSave = { ...trackToSave, durationSec: directSc.durationSec };
+                }
+                nativeRes = await runNativeAttempt(directSc.url, directSc.userAgent || "");
               }
-            }
-          }
-        } catch (abortErr) {
-          if (signal.aborted) throw abortErr;
-        }
-      } else if (isSoundCloudDownload && canonicalScUrl && isYouTubeDirectAvailable()) {
-        try {
-          const allowed = await Promise.race([
-            verifyGlobalSearchAccessFromServer(() => api.me()),
-            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3500)),
-          ]);
-          if (signal.aborted) {
-            throw new DOMException("Download cancelled", "AbortError");
-          }
-          if (allowed) {
-            const directSc = await resolveSoundCloudStreamDirect(canonicalScUrl).catch(() => null);
-            if (directSc?.url && isNativeDownloadableStreamUrl(directSc.url, directSc.mimeType, directSc.protocol)) {
-              nativeUrl = directSc.url;
-              nativeUserAgent = directSc.userAgent || "";
-              resolvedDirectCdn = true;
-              if (directSc.durationSec > 0 && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
-                trackToSave = { ...trackToSave, durationSec: directSc.durationSec };
+              if (!nativeRes) {
+                await invalidateYouTubeStreamCache({ soundcloudUrl: canonicalScUrl }).catch(() => {});
+                const refreshedSc = await resolveSoundCloudStreamDirect(canonicalScUrl, true).catch(() => null);
+                if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+                if (
+                  refreshedSc?.url &&
+                  isNativeDownloadableStreamUrl(refreshedSc.url, refreshedSc.mimeType, refreshedSc.protocol)
+                ) {
+                  nativeRes = await runNativeAttempt(refreshedSc.url, refreshedSc.userAgent || "");
+                }
               }
-            } else {
-              // Encrypted Go+ or missing transcoding; resolve strictly matched mirror
-              const mirror = await resolveProgressiveDownloadFallback(trackToSave);
-              if (mirror?.url) {
-                nativeUrl = mirror.url;
-                nativeUserAgent = mirror.userAgent;
-                resolvedDirectCdn = true;
-                if (mirror.durationSec && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
-                  trackToSave = { ...trackToSave, durationSec: mirror.durationSec };
+            } else if (trackToSave.source === "direct") {
+              const directAudioCandidate =
+                rawAudioUrl && /^https?:\/\/.*\.(?:mp3|m4a|aac|ogg|opus)(?:[?#].*)?$/i.test(rawAudioUrl)
+                  ? rawAudioUrl
+                  : "";
+              if (directAudioCandidate) {
+                nativeRes = await runNativeAttempt(directAudioCandidate);
+              }
+              if (!nativeRes) {
+                const portalPageUrl =
+                  extractCanonicalExternalUrl(trackToSave.pageUrl || rawAudioUrl, trackToSave.id) ||
+                  (trackToSave.pageUrl && /^https?:\/\//i.test(trackToSave.pageUrl) ? trackToSave.pageUrl : "");
+                if (portalPageUrl) {
+                  const resolvedPortal = await resolveDirectPortalAudio(portalPageUrl).catch(() => null);
+                  if (signal.aborted) throw new DOMException("Download cancelled", "AbortError");
+                  if (resolvedPortal && isNativeDownloadableStreamUrl(resolvedPortal)) {
+                    nativeRes = await runNativeAttempt(resolvedPortal);
+                  }
                 }
               }
             }
@@ -1207,85 +1345,29 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         throw new DOMException("Download cancelled", "AbortError");
       }
 
-      if (!resolvedDirectCdn) {
-        const cachedVerified =
-          getVerifiedPlayableStream(track.id) || getVerifiedPlayableStream(trackToSave.id);
-        if (
-          cachedVerified?.url &&
-          isNativeDownloadableStreamUrl(cachedVerified.url, cachedVerified.mimeType, cachedVerified.protocol)
-        ) {
-          nativeUrl = cachedVerified.url;
-          nativeUserAgent = cachedVerified.userAgent || "";
-          resolvedDirectCdn = true;
-          if (
-            cachedVerified.durationSec &&
-            cachedVerified.durationSec > 0 &&
-            (!trackToSave.durationSec || trackToSave.durationSec === 210)
-          ) {
-            trackToSave = { ...trackToSave, durationSec: cachedVerified.durationSec };
-          }
+      // Priority 4: Direct HTTP / Soundify catalog track URLs (non-/api/stream/external)
+      if (!nativeRes && !resolvedAudioUrl.includes("/api/stream/external")) {
+        nativeRes = await runNativeAttempt(resolvedAudioUrl);
+        if (signal.aborted) {
+          throw new DOMException("Download cancelled", "AbortError");
         }
       }
 
-      // If direct resolution yielded no downloadable stream yet, probe strictly matched mirrors BEFORE waiting on /api/stream/external.
-      if (!resolvedDirectCdn && (directYtId || isExternalTrack(trackToSave)) && nativeUrl.includes("/api/stream/external")) {
+      // Priority 5: On-device matched mirror fallback (YouTube + SoundCloud)
+      if (!nativeRes && (trackToSave.source === "spotify" || trackToSave.source === "apple" || trackToSave.source === "deezer")) {
+        invalidateSpotifyStreamCache(trackToSave.id);
+      }
+
+      if (!nativeRes && isExternalTrack(trackToSave) && isYouTubeDirectAvailable()) {
         const earlyMirror = await resolveProgressiveDownloadFallback(trackToSave, directYtId).catch(() => null);
         if (signal.aborted) {
           throw new DOMException("Download cancelled", "AbortError");
         }
         if (earlyMirror?.url) {
-          nativeUrl = earlyMirror.url;
-          nativeUserAgent = earlyMirror.userAgent;
-          resolvedDirectCdn = true;
           if (earlyMirror.durationSec && (!trackToSave.durationSec || trackToSave.durationSec === 210)) {
             trackToSave = { ...trackToSave, durationSec: earlyMirror.durationSec };
           }
-        }
-      }
-
-      const runNativeAttempt = (targetUrl: string, targetUa?: string) =>
-        downloadTrackAudioDirectNative({
-          url: targetUrl,
-          track: trackToSave,
-          coverUrl: coverHttpUrl,
-          authToken: token,
-          ...(targetUa ? { userAgent: targetUa } : {}),
-          appVersion: APP_VERSION,
-          lyricsText: "",
-          onProgress: (ev) => {
-            if (signal.aborted) return;
-            const cur = activeDownloads.get(trackId);
-            if (cur) {
-              cur.progress = ev.progress;
-              cur.bytesDownloaded = ev.bytesDownloaded;
-              cur.totalBytes = ev.totalBytes;
-              notifyListeners();
-            }
-          },
-        }).catch(() => null);
-
-      let nativeRes = await runNativeAttempt(nativeUrl, nativeUserAgent);
-
-      if (signal.aborted) {
-        throw new DOMException("Download cancelled", "AbortError");
-      }
-
-      if (!nativeRes && directYtId) {
-        // Evict stale cache and retry once via refreshed YouTube resolution (progressive first, then HLS)
-        try {
-          invalidateVerifiedPlayableStream(trackId);
-          await invalidateYouTubeStreamCache({ videoId: directYtId });
-          const refreshedDirect = await resolveYouTubeStreamDirect(directYtId, true, false);
-          if (signal.aborted) {
-            throw new DOMException("Download cancelled", "AbortError");
-          }
-          if (refreshedDirect?.url && isNativeDownloadableStreamUrl(refreshedDirect.url, refreshedDirect.mimeType)) {
-            nativeUrl = refreshedDirect.url;
-            nativeUserAgent = refreshedDirect.userAgent || "";
-            nativeRes = await runNativeAttempt(nativeUrl, nativeUserAgent);
-          }
-        } catch (abortErr) {
-          if (signal.aborted) throw abortErr;
+          nativeRes = await runNativeAttempt(earlyMirror.url, earlyMirror.userAgent);
         }
       }
 
@@ -1293,44 +1375,36 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         throw new DOMException("Download cancelled", "AbortError");
       }
 
-      if (!nativeRes && (trackToSave.source === "spotify" || trackToSave.source === "apple" || trackToSave.source === "deezer")) {
-        invalidateSpotifyStreamCache(trackToSave.id);
-      }
-
-      if (!nativeRes && isExternalTrack(trackToSave)) {
-        const progressiveFallback = await resolveProgressiveDownloadFallback(trackToSave, directYtId);
-        if (signal.aborted) {
-          throw new DOMException("Download cancelled", "AbortError");
-        }
-        if (progressiveFallback?.url) {
-          nativeUrl = progressiveFallback.url;
-          nativeUserAgent = progressiveFallback.userAgent;
-          nativeRes = await runNativeAttempt(nativeUrl, nativeUserAgent);
-        }
-      }
-
-      if (signal.aborted) {
-        throw new DOMException("Download cancelled", "AbortError");
-      }
-
+      // Priority 6: Last-resort short-timeout backend refresh + proxy stream
       if (!nativeRes && (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))) {
         try {
           const { title: refT, artist: refA } = extractCleanTitleAndArtist(trackToSave.title, trackToSave.artistName);
-          const refreshRes = await api.refreshStreamUrl(
-            trackToSave.id,
-            trackToSave.pageUrl || rawAudioUrl,
-            refT || trackToSave.title,
-            refA || trackToSave.artistName,
-          );
+          const refreshRes = await Promise.race([
+            api.refreshStreamUrl(
+              trackToSave.id,
+              trackToSave.pageUrl || rawAudioUrl,
+              refT || trackToSave.title,
+              refA || trackToSave.artistName,
+            ),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+          ]);
           if (signal.aborted) {
             throw new DOMException("Download cancelled", "AbortError");
           }
-          if (refreshRes?.ok && (refreshRes.audioUrl || refreshRes.streamUrl)) {
-            nativeUrl = resolveMediaUrl(refreshRes.audioUrl || refreshRes.streamUrl || "");
-            nativeRes = await runNativeAttempt(nativeUrl);
+          if (refreshRes?.ok && (refreshRes.streamUrl || refreshRes.audioUrl)) {
+            const candUrl =
+              refreshRes.streamUrl && !refreshRes.streamUrl.includes("googlevideo.com")
+                ? refreshRes.streamUrl
+                : resolveMediaUrl(refreshRes.audioUrl || refreshRes.streamUrl || "");
+            if (candUrl) {
+              nativeRes = await runNativeAttempt(candUrl);
+            }
           }
         } catch (abortErr) {
           if (signal.aborted) throw abortErr;
+        }
+        if (!nativeRes && resolvedAudioUrl.includes("/api/stream/external")) {
+          nativeRes = await runNativeAttempt(resolvedAudioUrl);
         }
       }
 
@@ -1338,12 +1412,11 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         throw new DOMException("Download cancelled", "AbortError");
       }
 
-      await Promise.race([
-        auxPromise,
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]);
-
       if (nativeRes && nativeRes.success) {
+        await Promise.race([
+          auxPromise,
+          new Promise((resolve) => setTimeout(resolve, 1500)),
+        ]);
         const localUri = nativeRes.privateUri || nativeRes.uri || "";
         if (nativeRes.coverPath) {
           try {
@@ -1403,6 +1476,10 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         }
         processDownloadQueue();
         return true;
+      }
+
+      if (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external")) {
+        throw new Error(lastNativeError || "دانلود مستقیم قطعه ناموفق بود؛ لطفاً دوباره تلاش کنید");
       }
     }
 

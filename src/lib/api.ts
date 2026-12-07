@@ -85,6 +85,7 @@ import { detectExternalMediaLink } from "./externalPlaylist";
 import { resolveExternalLinkNative, resolveTrackCoversBatch } from "./motionArtwork";
 import {
   clearGlobalAccessCache,
+  hasPersistedGlobalAccess,
   isYouTubeDirectAvailable,
   normalizeYouTubeDirectItemToTrack,
   prefetchExternalStreamDirect,
@@ -1008,7 +1009,9 @@ async function attemptTokenRefresh(): Promise<string | null> {
       });
 
       if (!res.ok) {
-        setApiTokens(null, null);
+        if (res.status === 401 || res.status === 403) {
+          setApiTokens(null, null);
+        }
         return null;
       }
 
@@ -1468,21 +1471,28 @@ export const api = {
       const cacheBuster = options?.forceRefresh ? String(Date.now()) : "";
 
       if (useDirectYouTube) {
-        try {
-          const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), Boolean(options?.forceRefresh));
-          if (!allowed) {
-            return {
-              query: q,
-              source,
-              results: [],
-              total: 0,
-              code: "GLOBAL_SEARCH_ACCESS_REQUIRED",
-              error: "دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.",
-            };
-          }
-        } catch (permErr) {
-          if (isBlockingAccessOrVersionErr(permErr)) {
-            throw permErr;
+        if (hasPersistedGlobalAccess()) {
+          void verifyGlobalSearchAccessFromServer(() => api.me(), false).catch(() => {});
+        } else {
+          try {
+            const accessResult = await Promise.race<boolean | "timeout">([
+              verifyGlobalSearchAccessFromServer(() => api.me(), false),
+              new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 2200)),
+            ]);
+            if (accessResult === false) {
+              return {
+                query: q,
+                source,
+                results: [],
+                total: 0,
+                code: "GLOBAL_SEARCH_ACCESS_REQUIRED",
+                error: "دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.",
+              };
+            }
+          } catch (permErr) {
+            if (isBlockingAccessOrVersionErr(permErr)) {
+              throw permErr;
+            }
           }
         }
       }
@@ -1539,22 +1549,24 @@ export const api = {
         if (useDirectYouTube) {
           try {
             if (src === "all") {
-              // Parallel direct fan-out fallback when fast race timed out or returned sparse results
-              const [ytSettled, scSettled, apSettled, dzSettled] = await Promise.allSettled([
+              // Parallel direct fan-out purely on-device when race timed out or returned sparse results
+              const [ytSettled, scSettled, apSettled, dzSettled, dpSettled] = await Promise.allSettled([
                 searchYouTubeDirect(qStr, Math.min(20, lim)).catch(() => null),
                 searchSoundCloudDirect(qStr, Math.min(16, lim)).catch(() => null),
                 searchAppleDirect(qStr, Math.min(12, lim)).catch(() => null),
                 searchDeezerDirect(qStr, Math.min(12, lim)).catch(() => null),
+                searchDirectPortals(qStr, Math.min(8, lim)).catch(() => null),
               ]);
               const bYt = ytSettled.status === "fulfilled" && Array.isArray(ytSettled.value) ? ytSettled.value : [];
               const bSc = scSettled.status === "fulfilled" && Array.isArray(scSettled.value) ? scSettled.value : [];
               const bAp = apSettled.status === "fulfilled" && Array.isArray(apSettled.value) ? apSettled.value : [];
               const bDz = dzSettled.status === "fulfilled" && Array.isArray(dzSettled.value) ? dzSettled.value : [];
+              const bDp = dpSettled.status === "fulfilled" && Array.isArray(dpSettled.value) ? dpSettled.value : [];
               const mergedAll: Track[] = [];
               const seenAll = new Set<string>();
-              const maxL = Math.max(bYt.length, bSc.length, bAp.length, bDz.length);
+              const maxL = Math.max(bYt.length, bSc.length, bAp.length, bDz.length, bDp.length);
               for (let i = 0; i < maxL; i++) {
-                for (const bucket of [bAp, bYt, bSc, bDz]) {
+                for (const bucket of [bAp, bYt, bSc, bDz, bDp]) {
                   const cand = bucket[i];
                   if (!cand) continue;
                   const canon = (cand.pageUrl || "").split("?")[0].toLowerCase();
@@ -1566,37 +1578,48 @@ export const api = {
                 }
                 if (mergedAll.length >= lim) break;
               }
-              if (mergedAll.length > 0) {
-                return { query: qStr, source: "all", results: mergedAll, total: mergedAll.length };
-              }
-              // Fall back to backend external search only if all on-device providers yielded empty
-              return await fetchSourceBatch(qStr, "all", lim);
+              return { query: qStr, source: "all", results: mergedAll, total: mergedAll.length };
             }
             if (src === "youtube") {
               const directResults = await searchYouTubeDirect(qStr, lim);
-              if (directResults !== null) {
-                return { query: qStr, source: "youtube", results: directResults, total: directResults.length };
-              }
+              return {
+                query: qStr,
+                source: "youtube",
+                results: directResults ?? [],
+                total: directResults ? directResults.length : 0,
+              };
             } else if (src === "soundcloud") {
               const scResults = await searchSoundCloudDirect(qStr, lim);
-              if (scResults !== null) {
-                return { query: qStr, source: "soundcloud", results: scResults, total: scResults.length };
-              }
+              return {
+                query: qStr,
+                source: "soundcloud",
+                results: scResults ?? [],
+                total: scResults ? scResults.length : 0,
+              };
             } else if (src === "apple") {
               const appleResults = await searchAppleDirect(qStr, lim);
-              if (appleResults !== null) {
-                return { query: qStr, source: "apple", results: appleResults, total: appleResults.length };
-              }
+              return {
+                query: qStr,
+                source: "apple",
+                results: appleResults ?? [],
+                total: appleResults ? appleResults.length : 0,
+              };
             } else if (src === "deezer") {
               const deezerResults = await searchDeezerDirect(qStr, lim);
-              if (deezerResults !== null) {
-                return { query: qStr, source: "deezer", results: deezerResults, total: deezerResults.length };
-              }
+              return {
+                query: qStr,
+                source: "deezer",
+                results: deezerResults ?? [],
+                total: deezerResults ? deezerResults.length : 0,
+              };
             } else if (src === "direct") {
               const directPortalResults = await searchDirectPortals(qStr, lim);
-              if (directPortalResults !== null) {
-                return { query: qStr, source: "direct", results: directPortalResults, total: directPortalResults.length };
-              }
+              return {
+                query: qStr,
+                source: "direct",
+                results: directPortalResults ?? [],
+                total: directPortalResults ? directPortalResults.length : 0,
+              };
             } else if (src === "spotify") {
               const [apSettled, dzSettled] = await Promise.allSettled([
                 searchAppleDirect(qStr, Math.min(14, lim)),
@@ -1604,40 +1627,34 @@ export const api = {
               ]);
               const apRaw = apSettled.status === "fulfilled" ? apSettled.value : null;
               const dzRaw = dzSettled.status === "fulfilled" ? dzSettled.value : null;
-              if (apRaw !== null || dzRaw !== null) {
-                const apItems = Array.isArray(apRaw) ? apRaw : [];
-                const dzItems = Array.isArray(dzRaw) ? dzRaw : [];
-                const interleaved: Track[] = [];
-                const seenSpot = new Set<string>();
-                const pushSpot = (item: Track) => {
-                  const key = `${(item.title || "").toLowerCase()}::${(item.artistName || "").toLowerCase()}`;
-                  if (seenSpot.has(key)) return;
-                  seenSpot.add(key);
-                  interleaved.push({
-                    ...item,
-                    source: "spotify",
-                    album: "Spotify",
-                    albumFa: "اسپاتیفای",
-                    qualityLabel: "Spotify Studio",
-                  });
-                };
-                const maxLen = Math.max(apItems.length, dzItems.length);
-                for (let i = 0; i < maxLen; i++) {
-                  if (apItems[i]) pushSpot(apItems[i]);
-                  if (dzItems[i]) pushSpot(dzItems[i]);
-                  if (interleaved.length >= lim) break;
-                }
-                return { query: qStr, source: "spotify", results: interleaved, total: interleaved.length };
+              const apItems = Array.isArray(apRaw) ? apRaw : [];
+              const dzItems = Array.isArray(dzRaw) ? dzRaw : [];
+              const interleaved: Track[] = [];
+              const seenSpot = new Set<string>();
+              const pushSpot = (item: Track) => {
+                const key = `${(item.title || "").toLowerCase()}::${(item.artistName || "").toLowerCase()}`;
+                if (seenSpot.has(key)) return;
+                seenSpot.add(key);
+                interleaved.push({
+                  ...item,
+                  source: "spotify",
+                  album: "Spotify",
+                  albumFa: "اسپاتیفای",
+                  qualityLabel: "Spotify Studio",
+                });
+              };
+              const maxLen = Math.max(apItems.length, dzItems.length);
+              for (let i = 0; i < maxLen; i++) {
+                if (apItems[i]) pushSpot(apItems[i]);
+                if (dzItems[i]) pushSpot(dzItems[i]);
+                if (interleaved.length >= lim) break;
               }
+              return { query: qStr, source: "spotify", results: interleaved, total: interleaved.length };
             }
           } catch {
-            // Fall through cleanly to backend search if on-device bridge threw unexpectedly
+            // Keep Android native search 100% on-device even if a provider call rejects
           }
-          try {
-            return await fetchSourceBatch(qStr, src, lim);
-          } catch {
-            return { query: qStr, source: src, results: [], total: 0 };
-          }
+          return { query: qStr, source: src, results: [], total: 0 };
         }
         return fetchSourceBatch(qStr, src, lim);
       };
@@ -2572,9 +2589,22 @@ export const api = {
     const detected = detectExternalMediaLink(cleanUrl);
 
     if (detected && isYouTubeDirectAvailable()) {
-      const allowed = await verifyGlobalSearchAccessFromServer(() => api.me(), options?.forceRefresh === true);
-      if (!allowed) {
-        throw new ApiError("دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.", 403, "GLOBAL_SEARCH_ACCESS_REQUIRED");
+      if (hasPersistedGlobalAccess()) {
+        void verifyGlobalSearchAccessFromServer(() => api.me(), false).catch(() => {});
+      } else {
+        try {
+          const allowed = await Promise.race<boolean | "timeout">([
+            verifyGlobalSearchAccessFromServer(() => api.me(), false),
+            new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 2200)),
+          ]);
+          if (allowed === false) {
+            throw new ApiError("دسترسی به بخش پخش جهانی نیازمند تایید مدیر است.", 403, "GLOBAL_SEARCH_ACCESS_REQUIRED");
+          }
+        } catch (permErr) {
+          if (permErr instanceof ApiError && (permErr.status === 403 || permErr.status === 426)) {
+            throw permErr;
+          }
+        }
       }
     }
 

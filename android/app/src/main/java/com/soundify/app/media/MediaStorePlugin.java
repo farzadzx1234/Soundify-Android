@@ -341,6 +341,7 @@ public class MediaStorePlugin extends Plugin {
                 final long CHUNK_SIZE = 768L * 1024L;
                 byte[] buf = new byte[128 * 1024];
 
+                boolean fallbackToPlainGet = false;
                 if (isLikelyHlsUrl(currentUrl)) {
                     HlsDownloadResult hlsRes = downloadHlsAudioPlaylistToFile(
                         currentUrl,
@@ -355,8 +356,19 @@ public class MediaStorePlugin extends Plugin {
                     receivedBytes = hlsRes.totalBytes;
                     totalBytes = hlsRes.totalBytes;
                     contentType = hlsRes.mimeType;
-                } else if (currentUrl.contains("googlevideo.com") && !currentUrl.toLowerCase(Locale.ROOT).contains("/range/")) {
-                    // Range-chunked direct CDN download with per-chunk retry & RandomAccessFile seek guard
+                } else if (currentUrl.contains("googlevideo.com")
+                    && !currentUrl.toLowerCase(Locale.ROOT).contains("/range/")
+                    && !currentUrl.toLowerCase(Locale.ROOT).contains("range=")) {
+                    // Range-chunked direct CDN download with per-chunk retry & plain-GET fallback if offset=0 rejects Range
+                    try {
+                        String clenParam = Uri.parse(currentUrl).getQueryParameter("clen");
+                        if (clenParam != null && !clenParam.trim().isEmpty()) {
+                            long parsedClen = Long.parseLong(clenParam.trim());
+                            if (parsedClen > 0L) {
+                                totalBytes = parsedClen;
+                            }
+                        }
+                    } catch (Exception ignored) {}
                     boolean switchedToHls = false;
                     try (RandomAccessFile raf = new RandomAccessFile(tempRaw, "rw")) {
                         long offset = 0L;
@@ -400,7 +412,10 @@ public class MediaStorePlugin extends Plugin {
                                     conn.setInstanceFollowRedirects(true);
                                     conn.setRequestProperty("Accept", "*/*");
                                     conn.setRequestProperty("User-Agent", effectiveUa);
-                                    conn.setRequestProperty("Range", "bytes=" + offset + "-" + (offset + CHUNK_SIZE - 1L));
+                                    long rangeEnd = totalBytes > 0L
+                                        ? Math.min(offset + CHUNK_SIZE - 1L, totalBytes - 1L)
+                                        : (offset + CHUNK_SIZE - 1L);
+                                    conn.setRequestProperty("Range", "bytes=" + offset + "-" + rangeEnd);
                                     if (!cleanTrackKey.isEmpty()) {
                                         ACTIVE_DOWNLOAD_CONNS.put(cleanTrackKey, conn);
                                     }
@@ -414,7 +429,12 @@ public class MediaStorePlugin extends Plugin {
                                     if (status < 200 || status >= 300) {
                                         String msg = conn.getResponseMessage();
                                         lastErrMsg = msg != null ? msg : "CDN download error";
-                                        if (status == 401 || status == 403 || status == 404 || status == 410) {
+                                        if (offset == 0L && (status == 403 || status == 416)) {
+                                            fallbackToPlainGet = true;
+                                            done = true;
+                                            break;
+                                        }
+                                        if (status == 401 || status == 403 || status == 404 || status == 410 || status == 416) {
                                             call.reject("HTTP_" + status + ": " + lastErrMsg);
                                             return;
                                         }
@@ -504,7 +524,20 @@ public class MediaStorePlugin extends Plugin {
                                 }
                             }
 
+                            if (fallbackToPlainGet) {
+                                raf.setLength(0L);
+                                receivedBytes = 0L;
+                                totalBytes = -1L;
+                                break;
+                            }
                             if (!chunkSucceeded) {
+                                if (offset == 0L) {
+                                    raf.setLength(0L);
+                                    receivedBytes = 0L;
+                                    totalBytes = -1L;
+                                    fallbackToPlainGet = true;
+                                    break;
+                                }
                                 call.reject("HTTP_" + lastStatus + ": " + lastErrMsg);
                                 return;
                             }
@@ -526,6 +559,10 @@ public class MediaStorePlugin extends Plugin {
                         contentType = hlsRes.mimeType;
                     }
                 } else {
+                    fallbackToPlainGet = true;
+                }
+
+                if (fallbackToPlainGet) {
                     HttpURLConnection conn = null;
                     boolean redirectedToHls = false;
                     for (int hop = 0; hop < 6; hop++) {
@@ -561,6 +598,14 @@ public class MediaStorePlugin extends Plugin {
                             if (loc == null || loc.isEmpty()) break;
                             currentUrl = new URL(u, loc).toString();
                             isExternal = !YouTubeDirectPlugin.isSoundifyBackendUrl(currentUrl);
+                            if (isExternal && (customUserAgent == null || customUserAgent.trim().isEmpty())) {
+                                String redirectUa = YouTubeDirectPlugin.isExternalCdnUrl(currentUrl)
+                                    ? YouTubeDirectPlugin.getUserAgentForStreamUrl(currentUrl)
+                                    : "";
+                                effectiveUa = !redirectUa.isEmpty()
+                                    ? redirectUa
+                                    : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+                            }
                             if (isLikelyHlsUrl(currentUrl)) {
                                 redirectedToHls = true;
                                 conn = null;
@@ -762,10 +807,10 @@ public class MediaStorePlugin extends Plugin {
         try {
             URL u = new URL(urlStr);
             conn = (HttpURLConnection) u.openConnection();
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(10000);
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(6000);
             conn.setInstanceFollowRedirects(true);
-            if (authToken != null && !authToken.isEmpty()) {
+            if (authToken != null && !authToken.isEmpty() && YouTubeDirectPlugin.isSoundifyBackendUrl(urlStr)) {
                 conn.setRequestProperty("Authorization", "Bearer " + authToken);
             }
             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
@@ -3042,6 +3087,8 @@ public class MediaStorePlugin extends Plugin {
         if (start < 0) return 0L;
 
         int pmtPid = -1;
+        int audioPid = -1;
+        Set<Integer> nonAudioPids = new HashSet<>();
         long totalWritten = 0L;
         for (int pos = start; pos + 188 <= tsData.length; pos += 188) {
             if ((tsData[pos] & 0xFF) != 0x47) continue;
@@ -3090,12 +3137,18 @@ public class MediaStorePlugin extends Plugin {
                     int streamId = tsData[payloadIdx + 3] & 0xFF;
                     // MPEG/AAC audio PES streams have stream_id 0xC0..0xDF
                     if ((streamId & 0xE0) != 0xC0) {
+                        nonAudioPids.add(pid);
                         continue;
                     }
+                    audioPid = pid;
                     int pesHeaderDataLen = tsData[payloadIdx + 8] & 0xFF;
                     payloadIdx += 9 + pesHeaderDataLen;
                     if (payloadIdx >= packetEnd) continue;
                 }
+            }
+
+            if (nonAudioPids.contains(pid) || (audioPid != -1 && pid != audioPid)) {
+                continue;
             }
 
             int len = packetEnd - payloadIdx;

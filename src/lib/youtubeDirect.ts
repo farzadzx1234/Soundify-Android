@@ -163,7 +163,7 @@ interface YouTubeDirectNativePlugin {
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
-const GLOBAL_ACCESS_PERSIST_TTL_MS = 24 * 60 * 60 * 1000;
+const GLOBAL_ACCESS_PERSIST_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const GLOBAL_ACCESS_STORAGE_KEY = "soundify_global_access_v1";
 
 interface CachedGlobalAccess {
@@ -212,6 +212,16 @@ export function seedGlobalSearchAccess(allowed: boolean, userId?: string): void 
   };
   cachedGlobalAccess = entry;
   writePersistedGlobalAccess(entry);
+}
+
+export function hasPersistedGlobalAccess(): boolean {
+  if (!cachedGlobalAccess) {
+    const persisted = readPersistedGlobalAccess();
+    if (persisted) {
+      cachedGlobalAccess = persisted;
+    }
+  }
+  return Boolean(cachedGlobalAccess?.allowed);
 }
 
 export function clearGlobalAccessCache(): void {
@@ -287,7 +297,35 @@ export async function verifyGlobalSearchAccessFromServer(
     }
   }
 
-  const res = await fetchMe();
+  let res: { user: User | null };
+  try {
+    res = await fetchMe();
+  } catch (err: unknown) {
+    const status = (err as { status?: number })?.status;
+    const code = (err as { code?: string })?.code;
+    const msg = err instanceof Error ? err.message : String(err || "");
+    const isExplicitRejection =
+      status === 401 ||
+      status === 403 ||
+      status === 426 ||
+      code === "GLOBAL_SEARCH_ACCESS_REQUIRED" ||
+      code === "APP_UPDATE_REQUIRED" ||
+      msg.includes("GLOBAL_SEARCH_ACCESS_REQUIRED") ||
+      msg.includes("APP_UPDATE_REQUIRED") ||
+      /\b(?:401|403|426)\b/.test(msg);
+
+    if (isExplicitRejection) {
+      throw err;
+    }
+
+    const fallback = cachedGlobalAccess || readPersistedGlobalAccess();
+    if (fallback?.allowed) {
+      cachedGlobalAccess = fallback;
+      return true;
+    }
+    throw err;
+  }
+
   const allowed = hasGlobalSearchPrivilege(res?.user);
   const nextEntry: CachedGlobalAccess = {
     allowed,

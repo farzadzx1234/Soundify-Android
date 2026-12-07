@@ -79,7 +79,7 @@ describe("v1.1.47 playback reliability, exact-version matching & native HLS down
     expect(ytJava).toContain("!isSoundifyBackendUrl(trimmed)");
     expect(ytJava).toContain("boolean hasPathOrQueryRange = lowerReq.contains(\"/range/\") || lowerReq.contains(\"range=\")");
     expect(ytJava).toContain("if (!isHls && !hasPathOrQueryRange)");
-    expect(ytJava).toContain("resolveWithPipedBridge(videoId)");
+    expect(ytJava).toContain("captureAudioStreamViaStealthWebView(");
     expect(ytJava.indexOf("\"IOS\"")).toBeLessThan(ytJava.indexOf("\"ANDROID_VR\""));
   });
 

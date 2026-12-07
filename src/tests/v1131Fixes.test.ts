@@ -8,7 +8,7 @@ describe("v1.1.31 Fixes: Reliable YouTube/Spotify Play & Download and Zero Pause
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/YouTubeDirectPlugin.java"),
       "utf8",
     );
-    expect(ytJava).toContain("probePlayableUrl(streamUrl, profile.userAgent, isHlsStream)");
+    expect(ytJava).toContain("probePlayableUrl(streamUrl, effectiveUa, isHlsStream)");
     expect(ytJava).toContain('"Range", "bytes=0-1023"');
     expect(ytJava).toContain("CachedStream hlsFallback = null;");
     expect(ytJava).toContain('executeYouTubeSearchRequest("MWEB"');

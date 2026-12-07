@@ -407,12 +407,19 @@ public class MediaStorePlugin extends Plugin {
                                     raf.seek(offset);
                                     URL u = new URL(currentUrl);
                                     boolean isMono = currentUrl.toLowerCase(Locale.ROOT).contains("tracks.monochrome.st");
+                                    boolean isYtMedia = currentUrl.toLowerCase(Locale.ROOT).contains("googlevideo.com") || currentUrl.toLowerCase(Locale.ROOT).contains("youtube.com");
                                     conn = (HttpURLConnection) u.openConnection();
                                     conn.setConnectTimeout(10000);
                                     conn.setReadTimeout(isMono ? 45000 : 20000);
                                     conn.setInstanceFollowRedirects(true);
                                     conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "*/*");
                                     conn.setRequestProperty("User-Agent", effectiveUa);
+                                    if (isYtMedia) {
+                                        String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(currentUrl);
+                                        if (ytCookie != null && !ytCookie.isEmpty()) {
+                                            conn.setRequestProperty("Cookie", ytCookie);
+                                        }
+                                    }
                                     long rangeEnd = totalBytes > 0L
                                         ? Math.min(offset + CHUNK_SIZE - 1L, totalBytes - 1L)
                                         : (offset + CHUNK_SIZE - 1L);
@@ -573,12 +580,19 @@ public class MediaStorePlugin extends Plugin {
                         }
                         URL u = new URL(currentUrl);
                         boolean isMono = currentUrl.toLowerCase(Locale.ROOT).contains("tracks.monochrome.st");
+                        boolean isYtMedia = currentUrl.toLowerCase(Locale.ROOT).contains("googlevideo.com") || currentUrl.toLowerCase(Locale.ROOT).contains("youtube.com");
                         conn = (HttpURLConnection) u.openConnection();
                         conn.setConnectTimeout(12000);
                         conn.setReadTimeout(isMono ? 45000 : 25000);
                         conn.setInstanceFollowRedirects(false);
                         conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "audio/*, */*");
                         conn.setRequestProperty("User-Agent", effectiveUa);
+                        if (isYtMedia) {
+                            String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(currentUrl);
+                            if (ytCookie != null && !ytCookie.isEmpty()) {
+                                conn.setRequestProperty("Cookie", ytCookie);
+                            }
+                        }
                         if (!isExternal) {
                             if (appVersion != null && !appVersion.isEmpty()) {
                                 conn.setRequestProperty("X-App-Version", appVersion);

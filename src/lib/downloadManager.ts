@@ -213,50 +213,7 @@ async function resolveProgressiveDownloadFallback(
 
   let hlsBackup: { url: string; userAgent: string; durationSec?: number } | null = null;
   try {
-    // 1. Check Monochrome Lossless direct progressive FLAC mirror first (instant download, no YouTube bot check)
-    const monoList = (await searchMonochromeDirect(query, 6).catch(() => null)) || [];
-    const monoMatched: Track[] = [];
-    for (const m of monoList) {
-      if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
-      if (
-        isMatchingExternalFallback(
-          targetTitleForMatch,
-          targetArtistForMatch,
-          m.title,
-          m.artistName,
-          track.durationSec,
-          m.durationSec,
-        )
-      ) {
-        monoMatched.push(m);
-      }
-    }
-    if (monoMatched.length === 0 && isCrossScriptTarget) {
-      for (const m of monoList) {
-        if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
-        if (
-          track.durationSec > 20 &&
-          m.durationSec > 20 &&
-          Math.abs(track.durationSec - m.durationSec) > 25
-        ) {
-          continue;
-        }
-        if (m.durationSec <= 0 || (m.durationSec >= 35 && m.durationSec <= 600)) {
-          monoMatched.push(m);
-        }
-      }
-    }
-    monoMatched.sort((a, b) => scoreFallbackCandidate(b) - scoreFallbackCandidate(a));
-    for (const m of monoMatched.slice(0, 2)) {
-      if (m.audioUrl && isProgressiveDownloadableAudio(m.audioUrl, "audio/flac")) {
-        return {
-          url: m.audioUrl,
-          userAgent: "",
-          durationSec: m.durationSec || track.durationSec,
-        };
-      }
-    }
-
+    // 1. Check fast-start YouTube progressive/HLS mirrors first
     const candidates = (await searchYouTubeDirect(query, 8)) || [];
     const ordered: Track[] = [];
     const seen = new Set<string>();
@@ -317,7 +274,8 @@ async function resolveProgressiveDownloadFallback(
         };
       }
     }
-    // Try SoundCloud (progressive preferred, native-downloadable HLS accepted when matched).
+
+    // 2. Try SoundCloud (progressive preferred, native-downloadable HLS accepted when matched).
     const scRawCandidates = (await searchSoundCloudDirect(query, 8).catch(() => null)) || [];
     const scMatched: Track[] = [];
     for (const sc of scRawCandidates) {
@@ -367,6 +325,50 @@ async function resolveProgressiveDownloadFallback(
           url: directSc.url,
           userAgent: directSc.userAgent || "",
           durationSec: directSc.durationSec || sc.durationSec,
+        };
+      }
+    }
+
+    // 3. Check Monochrome Lossless direct progressive FLAC mirror as lossless backup
+    const monoList = (await searchMonochromeDirect(query, 6).catch(() => null)) || [];
+    const monoMatched: Track[] = [];
+    for (const m of monoList) {
+      if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
+      if (
+        isMatchingExternalFallback(
+          targetTitleForMatch,
+          targetArtistForMatch,
+          m.title,
+          m.artistName,
+          track.durationSec,
+          m.durationSec,
+        )
+      ) {
+        monoMatched.push(m);
+      }
+    }
+    if (monoMatched.length === 0 && isCrossScriptTarget) {
+      for (const m of monoList) {
+        if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
+        if (
+          track.durationSec > 20 &&
+          m.durationSec > 20 &&
+          Math.abs(track.durationSec - m.durationSec) > 25
+        ) {
+          continue;
+        }
+        if (m.durationSec <= 0 || (m.durationSec >= 35 && m.durationSec <= 600)) {
+          monoMatched.push(m);
+        }
+      }
+    }
+    monoMatched.sort((a, b) => scoreFallbackCandidate(b) - scoreFallbackCandidate(a));
+    for (const m of monoMatched.slice(0, 2)) {
+      if (m.audioUrl && isProgressiveDownloadableAudio(m.audioUrl, "audio/flac")) {
+        return {
+          url: m.audioUrl,
+          userAgent: "",
+          durationSec: m.durationSec || track.durationSec,
         };
       }
     }
@@ -1420,8 +1422,12 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         throw new DOMException("Download cancelled", "AbortError");
       }
 
-      // Priority 6: Last-resort short-timeout backend refresh + proxy stream
-      if (!nativeRes && (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))) {
+      // Priority 6: Backend refresh + proxy stream strictly disabled on Android native direct engine
+      if (
+        !(isAndroidNative() || isYouTubeDirectAvailable()) &&
+        !nativeRes &&
+        (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external"))
+      ) {
         try {
           const { title: refT, artist: refA } = extractCleanTitleAndArtist(trackToSave.title, trackToSave.artistName);
           const refreshRes = await Promise.race([
@@ -1563,7 +1569,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         isExternalTrack(workingTrack) ||
         rawAudioUrl.includes("/api/stream/external");
 
-      if (isExternal) {
+      if (isExternal && !(isAndroidNative() || isYouTubeDirectAvailable())) {
         try {
           const refreshRes = await api.refreshStreamUrl(workingTrack.id, workingTrack.pageUrl || rawAudioUrl);
           if (refreshRes && refreshRes.ok && refreshRes.audioUrl) {

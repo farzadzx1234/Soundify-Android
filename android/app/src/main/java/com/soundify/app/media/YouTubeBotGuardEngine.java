@@ -1,0 +1,1013 @@
+package com.soundify.app.media;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Self-contained on-device Chromium BotGuard poToken minter & stealth media interceptor.
+ *
+ * Uses the device's real Chromium WebView engine + V8 BotGuard VM to mint authentic Proof-of-Origin
+ * tokens (poToken) bound to the user's real WebView User-Agent and session, plus a fallback stealth
+ * Chromium audio capture path when InnerTube endpoints face aggressive IP bot checks.
+ */
+public final class YouTubeBotGuardEngine {
+
+    private static final String JS_INTERFACE = "PoTokenBridge";
+    private static final String BOTGUARD_REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
+    private static final String BOTGUARD_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
+    private static final String BOTGUARD_WATCH_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&app=desktop";
+    private static final String CONSENT_COOKIE = "SOCS=CAI";
+    private static final int DEFAULT_STS = 20788;
+
+    private static final long TOKEN_CACHE_TTL_MS = 20L * 60L * 1000L;
+    private static final long MINTER_INIT_TIMEOUT_MS = 15_000L;
+    private static final long MINTER_GENERATE_TIMEOUT_MS = 4_000L;
+    private static final long EXPIRY_MARGIN_MS = 600_000L;
+
+    private static final ExecutorService ENGINE_EXECUTOR = Executors.newCachedThreadPool();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Object INIT_LOCK = new Object();
+
+    private static final Pattern TRUSTED_TH_PATH_PATTERN =
+        Pattern.compile("^/js/th/[A-Za-z0-9_-]{20,256}\\.js$");
+    private static final Pattern VISITOR_DATA_PATTERN =
+        Pattern.compile("\"VISITOR_DATA\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern EVENT_ID_PATTERN =
+        Pattern.compile("\"EVENT_ID\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern STS_PATTERN =
+        Pattern.compile("\"STS\"\\s*:\\s*(\\d+)");
+
+    private static volatile String cachedWebViewUserAgent =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    private static volatile String cachedVisitorData = "";
+    private static volatile int cachedSts = DEFAULT_STS;
+    private static volatile MinterInstance activeMinter = null;
+    private static final AtomicBoolean PREWARM_STARTED = new AtomicBoolean(false);
+
+    private static final class CachedPoToken {
+        final String token;
+        final long expiresAtMs;
+
+        CachedPoToken(String token, long expiresAtMs) {
+            this.token = token;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
+
+    private static final ConcurrentHashMap<String, CachedPoToken> PO_TOKEN_CACHE = new ConcurrentHashMap<>();
+
+    public static final class CapturedAudioResult {
+        public final String url;
+        public final String mimeType;
+        public final long contentLength;
+        public final String userAgent;
+        public final String cookie;
+
+        CapturedAudioResult(String url, String mimeType, long contentLength, String userAgent, String cookie) {
+            this.url = url;
+            this.mimeType = mimeType;
+            this.contentLength = contentLength;
+            this.userAgent = userAgent;
+            this.cookie = cookie;
+        }
+    }
+
+    private static final String BOTGUARD_BOOTSTRAP_HTML =
+        "<!DOCTYPE html><html lang=\"en\"><head><title></title><script>\n"
+            + "var bgVmFunctions = null;\n"
+            + "var poTokenMinter = null;\n"
+            + "function loadBotGuard(challengeData) {\n"
+            + "  var bgVm = window[challengeData.globalName];\n"
+            + "  bgVmFunctions = null;\n"
+            + "  if (!bgVm || !bgVm.a) throw new Error('BotGuard VM unavailable');\n"
+            + "  var vmLoad = bgVm.a(challengeData.program, function(asyncSnapshotFunction, shutdownFunction, passEventFunction, checkCameraFunction) {\n"
+            + "    bgVmFunctions = { asyncSnapshotFunction: asyncSnapshotFunction };\n"
+            + "  }, true, undefined, function() {}, [[], []], undefined, false,\n"
+            + "      [function() {}, function() {}, function() {}, function() {}, function() {}]);\n"
+            + "  return Promise.resolve(vmLoad).then(function() {\n"
+            + "    return new Promise(function(resolve, reject) {\n"
+            + "      var attempts = 0;\n"
+            + "      var interval = setInterval(function() {\n"
+            + "        if (bgVmFunctions && bgVmFunctions.asyncSnapshotFunction) {\n"
+            + "          clearInterval(interval);\n"
+            + "          resolve(bgVmFunctions);\n"
+            + "        } else if (++attempts >= 10000) {\n"
+            + "          clearInterval(interval);\n"
+            + "          reject(new Error('BotGuard snapshot timeout'));\n"
+            + "        }\n"
+            + "      }, 1);\n"
+            + "    });\n"
+            + "  });\n"
+            + "}\n"
+            + "function snapshot(vmFunctions, webPoSignalOutput) {\n"
+            + "  return new Promise(function(resolve, reject) {\n"
+            + "    try {\n"
+            + "      vmFunctions.asyncSnapshotFunction(function(response) { resolve(response); }, [\n"
+            + "        undefined, undefined, webPoSignalOutput, undefined\n"
+            + "      ]);\n"
+            + "    } catch (e) { reject(e); }\n"
+            + "  });\n"
+            + "}\n"
+            + "function runBotGuard(challengeData) {\n"
+            + "  var interpreter = challengeData.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue;\n"
+            + "  if (!interpreter) throw new Error('BotGuard interpreter missing');\n"
+            + "  new Function(interpreter)();\n"
+            + "  var webPoSignalOutput = [];\n"
+            + "  return loadBotGuard({ globalName: challengeData.globalName, program: challengeData.program })\n"
+            + "    .then(function(vmFunctions) { return snapshot(vmFunctions, webPoSignalOutput); })\n"
+            + "    .then(function(botguardResponse) { return { webPoSignalOutput: webPoSignalOutput, botguardResponse: botguardResponse }; });\n"
+            + "}\n"
+            + "async function createPoTokenMinter(webPoSignalOutput, integrityToken) {\n"
+            + "  var getMinter = webPoSignalOutput[0];\n"
+            + "  if (typeof getMinter !== 'function') throw new Error('BotGuard minter factory unavailable');\n"
+            + "  poTokenMinter = await getMinter(integrityToken);\n"
+            + "  if (typeof poTokenMinter !== 'function') throw new Error('BotGuard minter unavailable');\n"
+            + "}\n"
+            + "async function obtainPoToken(identifier) {\n"
+            + "  if (!poTokenMinter) throw new Error('BotGuard minter not initialized');\n"
+            + "  var result = await poTokenMinter(identifier);\n"
+            + "  if (!(result instanceof Uint8Array)) throw new Error('Invalid poToken bytes');\n"
+            + "  return result;\n"
+            + "}\n"
+            + "</script></head><body></body></html>";
+
+    private YouTubeBotGuardEngine() {}
+
+    public static String getWebViewUserAgent() {
+        return cachedWebViewUserAgent;
+    }
+
+    public static String getCachedVisitorData() {
+        return cachedVisitorData;
+    }
+
+    public static int getCachedSts() {
+        return cachedSts > 0 ? cachedSts : DEFAULT_STS;
+    }
+
+    public static String getCookieForUrl(String url) {
+        String base = CONSENT_COOKIE;
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (cm != null && url != null && !url.isEmpty()) {
+                String c = cm.getCookie(url);
+                if (c != null && !c.trim().isEmpty()) {
+                    if (!c.contains("SOCS=")) {
+                        return c.trim() + "; " + CONSENT_COOKIE;
+                    }
+                    return c.trim();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return base;
+    }
+
+    public static void prewarmAsync(final Context ctx) {
+        if (ctx == null) return;
+        if (!PREWARM_STARTED.compareAndSet(false, true)) return;
+        final Context appCtx = ctx.getApplicationContext();
+        MAIN_HANDLER.postDelayed(() -> ENGINE_EXECUTOR.execute(() -> {
+            try {
+                ensureMinterReady(appCtx);
+            } catch (Throwable ignored) {}
+        }), 1800L);
+    }
+
+    public static String mintPoTokenIfWarm(Context ctx, String identifier) {
+        if (identifier == null || identifier.trim().isEmpty()) return "";
+        String key = identifier.trim();
+        CachedPoToken cached = PO_TOKEN_CACHE.get(key);
+        long now = System.currentTimeMillis();
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.token;
+        }
+        MinterInstance m = activeMinter;
+        if (m == null || !m.isUsable()) {
+            // Trigger background warm-up without stalling the fast API race
+            if (ctx != null) {
+                final Context appCtx = ctx.getApplicationContext();
+                ENGINE_EXECUTOR.execute(() -> {
+                    try {
+                        ensureMinterReady(appCtx);
+                    } catch (Throwable ignored) {}
+                });
+            }
+            return "";
+        }
+        try {
+            String tok = m.generate(key, 1200L);
+            if (tok != null && !tok.isEmpty()) {
+                cacheToken(key, tok);
+                return tok;
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    public static String mintPoToken(Context ctx, String identifier) {
+        if (ctx == null || identifier == null || identifier.trim().isEmpty()) return "";
+        String key = identifier.trim();
+        CachedPoToken cached = PO_TOKEN_CACHE.get(key);
+        long now = System.currentTimeMillis();
+        if (cached != null && now < cached.expiresAtMs) {
+            return cached.token;
+        }
+        try {
+            MinterInstance minter = ensureMinterReady(ctx.getApplicationContext());
+            if (minter != null && minter.isUsable()) {
+                String tok = minter.generate(key, MINTER_GENERATE_TIMEOUT_MS);
+                if (tok != null && !tok.isEmpty()) {
+                    cacheToken(key, tok);
+                    return tok;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static void cacheToken(String key, String token) {
+        if (PO_TOKEN_CACHE.size() > 256) {
+            long now = System.currentTimeMillis();
+            for (Iterator<Map.Entry<String, CachedPoToken>> it = PO_TOKEN_CACHE.entrySet().iterator(); it.hasNext();) {
+                if (now >= it.next().getValue().expiresAtMs) {
+                    it.remove();
+                }
+            }
+            if (PO_TOKEN_CACHE.size() > 256) PO_TOKEN_CACHE.clear();
+        }
+        PO_TOKEN_CACHE.put(key, new CachedPoToken(token, System.currentTimeMillis() + TOKEN_CACHE_TTL_MS));
+    }
+
+    private static MinterInstance ensureMinterReady(Context ctx) {
+        MinterInstance current = activeMinter;
+        if (current != null && current.isUsable()) {
+            return current;
+        }
+        synchronized (INIT_LOCK) {
+            current = activeMinter;
+            if (current != null && current.isUsable()) {
+                return current;
+            }
+            if (current != null) {
+                current.close();
+                activeMinter = null;
+            }
+            MinterInstance created = MinterInstance.createSync(ctx);
+            if (created != null && created.isUsable()) {
+                activeMinter = created;
+                return created;
+            }
+            if (created != null) {
+                created.close();
+            }
+            return null;
+        }
+    }
+
+    private static final class MinterInstance {
+        private final WebView webView;
+        private final String userAgent;
+        private final CountDownLatch readyLatch = new CountDownLatch(1);
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final AtomicBoolean dead = new AtomicBoolean(false);
+        private final AtomicBoolean ready = new AtomicBoolean(false);
+        private final AtomicLong reqSeq = new AtomicLong(0L);
+        private final ConcurrentHashMap<String, TokenWaiter> pending = new ConcurrentHashMap<>();
+        private volatile long expiresAtMs = Long.MAX_VALUE;
+
+        private static final class TokenWaiter {
+            final CountDownLatch latch = new CountDownLatch(1);
+            volatile String token = "";
+        }
+
+        @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+        private MinterInstance(Context appCtx) {
+            final AtomicReference<WebView> wvRef = new AtomicReference<>();
+            final AtomicReference<String> uaRef = new AtomicReference<>(cachedWebViewUserAgent);
+            final CountDownLatch createLatch = new CountDownLatch(1);
+
+            Runnable createTask = () -> {
+                try {
+                    WebView wv = new WebView(appCtx);
+                    WebSettings ws = wv.getSettings();
+                    ws.setJavaScriptEnabled(true);
+                    ws.setBlockNetworkLoads(true);
+                    ws.setAllowFileAccess(false);
+                    ws.setAllowContentAccess(false);
+                    ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                    ws.setJavaScriptCanOpenWindowsAutomatically(false);
+                    ws.setSupportMultipleWindows(false);
+                    String ua = ws.getUserAgentString();
+                    if (ua != null && !ua.trim().isEmpty()) {
+                        uaRef.set(ua.trim());
+                        cachedWebViewUserAgent = ua.trim();
+                    }
+                    wv.addJavascriptInterface(this, JS_INTERFACE);
+                    wv.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                            dead.set(true);
+                            readyLatch.countDown();
+                            return true;
+                        }
+                    });
+                    wvRef.set(wv);
+                } catch (Throwable ignored) {
+                    dead.set(true);
+                } finally {
+                    createLatch.countDown();
+                }
+            };
+
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                createTask.run();
+            } else {
+                MAIN_HANDLER.post(createTask);
+                try {
+                    createLatch.await(3000L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            this.webView = wvRef.get();
+            this.userAgent = uaRef.get();
+        }
+
+        static MinterInstance createSync(Context appCtx) {
+            MinterInstance inst = new MinterInstance(appCtx);
+            if (inst.webView == null || inst.dead.get()) {
+                return null;
+            }
+            inst.startBootstrap();
+            try {
+                inst.readyLatch.await(MINTER_INIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return inst.isUsable() ? inst : null;
+        }
+
+        private void startBootstrap() {
+            String html = BOTGUARD_BOOTSTRAP_HTML.replaceFirst(
+                "</script>",
+                "\n" + JS_INTERFACE + ".onPageReady();</script>"
+            );
+            MAIN_HANDLER.post(() -> {
+                if (closed.get() || dead.get()) return;
+                try {
+                    webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null);
+                } catch (Throwable ignored) {
+                    dead.set(true);
+                    readyLatch.countDown();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onPageReady() {
+            ENGINE_EXECUTOR.execute(() -> {
+                try {
+                    String watchHtml = httpGetText(BOTGUARD_WATCH_URL, userAgent, CONSENT_COOKIE, 5500, 7500);
+                    extractPageMetadata(watchHtml);
+                    String rawChallenge = extractAttestationChallenge(watchHtml);
+                    String eventId = extractRegexGroup(EVENT_ID_PATTERN, watchHtml);
+                    if (rawChallenge == null || eventId == null || eventId.isEmpty()) {
+                        readyLatch.countDown();
+                        return;
+                    }
+                    JSONObject root = new JSONObject(rawChallenge);
+                    JSONObject bgChallenge = root.optJSONObject("bgChallenge");
+                    if (bgChallenge == null) {
+                        readyLatch.countDown();
+                        return;
+                    }
+                    JSONObject interpUrlObj = bgChallenge.optJSONObject("interpreterUrl");
+                    String rawInterpUrl = interpUrlObj != null
+                        ? interpUrlObj.optString("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue", "")
+                        : "";
+                    String trustedInterpUrl = validateTrustedInterpreterUrl(rawInterpUrl);
+                    if (trustedInterpUrl == null) {
+                        readyLatch.countDown();
+                        return;
+                    }
+                    String interpreterJs = httpGetText(trustedInterpUrl, userAgent, null, 5000, 6500);
+                    JSONObject challengePayload = new JSONObject();
+                    JSONObject jsWrap = new JSONObject();
+                    jsWrap.put("privateDoNotAccessOrElseSafeScriptWrappedValue", interpreterJs);
+                    jsWrap.put("privateDoNotAccessOrElseTrustedResourceUrlWrappedValue", trustedInterpUrl);
+                    challengePayload.put("interpreterJavascript", jsWrap);
+                    challengePayload.put("interpreterHash", bgChallenge.get("interpreterHash"));
+                    challengePayload.put("program", bgChallenge.get("program"));
+                    challengePayload.put("globalName", bgChallenge.get("globalName"));
+
+                    String js =
+                        "try {"
+                            + "globalThis.yt = { config_: { EVENT_ID: " + JSONObject.quote(eventId) + " } };"
+                            + "window.yt = globalThis.yt;"
+                            + "var data = " + challengePayload.toString() + ";"
+                            + "runBotGuard(data).then(function(res) {"
+                            + "  globalThis.webPoSignalOutput = res.webPoSignalOutput;"
+                            + "  " + JS_INTERFACE + ".onBotGuardSnapshot(res.botguardResponse);"
+                            + "}).catch(function(err) { " + JS_INTERFACE + ".onInitError(String(err)); });"
+                            + "} catch (e) { " + JS_INTERFACE + ".onInitError(String(e)); }";
+                    MAIN_HANDLER.post(() -> {
+                        if (closed.get() || dead.get()) return;
+                        try {
+                            webView.evaluateJavascript(js, null);
+                        } catch (Throwable ignored) {
+                            readyLatch.countDown();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    readyLatch.countDown();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onBotGuardSnapshot(final String botguardResponse) {
+            ENGINE_EXECUTOR.execute(() -> {
+                try {
+                    if (botguardResponse == null || botguardResponse.isEmpty()) {
+                        readyLatch.countDown();
+                        return;
+                    }
+                    String payload = "[" + JSONObject.quote(BOTGUARD_REQUEST_KEY) + "," + JSONObject.quote(botguardResponse) + "]";
+                    String resp = httpPostRaw(
+                        "https://www.youtube.com/api/jnn/v1/GenerateIT",
+                        payload,
+                        "application/json+protobuf",
+                        userAgent,
+                        BOTGUARD_API_KEY,
+                        5000,
+                        6000
+                    );
+                    JSONArray arr = new JSONArray(resp);
+                    if (arr.length() < 2) {
+                        readyLatch.countDown();
+                        return;
+                    }
+                    String tokenB64 = arr.getString(0);
+                    long lifetimeSec = arr.optLong(1, 3600L);
+                    String tokenUint8Js = base64ToUint8Js(tokenB64);
+                    long computedExpiry = System.currentTimeMillis() + Math.max(60_000L, (lifetimeSec * 1000L) - EXPIRY_MARGIN_MS);
+                    this.expiresAtMs = computedExpiry;
+
+                    String js =
+                        "try {"
+                            + "globalThis.integrityToken = " + tokenUint8Js + ";"
+                            + "createPoTokenMinter(globalThis.webPoSignalOutput, globalThis.integrityToken).then(function() {"
+                            + "  " + JS_INTERFACE + ".onMinterReady();"
+                            + "}).catch(function(err) { " + JS_INTERFACE + ".onInitError(String(err)); });"
+                            + "} catch (e) { " + JS_INTERFACE + ".onInitError(String(e)); }";
+                    MAIN_HANDLER.post(() -> {
+                        if (closed.get() || dead.get()) return;
+                        try {
+                            webView.evaluateJavascript(js, null);
+                        } catch (Throwable ignored) {
+                            readyLatch.countDown();
+                        }
+                    });
+                } catch (Throwable ignored) {
+                    readyLatch.countDown();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onMinterReady() {
+            ready.set(true);
+            readyLatch.countDown();
+        }
+
+        @JavascriptInterface
+        public void onInitError(String err) {
+            readyLatch.countDown();
+        }
+
+        boolean isUsable() {
+            return !closed.get() && !dead.get() && ready.get() && System.currentTimeMillis() < expiresAtMs;
+        }
+
+        String generate(String identifier, long timeoutMs) {
+            if (!isUsable()) return "";
+            final String key = String.valueOf(reqSeq.incrementAndGet());
+            final TokenWaiter waiter = new TokenWaiter();
+            pending.put(key, waiter);
+            final String u8Arg = stringToUint8Js(identifier);
+            final String js =
+                "(function(){try{obtainPoToken(" + u8Arg + ").then(function(tok){"
+                    + JS_INTERFACE + ".onTokenBytes(" + JSONObject.quote(key) + ", Array.prototype.join.call(tok, ','));"
+                    + "}).catch(function(e){" + JS_INTERFACE + ".onTokenFail(" + JSONObject.quote(key) + ");});"
+                    + "}catch(e){" + JS_INTERFACE + ".onTokenFail(" + JSONObject.quote(key) + ");}})();";
+            MAIN_HANDLER.post(() -> {
+                if (closed.get() || dead.get()) {
+                    waiter.latch.countDown();
+                    return;
+                }
+                try {
+                    webView.evaluateJavascript(js, null);
+                } catch (Throwable ignored) {
+                    waiter.latch.countDown();
+                }
+            });
+            try {
+                waiter.latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pending.remove(key);
+            }
+            return waiter.token != null ? waiter.token : "";
+        }
+
+        @JavascriptInterface
+        public void onTokenBytes(String reqKey, String csvBytes) {
+            TokenWaiter waiter = pending.remove(reqKey);
+            if (waiter == null) return;
+            try {
+                if (csvBytes != null && !csvBytes.isEmpty()) {
+                    String[] parts = csvBytes.split(",");
+                    byte[] raw = new byte[parts.length];
+                    for (int i = 0; i < parts.length; i++) {
+                        raw[i] = (byte) (Integer.parseInt(parts[i].trim()) & 0xFF);
+                    }
+                    waiter.token = Base64.encodeToString(raw, Base64.URL_SAFE | Base64.NO_WRAP);
+                }
+            } catch (Throwable ignored) {
+                waiter.token = "";
+            } finally {
+                waiter.latch.countDown();
+            }
+        }
+
+        @JavascriptInterface
+        public void onTokenFail(String reqKey) {
+            TokenWaiter waiter = pending.remove(reqKey);
+            if (waiter != null) {
+                waiter.latch.countDown();
+            }
+        }
+
+        void close() {
+            if (!closed.compareAndSet(false, true)) return;
+            ready.set(false);
+            readyLatch.countDown();
+            MAIN_HANDLER.post(() -> {
+                try {
+                    if (webView != null) {
+                        webView.stopLoading();
+                        webView.removeJavascriptInterface(JS_INTERFACE);
+                        webView.destroy();
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
+    }
+
+    /**
+     * Real Chromium Stealth Media Interceptor.
+     * Loads the video inside an ephemeral headless WebView and intercepts the genuine browser-signed
+     * googlevideo.com audio stream URL (stripping chunk range parameters so ExoPlayer can seek cleanly).
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    public static CapturedAudioResult captureAudioStreamViaStealthWebView(
+        Context ctx,
+        final String videoId,
+        long timeoutMs
+    ) {
+        if (ctx == null || videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
+            return null;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<CapturedAudioResult> capturedRef = new AtomicReference<>();
+        final AtomicReference<WebView> webViewRef = new AtomicReference<>();
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        final long budgetMs = Math.max(2500L, Math.min(timeoutMs, 8000L));
+
+        MAIN_HANDLER.post(() -> {
+            try {
+                try {
+                    CookieManager cm = CookieManager.getInstance();
+                    cm.setAcceptCookie(true);
+                    cm.setCookie("https://www.youtube.com", CONSENT_COOKIE + "; Path=/; Secure");
+                    cm.setCookie("https://m.youtube.com", CONSENT_COOKIE + "; Path=/; Secure");
+                } catch (Throwable ignored) {}
+
+                final WebView wv = new WebView(appCtx);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setLoadsImagesAutomatically(false);
+                ws.setBlockNetworkImage(true);
+                ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                String ua = ws.getUserAgentString();
+                final String effectiveUa = (ua != null && !ua.trim().isEmpty()) ? ua.trim() : cachedWebViewUserAgent;
+                cachedWebViewUserAgent = effectiveUa;
+
+                wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        if (finished.get() || request == null || request.getUrl() == null) {
+                            return null;
+                        }
+                        String urlStr = request.getUrl().toString();
+                        String lower = urlStr.toLowerCase(Locale.ROOT);
+
+                        if (lower.contains("googlevideo.com/videoplayback")) {
+                            boolean isAudio = lower.contains("mime=audio")
+                                || lower.contains("mime%3daudio")
+                                || lower.contains("itag=140")
+                                || lower.contains("itag=141")
+                                || lower.contains("itag=139")
+                                || lower.contains("itag=251")
+                                || lower.contains("itag=250")
+                                || lower.contains("itag=249");
+                            if (isAudio) {
+                                String cleanUrl = stripRangeQueryParams(urlStr);
+                                String mime = parseAudioMimeFromUrl(cleanUrl);
+                                long clen = parseClenFromUrl(cleanUrl);
+                                String cookie = getCookieForUrl(cleanUrl);
+                                if (finished.compareAndSet(false, true)) {
+                                    capturedRef.set(new CapturedAudioResult(cleanUrl, mime, clen, effectiveUa, cookie));
+                                    latch.countDown();
+                                    MAIN_HANDLER.post(() -> {
+                                        try {
+                                            wv.stopLoading();
+                                            wv.loadUrl("about:blank");
+                                        } catch (Throwable ignored) {}
+                                    });
+                                }
+                                return new WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    new ByteArrayInputStream(new byte[0])
+                                );
+                            }
+                            if (lower.contains("mime=video") || lower.contains("mime%3dvideo")) {
+                                return new WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    new ByteArrayInputStream(new byte[0])
+                                );
+                            }
+                        }
+
+                        if (lower.contains("doubleclick.net")
+                            || lower.contains("googlesyndication.com")
+                            || lower.contains("googleadservices.com")
+                            || lower.contains("/pagead/")
+                            || lower.contains("/ptracking")
+                            || lower.contains("/api/stats/")
+                            || lower.contains("/log_event")
+                            || lower.contains("i.ytimg.com/")
+                            || lower.contains("yt3.ggpht.com/")) {
+                            return new WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                new ByteArrayInputStream(new byte[0])
+                            );
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (finished.get()) return;
+                        try {
+                            view.evaluateJavascript(
+                                "(function(){try{var v=document.querySelector('video,audio');if(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}"
+                                    + "var b=document.querySelector('.ytp-large-play-button,.ytm-play-button,button[aria-label*=\"Play\"]');if(b)b.click();}catch(e){}})();",
+                                null
+                            );
+                        } catch (Throwable ignored) {}
+                    }
+
+                    @Override
+                    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        finished.set(true);
+                        latch.countDown();
+                        return true;
+                    }
+                });
+
+                webViewRef.set(wv);
+                java.util.HashMap<String, String> headers = new java.util.HashMap<>();
+                headers.put("Referer", "https://www.youtube.com/");
+                wv.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&playsinline=1&mute=1&enablejsapi=1", headers);
+
+                MAIN_HANDLER.postDelayed(() -> {
+                    if (!finished.get()) {
+                        try {
+                            wv.loadUrl("https://m.youtube.com/watch?v=" + videoId);
+                        } catch (Throwable ignored) {}
+                    }
+                }, Math.min(2200L, budgetMs / 2L));
+            } catch (Throwable ignored) {
+                finished.set(true);
+                latch.countDown();
+            }
+        });
+
+        try {
+            latch.await(budgetMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } finally {
+            finished.set(true);
+            MAIN_HANDLER.post(() -> {
+                WebView wv = webViewRef.getAndSet(null);
+                if (wv != null) {
+                    try {
+                        wv.stopLoading();
+                        wv.loadUrl("about:blank");
+                        wv.destroy();
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+        return capturedRef.get();
+    }
+
+    static String stripRangeQueryParams(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return "";
+        String cleaned = rawUrl
+            .replaceAll("([?&])(?:range|rn|rbuf)=[^&]*", "$1")
+            .replaceAll("\\?&+", "?")
+            .replaceAll("&{2,}", "&")
+            .replaceAll("[?&]$", "");
+        return cleaned;
+    }
+
+    private static String parseAudioMimeFromUrl(String urlStr) {
+        try {
+            Uri u = Uri.parse(urlStr);
+            String m = u.getQueryParameter("mime");
+            if (m != null && !m.trim().isEmpty()) {
+                return m.trim();
+            }
+        } catch (Throwable ignored) {}
+        if (urlStr.contains("itag=251") || urlStr.contains("itag=250") || urlStr.contains("itag=249")) {
+            return "audio/webm";
+        }
+        return "audio/mp4";
+    }
+
+    private static long parseClenFromUrl(String urlStr) {
+        try {
+            Uri u = Uri.parse(urlStr);
+            String c = u.getQueryParameter("clen");
+            if (c != null && !c.trim().isEmpty()) {
+                return Long.parseLong(c.trim());
+            }
+        } catch (Throwable ignored) {}
+        return 0L;
+    }
+
+    private static void extractPageMetadata(String html) {
+        if (html == null || html.isEmpty()) return;
+        String vd = extractRegexGroup(VISITOR_DATA_PATTERN, html);
+        if (vd != null && !vd.isEmpty()) {
+            cachedVisitorData = vd;
+        }
+        String sts = extractRegexGroup(STS_PATTERN, html);
+        if (sts != null && !sts.isEmpty()) {
+            try {
+                int parsed = Integer.parseInt(sts.trim());
+                if (parsed > 10000) cachedSts = parsed;
+            } catch (NumberFormatException ignored) {}
+        }
+    }
+
+    private static String extractRegexGroup(Pattern p, String input) {
+        if (input == null) return null;
+        Matcher m = p.matcher(input);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String extractAttestationChallenge(String html) {
+        if (html == null || html.isEmpty()) return null;
+        int idx = html.indexOf("ytAtN");
+        if (idx < 0) idx = html.indexOf("ytAtR");
+        if (idx >= 0) {
+            int braceStart = html.indexOf('{', idx);
+            if (braceStart >= 0) {
+                String obj = extractBalancedJsonObject(html, braceStart);
+                if (obj != null && obj.contains("bgChallenge")) {
+                    try {
+                        JSONObject parsed = new JSONObject(obj);
+                        JSONObject bg = parsed.optJSONObject("bgChallenge");
+                        if (bg != null) {
+                            JSONObject wrapper = new JSONObject();
+                            wrapper.put("bgChallenge", bg);
+                            return wrapper.toString();
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        int bgKeyIdx = html.indexOf("\"bgChallenge\"");
+        if (bgKeyIdx >= 0) {
+            int braceStart = html.indexOf('{', bgKeyIdx);
+            if (braceStart >= 0) {
+                String bgObjStr = extractBalancedJsonObject(html, braceStart);
+                if (bgObjStr != null) {
+                    try {
+                        JSONObject bg = new JSONObject(bgObjStr);
+                        JSONObject wrapper = new JSONObject();
+                        wrapper.put("bgChallenge", bg);
+                        return wrapper.toString();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String extractBalancedJsonObject(String src, int openBracePos) {
+        if (openBracePos < 0 || openBracePos >= src.length() || src.charAt(openBracePos) != '{') return null;
+        int depth = 0;
+        boolean inQuote = false;
+        boolean escaped = false;
+        int limit = Math.min(src.length(), openBracePos + 131_072);
+        for (int i = openBracePos; i < limit; i++) {
+            char c = src.charAt(i);
+            if (inQuote) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inQuote = false;
+                }
+            } else {
+                if (c == '"') {
+                    inQuote = true;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        return src.substring(openBracePos, i + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String validateTrustedInterpreterUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty() || rawUrl.length() > 2048) return null;
+        String candidate = rawUrl.trim();
+        if (candidate.startsWith("//")) candidate = "https:" + candidate;
+        try {
+            URL u = new URL(candidate);
+            if (!"https".equalsIgnoreCase(u.getProtocol())) return null;
+            if (u.getUserInfo() != null) return null;
+            String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.ROOT) : "";
+            String path = u.getPath() != null ? u.getPath() : "";
+            if (!"www.google.com".equals(host) && !"www.gstatic.com".equals(host)) return null;
+            if ("/botguard.js".equals(path) || ("www.google.com".equals(host) && TRUSTED_TH_PATH_PATTERN.matcher(path).matches())) {
+                return candidate;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String stringToUint8Js(String input) {
+        byte[] bytes = input.getBytes(StandardCharsets.UTF_8);
+        StringBuilder sb = new StringBuilder("new Uint8Array([");
+        for (int i = 0; i < Math.min(bytes.length, 1024); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(bytes[i] & 0xFF);
+        }
+        sb.append("])");
+        return sb.toString();
+    }
+
+    private static String base64ToUint8Js(String b64) throws Exception {
+        String normalized = b64.replace('+', '-').replace('/', '_').replace('.', '=');
+        byte[] bytes = Base64.decode(normalized, Base64.URL_SAFE);
+        StringBuilder sb = new StringBuilder("new Uint8Array([");
+        for (int i = 0; i < bytes.length; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(bytes[i] & 0xFF);
+        }
+        sb.append("])");
+        return sb.toString();
+    }
+
+    private static String httpGetText(String endpoint, String userAgent, String cookie, int connTimeout, int readTimeout) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(connTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setInstanceFollowRedirects(true);
+            if (userAgent != null && !userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) throw new Exception("HTTP_" + status);
+            try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    baos.write(buf, 0, n);
+                    if (baos.size() > 6 * 1024 * 1024) break;
+                }
+                return baos.toString(StandardCharsets.UTF_8.name());
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String httpPostRaw(
+        String endpoint,
+        String body,
+        String contentType,
+        String userAgent,
+        String googApiKey,
+        int connTimeout,
+        int readTimeout
+    ) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(connTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setRequestProperty("Content-Type", contentType);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", userAgent);
+            if (googApiKey != null && !googApiKey.isEmpty()) {
+                conn.setRequestProperty("x-goog-api-key", googApiKey);
+                conn.setRequestProperty("x-user-agent", "grpc-web-javascript/0.1");
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bytes.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bytes);
+                os.flush();
+            }
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) throw new Exception("HTTP_" + status);
+            try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    baos.write(buf, 0, n);
+                    if (baos.size() > 1024 * 1024) break;
+                }
+                return baos.toString(StandardCharsets.UTF_8.name());
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+}

@@ -666,7 +666,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
       const ytList = ytSettled.status === "fulfilled" && ytSettled.value ? ytSettled.value : [];
       candidates = [...monoList, ...scList, ...ytList];
     }
-    if (candidates.length === 0) {
+    if (!hasDirectEngine && candidates.length === 0) {
       const searchRes = await api.searchExternal(query, "youtube", 10);
       if (searchRes.results && searchRes.results.length > 0) {
         candidates = searchRes.results;
@@ -678,7 +678,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
         candidates = scDirect;
       }
     }
-    if (candidates.length === 0) {
+    if (!hasDirectEngine && candidates.length === 0) {
       const directFallback = await api.searchExternal(query, "direct", 6).catch(() => null);
       if (directFallback?.results && directFallback.results.length > 0) {
         candidates = directFallback.results;
@@ -760,33 +760,21 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
       let bestMatch: Track | undefined = rankedCandidates[0];
       if (isYouTubeDirectAvailable() && rankedCandidates.length > 0) {
         let verifiedMatch: Track | undefined;
-        // 1. Prefer verified direct Monochrome Lossless candidates immediately without slow YouTube probing
-        const monoMatch = rankedCandidates.find(
-          (cand) =>
-            cand.audioUrl &&
-            cand.audioUrl.includes("tracks.monochrome.st/track/") &&
-            !hasMismatchedVersionQualifier(effectiveTitle, cand.title),
-        );
-        if (monoMatch) {
-          verifiedMatch = monoMatch;
-        }
-        // 2. Otherwise probe top YouTube candidates first
-        if (!verifiedMatch) {
-          for (const cand of rankedCandidates.slice(0, 3)) {
-            const candYtId = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
-            if (candYtId) {
-              const probed = await resolveYouTubeStreamDirect(candYtId).catch(() => null);
-              if (probed?.url) {
-                verifiedMatch = {
-                  ...cand,
-                  durationSec: probed.durationSec > 0 ? probed.durationSec : cand.durationSec,
-                };
-                break;
-              }
+        // 1. Fast-start YouTube probes first (<1s TTFB with BotGuard + PoToken)
+        for (const cand of rankedCandidates.slice(0, 3)) {
+          const candYtId = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+          if (candYtId) {
+            const probed = await resolveYouTubeStreamDirect(candYtId).catch(() => null);
+            if (probed?.url) {
+              verifiedMatch = {
+                ...cand,
+                durationSec: probed.durationSec > 0 ? probed.durationSec : cand.durationSec,
+              };
+              break;
             }
           }
         }
-        // 3. Fall back to matched SoundCloud candidate if neither Monochrome nor YouTube resolved
+        // 2. Fall back to matched SoundCloud candidate if YouTube didn't resolve cleanly
         if (!verifiedMatch) {
           const matchedSc = rankedCandidates.find(
             (cand) => cand.source === "soundcloud" && !hasMismatchedVersionQualifier(effectiveTitle, cand.title),
@@ -819,6 +807,18 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
                   );
               }
             } catch {}
+          }
+        }
+        // 3. Fall back to Monochrome Lossless ONLY as backup (avoids 6-13s cold-miss delay on initial play)
+        if (!verifiedMatch) {
+          const monoMatch = rankedCandidates.find(
+            (cand) =>
+              cand.audioUrl &&
+              cand.audioUrl.includes("tracks.monochrome.st/track/") &&
+              !hasMismatchedVersionQualifier(effectiveTitle, cand.title),
+          );
+          if (monoMatch) {
+            verifiedMatch = monoMatch;
           }
         }
         if (verifiedMatch) {

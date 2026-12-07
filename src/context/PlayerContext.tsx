@@ -461,7 +461,7 @@ function pickCrossScriptMirrorCandidates<
         if (
           typeof targetDurationSec === "number" &&
           targetDurationSec > 20 &&
-          Math.abs(targetDurationSec - cand.durationSec) > 15
+          Math.abs(targetDurationSec - cand.durationSec) > 12
         ) {
           return false;
         }
@@ -534,18 +534,11 @@ async function resolveDirectMirrorOnDevice(
 
     let matchedMono = monoList
       .filter((cand) => Boolean(cand.audioUrl && cand.audioUrl.startsWith("http")))
-      .map((cand) => {
-        let sc = scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript);
-        if (
-          sc >= 120 &&
-          !MIRROR_NOISE_RE.test(cand.title || "") &&
-          (track.durationSec <= 20 || Math.abs(track.durationSec - cand.durationSec) <= 8)
-        ) {
-          sc += 35;
-        }
-        return { cand, score: sc };
-      })
-      .filter((entry) => entry.score >= 77)
+      .map((cand) => ({
+        cand,
+        score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript),
+      }))
+      .filter((entry) => entry.score >= 85)
       .sort((a, b) => b.score - a.score);
 
     if (matchedMono.length === 0) {
@@ -583,7 +576,7 @@ async function resolveDirectMirrorOnDevice(
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "soundcloud", hasPersianScript),
       }))
-      .filter((entry) => entry.score >= 77)
+      .filter((entry) => entry.score >= 85)
       .sort((a, b) => b.score - a.score);
 
     if (matchedSc.length === 0 && hasPersianScript) {
@@ -633,7 +626,7 @@ async function resolveDirectMirrorOnDevice(
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "youtube", hasPersianScript),
       }))
-      .filter((entry) => entry.score >= 77)
+      .filter((entry) => entry.score >= 85)
       .sort((a, b) => b.score - a.score);
 
     if (matchedYt.length === 0 && hasPersianScript) {
@@ -673,7 +666,7 @@ async function resolveDirectMirrorOnDevice(
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript),
       }))
-      .filter((entry) => entry.score >= 77)
+      .filter((entry) => entry.score >= 85)
       .sort((a, b) => b.score - a.score);
 
     let orderedDirect = scoredDirect;
@@ -717,51 +710,85 @@ async function resolveDirectMirrorOnDevice(
     hasPersianScript || isLikelyPersianLatin
       ? tryResolveDirectPortalsPipeline().catch(() => null)
       : Promise.resolve(null);
-  const pipelines: Array<Promise<MirrorMatch | null>> =
-    hasPersianScript || isLikelyPersianLatin
-      ? [monoPromise, ytPromise, scPromise, dpPromise]
-      : [monoPromise, ytPromise, scPromise];
+  const includeDirectPortals = hasPersianScript || isLikelyPersianLatin;
+  const fastPipelines: Array<Promise<MirrorMatch | null>> = includeDirectPortals
+    ? [ytPromise, scPromise, dpPromise]
+    : [ytPromise, scPromise];
 
   return await new Promise<MirrorMatch | null>((resolve) => {
-    let remaining = pipelines.length;
+    const startedAt = Date.now();
+    let fastRemaining = fastPipelines.length;
     let settled = false;
-    let bestCandidate: MirrorMatch | null = null;
+    let bestFastCandidate: MirrorMatch | null = null;
+    let bestMonoBackup: MirrorMatch | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    let fastTierWaitTimer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (choice: MirrorMatch | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadlineTimer);
       if (graceTimer) clearTimeout(graceTimer);
+      if (fastTierWaitTimer) clearTimeout(fastTierWaitTimer);
       resolve(choice);
     };
 
     const deadlineTimer = setTimeout(() => {
-      finish(bestCandidate);
-    }, 8500);
+      finish(bestFastCandidate || bestMonoBackup);
+    }, 7500);
 
-    for (const pipeline of pipelines) {
+    fastTierWaitTimer = setTimeout(() => {
+      if (!settled && !bestFastCandidate && bestMonoBackup) {
+        finish(bestMonoBackup);
+      }
+    }, 3800);
+
+    void monoPromise.then((monoMatch) => {
+      if (settled || !monoMatch?.url) return;
+      if (!bestMonoBackup || monoMatch.score > bestMonoBackup.score) {
+        bestMonoBackup = monoMatch;
+      }
+      if (!bestFastCandidate && (fastRemaining <= 0 || Date.now() - startedAt >= 3800)) {
+        finish(bestMonoBackup);
+      }
+    });
+
+    for (const pipeline of fastPipelines) {
       void pipeline.then((match) => {
         if (settled) return;
         if (match?.url) {
-          if (!bestCandidate || match.score > bestCandidate.score) {
-            bestCandidate = match;
+          if (!bestFastCandidate || match.score > bestFastCandidate.score) {
+            bestFastCandidate = match;
           }
-          // Prefer YouTube official/high-score results immediately; Monochrome Lossless finishes fast with brief grace.
-          if (match.source === "youtube" && match.score >= 130) {
-            finish(bestCandidate);
+          // Immediate finish for high-confidence fast-start YouTube/fast mirror match
+          if (match.source === "youtube" && match.score >= 125) {
+            finish(bestFastCandidate);
             return;
           }
-          const isMonoWinner = match.url.includes("tracks.monochrome.st") && match.score >= 105;
-          if (!graceTimer && remaining > 1) {
+          if (!graceTimer && bestFastCandidate.score >= 100) {
             graceTimer = setTimeout(() => {
-              finish(bestCandidate);
-            }, isMonoWinner ? 650 : 900);
+              finish(bestFastCandidate || bestMonoBackup);
+            }, 450);
+          } else if (!graceTimer && fastRemaining > 1) {
+            graceTimer = setTimeout(() => {
+              finish(bestFastCandidate || bestMonoBackup);
+            }, 650);
           }
         }
-        remaining -= 1;
-        if (remaining <= 0) {
-          finish(bestCandidate);
+        fastRemaining -= 1;
+        if (fastRemaining <= 0) {
+          if (bestFastCandidate) {
+            finish(bestFastCandidate);
+          } else if (bestMonoBackup) {
+            finish(bestMonoBackup);
+          } else {
+            // Wait up to fastTierWaitTimer/deadlineTimer for Monochrome backup if still in flight
+            void monoPromise.then(() => {
+              if (!settled) {
+                finish(bestMonoBackup);
+              }
+            });
+          }
         }
       });
     }
@@ -3551,27 +3578,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (!directAudioSource && directAllowed) {
-            // Try server-side exact track refresh before searching alternate mirrors or proxying via backend.
-            try {
-              const exactRefreshed = await api
-                .refreshStreamUrl(
-                  trackToPlay.id,
-                  canonical || trackToPlay.pageUrl || trackToPlay.id,
-                  trackTitleParam,
-                  trackArtistParam,
-                )
-                .catch(() => null);
-              if (isStalePlay()) return;
-              if (exactRefreshed?.ok && (exactRefreshed.streamUrl || exactRefreshed.audioUrl)) {
-                const candidateDirect =
-                  exactRefreshed.streamUrl && !exactRefreshed.streamUrl.includes("googlevideo.com")
-                    ? exactRefreshed.streamUrl
-                    : resolveMediaUrl(exactRefreshed.audioUrl || exactRefreshed.streamUrl || "");
-                if (candidateDirect && (candidateDirect.startsWith("http://") || candidateDirect.startsWith("https://"))) {
-                  directAudioSource = stripFastStartParam(candidateDirect);
+            // Only use server-side refresh when native on-device direct engine is unavailable
+            if (!useDirectMobileEngine) {
+              try {
+                const exactRefreshed = await api
+                  .refreshStreamUrl(
+                    trackToPlay.id,
+                    canonical || trackToPlay.pageUrl || trackToPlay.id,
+                    trackTitleParam,
+                    trackArtistParam,
+                  )
+                  .catch(() => null);
+                if (isStalePlay()) return;
+                if (exactRefreshed?.ok && (exactRefreshed.streamUrl || exactRefreshed.audioUrl)) {
+                  const candidateDirect =
+                    exactRefreshed.streamUrl && !exactRefreshed.streamUrl.includes("googlevideo.com")
+                      ? exactRefreshed.streamUrl
+                      : resolveMediaUrl(exactRefreshed.audioUrl || exactRefreshed.streamUrl || "");
+                  if (candidateDirect && (candidateDirect.startsWith("http://") || candidateDirect.startsWith("https://"))) {
+                    directAudioSource = stripFastStartParam(candidateDirect);
+                  }
                 }
-              }
-            } catch {}
+              } catch {}
+            }
             if (!directAudioSource && ytId) {
               try {
                 const ytMirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
@@ -3597,7 +3626,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
-          if (!directAudioSource && directAllowed) {
+          if (!directAudioSource && directAllowed && !useDirectMobileEngine) {
             const serverFallbackUrl = stripFastStartParam(resolveMediaUrl(resolvedAudio));
             if (
               serverFallbackUrl &&
@@ -3676,7 +3705,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               ) {
                 void prefetchExternalStreamDirect({ soundcloudUrl: nextCanonical });
               } else if (offset === 1 && (nextTrack.source === "spotify" || nextTrack.source === "apple" || nextTrack.source === "deezer")) {
-                void resolveDirectMirrorOnDevice(nextTrack).catch(() => {});
+                void resolveDirectMirrorOnDevice(nextTrack)
+                  .then((m) => {
+                    if (m?.url && m.url.includes("tracks.monochrome.st/track/")) {
+                      void prefetchExternalStreamDirect({ monochromeUrl: m.url });
+                    }
+                  })
+                  .catch(() => {});
               }
             }
           }
@@ -6064,41 +6099,43 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   return true;
                 }
               }
-              const refreshedExact = await api.refreshStreamUrl(
-                curr.id,
-                canonical || curr.pageUrl || curr.audioUrl || curr.id,
-                cleanT || curr.title,
-                cleanA || curr.artistName,
-              );
-              if (isStaleFallback()) return false;
-              if (refreshedExact.ok && (refreshedExact.audioUrl || refreshedExact.streamUrl)) {
-                const rawRefreshed = refreshedExact.audioUrl
-                  ? `${refreshedExact.audioUrl}${refreshedExact.audioUrl.includes("?") ? "&" : "?"}_t=${Date.now()}`
-                  : refreshedExact.streamUrl;
-                const refreshedTrack: Track = {
-                  ...curr,
-                  audioUrl: rawRefreshed,
-                  pageUrl: refreshedExact.canonicalUrl || curr.pageUrl || canonical,
-                };
-                currentTrackRef.current = refreshedTrack;
-                setCurrentTrack(refreshedTrack);
-                updateTrackInQueue(refreshedTrack);
-                externalTracksCache.set(curr.id, refreshedTrack);
-                const fbSource = resolveMediaUrl(refreshedTrack.audioUrl);
-                if (
-                  isNativeAudioAvailable() &&
-                  Boolean(fbSource) &&
-                  (fbSource.startsWith("http://") || fbSource.startsWith("https://"))
-                ) {
-                  await startNativeStreamForTrack(refreshedTrack, stripFastStartParam(fbSource), resumePosSec, fallbackSeq);
-                  if (isStaleFallback()) return false;
-                  setIsPlaying(true);
-                  isPlayingRef.current = true;
-                  broadcastLeaderState();
-                  broadcastCurrentState();
-                  noticeTypeRef.current = null;
-                  setOfflineNotice(null);
-                  return true;
+              if (!(isNativeAudioAvailable() && isYouTubeDirectAvailable())) {
+                const refreshedExact = await api.refreshStreamUrl(
+                  curr.id,
+                  canonical || curr.pageUrl || curr.audioUrl || curr.id,
+                  cleanT || curr.title,
+                  cleanA || curr.artistName,
+                );
+                if (isStaleFallback()) return false;
+                if (refreshedExact.ok && (refreshedExact.audioUrl || refreshedExact.streamUrl)) {
+                  const rawRefreshed = refreshedExact.audioUrl
+                    ? `${refreshedExact.audioUrl}${refreshedExact.audioUrl.includes("?") ? "&" : "?"}_t=${Date.now()}`
+                    : refreshedExact.streamUrl;
+                  const refreshedTrack: Track = {
+                    ...curr,
+                    audioUrl: rawRefreshed,
+                    pageUrl: refreshedExact.canonicalUrl || curr.pageUrl || canonical,
+                  };
+                  currentTrackRef.current = refreshedTrack;
+                  setCurrentTrack(refreshedTrack);
+                  updateTrackInQueue(refreshedTrack);
+                  externalTracksCache.set(curr.id, refreshedTrack);
+                  const fbSource = resolveMediaUrl(refreshedTrack.audioUrl);
+                  if (
+                    isNativeAudioAvailable() &&
+                    Boolean(fbSource) &&
+                    (fbSource.startsWith("http://") || fbSource.startsWith("https://"))
+                  ) {
+                    await startNativeStreamForTrack(refreshedTrack, stripFastStartParam(fbSource), resumePosSec, fallbackSeq);
+                    if (isStaleFallback()) return false;
+                    setIsPlaying(true);
+                    isPlayingRef.current = true;
+                    broadcastLeaderState();
+                    broadcastCurrentState();
+                    noticeTypeRef.current = null;
+                    setOfflineNotice(null);
+                    return true;
+                  }
                 }
               }
             } catch {}
@@ -6150,59 +6187,64 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (isStaleFallback()) return false;
           }
 
-          try {
-            const refreshed = await api.refreshStreamUrl(
-              curr.id,
-              canonical || curr.pageUrl || curr.audioUrl || curr.id,
-              cleanT || curr.title,
-              cleanA || curr.artistName,
-            );
-            if (isStaleFallback()) return false;
-            if (refreshed.ok && (refreshed.audioUrl || refreshed.streamUrl)) {
-              const rawRefreshed = refreshed.audioUrl
-                ? `${refreshed.audioUrl}${refreshed.audioUrl.includes("?") ? "&" : "?"}_t=${Date.now()}`
-                : refreshed.streamUrl;
-              const refreshedTrack: Track = {
-                ...curr,
-                audioUrl: rawRefreshed,
-                pageUrl: refreshed.canonicalUrl || curr.pageUrl || canonical,
-              };
+          if (!(isNativeAudioAvailable() && isYouTubeDirectAvailable())) {
+            try {
+              const refreshed = await api.refreshStreamUrl(
+                curr.id,
+                canonical || curr.pageUrl || curr.audioUrl || curr.id,
+                cleanT || curr.title,
+                cleanA || curr.artistName,
+              );
               if (isStaleFallback()) return false;
-              currentTrackRef.current = refreshedTrack;
-              setCurrentTrack(refreshedTrack);
-              updateTrackInQueue(refreshedTrack);
-              externalTracksCache.set(curr.id, refreshedTrack);
-              const fbSource = resolveMediaUrl(refreshedTrack.audioUrl);
-              const useNativeFallback =
-                isNativeAudioAvailable() &&
-                Boolean(fbSource) &&
-                (fbSource.startsWith("http://") || fbSource.startsWith("https://"));
-              if (useNativeFallback) {
-                await startNativeStreamForTrack(refreshedTrack, stripFastStartParam(fbSource), resumePosSec, fallbackSeq);
-              } else {
-                isSettingSourceRef.current = true;
-                audio.src = fbSource;
-                try { audio.load(); } catch {}
-                if (resumePosSec > 0) {
-                  try { audio.currentTime = resumePosSec; } catch {}
+              if (refreshed.ok && (refreshed.audioUrl || refreshed.streamUrl)) {
+                const rawRefreshed = refreshed.audioUrl
+                  ? `${refreshed.audioUrl}${refreshed.audioUrl.includes("?") ? "&" : "?"}_t=${Date.now()}`
+                  : refreshed.streamUrl;
+                const refreshedTrack: Track = {
+                  ...curr,
+                  audioUrl: rawRefreshed,
+                  pageUrl: refreshed.canonicalUrl || curr.pageUrl || canonical,
+                };
+                if (isStaleFallback()) return false;
+                currentTrackRef.current = refreshedTrack;
+                setCurrentTrack(refreshedTrack);
+                updateTrackInQueue(refreshedTrack);
+                externalTracksCache.set(curr.id, refreshedTrack);
+                const fbSource = resolveMediaUrl(refreshedTrack.audioUrl);
+                const useNativeFallback =
+                  isNativeAudioAvailable() &&
+                  Boolean(fbSource) &&
+                  (fbSource.startsWith("http://") || fbSource.startsWith("https://"));
+                if (useNativeFallback) {
+                  await startNativeStreamForTrack(refreshedTrack, stripFastStartParam(fbSource), resumePosSec, fallbackSeq);
+                } else {
+                  isSettingSourceRef.current = true;
+                  audio.src = fbSource;
+                  try { audio.load(); } catch {}
+                  if (resumePosSec > 0) {
+                    try { audio.currentTime = resumePosSec; } catch {}
+                  }
+                  await audio.play();
+                  isSettingSourceRef.current = false;
+                  setIsBuffering(false);
+                  isBufferingRef.current = false;
                 }
-                await audio.play();
-                isSettingSourceRef.current = false;
-                setIsBuffering(false);
-                isBufferingRef.current = false;
+                if (isStaleFallback()) return false;
+                setIsPlaying(true);
+                isPlayingRef.current = true;
+                broadcastLeaderState();
+                broadcastCurrentState();
+                noticeTypeRef.current = null;
+                setOfflineNotice(null);
+                return true;
               }
-              if (isStaleFallback()) return false;
-              setIsPlaying(true);
-              isPlayingRef.current = true;
-              broadcastLeaderState();
-              broadcastCurrentState();
-              noticeTypeRef.current = null;
-              setOfflineNotice(null);
-              return true;
-            }
-          } catch {}
+            } catch {}
+          }
           if (isStaleFallback()) return false;
         }
+
+        // Native on-device direct engine must never fall back to backend searchExternal / stream proxy
+        if (isNativeAudioAvailable() && isYouTubeDirectAvailable()) return false;
 
         // Step 2: Populate & iterate verified cross-platform mirror queue (opposite provider prioritized)
         const fallbackQuery = `${cleanA ? `${cleanA} ` : ""}${cleanT}`.trim();
@@ -6686,7 +6728,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // NEVER show offlinePlaybackNotice ("این قطعه دانلود نشده است...") for online tracks!
       const isExternal = isExternalTrack(curr);
 
-      if (isExternal) {
+      if (isExternal && !isAndroidNative()) {
         const attempts = refreshAttemptsRef.current[curr.id] || 0;
         if (attempts < 2) {
           refreshAttemptsRef.current[curr.id] = attempts + 1;
@@ -7701,20 +7743,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 return;
               }
               if (!recovered) {
-                const { title: fbT, artist: fbA } = extractCleanTitleAndArtist(curr.title, curr.artistName);
-                const fbCanonical = extractCanonicalExternalUrl(curr.pageUrl || curr.audioUrl, curr.id);
-                const rawProxy =
-                  curr.audioUrl && curr.audioUrl.includes("/api/stream/external")
-                    ? curr.audioUrl
-                    : `/api/stream/external?url=${encodeURIComponent(fbCanonical || curr.id)}&id=${encodeURIComponent(curr.id)}&title=${encodeURIComponent(fbT || curr.title || "")}&artist=${encodeURIComponent(fbA || curr.artistName || "")}`;
-                const proxyUrl = stripFastStartParam(resolveMediaUrl(rawProxy));
-                if (
-                  proxyUrl &&
-                  (proxyUrl.startsWith("http://") || proxyUrl.startsWith("https://")) &&
-                  proxyUrl !== lastNativeStreamUrlRef.current
-                ) {
-                  void startNativeStreamForTrack(curr, proxyUrl, resumePos, errSeq);
-                  return;
+                if (!isYouTubeDirectAvailable()) {
+                  const { title: fbT, artist: fbA } = extractCleanTitleAndArtist(curr.title, curr.artistName);
+                  const fbCanonical = extractCanonicalExternalUrl(curr.pageUrl || curr.audioUrl, curr.id);
+                  const rawProxy =
+                    curr.audioUrl && curr.audioUrl.includes("/api/stream/external")
+                      ? curr.audioUrl
+                      : `/api/stream/external?url=${encodeURIComponent(fbCanonical || curr.id)}&id=${encodeURIComponent(curr.id)}&title=${encodeURIComponent(fbT || curr.title || "")}&artist=${encodeURIComponent(fbA || curr.artistName || "")}`;
+                  const proxyUrl = stripFastStartParam(resolveMediaUrl(rawProxy));
+                  if (
+                    proxyUrl &&
+                    (proxyUrl.startsWith("http://") || proxyUrl.startsWith("https://")) &&
+                    proxyUrl !== lastNativeStreamUrlRef.current
+                  ) {
+                    void startNativeStreamForTrack(curr, proxyUrl, resumePos, errSeq);
+                    return;
+                  }
                 }
                 setIsPlaying(false);
                 isPlayingRef.current = false;

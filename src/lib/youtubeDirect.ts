@@ -68,7 +68,7 @@ interface YouTubeDirectNativePlugin {
   }) => Promise<YouTubeDirectStreamResult>;
   invalidateStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
-  prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
+  prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string; monochromeUrl?: string }) => Promise<{ ok?: boolean }>;
   searchYouTubeArtistTracks?: (options: { artist: string; limit?: number }) => Promise<{
     ok?: boolean;
     results?: YouTubeDirectSearchItem[];
@@ -493,6 +493,7 @@ export async function resolveSoundCloudStreamDirect(
 export async function prefetchExternalStreamDirect(options: {
   videoId?: string;
   soundcloudUrl?: string;
+  monochromeUrl?: string;
 }): Promise<void> {
   const plugin = getYouTubeDirectNativePlugin();
   if (!plugin?.prefetchStream) return;

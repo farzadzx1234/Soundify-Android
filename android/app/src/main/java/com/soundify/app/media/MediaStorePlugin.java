@@ -414,7 +414,9 @@ public class MediaStorePlugin extends Plugin {
                                     conn.setInstanceFollowRedirects(true);
                                     conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "*/*");
                                     conn.setRequestProperty("User-Agent", effectiveUa);
-                                    if (isYtMedia) {
+                                    boolean isBrowserYtUa = effectiveUa == null
+                                        || (!effectiveUa.startsWith("com.google.") && !effectiveUa.contains("Safari/605.1.15"));
+                                    if (isYtMedia && isBrowserYtUa) {
                                         String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(currentUrl);
                                         if (ytCookie != null && !ytCookie.isEmpty()) {
                                             conn.setRequestProperty("Cookie", ytCookie);
@@ -587,7 +589,9 @@ public class MediaStorePlugin extends Plugin {
                         conn.setInstanceFollowRedirects(false);
                         conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "audio/*, */*");
                         conn.setRequestProperty("User-Agent", effectiveUa);
-                        if (isYtMedia) {
+                        boolean isBrowserYtUa = effectiveUa == null
+                            || (!effectiveUa.startsWith("com.google.") && !effectiveUa.contains("Safari/605.1.15"));
+                        if (isYtMedia && isBrowserYtUa) {
                             String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(currentUrl);
                             if (ytCookie != null && !ytCookie.isEmpty()) {
                                 conn.setRequestProperty("Cookie", ytCookie);

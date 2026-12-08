@@ -53,6 +53,9 @@ public final class YouTubeBotGuardEngine {
     private static final String BOTGUARD_REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
     private static final String BOTGUARD_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
     private static final String BOTGUARD_WATCH_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&app=desktop";
+    private static final String ATT_GET_URL = "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false";
+    private static final String SW_JS_DATA_URL = "https://www.youtube.com/sw.js_data";
+    private static final Pattern SW_VISITOR_DATA_PATTERN = Pattern.compile("(Cg[a-zA-Z0-9_%-]{18,64})");
     private static final String CONSENT_COOKIE = "SOCS=CAI";
     private static final int DEFAULT_STS = 20788;
 
@@ -180,6 +183,25 @@ public final class YouTubeBotGuardEngine {
 
     public static int getCachedSts() {
         return cachedSts > 0 ? cachedSts : DEFAULT_STS;
+    }
+
+    public static String fetchSwVisitorData() {
+        try {
+            String webUa =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+            String raw = httpGetText(SW_JS_DATA_URL, webUa, null, 4000, 5000);
+            if (raw != null && !raw.isEmpty()) {
+                Matcher m = SW_VISITOR_DATA_PATTERN.matcher(raw);
+                if (m.find()) {
+                    String decoded = java.net.URLDecoder.decode(m.group(1), StandardCharsets.UTF_8.name());
+                    if (decoded != null && !decoded.trim().isEmpty()) {
+                        cachedVisitorData = decoded.trim();
+                        return cachedVisitorData;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
     }
 
     public static String getCookieForUrl(String url) {
@@ -404,16 +426,49 @@ public final class YouTubeBotGuardEngine {
         public void onPageReady() {
             ENGINE_EXECUTOR.execute(() -> {
                 try {
-                    String watchHtml = httpGetText(BOTGUARD_WATCH_URL, userAgent, CONSENT_COOKIE, 5500, 7500);
-                    extractPageMetadata(watchHtml);
-                    String rawChallenge = extractAttestationChallenge(watchHtml);
-                    String eventId = extractRegexGroup(EVENT_ID_PATTERN, watchHtml);
-                    if (rawChallenge == null || eventId == null || eventId.isEmpty()) {
-                        readyLatch.countDown();
-                        return;
+                    JSONObject bgChallenge = null;
+                    String eventId = "";
+
+                    // Primary: Official YouTube /youtubei/v1/att/get challenge endpoint
+                    try {
+                        JSONObject attClient = new JSONObject();
+                        attClient.put("clientName", "WEB");
+                        attClient.put("clientVersion", "2.20260708.00.00");
+                        attClient.put("hl", "en");
+                        attClient.put("gl", "US");
+                        JSONObject attCtx = new JSONObject();
+                        attCtx.put("client", attClient);
+                        JSONObject attBody = new JSONObject();
+                        attBody.put("context", attCtx);
+                        attBody.put("engagementType", "ENGAGEMENT_TYPE_UNBOUND");
+
+                        String attRaw = httpPostAttGet(attBody.toString(), userAgent, 4500, 5500);
+                        JSONObject attRoot = new JSONObject(attRaw);
+                        JSONObject respCtx = attRoot.optJSONObject("responseContext");
+                        if (respCtx != null) {
+                            String attVd = respCtx.optString("visitorData", "").trim();
+                            if (!attVd.isEmpty()) {
+                                cachedVisitorData = attVd;
+                            }
+                        }
+                        bgChallenge = attRoot.optJSONObject("bgChallenge");
+                    } catch (Throwable ignored) {}
+
+                    // Secondary fallback: legacy watch page challenge extraction
+                    if (bgChallenge == null) {
+                        String watchHtml = httpGetText(BOTGUARD_WATCH_URL, userAgent, CONSENT_COOKIE, 5500, 7500);
+                        extractPageMetadata(watchHtml);
+                        String rawChallenge = extractAttestationChallenge(watchHtml);
+                        String extractedEventId = extractRegexGroup(EVENT_ID_PATTERN, watchHtml);
+                        if (extractedEventId != null && !extractedEventId.isEmpty()) {
+                            eventId = extractedEventId;
+                        }
+                        if (rawChallenge != null) {
+                            JSONObject root = new JSONObject(rawChallenge);
+                            bgChallenge = root.optJSONObject("bgChallenge");
+                        }
                     }
-                    JSONObject root = new JSONObject(rawChallenge);
-                    JSONObject bgChallenge = root.optJSONObject("bgChallenge");
+
                     if (bgChallenge == null) {
                         readyLatch.countDown();
                         return;
@@ -654,6 +709,10 @@ public final class YouTubeBotGuardEngine {
                         String lower = urlStr.toLowerCase(Locale.ROOT);
 
                         if (lower.contains("googlevideo.com/videoplayback")) {
+                            // Reject SABR/UMP protobuf payloads that ExoPlayer cannot play progressively
+                            if (lower.contains("sabr=1") || lower.contains("ump=1") || lower.contains("ump%3d1")) {
+                                return null;
+                            }
                             boolean isAudio = lower.contains("mime=audio")
                                 || lower.contains("mime%3daudio")
                                 || lower.contains("itag=140")
@@ -732,16 +791,16 @@ public final class YouTubeBotGuardEngine {
 
                 webViewRef.set(wv);
                 java.util.HashMap<String, String> headers = new java.util.HashMap<>();
-                headers.put("Referer", "https://www.youtube.com/");
-                wv.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&playsinline=1&mute=1&enablejsapi=1", headers);
+                headers.put("Referer", "https://m.youtube.com/");
+                wv.loadUrl("https://m.youtube.com/watch?v=" + videoId, headers);
 
                 MAIN_HANDLER.postDelayed(() -> {
                     if (!finished.get()) {
                         try {
-                            wv.loadUrl("https://m.youtube.com/watch?v=" + videoId);
+                            wv.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&playsinline=1&mute=1&enablejsapi=1");
                         } catch (Throwable ignored) {}
                     }
-                }, Math.min(2200L, budgetMs / 2L));
+                }, Math.min(2400L, budgetMs / 2L));
             } catch (Throwable ignored) {
                 finished.set(true);
                 latch.countDown();
@@ -957,6 +1016,49 @@ public final class YouTubeBotGuardEngine {
                 while ((n = is.read(buf)) > 0) {
                     baos.write(buf, 0, n);
                     if (baos.size() > 6 * 1024 * 1024) break;
+                }
+                return baos.toString(StandardCharsets.UTF_8.name());
+            }
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String httpPostAttGet(
+        String body,
+        String userAgent,
+        int connTimeout,
+        int readTimeout
+    ) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(ATT_GET_URL).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(connTimeout);
+            conn.setReadTimeout(readTimeout);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("Origin", "https://www.youtube.com");
+            conn.setRequestProperty("Referer", "https://www.youtube.com/");
+            conn.setRequestProperty("X-YouTube-Client-Name", "1");
+            conn.setRequestProperty("X-YouTube-Client-Version", "2.20260708.00.00");
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bytes.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bytes);
+                os.flush();
+            }
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) throw new Exception("HTTP_" + status);
+            try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    baos.write(buf, 0, n);
+                    if (baos.size() > 1024 * 1024) break;
                 }
                 return baos.toString(StandardCharsets.UTF_8.name());
             }

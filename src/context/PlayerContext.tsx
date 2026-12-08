@@ -115,6 +115,7 @@ import {
   invalidateYouTubeStreamCache,
   isYouTubeDirectAvailable,
   prefetchExternalStreamDirect,
+  probeDirectStreamUrl,
   resolveDirectPortalAudio,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
@@ -550,15 +551,20 @@ async function resolveDirectMirrorOnDevice(
       ).map((cand) => ({ cand, score: 80 }));
     }
     if (matchedMono.length === 0) return null;
-    const top = matchedMono[0];
-    return {
-      url: top.cand.audioUrl,
-      source: "direct",
-      pageUrl: top.cand.pageUrl || top.cand.audioUrl,
-      durationSec: top.cand.durationSec,
-      mimeType: "audio/flac",
-      score: top.score,
-    };
+    for (const top of matchedMono.slice(0, 2)) {
+      const monoAlive = await probeDirectStreamUrl(top.cand.audioUrl, 2800).catch(() => false);
+      if (monoAlive) {
+        return {
+          url: top.cand.audioUrl,
+          source: "direct",
+          pageUrl: top.cand.pageUrl || top.cand.audioUrl,
+          durationSec: top.cand.durationSec,
+          mimeType: "audio/flac",
+          score: top.score,
+        };
+      }
+    }
+    return null;
   };
 
   const tryResolveSoundCloudPipeline = async (): Promise<MirrorMatch | null> => {
@@ -608,32 +614,42 @@ async function resolveDirectMirrorOnDevice(
   };
 
   const tryResolveYouTubePipeline = async (): Promise<MirrorMatch | null> => {
-    let ytList = await searchYouTubeDirect(baseQuery, 8).catch(() => null);
-    if (!ytList || ytList.length === 0) {
-      ytList = await searchYouTubeDirect(`${baseQuery} audio`.trim(), 8).catch(() => null);
-    }
-    if ((!ytList || ytList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
-      ytList = await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null);
-    }
-    if (!ytList || ytList.length === 0) return null;
+    const preferAudioFirst =
+      !hasPersianScript &&
+      !isLikelyPersianLatin &&
+      !/\b(?:audio|topic|lyric|official)\b/i.test(baseQuery);
+    const firstQuery = preferAudioFirst ? `${baseQuery} audio`.trim() : baseQuery;
+    const secondQuery = preferAudioFirst ? baseQuery : `${baseQuery} audio`.trim();
 
-    const validYt = ytList.filter((cand) => {
-      const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
-      return Boolean(cid) && !(skipYtId && cid === skipYtId);
-    });
-    let matchedYt = validYt
-      .map((cand) => ({
-        cand,
-        score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "youtube", hasPersianScript),
-      }))
-      .filter((entry) => entry.score >= 85)
-      .sort((a, b) => b.score - a.score);
+    const scoreYtCandidates = (rawList: Track[] | null) => {
+      if (!rawList || rawList.length === 0) return [];
+      const validYt = rawList.filter((cand) => {
+        const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
+        return Boolean(cid) && !(skipYtId && cid === skipYtId);
+      });
+      let matchedYt = validYt
+        .map((cand) => ({
+          cand,
+          score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "youtube", hasPersianScript),
+        }))
+        .filter((entry) => entry.score >= 85)
+        .sort((a, b) => b.score - a.score);
 
-    if (matchedYt.length === 0 && hasPersianScript) {
-      matchedYt = pickCrossScriptMirrorCandidates(validYt, track.title, track.durationSec, cleanArtist).map((cand) => ({
-        cand,
-        score: 80,
-      }));
+      if (matchedYt.length === 0 && hasPersianScript) {
+        matchedYt = pickCrossScriptMirrorCandidates(validYt, track.title, track.durationSec, cleanArtist).map((cand) => ({
+          cand,
+          score: 80,
+        }));
+      }
+      return matchedYt;
+    };
+
+    let matchedYt = scoreYtCandidates(await searchYouTubeDirect(firstQuery, 8).catch(() => null));
+    if (matchedYt.length === 0 && secondQuery !== firstQuery) {
+      matchedYt = scoreYtCandidates(await searchYouTubeDirect(secondQuery, 8).catch(() => null));
+    }
+    if (matchedYt.length === 0 && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+      matchedYt = scoreYtCandidates(await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null));
     }
     if (matchedYt.length === 0) return null;
 
@@ -3363,6 +3379,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         let directAudioSource: string | null = hasDirectCdnAudio ? trackToPlay.audioUrl : null;
         let directStreamMeta: { userAgent?: string; mimeType?: string; protocol?: string } | null = null;
         if (!directAudioSource && useDirectMobileEngine) {
+          let mirrorAlreadyAttempted = false;
           const ytId = extractYouTubeIdClient(canonical || trackToPlay.audioUrl || trackToPlay.id);
           const fastAllowed = hasGlobalSearchPrivilege(userRef.current);
           let directAllowed = fastAllowed || hasPersistedGlobalAccess();
@@ -3478,8 +3495,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 } catch {}
               }
 
-              // 2. Race 4-way on-device mirror engine FIRST (Monochrome Lossless + YouTube + SoundCloud + Direct Portals).
+              // 2. Race on-device mirror engine FIRST (YouTube + SoundCloud + Direct Portals, Monochrome verified backup).
               try {
+                mirrorAlreadyAttempted = true;
                 const mirror = await resolveDirectMirrorOnDevice(trackToPlay, null);
                 if (isStalePlay()) return;
                 if (mirror?.url) {
@@ -3547,13 +3565,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           }
 
-          if (!directAudioSource) {
+          if (!directAudioSource && !mirrorAlreadyAttempted) {
             try {
               if (!directAllowed) {
                 directAllowed = await verifyGlobalSearchAccessFromServer(() => api.me());
               }
               if (isStalePlay()) return;
               if (directAllowed) {
+                mirrorAlreadyAttempted = true;
                 const mirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
                 if (isStalePlay()) return;
                 if (mirror?.url) {
@@ -3601,8 +3620,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               } catch {}
             }
-            if (!directAudioSource && ytId) {
+            if (!directAudioSource && ytId && !mirrorAlreadyAttempted) {
               try {
+                mirrorAlreadyAttempted = true;
                 const ytMirror = await resolveDirectMirrorOnDevice(trackToPlay, ytId);
                 if (isStalePlay()) return;
                 if (ytMirror?.url) {

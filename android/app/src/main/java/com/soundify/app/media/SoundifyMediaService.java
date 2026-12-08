@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.10";
-    private static final String APP_VERSION_HEADER = "1.2.10";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.11";
+    private static final String APP_VERSION_HEADER = "1.2.11";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -3158,10 +3158,120 @@ public class SoundifyMediaService extends Service {
         };
     }
 
+    private static long parseTotalLengthFromContentRange(Map<String, List<String>> respHeaders) {
+        if (respHeaders == null) return -1L;
+        for (Map.Entry<String, List<String>> entry : respHeaders.entrySet()) {
+            if (entry.getKey() != null && "content-range".equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) {
+                for (String val : entry.getValue()) {
+                    if (val == null) continue;
+                    int slashIdx = val.lastIndexOf('/');
+                    if (slashIdx >= 0 && slashIdx + 1 < val.length()) {
+                        String totalPart = val.substring(slashIdx + 1).trim();
+                        if (!"*".equals(totalPart)) {
+                            try {
+                                long total = Long.parseLong(totalPart);
+                                if (total > 0L) return total;
+                            } catch (NumberFormatException ignored) {}
+                        }
+                    }
+                }
+            }
+        }
+        return -1L;
+    }
+
+    private static long parseClenFromUrlQuery(String urlStr) {
+        if (urlStr == null || urlStr.isEmpty()) return -1L;
+        try {
+            Matcher m = Pattern.compile("[?&]clen=(\\d+)").matcher(urlStr);
+            if (m.find()) {
+                long parsed = Long.parseLong(m.group(1));
+                if (parsed > 0L) return parsed;
+            }
+        } catch (Throwable ignored) {}
+        return -1L;
+    }
+
     private DataSource.Factory buildUrlAwareDataSourceFactory() {
         return () -> new DataSource() {
+            private static final long FIRST_CHUNK_BYTES = 256L * 1024L;
+            private static final long NEXT_CHUNK_BYTES = 512L * 1024L;
+
             private final List<TransferListener> listeners = new ArrayList<>();
             private DataSource delegate = null;
+            private boolean chunkedMode = false;
+            private android.net.Uri chunkedUri = null;
+            private DataSpec chunkedBaseSpec = null;
+            private DefaultHttpDataSource.Factory chunkedHttpFactory = null;
+            private long chunkedPosition = 0L;
+            private long chunkedTotalLength = -1L;
+            private long chunkedEndLimit = C.LENGTH_UNSET;
+
+            private void attachListeners(DataSource ds) {
+                for (TransferListener tl : listeners) {
+                    ds.addTransferListener(tl);
+                }
+            }
+
+            private void closeDelegateQuietly() {
+                if (delegate != null) {
+                    try {
+                        delegate.close();
+                    } catch (Throwable ignored) {
+                    } finally {
+                        delegate = null;
+                    }
+                }
+            }
+
+            private boolean openNextChunk() throws java.io.IOException {
+                if (!chunkedMode || chunkedHttpFactory == null || chunkedBaseSpec == null) {
+                    return false;
+                }
+                if (chunkedEndLimit != C.LENGTH_UNSET && chunkedPosition >= chunkedEndLimit) {
+                    return false;
+                }
+                if (chunkedTotalLength > 0L && chunkedPosition >= chunkedTotalLength) {
+                    return false;
+                }
+                long nextLen = NEXT_CHUNK_BYTES;
+                if (chunkedTotalLength > 0L) {
+                    nextLen = Math.min(nextLen, chunkedTotalLength - chunkedPosition);
+                }
+                if (chunkedEndLimit != C.LENGTH_UNSET) {
+                    nextLen = Math.min(nextLen, chunkedEndLimit - chunkedPosition);
+                }
+                if (nextLen <= 0L) {
+                    return false;
+                }
+                DataSpec nextSpec = chunkedBaseSpec.buildUpon()
+                    .setPosition(chunkedPosition)
+                    .setLength(nextLen)
+                    .build();
+                DefaultHttpDataSource nextDs = (DefaultHttpDataSource) chunkedHttpFactory.createDataSource();
+                attachListeners(nextDs);
+                try {
+                    nextDs.open(nextSpec);
+                    delegate = nextDs;
+                    if (nextDs.getUri() != null) {
+                        chunkedUri = nextDs.getUri();
+                    }
+                    return true;
+                } catch (HttpDataSource.InvalidResponseCodeException httpErr) {
+                    try {
+                        nextDs.close();
+                    } catch (Throwable ignored) {}
+                    if (httpErr.responseCode == 416) {
+                        return false;
+                    }
+                    throw httpErr;
+                } catch (java.io.IOException ioErr) {
+                    try {
+                        nextDs.close();
+                    } catch (Throwable ignored) {}
+                    throw ioErr;
+                }
+            }
 
             @Override
             public void addTransferListener(TransferListener transferListener) {
@@ -3172,16 +3282,25 @@ public class SoundifyMediaService extends Service {
 
             @Override
             public long open(DataSpec dataSpec) throws java.io.IOException {
+                closeDelegateQuietly();
+                chunkedMode = false;
+                chunkedUri = dataSpec.uri;
+                chunkedBaseSpec = null;
+                chunkedHttpFactory = null;
+                chunkedPosition = dataSpec.position;
+                chunkedTotalLength = -1L;
+                chunkedEndLimit = C.LENGTH_UNSET;
+
                 String uriStr = dataSpec.uri != null ? dataSpec.uri.toString() : "";
                 boolean isExternal = YouTubeDirectPlugin.isExternalCdnUrl(uriStr);
                 String lower = uriStr.toLowerCase(java.util.Locale.ROOT);
                 boolean isMonochrome = lower.contains("tracks.monochrome.st");
+                String streamUa = isExternal
+                    ? YouTubeDirectPlugin.getUserAgentForStreamUrl(uriStr)
+                    : APP_USER_AGENT;
+
                 DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                    .setUserAgent(
-                        isExternal
-                            ? YouTubeDirectPlugin.getUserAgentForStreamUrl(uriStr)
-                            : APP_USER_AGENT
-                    )
+                    .setUserAgent(streamUa)
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(isMonochrome ? 10_000 : 6_000)
                     .setReadTimeoutMs(60_000);
@@ -3193,11 +3312,15 @@ public class SoundifyMediaService extends Service {
                         headers.put("Referer", "https://soundcloud.com/");
                         headers.put("Origin", "https://soundcloud.com");
                     } else if (lower.contains("youtube") || lower.contains("googlevideo")) {
-                        headers.put("Origin", "https://www.youtube.com");
-                        headers.put("Referer", "https://www.youtube.com/");
-                        String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(uriStr);
-                        if (ytCookie != null && !ytCookie.isEmpty()) {
-                            headers.put("Cookie", ytCookie);
+                        boolean isBrowserYtUa = streamUa == null
+                            || (!streamUa.startsWith("com.google.") && !streamUa.contains("Safari/605.1.15"));
+                        if (isBrowserYtUa) {
+                            headers.put("Origin", "https://www.youtube.com");
+                            headers.put("Referer", "https://www.youtube.com/");
+                            String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(uriStr);
+                            if (ytCookie != null && !ytCookie.isEmpty()) {
+                                headers.put("Cookie", ytCookie);
+                            }
                         }
                     }
                 } else {
@@ -3210,21 +3333,92 @@ public class SoundifyMediaService extends Service {
                 if (!headers.isEmpty()) {
                     httpFactory.setDefaultRequestProperties(headers);
                 }
-                delegate = httpFactory.createDataSource();
-                for (TransferListener tl : listeners) {
-                    delegate.addTransferListener(tl);
+
+                boolean useChunkedYt = isExternal
+                    && lower.contains("googlevideo.com/videoplayback")
+                    && !lower.contains(".m3u8")
+                    && !lower.contains("/range/")
+                    && !lower.contains("range=");
+
+                if (useChunkedYt) {
+                    chunkedMode = true;
+                    chunkedBaseSpec = dataSpec;
+                    chunkedHttpFactory = httpFactory;
+                    chunkedPosition = dataSpec.position;
+                    long queryClen = parseClenFromUrlQuery(uriStr);
+                    if (queryClen > 0L) {
+                        chunkedTotalLength = queryClen;
+                    }
+                    if (dataSpec.length != C.LENGTH_UNSET) {
+                        chunkedEndLimit = dataSpec.position + dataSpec.length;
+                    }
+
+                    long firstLen = FIRST_CHUNK_BYTES;
+                    if (dataSpec.length != C.LENGTH_UNSET) {
+                        firstLen = Math.min(firstLen, dataSpec.length);
+                    }
+                    if (chunkedTotalLength > 0L) {
+                        long avail = Math.max(0L, chunkedTotalLength - dataSpec.position);
+                        if (avail == 0L) {
+                            return 0L;
+                        }
+                        firstLen = Math.min(firstLen, avail);
+                    }
+                    DataSpec firstSpec = dataSpec.buildUpon()
+                        .setPosition(dataSpec.position)
+                        .setLength(firstLen)
+                        .build();
+                    delegate = httpFactory.createDataSource();
+                    attachListeners(delegate);
+                    delegate.open(firstSpec);
+                    if (delegate.getUri() != null) {
+                        chunkedUri = delegate.getUri();
+                    }
+                    long rangeTotal = parseTotalLengthFromContentRange(delegate.getResponseHeaders());
+                    if (rangeTotal > 0L) {
+                        chunkedTotalLength = rangeTotal;
+                    }
+                    if (chunkedTotalLength > 0L) {
+                        long remaining = Math.max(0L, chunkedTotalLength - dataSpec.position);
+                        return dataSpec.length != C.LENGTH_UNSET
+                            ? Math.min(dataSpec.length, remaining)
+                            : remaining;
+                    }
+                    return dataSpec.length != C.LENGTH_UNSET ? dataSpec.length : C.LENGTH_UNSET;
                 }
+
+                delegate = httpFactory.createDataSource();
+                attachListeners(delegate);
                 return delegate.open(dataSpec);
             }
 
             @Override
             public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
-                return delegate != null ? delegate.read(buffer, offset, length) : C.RESULT_END_OF_INPUT;
+                if (delegate == null) {
+                    if (!chunkedMode || !openNextChunk()) {
+                        return C.RESULT_END_OF_INPUT;
+                    }
+                }
+                int read = delegate.read(buffer, offset, length);
+                if (read == C.RESULT_END_OF_INPUT && chunkedMode) {
+                    closeDelegateQuietly();
+                    if (!openNextChunk()) {
+                        return C.RESULT_END_OF_INPUT;
+                    }
+                    read = delegate.read(buffer, offset, length);
+                }
+                if (read > 0 && chunkedMode) {
+                    chunkedPosition += read;
+                }
+                return read;
             }
 
             @Override
             public android.net.Uri getUri() {
-                return delegate != null ? delegate.getUri() : null;
+                if (delegate != null && delegate.getUri() != null) {
+                    return delegate.getUri();
+                }
+                return chunkedUri;
             }
 
             @Override
@@ -3234,13 +3428,11 @@ public class SoundifyMediaService extends Service {
 
             @Override
             public void close() throws java.io.IOException {
-                if (delegate != null) {
-                    try {
-                        delegate.close();
-                    } finally {
-                        delegate = null;
-                    }
-                }
+                chunkedMode = false;
+                chunkedBaseSpec = null;
+                chunkedHttpFactory = null;
+                chunkedUri = null;
+                closeDelegateQuietly();
             }
         };
     }

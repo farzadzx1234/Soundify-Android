@@ -177,6 +177,7 @@ interface YouTubeDirectNativePlugin {
       source?: string;
     }>;
   }>;
+  probeDirectUrl?: (options: { url: string; timeoutMs?: number }) => Promise<{ ok?: boolean }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -892,6 +893,22 @@ export async function resolveDirectPortalAudio(pageUrl: string): Promise<string 
     return res?.ok && res.audioUrl ? res.audioUrl : null;
   } catch {
     return null;
+  }
+}
+
+export async function probeDirectStreamUrl(url: string, timeoutMs = 2800): Promise<boolean> {
+  const cleanUrl = (url || "").trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) return false;
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.probeDirectUrl) return true;
+  try {
+    const res = await Promise.race([
+      plugin.probeDirectUrl({ url: cleanUrl, timeoutMs }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs + 600)),
+    ]);
+    return Boolean(res?.ok);
+  } catch {
+    return false;
   }
 }
 

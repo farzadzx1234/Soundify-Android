@@ -55,18 +55,20 @@ public class YouTubeDirectPlugin extends Plugin {
     public void load() {
         super.load();
         if (getContext() != null) {
-            YouTubeBotGuardEngine.prewarmAsync(getContext().getApplicationContext());
+            final Context appCtx = getContext().getApplicationContext();
+            YouTubeBotGuardEngine.prewarmAsync(appCtx);
+            PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(appCtx, false));
         }
     }
 
     private static final long STREAM_CACHE_TTL_MS = 2L * 60L * 60L * 1000L; // 2 hours
-    private static final long VISITOR_DATA_TTL_MS = 6L * 60L * 60L * 1000L; // 6 hours
+    private static final long VISITOR_DATA_TTL_MS = 20L * 60L * 1000L; // 20 minutes
     private static final long SC_STREAM_CACHE_TTL_MS = 25L * 60L * 1000L; // 25 minutes
     private static final long SC_CLIENT_ID_TTL_MS = 24L * 60L * 60L * 1000L; // 24 hours
 
     private static final String YT_PREFS_NAME = "soundify_yt_direct";
-    private static final String YT_PREF_VISITOR_DATA = "visitor_data";
-    private static final String YT_PREF_VISITOR_AT = "visitor_at_ms";
+    private static final String YT_PREF_VISITOR_DATA = "visitor_data_sw_v2";
+    private static final String YT_PREF_VISITOR_AT = "visitor_at_sw_v2_ms";
 
     private static final String SC_PREFS_NAME = "soundify_sc_direct";
     private static final String SC_PREF_CLIENT_ID = "client_id";
@@ -232,6 +234,8 @@ public class YouTubeDirectPlugin extends Plugin {
         "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
     private static final String DEFAULT_IOS_USER_AGENT =
         "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    private static final String DEFAULT_IOS_PRODUCER_USER_AGENT =
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
     private static final String[] INVIDIOUS_BRIDGE_HOSTS = new String[] {
         "https://yt.chocolatemoo53.com",
@@ -339,15 +343,15 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     public static String getUserAgentForStreamUrl(String url) {
-        if (url == null || url.isEmpty()) return DEFAULT_VR_USER_AGENT;
+        if (url == null || url.isEmpty()) return DEFAULT_IOS_PRODUCER_USER_AGENT;
         String ua = STREAM_UA_BY_URL.get(url);
         if (ua != null && !ua.isEmpty()) return ua;
         String lower = url.toLowerCase(Locale.ROOT);
         if (lower.contains("manifest.googlevideo.com/api/manifest/hls_")) {
-            return DEFAULT_IOS_USER_AGENT;
+            return DEFAULT_IOS_PRODUCER_USER_AGENT;
         }
         if (lower.contains("googlevideo.com")) {
-            return DEFAULT_VR_USER_AGENT;
+            return DEFAULT_IOS_PRODUCER_USER_AGENT;
         }
         if (lower.contains("sndcdn.com") || lower.contains("soundcloud.cloud") || lower.contains("soundcloud.com")) {
             return WEB_USER_AGENT;
@@ -365,7 +369,8 @@ public class YouTubeDirectPlugin extends Plugin {
         final String deviceMake;
         final String deviceModel;
         final String androidSdkVersion;
-        final boolean useMusicEndpoint;
+        final String apiHost;
+        final boolean useNativeCleanHeaders;
         final boolean usePoToken;
         final boolean useSts;
 
@@ -379,7 +384,8 @@ public class YouTubeDirectPlugin extends Plugin {
             String deviceMake,
             String deviceModel,
             String androidSdkVersion,
-            boolean useMusicEndpoint,
+            String apiHost,
+            boolean useNativeCleanHeaders,
             boolean usePoToken,
             boolean useSts
         ) {
@@ -392,7 +398,8 @@ public class YouTubeDirectPlugin extends Plugin {
             this.deviceMake = deviceMake;
             this.deviceModel = deviceModel;
             this.androidSdkVersion = androidSdkVersion;
-            this.useMusicEndpoint = useMusicEndpoint;
+            this.apiHost = apiHost;
+            this.useNativeCleanHeaders = useNativeCleanHeaders;
             this.usePoToken = usePoToken;
             this.useSts = useSts;
         }
@@ -400,71 +407,16 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static final InnerTubeClientProfile[] PLAYER_PROFILES = new InnerTubeClientProfile[] {
         new InnerTubeClientProfile(
-            "IOS",
-            "5",
-            "21.26.4",
-            "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            "IOS_PRODUCER",
+            "92",
+            "0.147.945",
+            DEFAULT_IOS_PRODUCER_USER_AGENT,
             "iPhone",
             "18.3.2.22D82",
             "Apple",
             "iPhone16,2",
             null,
-            false,
-            false,
-            false
-        ),
-        new InnerTubeClientProfile(
-            "ANDROID_VR",
-            "28",
-            "1.65.10",
-            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
-            "Android",
-            "12",
-            "Oculus",
-            "Quest 3",
-            "32",
-            true,
-            false,
-            false
-        ),
-        new InnerTubeClientProfile(
-            "WEB_REMIX",
-            "67",
-            "1.20260707.12.00",
-            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Android",
-            "14",
-            "Google",
-            "Pixel 8",
-            null,
-            true,
-            true,
-            true
-        ),
-        new InnerTubeClientProfile(
-            "TVHTML5_SIMPLY",
-            "75",
-            "1.0",
-            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
-            "Cobalt",
-            "25",
-            "Samsung",
-            "SmartTV",
-            null,
-            true,
-            true,
-            true
-        ),
-        new InnerTubeClientProfile(
-            "ANDROID_VR",
-            "28",
-            "1.61.48",
-            "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
-            "Android",
-            "12",
-            "Oculus",
-            "Quest 3",
-            "32",
+            "https://youtubei.googleapis.com",
             true,
             false,
             false
@@ -479,6 +431,22 @@ public class YouTubeDirectPlugin extends Plugin {
             "Apple",
             "RealityDevice17,1",
             null,
+            "https://youtubei.googleapis.com",
+            true,
+            false,
+            false
+        ),
+        new InnerTubeClientProfile(
+            "IOS",
+            "5",
+            "20.10.4",
+            DEFAULT_IOS_USER_AGENT,
+            "iPhone",
+            "18.3.2.22D82",
+            "Apple",
+            "iPhone16,2",
+            null,
+            "https://youtubei.googleapis.com",
             true,
             false,
             false
@@ -486,16 +454,62 @@ public class YouTubeDirectPlugin extends Plugin {
         new InnerTubeClientProfile(
             "ANDROID_VR",
             "28",
-            "1.43.32",
-            "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+            "1.65.10",
+            DEFAULT_VR_USER_AGENT,
             "Android",
-            "12",
+            "12L",
             "Oculus",
             "Quest 3",
             "32",
+            "https://youtubei.googleapis.com",
             true,
             false,
             false
+        ),
+        new InnerTubeClientProfile(
+            "ANDROID",
+            "3",
+            "20.14.43",
+            "com.google.android.youtube/20.14.43 (Linux; U; Android 15; en_US; Pixel 9 Build/AP3A.241005.015) gzip",
+            "Android",
+            "15",
+            "Google",
+            "Pixel 9",
+            "35",
+            "https://youtubei.googleapis.com",
+            true,
+            false,
+            false
+        ),
+        new InnerTubeClientProfile(
+            "WEB_REMIX",
+            "67",
+            "1.20260707.12.00",
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "Android",
+            "14",
+            "Google",
+            "Pixel 8",
+            null,
+            "https://music.youtube.com",
+            false,
+            true,
+            true
+        ),
+        new InnerTubeClientProfile(
+            "TVHTML5_SIMPLY",
+            "75",
+            "1.0",
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+            "Cobalt",
+            "25",
+            "Samsung",
+            "SmartTV",
+            null,
+            "https://www.youtube.com",
+            false,
+            true,
+            true
         ),
     };
 
@@ -781,28 +795,8 @@ public class YouTubeDirectPlugin extends Plugin {
         }
 
         try {
-            JSONObject client = new JSONObject();
-            client.put("clientName", "ANDROID_VR");
-            client.put("clientVersion", "1.65.10");
-            client.put("hl", "en");
-            client.put("gl", "US");
-            JSONObject context = new JSONObject();
-            context.put("client", client);
-            JSONObject body = new JSONObject();
-            body.put("context", context);
-
-            String raw = postJson(
-                "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
-                body,
-                DEFAULT_VR_USER_AGENT,
-                null,
-                5000,
-                6000
-            );
-            JSONObject json = new JSONObject(raw);
-            JSONObject respCtx = json.optJSONObject("responseContext");
-            String fresh = respCtx != null ? respCtx.optString("visitorData", "").trim() : "";
-            if (!fresh.isEmpty()) {
+            String fresh = YouTubeBotGuardEngine.fetchSwVisitorData();
+            if (fresh != null && !fresh.isEmpty()) {
                 cachedVisitorData = fresh;
                 visitorDataFetchedAtMs = now;
                 if (ctx != null) {
@@ -817,7 +811,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 return fresh;
             }
         } catch (Throwable ignored) {}
-        return cachedVisitorData;
+        return cachedVisitorData != null ? cachedVisitorData : "";
     }
 
     private static List<JSONObject> executeYouTubeSearchRequest(
@@ -948,43 +942,18 @@ public class YouTubeDirectPlugin extends Plugin {
 
         SEARCH_EXECUTOR.execute(() -> {
             try {
-                // Race direct YouTube InnerTube (WEB) concurrently against Invidious bridge
-                CompletionService<JSArray> ecs = new ExecutorCompletionService<>(SEARCH_EXECUTOR);
-                List<Future<JSArray>> searchTasks = new ArrayList<>(2);
-                searchTasks.add(ecs.submit(() -> {
-                    List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
-                    if (renderers.isEmpty()) {
-                        renderers = executeYouTubeSearchRequest("MWEB", "2.20250501.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
-                    }
-                    return buildJsArrayFromRenderers(renderers, limit);
-                }));
-                searchTasks.add(ecs.submit(() -> {
-                    List<JSObject> bridgeList = searchWithInvidiousBridge(cleanQuery, limit);
-                    JSArray bridgeArr = new JSArray();
-                    for (JSObject it : bridgeList) {
-                        bridgeArr.put(it);
-                    }
-                    return bridgeArr;
-                }));
-
-                JSArray results = new JSArray();
-                try {
+                List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20260708.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
+                if (renderers.isEmpty()) {
+                    renderers = executeYouTubeSearchRequest("MWEB", "2.20260708.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
+                }
+                JSArray results = buildJsArrayFromRenderers(renderers, limit);
+                if (results.length() == 0) {
                     long deadline = System.currentTimeMillis() + 5500L;
-                    for (int i = 0; i < searchTasks.size(); i++) {
-                        long rem = Math.max(120L, deadline - System.currentTimeMillis());
-                        try {
-                            Future<JSArray> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
-                            if (f == null) break;
-                            JSArray arr = f.get();
-                            if (arr != null && arr.length() > 0) {
-                                results = arr;
-                                break;
-                            }
-                        } catch (Throwable ignored) {}
-                    }
-                } finally {
-                    for (Future<JSArray> f : searchTasks) {
-                        if (!f.isDone()) f.cancel(true);
+                    List<JSObject> bridgeList = searchWithInvidiousBridge(cleanQuery, limit);
+                    if (System.currentTimeMillis() < deadline && bridgeList != null) {
+                        for (JSObject it : bridgeList) {
+                            results.put(it);
+                        }
                     }
                 }
 
@@ -1146,6 +1115,17 @@ public class YouTubeDirectPlugin extends Plugin {
         return best;
     }
 
+    private static final String CPN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    private static String generateRandomAlphaNum(int len) {
+        StringBuilder sb = new StringBuilder(len);
+        java.util.concurrent.ThreadLocalRandom rng = java.util.concurrent.ThreadLocalRandom.current();
+        for (int i = 0; i < len; i++) {
+            sb.append(CPN_ALPHABET.charAt(rng.nextInt(CPN_ALPHABET.length())));
+        }
+        return sb.toString();
+    }
+
     private static CachedStream resolveWithProfile(
         Context ctx,
         String videoId,
@@ -1157,7 +1137,8 @@ public class YouTubeDirectPlugin extends Plugin {
             visitorData = YouTubeBotGuardEngine.getCachedVisitorData();
         }
         String effectiveUa = profile.usePoToken ? YouTubeBotGuardEngine.getWebViewUserAgent() : profile.userAgent;
-        for (int attempt = 0; attempt < 2; attempt++) {
+        int maxAttempts = "IOS_PRODUCER".equals(profile.clientName) ? 3 : 2;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
             JSONObject client = new JSONObject();
             client.put("clientName", profile.clientName);
             client.put("clientVersion", profile.clientVersion);
@@ -1186,6 +1167,7 @@ public class YouTubeDirectPlugin extends Plugin {
             JSONObject body = new JSONObject();
             body.put("context", context);
             body.put("videoId", videoId);
+            body.put("cpn", generateRandomAlphaNum(16));
             body.put("contentCheckOk", true);
             body.put("racyCheckOk", true);
 
@@ -1209,16 +1191,23 @@ public class YouTubeDirectPlugin extends Plugin {
             Map<String, String> headers = new java.util.HashMap<>();
             headers.put("X-YouTube-Client-Name", profile.clientNameId);
             headers.put("X-YouTube-Client-Version", profile.clientVersion);
-            String endpointOrigin = profile.useMusicEndpoint ? "https://music.youtube.com" : "https://www.youtube.com";
-            headers.put("Origin", endpointOrigin);
-            headers.put("Referer", endpointOrigin + "/");
-            headers.put("Cookie", YouTubeBotGuardEngine.getCookieForUrl(endpointOrigin + "/"));
+            if (!profile.useNativeCleanHeaders) {
+                headers.put("Origin", profile.apiHost);
+                headers.put("Referer", profile.apiHost + "/");
+                headers.put("Cookie", YouTubeBotGuardEngine.getCookieForUrl(profile.apiHost + "/"));
+            }
             if (visitorData != null && !visitorData.isEmpty()) {
                 headers.put("X-Goog-Visitor-Id", visitorData);
             }
 
+            String reqUrl = profile.apiHost
+                + "/youtubei/v1/player?prettyPrint=false&t="
+                + generateRandomAlphaNum(12)
+                + "&id="
+                + URLEncoder.encode(videoId, "UTF-8");
+
             String raw = postJson(
-                endpointOrigin + "/youtubei/v1/player?prettyPrint=false",
+                reqUrl,
                 body,
                 effectiveUa,
                 headers,
@@ -1228,20 +1217,12 @@ public class YouTubeDirectPlugin extends Plugin {
             JSONObject json = new JSONObject(raw);
             JSONObject playability = json.optJSONObject("playabilityStatus");
             String status = playability != null ? playability.optString("status", "").trim() : "";
-            String reason = playability != null ? playability.optString("reason", "").trim() : "";
-            if ("LOGIN_REQUIRED".equalsIgnoreCase(status) && reason.toLowerCase(Locale.ROOT).contains("not a bot")) {
-                return null;
-            }
 
-            boolean needsVisitorRetry = "LOGIN_REQUIRED".equalsIgnoreCase(status)
-                || ((visitorData == null || visitorData.isEmpty()) && !status.isEmpty() && !"OK".equalsIgnoreCase(status));
-            if (needsVisitorRetry && attempt == 0) {
+            boolean shouldRotateVisitor = (!status.isEmpty() && !"OK".equalsIgnoreCase(status));
+            if (shouldRotateVisitor && attempt < maxAttempts - 1) {
                 String refreshed = getYouTubeVisitorData(ctx, true);
-                if (refreshed != null && !refreshed.isEmpty() && !refreshed.equals(visitorData)) {
-                    visitorData = refreshed;
-                    continue;
-                }
-                return null;
+                visitorData = (refreshed != null) ? refreshed : "";
+                continue;
             }
             if (!status.isEmpty() && !"OK".equalsIgnoreCase(status)) {
                 return null;
@@ -1499,6 +1480,17 @@ public class YouTubeDirectPlugin extends Plugin {
         return null;
     }
 
+    private static long parseQueryLongParam(String streamUrl, String paramName) {
+        if (streamUrl == null || streamUrl.isEmpty() || paramName == null) return 0L;
+        try {
+            Matcher m = Pattern.compile("[?&]" + Pattern.quote(paramName) + "=(\\d+)").matcher(streamUrl);
+            if (m.find()) {
+                return Long.parseLong(m.group(1));
+            }
+        } catch (Throwable ignored) {}
+        return 0L;
+    }
+
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls) {
         return probePlayableUrl(streamUrl, userAgent, isHls, 0);
     }
@@ -1518,11 +1510,17 @@ public class YouTubeDirectPlugin extends Plugin {
             if (userAgent != null && !userAgent.isEmpty()) {
                 conn.setRequestProperty("User-Agent", userAgent);
             }
-            if (lowerReq.contains("googlevideo.com") || lowerReq.contains("youtube.com")) {
+            boolean isBrowserUa = userAgent == null || (!userAgent.startsWith("com.google.") && !userAgent.contains("Safari/605.1.15"));
+            if ((lowerReq.contains("googlevideo.com") || lowerReq.contains("youtube.com")) && isBrowserUa) {
                 conn.setRequestProperty("Cookie", YouTubeBotGuardEngine.getCookieForUrl(streamUrl));
             }
             if (!isHls && !hasPathOrQueryRange) {
-                conn.setRequestProperty("Range", "bytes=0-1023");
+                long clen = parseQueryLongParam(streamUrl, "clen");
+                if (lowerReq.contains("googlevideo.com") && clen > 1_200_000L) {
+                    conn.setRequestProperty("Range", "bytes=" + Math.max(0L, clen - 16384L) + "-" + (clen - 1L));
+                } else {
+                    conn.setRequestProperty("Range", "bytes=0-1023");
+                }
             }
             int code = conn.getResponseCode();
             if (isHls) {
@@ -1674,9 +1672,14 @@ public class YouTubeDirectPlugin extends Plugin {
             final String visitorData = vd;
             CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
             List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length + 2);
+            Future<CachedStream> producerFuture = null;
 
             for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
-                futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
+                Future<CachedStream> fut = ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData));
+                futures.add(fut);
+                if ("IOS_PRODUCER".equals(profile.clientName)) {
+                    producerFuture = fut;
+                }
             }
 
             try {
@@ -1703,6 +1706,18 @@ public class YouTubeDirectPlugin extends Plugin {
                         }
                     } catch (Throwable ignored) {}
                 }
+                if (resolved == null && producerFuture != null && !producerFuture.isDone()) {
+                    try {
+                        CachedStream producerAttempt = producerFuture.get(1800L, TimeUnit.MILLISECONDS);
+                        if (producerAttempt != null && producerAttempt.url != null && !producerAttempt.url.isEmpty()) {
+                            if (!isHlsStreamEntry(producerAttempt)) {
+                                resolved = producerAttempt;
+                            } else if (hlsFallback == null) {
+                                hlsFallback = producerAttempt;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
             } finally {
                 for (Future<CachedStream> f : futures) {
                     if (!f.isDone()) {
@@ -1719,7 +1734,12 @@ public class YouTubeDirectPlugin extends Plugin {
             if (resolved == null && ctx != null) {
                 YouTubeBotGuardEngine.CapturedAudioResult stealth =
                     YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 4500L);
-                if (stealth != null && stealth.url != null && !stealth.url.isEmpty()) {
+                if (stealth != null
+                    && stealth.url != null
+                    && !stealth.url.isEmpty()
+                    && !stealth.url.contains("sabr=1")
+                    && !stealth.url.contains("ump=1")
+                    && probePlayableUrl(stealth.url, stealth.userAgent, false)) {
                     resolved = new CachedStream(
                         stealth.url,
                         stealth.mimeType != null && !stealth.mimeType.isEmpty() ? stealth.mimeType : "audio/mp4",
@@ -3238,6 +3258,51 @@ public class YouTubeDirectPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", !bestMp3.isEmpty());
             ret.put("audioUrl", bestMp3);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void probeDirectUrl(PluginCall call) {
+        final String targetUrl = call.getString("url", "").trim();
+        final int rawTimeout = call.getInt("timeoutMs", 2800);
+        final int timeoutMs = Math.max(1200, Math.min(rawTimeout, 5000));
+        if (!targetUrl.startsWith("http")) {
+            JSObject fail = new JSObject();
+            fail.put("ok", false);
+            call.resolve(fail);
+            return;
+        }
+        IO_EXECUTOR.execute(() -> {
+            boolean reachable = false;
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(timeoutMs);
+                conn.setReadTimeout(timeoutMs);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("Accept", "application/octet-stream, audio/*, */*");
+                conn.setRequestProperty("User-Agent", WEB_USER_AGENT);
+                conn.setRequestProperty("Range", "bytes=0-1023");
+                int code = conn.getResponseCode();
+                if (code == 200 || code == 206) {
+                    String ct = conn.getContentType();
+                    String lowerCt = ct != null ? ct.toLowerCase(Locale.ROOT) : "";
+                    if (!lowerCt.contains("text/html") && !lowerCt.contains("application/json")) {
+                        try (InputStream is = conn.getInputStream()) {
+                            byte[] buf = new byte[32];
+                            reachable = is.read(buf) > 0;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                reachable = false;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", reachable);
             call.resolve(ret);
         });
     }

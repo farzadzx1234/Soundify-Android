@@ -26,12 +26,13 @@ describe("v1.2.9 Permanent Global Playback & Monochrome Lossless Fallback", () =
     expect(javaSrc).toContain("PROBE_EXECUTOR = Executors.newCachedThreadPool()");
     expect(javaSrc).not.toContain("newFixedThreadPool(14)");
 
-    // 2026 InnerTubeX profiles + music.youtube.com routing
-    expect(javaSrc).toContain('"21.26.4"');
-    expect(javaSrc).toContain('"1.61.48"');
+    // Verified InnerTube profiles + apiHost routing & visitorData rotation
+    expect(javaSrc).toContain('"IOS_PRODUCER"');
+    expect(javaSrc).toContain('"0.147.945"');
+    expect(javaSrc).toContain('"1.65.10"');
     expect(javaSrc).toContain('"VISIONOS"');
-    expect(javaSrc).toContain("useMusicEndpoint");
-    expect(javaSrc).toContain("not a bot");
+    expect(javaSrc).toContain("apiHost");
+    expect(javaSrc).toContain("shouldRotateVisitor");
 
     // Native Monochrome Lossless search method
     expect(javaSrc).toContain("public void searchMonochromeDirect(PluginCall call)");

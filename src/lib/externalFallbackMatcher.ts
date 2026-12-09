@@ -91,6 +91,18 @@ function stripFallbackDecorators(title: string): string {
     .trim();
 }
 
+function normalizeSymbolicTitle(raw: string): string {
+  return stripFallbackDecorators((raw || "").replace(/[\u200B-\u200D\uFEFF]/g, ""))
+    .replace(/\u1438/g, "<")
+    .replace(/\u1433/g, ">")
+    .replace(/\uFF0F/g, "/")
+    .replace(/💔/g, "</3")
+    .replace(/❤️|♥|♡/g, "<3")
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .trim();
+}
+
 function expandChannelArtistVariants(rawArtist: string): string[] {
   const folded = foldDiacriticsAndTurkish(rawArtist);
   if (!folded) return [];
@@ -261,8 +273,10 @@ export function isMatchingExternalFallback(
 
   const normTargetRaw = foldDiacriticsAndTurkish(resolvedTarget || cleanTargetTitle);
   const normCandRaw = foldDiacriticsAndTurkish(resolvedCand || cleanCandidateTitle);
+  const symTarget = normalizeSymbolicTitle(resolvedTarget || cleanTargetTitle);
+  const symCand = normalizeSymbolicTitle(resolvedCand || cleanCandidateTitle);
 
-  if (!normTargetRaw || !normCandRaw) {
+  if ((!normTargetRaw && !symTarget) || (!normCandRaw && !symCand)) {
     return false;
   }
 
@@ -316,6 +330,17 @@ export function isMatchingExternalFallback(
     if (!matchesArtist) {
       return false;
     }
+  }
+
+  if (
+    symTarget.length >= 1 &&
+    symTarget === symCand &&
+    (!normTargetArtist || normCandRaw !== normTargetArtist || normTargetRaw === normTargetArtist)
+  ) {
+    return true;
+  }
+  if (!normTargetRaw || !normCandRaw) {
+    return false;
   }
 
   const artistTokenSet = new Set<string>();

@@ -341,6 +341,23 @@ function isRelaxedMirrorMatch(
       .split(/\s+/)
       .filter((w) => w.length >= 2 && !MIRROR_TITLE_NOISE_TOKENS.has(w));
   }
+  if (titleWords.length === 0) {
+    const normSym = (s: string) =>
+      stripDecoratorsForMirror(s)
+        .replace(/\u1438/g, "<")
+        .replace(/\u1433/g, ">")
+        .replace(/\uFF0F/g, "/")
+        .replace(/💔/g, "</3")
+        .replace(/❤️|♥|♡/g, "<3")
+        .toLowerCase()
+        .replace(/\s+/g, " ")
+        .trim();
+    const symT = normSym(cleanTargetTitle || targetTitle);
+    const symC = normSym(cleanCandTitle || candidateTitle);
+    if (symT.length >= 1 && symT === symC && artistOk) {
+      return true;
+    }
+  }
   if (titleWords.length === 0 || candTitleWords.length === 0) return false;
 
   const tSet = new Set(titleWords);
@@ -857,9 +874,9 @@ async function resolveDirectMirrorOnDevice(
   };
 
   const tryResolveJioSaavnPipeline = async (): Promise<MirrorMatch | null> => {
-    let jioList = await searchJioSaavnDirect(baseQuery, 8).catch(() => null);
+    let jioList = await searchJioSaavnDirect(baseQuery, 15).catch(() => null);
     if ((!jioList || jioList.length === 0) && fullQuery && fullQuery !== baseQuery) {
-      jioList = await searchJioSaavnDirect(fullQuery, 8).catch(() => null);
+      jioList = await searchJioSaavnDirect(fullQuery, 15).catch(() => null);
     }
     if ((!jioList || jioList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       jioList = await searchJioSaavnDirect(titleOnlyQuery, 6).catch(() => null);

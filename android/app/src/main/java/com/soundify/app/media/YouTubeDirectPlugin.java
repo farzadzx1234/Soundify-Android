@@ -4048,7 +4048,13 @@ public class YouTubeDirectPlugin extends Plugin {
             call.resolve(empty);
             return;
         }
-        final String cacheKey = "saavn::" + query.toLowerCase(Locale.ROOT) + "::" + limit;
+        final String sanitizedQuery = query
+            .replaceAll("[<>/\\\\|?#:*\"'`~^]+", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+        final String effectiveQuery = sanitizedQuery.length() >= 2 ? sanitizedQuery : query;
+        final int fetchLimit = Math.max(15, Math.min(Math.max(limit, 15), 20));
+        final String cacheKey = "saavn::" + effectiveQuery.toLowerCase(Locale.ROOT) + "::" + fetchLimit;
         JSArray cached = getCachedSearch(cacheKey);
         if (cached != null) {
             JSObject ret = new JSObject();
@@ -4061,11 +4067,11 @@ public class YouTubeDirectPlugin extends Plugin {
         SEARCH_EXECUTOR.execute(() -> {
             final String[] endpoints;
             try {
-                String encQ = URLEncoder.encode(query, "UTF-8");
+                String encQ = URLEncoder.encode(effectiveQuery, "UTF-8");
                 endpoints = new String[] {
-                    "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?limit=" + limit + "&query=" + encQ,
-                    "https://saavn-api-delta.vercel.app/api/search/songs?limit=" + limit + "&query=" + encQ,
-                    "https://jiosaavn-api-beta.vercel.app/search/songs?limit=" + limit + "&query=" + encQ,
+                    "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?limit=" + fetchLimit + "&query=" + encQ,
+                    "https://saavn-api-delta.vercel.app/api/search/songs?limit=" + fetchLimit + "&query=" + encQ,
+                    "https://jiosaavn-api-beta.vercel.app/search/songs?limit=" + fetchLimit + "&query=" + encQ,
                 };
             } catch (Throwable e) {
                 JSObject fail = new JSObject();
@@ -4088,7 +4094,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         if (items == null) items = root.optJSONArray("results");
                         if (items == null) return parsed;
 
-                        for (int i = 0; i < items.length() && parsed.length() < limit; i++) {
+                        for (int i = 0; i < items.length() && parsed.length() < fetchLimit; i++) {
                             JSONObject r = items.optJSONObject(i);
                             if (r == null) continue;
                             String id = r.optString("id", "").trim();

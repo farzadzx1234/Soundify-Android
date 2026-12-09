@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
@@ -58,6 +59,7 @@ public class YouTubeDirectPlugin extends Plugin {
             final Context appCtx = getContext().getApplicationContext();
             YouTubeBotGuardEngine.prewarmAsync(appCtx);
             PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(appCtx, false));
+            PREFETCH_EXECUTOR.execute(() -> refillSwVisitorPool(appCtx, 2));
         }
     }
 
@@ -221,6 +223,7 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final ConcurrentHashMap<String, ScTranscodingHint> SC_TRANSCODING_HINT_CACHE = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, String> STREAM_UA_BY_URL = new ConcurrentHashMap<>();
     private static final Set<String> INFLIGHT_PREFETCH = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentLinkedQueue<String> SW_VISITOR_POOL = new ConcurrentLinkedQueue<>();
     private static final ConcurrentHashMap<String, PendingResolve<CachedStream>> INFLIGHT_YT_RESOLVES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, PendingResolve<CachedSoundCloudStream>> INFLIGHT_SC_RESOLVES = new ConcurrentHashMap<>();
 
@@ -776,10 +779,47 @@ public class YouTubeDirectPlugin extends Plugin {
         }
     }
 
+    private static void refillSwVisitorPool(Context ctx, int targetCount) {
+        try {
+            while (SW_VISITOR_POOL.size() < targetCount) {
+                String token = YouTubeBotGuardEngine.fetchSwVisitorData();
+                if (token == null || token.isEmpty()) {
+                    break;
+                }
+                if (!token.equals(cachedVisitorData) && !SW_VISITOR_POOL.contains(token)) {
+                    SW_VISITOR_POOL.offer(token);
+                } else {
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private static String getYouTubeVisitorData(Context ctx, boolean forceRefresh) {
         long now = System.currentTimeMillis();
         if (!forceRefresh && cachedVisitorData != null && (now - visitorDataFetchedAtMs) < VISITOR_DATA_TTL_MS) {
             return cachedVisitorData;
+        }
+        if (forceRefresh) {
+            String pooled = SW_VISITOR_POOL.poll();
+            if (pooled != null && !pooled.isEmpty()) {
+                cachedVisitorData = pooled;
+                visitorDataFetchedAtMs = now;
+                if (ctx != null) {
+                    try {
+                        ctx.getSharedPreferences(YT_PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(YT_PREF_VISITOR_DATA, pooled)
+                            .putLong(YT_PREF_VISITOR_AT, now)
+                            .apply();
+                    } catch (Throwable ignored) {}
+                }
+                if (SW_VISITOR_POOL.size() < 2) {
+                    final Context refillCtx = ctx != null ? ctx.getApplicationContext() : null;
+                    PREFETCH_EXECUTOR.execute(() -> refillSwVisitorPool(refillCtx, 2));
+                }
+                return pooled;
+            }
         }
         if (!forceRefresh && ctx != null) {
             try {
@@ -940,6 +980,7 @@ public class YouTubeDirectPlugin extends Plugin {
             return;
         }
 
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         SEARCH_EXECUTOR.execute(() -> {
             try {
                 List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20260708.00.00", WEB_USER_AGENT, cleanQuery, limit * 2);
@@ -958,6 +999,27 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
 
                 putCachedSearch(cacheKey, results);
+                // Pre-warm top 2 YouTube stream URLs in background so playback starts almost instantaneously
+                if (appCtx != null && results.length() > 0) {
+                    final int warmCount = Math.min(2, results.length());
+                    for (int i = 0; i < warmCount; i++) {
+                        org.json.JSONObject item = results.optJSONObject(i);
+                        if (item == null) continue;
+                        final String warmVid = item.optString("videoId", "").trim();
+                        if (!warmVid.isEmpty()
+                            && !STREAM_CACHE.containsKey(warmVid)
+                            && INFLIGHT_PREFETCH.add("yt:" + warmVid)) {
+                            PREFETCH_EXECUTOR.execute(() -> {
+                                try {
+                                    resolveYouTubeInternal(appCtx, warmVid, false, false);
+                                } catch (Throwable ignored) {
+                                } finally {
+                                    INFLIGHT_PREFETCH.remove("yt:" + warmVid);
+                                }
+                            });
+                        }
+                    }
+                }
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("results", results);
@@ -1264,7 +1326,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
             boolean isHlsStream = mimeType.toLowerCase(Locale.ROOT).contains("mpegurl") || streamUrl.contains(".m3u8");
-            if (!probePlayableUrl(streamUrl, effectiveUa, isHlsStream)) {
+            boolean skipProducerProbe = "IOS_PRODUCER".equals(profile.clientName) && !isHlsStream && streamUrl.contains("googlevideo.com");
+            if (!skipProducerProbe && !probePlayableUrl(streamUrl, effectiveUa, isHlsStream)) {
                 return null;
             }
 
@@ -1492,10 +1555,14 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls) {
-        return probePlayableUrl(streamUrl, userAgent, isHls, 0);
+        return probePlayableUrl(streamUrl, userAgent, isHls, 0, false);
     }
 
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls, int hlsDepth) {
+        return probePlayableUrl(streamUrl, userAgent, isHls, hlsDepth, false);
+    }
+
+    private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls, int hlsDepth, boolean skipTailProbe) {
         HttpURLConnection conn = null;
         try {
             URL u = new URL(streamUrl);
@@ -1516,7 +1583,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }
             if (!isHls && !hasPathOrQueryRange) {
                 long clen = parseQueryLongParam(streamUrl, "clen");
-                if (lowerReq.contains("googlevideo.com") && clen > 1_200_000L) {
+                if (!skipTailProbe && lowerReq.contains("googlevideo.com") && clen > 1_200_000L) {
                     conn.setRequestProperty("Range", "bytes=" + Math.max(0L, clen - 16384L) + "-" + (clen - 1L));
                 } else {
                     conn.setRequestProperty("Range", "bytes=0-1023");
@@ -1750,13 +1817,13 @@ public class YouTubeDirectPlugin extends Plugin {
             // Phase 2: Stealth Chromium WebView Rescue when InnerTube API profiles face bot blocks
             if (resolved == null && ctx != null) {
                 YouTubeBotGuardEngine.CapturedAudioResult stealth =
-                    YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 4500L);
+                    YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 6000L);
                 if (stealth != null
                     && stealth.url != null
                     && !stealth.url.isEmpty()
                     && !stealth.url.contains("sabr=1")
                     && !stealth.url.contains("ump=1")
-                    && probePlayableUrl(stealth.url, stealth.userAgent, false)) {
+                    && probePlayableUrl(stealth.url, stealth.userAgent, false, 0, true)) {
                     resolved = new CachedStream(
                         stealth.url,
                         stealth.mimeType != null && !stealth.mimeType.isEmpty() ? stealth.mimeType : "audio/mp4",
@@ -3408,6 +3475,403 @@ public class YouTubeDirectPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("ok", ok && out.length() > 0);
             ret.put("results", out);
+            call.resolve(ret);
+        });
+    }
+
+    private static int parseClockDurationSec(String text) {
+        if (text == null || text.trim().isEmpty()) return 0;
+        String[] parts = text.trim().split(":");
+        int sec = 0;
+        for (String p : parts) {
+            try {
+                sec = sec * 60 + Integer.parseInt(p.replaceAll("[^0-9]", ""));
+            } catch (NumberFormatException ignored) {}
+        }
+        return sec;
+    }
+
+    private static String extractYtIdSafe(String... inputs) {
+        Pattern pat = Pattern.compile("(?:v=|youtu\\.be/|/shorts/|/embed/|ext-yt-)([a-zA-Z0-9_-]{11})");
+        for (String s : inputs) {
+            if (s == null || s.isEmpty()) continue;
+            String t = s.trim();
+            if (t.matches("^[a-zA-Z0-9_-]{11}$")) return t;
+            Matcher m = pat.matcher(t);
+            if (m.find()) return m.group(1);
+        }
+        return "";
+    }
+
+    private static List<JSObject> parseYtMusicRadioPanel(String rawJson, String fallbackGenre) {
+        List<JSObject> out = new ArrayList<>();
+        try {
+            JSONObject root = new JSONObject(rawJson);
+            JSONObject contents = root.optJSONObject("contents");
+            JSONObject watchNext = contents != null ? contents.optJSONObject("singleColumnMusicWatchNextResultsRenderer") : null;
+            JSONObject tabbed = watchNext != null ? watchNext.optJSONObject("tabbedRenderer") : null;
+            JSONObject watchNextTabbed = tabbed != null ? tabbed.optJSONObject("watchNextTabbedResultsRenderer") : null;
+            JSONArray tabs = watchNextTabbed != null ? watchNextTabbed.optJSONArray("tabs") : null;
+            if (tabs == null || tabs.length() == 0) return out;
+            JSONObject tab0 = tabs.optJSONObject(0);
+            JSONObject tabRenderer = tab0 != null ? tab0.optJSONObject("tabRenderer") : null;
+            JSONObject tabContent = tabRenderer != null ? tabRenderer.optJSONObject("content") : null;
+            JSONObject queueRenderer = tabContent != null ? tabContent.optJSONObject("musicQueueRenderer") : null;
+            JSONObject qContent = queueRenderer != null ? queueRenderer.optJSONObject("content") : null;
+            JSONObject panel = qContent != null ? qContent.optJSONObject("playlistPanelRenderer") : null;
+            JSONArray panelItems = panel != null ? panel.optJSONArray("contents") : null;
+            if (panelItems == null) return out;
+
+            for (int i = 0; i < panelItems.length(); i++) {
+                JSONObject wrapper = panelItems.optJSONObject(i);
+                JSONObject item = wrapper != null ? wrapper.optJSONObject("playlistPanelVideoRenderer") : null;
+                if (item == null) continue;
+                String vid = item.optString("videoId", "").trim();
+                if (!vid.matches("^[a-zA-Z0-9_-]{11}$")) continue;
+
+                String title = "";
+                JSONObject titleObj = item.optJSONObject("title");
+                JSONArray titleRuns = titleObj != null ? titleObj.optJSONArray("runs") : null;
+                if (titleRuns != null && titleRuns.length() > 0 && titleRuns.optJSONObject(0) != null) {
+                    title = titleRuns.optJSONObject(0).optString("text", "").trim();
+                }
+                if (title.isEmpty()) continue;
+
+                String artist = "";
+                JSONObject byline = item.optJSONObject("longBylineText");
+                JSONArray bylineRuns = byline != null ? byline.optJSONArray("runs") : null;
+                if (bylineRuns != null && bylineRuns.length() > 0 && bylineRuns.optJSONObject(0) != null) {
+                    artist = bylineRuns.optJSONObject(0).optString("text", "").trim();
+                }
+                if (artist.isEmpty()) artist = "Artist";
+
+                JSONObject lenObj = item.optJSONObject("lengthText");
+                int durSec = lenObj != null ? parseClockDurationSec(lenObj.optString("simpleText", "")) : 0;
+                if (durSec <= 0) durSec = 180;
+
+                String cover = "";
+                JSONObject thumbObj = item.optJSONObject("thumbnail");
+                JSONArray thumbs = thumbObj != null ? thumbObj.optJSONArray("thumbnails") : null;
+                if (thumbs != null && thumbs.length() > 0) {
+                    JSONObject bestThumb = thumbs.optJSONObject(thumbs.length() - 1);
+                    if (bestThumb != null) cover = bestThumb.optString("url", "").trim();
+                }
+                if (cover.isEmpty()) {
+                    cover = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+                }
+
+                JSObject tr = new JSObject();
+                tr.put("id", "ext-yt-" + vid);
+                tr.put("videoId", vid);
+                tr.put("title", title);
+                tr.put("artistName", artist);
+                tr.put("durationSec", durSec);
+                tr.put("coverUrl", cover);
+                tr.put("pageUrl", "https://www.youtube.com/watch?v=" + vid);
+                tr.put("source", "youtube");
+                tr.put("provider", "ytmusic-radio");
+                if (fallbackGenre != null && !fallbackGenre.isEmpty()) {
+                    tr.put("genre", fallbackGenre);
+                }
+                out.add(tr);
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    @PluginMethod
+    public void fetchTrackRadioDirect(PluginCall call) {
+        final String title = call.getString("title", "").trim();
+        final String artist = call.getString("artist", "").trim();
+        final String source = call.getString("source", "").trim().toLowerCase(Locale.ROOT);
+        final String trackId = call.getString("trackId", "").trim();
+        final String pageUrl = call.getString("pageUrl", "").trim();
+        final String explicitYtId = call.getString("youtubeId", "").trim();
+        final int limit = Math.max(8, Math.min(call.getInt("limit", 20), 25));
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+
+        if (title.isEmpty() && trackId.isEmpty() && pageUrl.isEmpty()) {
+            JSObject empty = new JSObject();
+            empty.put("ok", false);
+            empty.put("inferredGenre", "");
+            empty.put("tracks", new JSArray());
+            call.resolve(empty);
+            return;
+        }
+
+        SEARCH_EXECUTOR.execute(() -> {
+            final String[] inferredGenreHolder = new String[] { "" };
+            final List<JSObject> deezerTracks = Collections.synchronizedList(new ArrayList<>());
+            final List<JSObject> ytMusicTracks = Collections.synchronizedList(new ArrayList<>());
+            final List<JSObject> scTracks = Collections.synchronizedList(new ArrayList<>());
+
+            List<Future<?>> jobs = new ArrayList<>(3);
+
+            // 1. Deezer Artist Radio + Album Genre discovery (~500ms)
+            jobs.add(BRIDGE_EXECUTOR.submit(() -> {
+                try {
+                    long dzTrackId = 0L;
+                    Matcher dzIdM = Pattern.compile("(?:^ext-deezer-|deezer\\.com/track/)(\\d+)").matcher(trackId + " " + pageUrl);
+                    if (dzIdM.find()) {
+                        dzTrackId = Long.parseLong(dzIdM.group(1));
+                    }
+                    long dzArtistId = 0L;
+                    long dzAlbumId = 0L;
+                    if (dzTrackId > 0L) {
+                        String rawTrack = getText("https://api.deezer.com/track/" + dzTrackId, WEB_USER_AGENT, null, 1800, 2200);
+                        JSONObject tj = new JSONObject(rawTrack);
+                        if (tj.optJSONObject("artist") != null) dzArtistId = tj.optJSONObject("artist").optLong("id", 0L);
+                        if (tj.optJSONObject("album") != null) dzAlbumId = tj.optJSONObject("album").optLong("id", 0L);
+                    } else if (!title.isEmpty()) {
+                        String q = (artist + " " + title).trim();
+                        String rawSearch = getText(
+                            "https://api.deezer.com/search/track?q=" + URLEncoder.encode(q, "UTF-8") + "&limit=3",
+                            WEB_USER_AGENT, null, 1800, 2200
+                        );
+                        JSONArray data = new JSONObject(rawSearch).optJSONArray("data");
+                        if (data != null && data.length() > 0) {
+                            JSONObject first = data.optJSONObject(0);
+                            if (first != null) {
+                                dzTrackId = first.optLong("id", 0L);
+                                if (first.optJSONObject("artist") != null) dzArtistId = first.optJSONObject("artist").optLong("id", 0L);
+                                if (first.optJSONObject("album") != null) dzAlbumId = first.optJSONObject("album").optLong("id", 0L);
+                            }
+                        }
+                    }
+
+                    if (dzAlbumId > 0L) {
+                        try {
+                            String rawAlb = getText("https://api.deezer.com/album/" + dzAlbumId, WEB_USER_AGENT, null, 1500, 1800);
+                            JSONObject alb = new JSONObject(rawAlb);
+                            JSONObject genresObj = alb.optJSONObject("genres");
+                            JSONArray genreArr = genresObj != null ? genresObj.optJSONArray("data") : null;
+                            if (genreArr != null && genreArr.length() > 0 && genreArr.optJSONObject(0) != null) {
+                                String gName = genreArr.optJSONObject(0).optString("name", "").trim();
+                                if (!gName.isEmpty()) {
+                                    inferredGenreHolder[0] = gName;
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+
+                    if (dzArtistId > 0L) {
+                        String rawRadio = getText("https://api.deezer.com/artist/" + dzArtistId + "/radio?limit=" + limit, WEB_USER_AGENT, null, 2000, 2500);
+                        JSONArray radioData = new JSONObject(rawRadio).optJSONArray("data");
+                        if (radioData != null) {
+                            for (int i = 0; i < radioData.length(); i++) {
+                                JSONObject r = radioData.optJSONObject(i);
+                                if (r == null) continue;
+                                long tid = r.optLong("id", 0L);
+                                String rTitle = r.optString("title", "").trim();
+                                if (tid <= 0L || rTitle.isEmpty()) continue;
+                                JSONObject aObj = r.optJSONObject("artist");
+                                JSONObject alObj = r.optJSONObject("album");
+                                String rArtist = aObj != null ? aObj.optString("name", "Artist").trim() : "Artist";
+                                String rAlbum = alObj != null ? alObj.optString("title", "Deezer").trim() : "Deezer";
+                                String rCover = alObj != null ? alObj.optString("cover_big", alObj.optString("cover_medium", "")).trim() : "";
+                                int durSec = Math.max(1, r.optInt("duration", 180));
+                                JSObject item = new JSObject();
+                                item.put("id", "ext-deezer-" + tid);
+                                item.put("title", rTitle);
+                                item.put("artistName", rArtist);
+                                item.put("album", rAlbum);
+                                item.put("durationSec", durSec);
+                                item.put("coverUrl", rCover);
+                                item.put("pageUrl", r.optString("link", "https://www.deezer.com/track/" + tid).trim());
+                                item.put("source", "deezer");
+                                item.put("provider", "deezer-radio");
+                                if (!inferredGenreHolder[0].isEmpty()) {
+                                    item.put("genre", inferredGenreHolder[0]);
+                                }
+                                deezerTracks.add(item);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }));
+
+            // 2. YouTube Music Radio (RD + videoId) multi-artist vibe queue (~900ms)
+            jobs.add(BRIDGE_EXECUTOR.submit(() -> {
+                try {
+                    String ytVid = extractYtIdSafe(explicitYtId, trackId, pageUrl);
+                    if (ytVid.isEmpty() && !title.isEmpty()) {
+                        String q = (artist + " " + title).trim();
+                        List<JSONObject> found = executeYouTubeSearchRequest("WEB", "2.20260708.00.00", WEB_USER_AGENT, q, 4);
+                        if (found != null && !found.isEmpty()) {
+                            ytVid = found.get(0).optString("videoId", "").trim();
+                        }
+                    }
+                    if (!ytVid.isEmpty()) {
+                        JSONObject client = new JSONObject();
+                        client.put("clientName", "WEB_REMIX");
+                        client.put("clientVersion", "1.20260707.12.00");
+                        client.put("hl", "en");
+                        client.put("gl", "US");
+                        JSONObject context = new JSONObject();
+                        context.put("client", client);
+                        JSONObject payload = new JSONObject();
+                        payload.put("context", context);
+                        payload.put("videoId", ytVid);
+                        payload.put("playlistId", "RD" + ytVid);
+                        payload.put("isAudioOnly", true);
+
+                        Map<String, String> headers = new HashMap<>();
+                        headers.put("Origin", "https://music.youtube.com");
+                        headers.put("Referer", "https://music.youtube.com/watch?v=" + ytVid);
+                        headers.put("Content-Type", "application/json");
+                        headers.put("X-YouTube-Client-Name", "67");
+                        headers.put("X-YouTube-Client-Version", "1.20260707.12.00");
+
+                        String rawNext = postJson(
+                            "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                            payload,
+                            WEB_USER_AGENT,
+                            headers,
+                            2400,
+                            3000
+                        );
+                        ytMusicTracks.addAll(parseYtMusicRadioPanel(rawNext, inferredGenreHolder[0]));
+                    }
+                } catch (Throwable ignored) {}
+            }));
+
+            // 3. SoundCloud Related tracks when SoundCloud track ID is known (~600ms)
+            jobs.add(BRIDGE_EXECUTOR.submit(() -> {
+                try {
+                    if (!"soundcloud".equals(source) && !pageUrl.contains("soundcloud.com")) return;
+                    String scNumericId = "";
+                    Matcher scIdM = Pattern.compile("^ext-sc-(\\d+)$").matcher(trackId);
+                    if (scIdM.find()) {
+                        scNumericId = scIdM.group(1);
+                    }
+                    String clientId = getSoundCloudClientId(appCtx, false);
+                    if (clientId == null || clientId.isEmpty()) clientId = FALLBACK_SC_CLIENT_ID;
+
+                    if (scNumericId.isEmpty() && !pageUrl.isEmpty() && pageUrl.contains("soundcloud.com")) {
+                        String resolveUrl = "https://api-v2.soundcloud.com/resolve?url="
+                            + URLEncoder.encode(pageUrl, "UTF-8")
+                            + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
+                        String rawResolved = getText(resolveUrl, WEB_USER_AGENT, null, 1800, 2200);
+                        long resolvedId = new JSONObject(rawResolved).optLong("id", 0L);
+                        if (resolvedId > 0L) scNumericId = String.valueOf(resolvedId);
+                    }
+                    if (scNumericId.isEmpty()) return;
+
+                    String relUrl = "https://api-v2.soundcloud.com/tracks/" + scNumericId + "/related?client_id="
+                        + URLEncoder.encode(clientId, "UTF-8") + "&limit=" + limit;
+                    String rawRel = getText(relUrl, WEB_USER_AGENT, null, 2000, 2500);
+                    JSONArray col = new JSONObject(rawRel).optJSONArray("collection");
+                    if (col == null) return;
+                    for (int i = 0; i < col.length(); i++) {
+                        JSONObject tr = col.optJSONObject(i);
+                        if (tr == null) continue;
+                        if (!tr.optBoolean("streamable", true)) continue;
+                        if ("SNIP".equalsIgnoreCase(tr.optString("policy", ""))) continue;
+                        long tid = tr.optLong("id", 0L);
+                        String rTitle = tr.optString("title", "").trim();
+                        String permalink = tr.optString("permalink_url", "").trim();
+                        if (tid <= 0L || rTitle.isEmpty() || permalink.isEmpty()) continue;
+
+                        JSONObject media = tr.optJSONObject("media");
+                        JSONArray transcodings = media != null ? media.optJSONArray("transcodings") : null;
+                        if (transcodings == null || transcodings.length() == 0) continue;
+
+                        String bestTcUrl = "";
+                        String bestTcProto = "";
+                        String bestTcMime = "audio/mpeg";
+                        int bestTcScore = -1;
+                        for (int j = 0; j < transcodings.length(); j++) {
+                            JSONObject tc = transcodings.optJSONObject(j);
+                            if (tc == null || tc.optBoolean("snipped", false)) continue;
+                            String tcUrl = tc.optString("url", "").trim();
+                            if (tcUrl.isEmpty()) continue;
+                            JSONObject fmt = tc.optJSONObject("format");
+                            String proto = fmt != null ? fmt.optString("protocol", "") : "";
+                            String mime = fmt != null ? fmt.optString("mime_type", "") : "";
+                            int s = 0;
+                            if ("progressive".equals(proto)) {
+                                s = 1000 + (mime.contains("mpeg") || mime.contains("mp4") ? 200 : 100);
+                            } else if ("hls".equals(proto)) {
+                                s = 500 + (mime.contains("mp4") || mime.contains("aac") ? 200 : 150);
+                            }
+                            if (s > bestTcScore) {
+                                bestTcScore = s;
+                                bestTcUrl = tcUrl;
+                                bestTcProto = proto;
+                                bestTcMime = mime.contains(";") ? mime.substring(0, mime.indexOf(";")).trim() : (mime.isEmpty() ? "audio/mpeg" : mime);
+                            }
+                        }
+                        if (bestTcUrl.isEmpty()) continue;
+
+                        int durSec = Math.max(1, (int) Math.round(tr.optLong("duration", 0L) / 1000.0));
+                        if (SC_TRANSCODING_HINT_CACHE.size() > 300) SC_TRANSCODING_HINT_CACHE.clear();
+                        SC_TRANSCODING_HINT_CACHE.put(permalink, new ScTranscodingHint(bestTcUrl, bestTcProto, bestTcMime, durSec));
+
+                        JSONObject userObj = tr.optJSONObject("user");
+                        String artistName = userObj != null ? userObj.optString("username", "").trim() : "";
+                        if (artistName.isEmpty()) artistName = "SoundCloud";
+                        String cover = tr.optString("artwork_url", "").trim();
+                        if (cover.isEmpty() && userObj != null) cover = userObj.optString("avatar_url", "").trim();
+                        if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
+
+                        JSObject item = new JSObject();
+                        item.put("id", "ext-sc-" + tid);
+                        item.put("title", rTitle);
+                        item.put("artistName", artistName);
+                        item.put("durationSec", durSec);
+                        item.put("coverUrl", cover);
+                        item.put("pageUrl", permalink);
+                        item.put("source", "soundcloud");
+                        item.put("provider", "soundcloud-related");
+                        String scGenre = tr.optString("genre", "").trim();
+                        if (!scGenre.isEmpty()) item.put("genre", scGenre);
+                        scTracks.add(item);
+                    }
+                } catch (Throwable ignored) {}
+            }));
+
+            long waitDeadline = System.currentTimeMillis() + 3600L;
+            for (Future<?> f : jobs) {
+                long rem = Math.max(50L, waitDeadline - System.currentTimeMillis());
+                try {
+                    f.get(rem, TimeUnit.MILLISECONDS);
+                } catch (Throwable ignored) {
+                    f.cancel(true);
+                }
+            }
+
+            // Interleave multi-provider tracks preserving diversity and applying inferredGenre
+            String genre = inferredGenreHolder[0];
+            JSArray combined = new JSArray();
+            Set<String> seenKeys = new HashSet<>();
+            List<List<JSObject>> buckets = new ArrayList<>();
+            if (!ytMusicTracks.isEmpty()) buckets.add(ytMusicTracks);
+            if (!deezerTracks.isEmpty()) buckets.add(deezerTracks);
+            if (!scTracks.isEmpty()) buckets.add(scTracks);
+
+            int maxLen = 0;
+            for (List<JSObject> b : buckets) {
+                if (b.size() > maxLen) maxLen = b.size();
+            }
+            for (int idx = 0; idx < maxLen && combined.length() < limit; idx++) {
+                for (List<JSObject> b : buckets) {
+                    if (idx >= b.size() || combined.length() >= limit) continue;
+                    JSObject item = b.get(idx);
+                    String tKey = (item.optString("artistName", "") + "::" + item.optString("title", ""))
+                        .toLowerCase(Locale.ROOT)
+                        .replaceAll("[^\\p{L}\\p{N}]", "");
+                    if (tKey.isEmpty() || !seenKeys.add(tKey)) continue;
+                    if (!genre.isEmpty() && item.optString("genre", "").isEmpty()) {
+                        item.put("genre", genre);
+                    }
+                    combined.put(item);
+                }
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("ok", combined.length() > 0 || !genre.isEmpty());
+            ret.put("inferredGenre", genre);
+            ret.put("tracks", combined);
             call.resolve(ret);
         });
     }

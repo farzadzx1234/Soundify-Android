@@ -178,6 +178,31 @@ interface YouTubeDirectNativePlugin {
     }>;
   }>;
   probeDirectUrl?: (options: { url: string; timeoutMs?: number }) => Promise<{ ok?: boolean }>;
+  fetchTrackRadioDirect?: (options: {
+    title?: string;
+    artist?: string;
+    source?: string;
+    trackId?: string;
+    pageUrl?: string;
+    youtubeId?: string;
+    limit?: number;
+  }) => Promise<{
+    ok?: boolean;
+    inferredGenre?: string;
+    tracks?: Array<{
+      id: string;
+      videoId?: string;
+      title: string;
+      artistName: string;
+      album?: string;
+      durationSec: number;
+      coverUrl?: string;
+      pageUrl?: string;
+      source?: string;
+      genre?: string;
+      provider?: string;
+    }>;
+  }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -965,6 +990,91 @@ export async function searchMonochromeDirect(query: string, limit = 8): Promise<
           qualityLabel: "Lossless FLAC",
         };
       });
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchTrackRadioDirect(seed: {
+  title?: string;
+  artist?: string;
+  source?: string;
+  trackId?: string;
+  pageUrl?: string;
+  youtubeId?: string;
+  limit?: number;
+}): Promise<{ inferredGenre: string; tracks: Track[] } | null> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.fetchTrackRadioDirect) return null;
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 4200);
+    });
+    const res = await Promise.race([
+      plugin.fetchTrackRadioDirect({
+        title: (seed.title || "").trim(),
+        artist: (seed.artist || "").trim(),
+        source: (seed.source || "").trim(),
+        trackId: (seed.trackId || "").trim(),
+        pageUrl: (seed.pageUrl || "").trim(),
+        youtubeId: (seed.youtubeId || "").trim(),
+        limit: seed.limit ?? 20,
+      }),
+      timeoutPromise,
+    ]);
+    if (!res?.ok || !Array.isArray(res.tracks)) return null;
+    const inferredGenre = (res.inferredGenre || "").trim();
+    const tracks: Track[] = res.tracks
+      .filter((item) => Boolean(item?.title && item?.id))
+      .map((item) => {
+        const srcRaw = (item.source || "").toLowerCase();
+        const source: Track["source"] =
+          srcRaw === "soundcloud"
+            ? "soundcloud"
+            : srcRaw === "deezer"
+              ? "deezer"
+              : "youtube";
+        const artist = (item.artistName || "Artist").trim();
+        const title = item.title.trim();
+        const genre = (item.genre || inferredGenre || "").trim();
+        return {
+          id: item.id,
+          title,
+          titleFa: title,
+          artistId: `ext-${source}-${artist.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "artist"}`,
+          artistName: artist,
+          artistNameFa: artist,
+          artistAvatarColor: source === "soundcloud" ? "#FF5500" : source === "deezer" ? "#A238FF" : "#FF0033",
+          album: (
+            item.album ||
+            (source === "deezer"
+              ? "Deezer Radio"
+              : source === "soundcloud"
+                ? "SoundCloud Related"
+                : "YouTube Music Radio")
+          ).trim(),
+          albumFa: "رادیو هوشمند",
+          genre,
+          mood: genre || "",
+          durationSec: Math.max(1, Number(item.durationSec) || 180),
+          audioUrl: "",
+          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          accentColor: source === "soundcloud" ? "#FF5500" : source === "deezer" ? "#A238FF" : "#FF0033",
+          waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
+          hasLyrics: false,
+          lyricsSource: "none",
+          playsCount: 0,
+          likesCount: 0,
+          repostsCount: 0,
+          likedByMe: false,
+          repostedByMe: false,
+          uploadedBy: source,
+          createdAt: new Date().toISOString(),
+          source,
+          pageUrl: item.pageUrl || (item.videoId ? `https://www.youtube.com/watch?v=${item.videoId}` : ""),
+        };
+      });
+    return { inferredGenre, tracks };
   } catch {
     return null;
   }

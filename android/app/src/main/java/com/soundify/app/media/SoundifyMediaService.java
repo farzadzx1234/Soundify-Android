@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.12";
-    private static final String APP_VERSION_HEADER = "1.2.12";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.13";
+    private static final String APP_VERSION_HEADER = "1.2.13";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -3195,6 +3195,7 @@ public class SoundifyMediaService extends Service {
     private DataSource.Factory buildUrlAwareDataSourceFactory() {
         return () -> new DataSource() {
             private static final long FIRST_CHUNK_BYTES = 256L * 1024L;
+            private static final long FAST_START_FIRST_CHUNK_BYTES = 96L * 1024L;
             private static final long NEXT_CHUNK_BYTES = 512L * 1024L;
 
             private final List<TransferListener> listeners = new ArrayList<>();
@@ -3353,7 +3354,7 @@ public class SoundifyMediaService extends Service {
                         chunkedEndLimit = dataSpec.position + dataSpec.length;
                     }
 
-                    long firstLen = FIRST_CHUNK_BYTES;
+                    long firstLen = FAST_START_FIRST_CHUNK_BYTES;
                     if (dataSpec.length != C.LENGTH_UNSET) {
                         firstLen = Math.min(firstLen, dataSpec.length);
                     }

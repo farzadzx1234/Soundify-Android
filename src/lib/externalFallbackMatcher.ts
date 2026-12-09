@@ -24,6 +24,26 @@ const FALLBACK_NOISE_TOKENS = new Set([
   "track",
   "original",
   "extended",
+  "paroles",
+  "letra",
+  "letras",
+  "testo",
+  "songtext",
+  "tekst",
+  "officiel",
+  "officielle",
+  "oficial",
+  "ufficiale",
+  "traduction",
+  "traducida",
+  "subtitulado",
+  "subtitled",
+  "resmi",
+  "ost",
+  "mv",
+  "pv",
+  "clean",
+  "explicit",
   "موزیک",
   "ویدیو",
   "آهنگ",
@@ -37,6 +57,7 @@ const FALLBACK_NOISE_TOKENS = new Set([
 
 function foldDiacriticsAndTurkish(str: string): string {
   return normalizePersianChars(str)
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/\u0131/g, "i") // Turkish dotless ı
     .replace(/\u0130/g, "i") // Turkish dotted İ
     .replace(/[\u015F\u015E]/g, "s") // ş / Ş
@@ -54,8 +75,9 @@ function foldDiacriticsAndTurkish(str: string): string {
 
 function stripFallbackDecorators(title: string): string {
   return title
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(
-      /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|audio|video|music\s*video|lyric(?:s)?(?:\s*video)?|hq|hd|4k|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|original\s*mix|deluxe(?:\s*edition)?|bonus\s*track|from\s+[^)]+)[^)]*\)/gi,
+      /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|officiel(?:le)?|oficial|ufficiale|audio|video|music\s*video|lyric(?:s)?(?:\s*video)?|paroles|letra(?:s)?|testo|songtext|tekst|traduction|traducida|subtitulad[oa]|subtitled|resmi|hq|hd|4k|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|original\s*mix|deluxe(?:\s*edition)?|bonus\s*track|from\s+[^)]+)[^)]*\)/gi,
       " ",
     )
     .replace(/\[[^\]]*\]/g, " ")

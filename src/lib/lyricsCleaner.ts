@@ -11,8 +11,8 @@ import type { LyricLine } from "./types";
 
 // Noise patterns commonly present in YouTube / external track titles
 const NOISE_PATTERNS = [
-  /\([^)]*(?:official|audio|video|music\s*video|lyric\s*video|clip|lyrics?|remix|hd|4k)[^)]*\)/gi,
-  /\[[^\]]*(?:official|audio|video|music\s*video|lyric\s*video|clip|lyrics?|remix|hd|4k)[^\]]*\]/gi,
+  /\([^)]*(?:official|audio|video|music\s*video|lyric\s*video|clip|lyrics?|paroles|letra(?:s)?|testo|songtext|tekst|officiel(?:le)?|oficial|ufficiale|traduction|traducida|subtitulad[oa]|subtitled|resmi|explicit|clean|remix|hd|4k)[^)]*\)/gi,
+  /\[[^\]]*(?:official|audio|video|music\s*video|lyric\s*video|clip|lyrics?|paroles|letra(?:s)?|testo|songtext|tekst|officiel(?:le)?|oficial|ufficiale|traduction|traducida|subtitulad[oa]|subtitled|resmi|explicit|clean|remix|hd|4k)[^\]]*\]/gi,
   /\b(?:official\s*(?:audio|video|music\s*video|lyric\s*video))\b/gi,
   /\b(?:music\s*video|video\s*clip|lyric\s*video)\b/gi,
   /\b(?:320|128)\s*(?:kbps)?\b/gi,
@@ -44,7 +44,7 @@ export function normalizePersianChars(str: string): string {
  */
 export function cleanTitleString(title: string): string {
   if (!title) return "";
-  let cleaned = title;
+  let cleaned = title.replace(/[\u200B-\u200D\uFEFF]/g, "");
   for (const pat of NOISE_PATTERNS) {
     cleaned = cleaned.replace(pat, " ");
   }

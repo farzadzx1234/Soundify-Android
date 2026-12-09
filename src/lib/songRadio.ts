@@ -4,6 +4,7 @@ import { extractCleanTitleAndArtist } from "./lyricsCleaner";
 import { areTracksSameIdentity } from "./trackIdentity";
 import type { Track } from "./types";
 import {
+  fetchTrackRadioDirect,
   isYouTubeDirectAvailable,
   searchYouTubeArtistTracks,
   searchYouTubeDirect,
@@ -26,6 +27,14 @@ type RadioStyleFamily =
   | "classical"
   | "unknown";
 
+function cleanArtistKey(track: Partial<Track>): string {
+  const raw = (track.artistName || "").toLowerCase().replace(/\b(?:feat\.?|ft\.?|featuring|with)\b.*$/i, "");
+  return raw
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function classifyTrackStyleFamily(track: Partial<Track>): RadioStyleFamily {
   const g = (track.genre || "").toLowerCase().trim();
   const m = (track.mood || "").toLowerCase().trim();
@@ -34,7 +43,7 @@ function classifyTrackStyleFamily(track: Partial<Track>): RadioStyleFamily {
     PERSIAN_SCRIPT_RE.test(`${track.title || ""} ${track.titleFa || ""} ${track.artistName || ""} ${track.artistNameFa || ""}`) ||
     /persian|iran|farsi|فارسی|ایرانی/.test(meta);
 
-  if (/(?:rap|hip[\s-]?hop|trap|drill|رپ|هیپ\s*هاپ|ترپ)/i.test(g) || /(?:persian rap|رپ فارسی)/i.test(meta)) {
+  if (/(?:rap|hip[\s/-]?hop|trap|drill|grime|رپ|هیپ\s*هاپ|ترپ)/i.test(g) || /(?:persian rap|french rap|رپ فارسی)/i.test(meta)) {
     return isPersian ? "persian-rap" : "hiphop";
   }
   if (/(?:traditional|sonati|classical|dastgah|سنتی|کلاسیک|دستگاه|موسیقی اصیل)/i.test(g)) {
@@ -127,44 +136,49 @@ export async function buildSongRadioQueue(
         ? seed.artistName.trim()
         : "";
   const effectiveTitle = (cleanT || seed.title || "").trim();
-  const genre = (seed.genre || "").trim();
-  const useGenre = genre.length >= 2 && !GENERIC_GENRE_RE.test(genre);
-  const seedFamily = classifyTrackStyleFamily(seed);
-
-  const collected: Track[] = [];
-  const pushUnique = (items: Track[] | null | undefined, requireStrictGenre = false) => {
-    if (!Array.isArray(items)) return;
-    for (const raw of items) {
-      if (!raw) continue;
-      const cand = normalizeTrack(raw);
-      if (!isAcceptableRadioTrack(seed, cand, seedFamily)) continue;
-      if (requireStrictGenre && seedFamily !== "unknown") {
-        const candFamily = classifyTrackStyleFamily(cand);
-        if (candFamily === "unknown" && !areRadioArtistsRelated(seed, cand)) continue;
-      }
-      const dupIdx = collected.findIndex((x) => x.id === cand.id || areTracksSameIdentity(x, cand));
-      if (dupIdx >= 0) {
-        if (isExternalTrack(collected[dupIdx]) && !isExternalTrack(cand)) {
-          collected[dupIdx] = cand;
-        }
-        continue;
-      }
-      collected.push(cand);
-    }
-  };
+  const initialGenre = (seed.genre || "").trim();
+  const initialUseGenre = initialGenre.length >= 2 && !GENERIC_GENRE_RE.test(initialGenre);
 
   const withTimeout = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
     Promise.race([p, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
 
   const artistBucket: Track[] = [];
+  const multiArtistBucket: Track[] = [];
   const vibeBucket: Track[] = [];
+  let inferredGenre = "";
 
   const tasks: Array<Promise<void>> = [];
+  const hasNativeRadio = isYouTubeDirectAvailable() && typeof fetchTrackRadioDirect === "function";
+
+  if (hasNativeRadio) {
+    tasks.push(
+      withTimeout(
+        fetchTrackRadioDirect({
+          title: effectiveTitle,
+          artist: effectiveArtist,
+          source: seed.source,
+          trackId: seed.id,
+          pageUrl: seed.pageUrl || seed.audioUrl || "",
+          limit: Math.max(limit + 4, 20),
+        }).catch(() => null),
+        4200,
+        null,
+      ).then((radioRes) => {
+        if (!radioRes) return;
+        if (radioRes.inferredGenre && radioRes.inferredGenre.length >= 2) {
+          inferredGenre = radioRes.inferredGenre;
+        }
+        for (const t of radioRes.tracks || []) {
+          multiArtistBucket.push(t);
+        }
+      }),
+    );
+  }
 
   if (effectiveArtist.length >= 2) {
     tasks.push(
       withTimeout(
-        api.getTracks({ q: effectiveArtist, limit: 12 }).catch(() => ({ tracks: [] })),
+        api.getTracks({ q: effectiveArtist, limit: 8 }).catch(() => ({ tracks: [] })),
         3500,
         { tracks: [] },
       ).then((r) => {
@@ -172,23 +186,25 @@ export async function buildSongRadioQueue(
       }),
     );
 
-    const styleTerm = useGenre ? genre : "";
-    const styleQuery = `${effectiveArtist} ${styleTerm || effectiveTitle} songs`.trim();
+    const styleTerm = initialUseGenre ? initialGenre : "";
+    const styleQuery = `${effectiveArtist} ${styleTerm || "similar artists mix"}`.trim();
     if (isYouTubeDirectAvailable() && isExternalTrack(seed)) {
       tasks.push(
-        withTimeout(searchYouTubeArtistTracks(effectiveArtist, 10).catch(() => []), 4500, []).then((list) => {
+        withTimeout(searchYouTubeArtistTracks(effectiveArtist, 6).catch(() => []), 4200, []).then((list) => {
           for (const t of list || []) artistBucket.push(t);
         }),
       );
-      tasks.push(
-        withTimeout(
-          searchYouTubeDirect(styleQuery, 10).catch(() => []),
-          4500,
-          [],
-        ).then((list) => {
-          for (const t of list || []) vibeBucket.push(t);
-        }),
-      );
+      if (!hasNativeRadio) {
+        tasks.push(
+          withTimeout(
+            searchYouTubeDirect(styleQuery, 10).catch(() => []),
+            4200,
+            [],
+          ).then((list) => {
+            for (const t of list || []) vibeBucket.push(t);
+          }),
+        );
+      }
     } else if (isExternalTrack(seed) || effectiveArtist.length >= 2) {
       tasks.push(
         withTimeout(
@@ -212,10 +228,10 @@ export async function buildSongRadioQueue(
     );
   }
 
-  if (useGenre) {
+  if (initialUseGenre) {
     tasks.push(
       withTimeout(
-        api.getTracks({ genre, sort: "popular", limit: 16 }).catch(() => ({ tracks: [] })),
+        api.getTracks({ genre: initialGenre, sort: "popular", limit: 16 }).catch(() => ({ tracks: [] })),
         3500,
         { tracks: [] },
       ).then((r) => {
@@ -224,10 +240,10 @@ export async function buildSongRadioQueue(
     );
   }
 
-  if (seed.mood && seed.mood.trim().length >= 2 && (!useGenre || seedFamily === "unknown")) {
+  if (seed.mood && seed.mood.trim().length >= 2 && !initialUseGenre) {
     tasks.push(
       withTimeout(
-        api.getTracks({ mood: seed.mood.trim(), ...(useGenre ? { genre } : {}), sort: "popular", limit: 10 }).catch(() => ({ tracks: [] })),
+        api.getTracks({ mood: seed.mood.trim(), sort: "popular", limit: 10 }).catch(() => ({ tracks: [] })),
         3000,
         { tracks: [] },
       ).then((r) => {
@@ -238,18 +254,93 @@ export async function buildSongRadioQueue(
 
   await Promise.allSettled(tasks);
 
-  // Interleave same-style/vibe tracks and seed artist tracks cleanly without mixing unrelated styles
-  const maxLen = Math.max(artistBucket.length, vibeBucket.length);
-  const interleaved: Track[] = [];
-  for (let i = 0; i < maxLen; i++) {
-    if (i < vibeBucket.length) interleaved.push(vibeBucket[i]);
-    if (i < artistBucket.length) interleaved.push(artistBucket[i]);
+  const effectiveGenre = initialUseGenre ? initialGenre : inferredGenre;
+  const effectiveSeed = effectiveGenre && effectiveGenre !== seed.genre ? { ...seed, genre: effectiveGenre } : seed;
+  const seedFamily = classifyTrackStyleFamily(effectiveSeed);
+
+  if (!initialUseGenre && inferredGenre && !GENERIC_GENRE_RE.test(inferredGenre)) {
+    const inferredCatalog = await withTimeout(
+      api.getTracks({ genre: inferredGenre, sort: "popular", limit: 12 }).catch(() => ({ tracks: [] })),
+      1800,
+      { tracks: [] },
+    );
+    for (const t of inferredCatalog.tracks || []) {
+      vibeBucket.push(t);
+    }
   }
-  pushUnique(interleaved);
+
+  const collected: Track[] = [];
+  const deferredArtistOverflow: Track[] = [];
+  const artistCounts = new Map<string, number>();
+
+  const pushUnique = (
+    items: Track[] | null | undefined,
+    requireStrictGenre = false,
+    maxPerArtist = 2,
+  ) => {
+    if (!Array.isArray(items)) return;
+    for (const raw of items) {
+      if (!raw) continue;
+      const cand = normalizeTrack(raw);
+      if (!isAcceptableRadioTrack(effectiveSeed, cand, seedFamily)) continue;
+      if (requireStrictGenre) {
+        const candFamily = classifyTrackStyleFamily(cand);
+        const sameArtist = areRadioArtistsRelated(effectiveSeed, cand);
+        if (seedFamily !== "unknown" && candFamily === "unknown" && !sameArtist) continue;
+        if (seedFamily === "unknown" && !sameArtist) {
+          const seedPersian = PERSIAN_SCRIPT_RE.test(`${effectiveSeed.title || ""} ${effectiveSeed.titleFa || ""}`);
+          const candPersian = PERSIAN_SCRIPT_RE.test(`${cand.title || ""} ${cand.titleFa || ""}`);
+          if (candFamily !== "unknown" || seedPersian !== candPersian) continue;
+        }
+      }
+      const dupIdx = collected.findIndex((x) => x.id === cand.id || areTracksSameIdentity(x, cand));
+      if (dupIdx >= 0) {
+        if (isExternalTrack(collected[dupIdx]) && !isExternalTrack(cand)) {
+          collected[dupIdx] = cand;
+        }
+        continue;
+      }
+      const aKey = cleanArtistKey(cand);
+      if (maxPerArtist > 0 && aKey) {
+        const count = artistCounts.get(aKey) || 0;
+        if (count >= maxPerArtist) {
+          if (!deferredArtistOverflow.some((x) => x.id === cand.id || areTracksSameIdentity(x, cand))) {
+            deferredArtistOverflow.push(cand);
+          }
+          continue;
+        }
+        artistCounts.set(aKey, count + 1);
+      }
+      collected.push(cand);
+    }
+  };
+
+  // Prioritize genuine multi-artist radio discovery ahead of same-artist catalog fill,
+  // capping any single artist (including the seed artist) to 2 tracks in primary pass.
+  const combinedVibe: Track[] = [];
+  const maxVibeLen = Math.max(multiArtistBucket.length, vibeBucket.length);
+  for (let i = 0; i < maxVibeLen; i++) {
+    if (i < multiArtistBucket.length) combinedVibe.push(multiArtistBucket[i]);
+    if (i < vibeBucket.length) combinedVibe.push(vibeBucket[i]);
+  }
+  const combinedVibeDifferentArtist = combinedVibe.filter((t) => !areRadioArtistsRelated(effectiveSeed, t));
+  const combinedVibeSameArtist = combinedVibe.filter((t) => areRadioArtistsRelated(effectiveSeed, t));
+
+  pushUnique(combinedVibeDifferentArtist, false, 2);
+  pushUnique(combinedVibeSameArtist, false, 2);
+  pushUnique(artistBucket, false, 2);
+
+  // Relax per-artist cap only if diverse tracks were insufficient to fill requested queue length
+  if (collected.length < limit && deferredArtistOverflow.length > 0) {
+    pushUnique(deferredArtistOverflow, false, 0);
+  }
 
   // Only top up from existing queue pool with tracks that strictly match the seed's style/artist
   if (collected.length < limit && existingPool.length > 0) {
-    pushUnique(existingPool, true);
+    pushUnique(existingPool, true, 2);
+    if (collected.length < limit) {
+      pushUnique(existingPool, true, 0);
+    }
   }
 
   return [seed, ...collected.slice(0, Math.max(1, limit))];

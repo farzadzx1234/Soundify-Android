@@ -204,6 +204,26 @@ const MIRROR_TITLE_NOISE_TOKENS = new Set([
   "full",
   "track",
   "original",
+  "paroles",
+  "letra",
+  "letras",
+  "testo",
+  "songtext",
+  "tekst",
+  "officiel",
+  "officielle",
+  "oficial",
+  "ufficiale",
+  "traduction",
+  "traducida",
+  "subtitulado",
+  "subtitled",
+  "resmi",
+  "ost",
+  "mv",
+  "pv",
+  "clean",
+  "explicit",
   "موزیک",
   "ویدیو",
   "آهنگ",
@@ -243,6 +263,7 @@ function isRelaxedMirrorMatch(
   }
   const norm = (s: string) =>
     (s || "")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .replace(/\s+/g, " ")
@@ -294,8 +315,9 @@ function isRelaxedMirrorMatch(
   const artistTokenSet = new Set([...artistWords, ...candArtistVariants]);
   const stripDecoratorsForMirror = (s: string) =>
     s
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
       .replace(
-        /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|audio|video|lyrics?|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|deluxe)[^)]*\)/gi,
+        /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|officiel(?:le)?|oficial|ufficiale|audio|video|lyrics?|paroles|letra(?:s)?|testo|songtext|tekst|traduction|traducida|subtitulad[oa]|subtitled|resmi|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|deluxe)[^)]*\)/gi,
         " ",
       )
       .replace(/\[[^\]]*\]/g, " ")
@@ -746,10 +768,14 @@ async function resolveDirectMirrorOnDevice(
       return matchedYt;
     };
 
-    let matchedYt = scoreYtCandidates(await searchYouTubeDirect(firstQuery, 8).catch(() => null));
-    if (matchedYt.length === 0 && secondQuery !== firstQuery) {
-      matchedYt = scoreYtCandidates(await searchYouTubeDirect(secondQuery, 8).catch(() => null));
-    }
+    const [firstRes, secondRes] = await Promise.allSettled([
+      searchYouTubeDirect(firstQuery, 8).catch(() => null),
+      secondQuery !== firstQuery ? searchYouTubeDirect(secondQuery, 8).catch(() => null) : Promise.resolve(null),
+    ]);
+    const firstList = firstRes.status === "fulfilled" && Array.isArray(firstRes.value) ? firstRes.value : [];
+    const secondList = secondRes.status === "fulfilled" && Array.isArray(secondRes.value) ? secondRes.value : [];
+    const combinedYtList = [...firstList, ...secondList];
+    let matchedYt = scoreYtCandidates(combinedYtList.length > 0 ? combinedYtList : null);
     if (matchedYt.length === 0 && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       matchedYt = scoreYtCandidates(await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null));
     }
@@ -892,9 +918,10 @@ async function resolveDirectMirrorOnDevice(
             return;
           }
           if (!graceTimer && bestFastCandidate.score >= 100) {
+            const graceDelayMs = match.source === "soundcloud" && match.score >= 105 ? 250 : 450;
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
-            }, 450);
+            }, graceDelayMs);
           } else if (!graceTimer && fastRemaining > 1) {
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);

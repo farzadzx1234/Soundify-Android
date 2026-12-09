@@ -800,7 +800,7 @@ public final class YouTubeBotGuardEngine {
                             wv.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&playsinline=1&mute=1&enablejsapi=1");
                         } catch (Throwable ignored) {}
                     }
-                }, Math.min(2400L, budgetMs / 2L));
+                }, Math.min(3800L, (budgetMs * 2L) / 3L));
             } catch (Throwable ignored) {
                 finished.set(true);
                 latch.countDown();

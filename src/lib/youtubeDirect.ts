@@ -444,7 +444,7 @@ export async function resolveYouTubeStreamDirect(
 
   try {
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), forceRefresh ? 10000 : 9000);
+      setTimeout(() => resolve(null), forceRefresh ? 12000 : 11000);
     });
     const res = await Promise.race([
       plugin.resolveStream({

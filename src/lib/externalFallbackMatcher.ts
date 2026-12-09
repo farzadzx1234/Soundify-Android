@@ -54,11 +54,41 @@ function foldDiacriticsAndTurkish(str: string): string {
 
 function stripFallbackDecorators(title: string): string {
   return title
-    .replace(/\((?:prod\.?|feat\.?|ft\.?|explicit|official|audio|video|lyrics?)[^)]*\)/gi, " ")
+    .replace(
+      /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|audio|video|music\s*video|lyric(?:s)?(?:\s*video)?|hq|hd|4k|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|original\s*mix|deluxe(?:\s*edition)?|bonus\s*track|from\s+[^)]+)[^)]*\)/gi,
+      " ",
+    )
     .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^\-–—|(\[]+$/gi, " ")
+    .replace(
+      /\s*[-–—]\s*(?:\d{4}\s*remaster(?:ed)?|remaster(?:ed)?(?:\s*\d{4})?|radio\s*edit|single\s*version|album\s*version|explicit|clean|bonus\s*track|from\s+["']?[^\-–—]+)\s*$/gi,
+      " ",
+    )
     .replace(/\|.*$/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function expandChannelArtistVariants(rawArtist: string): string[] {
+  const folded = foldDiacriticsAndTurkish(rawArtist);
+  if (!folded) return [];
+  const variants = new Set<string>([folded]);
+  const tokens = folded.split(/\s+/).filter(Boolean);
+  for (const tok of tokens) {
+    variants.add(tok);
+    const stripped = tok.replace(/(?:vevo|official|music|records|topic|channel|tv)$/i, "");
+    if (stripped.length >= 2 && stripped !== tok) {
+      variants.add(stripped);
+    }
+  }
+  if (tokens.length > 0) {
+    const compact = tokens.join("");
+    const compactStripped = compact.replace(/(?:vevo|official|music|records|topic|channel|tv)$/i, "");
+    if (compactStripped.length >= 2 && compactStripped !== compact) {
+      variants.add(compactStripped);
+    }
+  }
+  return Array.from(variants);
 }
 
 const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
@@ -227,9 +257,15 @@ export function isMatchingExternalFallback(
 
   // Strict artist identity check: never play a random song from a completely unrelated artist
   // when targetArtist is a real artist name (not a generic platform tag).
-  const candidateIdentityHaystack = `${normCandidateArtist} ${foldDiacriticsAndTurkish(candidateTitle)}`.trim();
+  const candidateArtistVariants = expandChannelArtistVariants(cleanCandArtist || candidateArtist || "");
+  const candidateIdentityHaystack =
+    `${normCandidateArtist} ${candidateArtistVariants.join(" ")} ${foldDiacriticsAndTurkish(stripFallbackDecorators(candidateTitle))}`.trim();
   const candidateCompact = candidateIdentityHaystack.replace(/\s+/g, "");
-  const expectedArtistPhrases = [normTargetArtist, sharedDashPrefix]
+  const splitTargetArtists = (inferredTargetArtist || "")
+    .split(/\s*(?:,|&|،|×|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b)\s*/i)
+    .map((p) => foldDiacriticsAndTurkish(p))
+    .filter((p) => p.length >= 2 && !/^(?:spotify|spotify artist|artist|youtube|soundcloud)$/.test(p));
+  const expectedArtistPhrases = [normTargetArtist, ...splitTargetArtists, sharedDashPrefix]
     .concat(
       targetDash.length >= 2 && foldDiacriticsAndTurkish(targetDash[0]).length >= 2
         ? [foldDiacriticsAndTurkish(targetDash[0])]
@@ -261,7 +297,7 @@ export function isMatchingExternalFallback(
   }
 
   const artistTokenSet = new Set<string>();
-  for (const aStr of [normTargetArtist, normCandidateArtist, sharedDashPrefix]) {
+  for (const aStr of [normTargetArtist, ...splitTargetArtists, normCandidateArtist, ...candidateArtistVariants, sharedDashPrefix]) {
     if (!aStr) continue;
     for (const tok of aStr.split(/\s+/)) {
       if (tok.length > 1) artistTokenSet.add(tok);

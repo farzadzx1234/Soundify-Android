@@ -776,7 +776,7 @@ public class YouTubeDirectPlugin extends Plugin {
         }
     }
 
-    private static synchronized String getYouTubeVisitorData(Context ctx, boolean forceRefresh) {
+    private static String getYouTubeVisitorData(Context ctx, boolean forceRefresh) {
         long now = System.currentTimeMillis();
         if (!forceRefresh && cachedVisitorData != null && (now - visitorDataFetchedAtMs) < VISITOR_DATA_TTL_MS) {
             return cachedVisitorData;
@@ -1137,7 +1137,7 @@ public class YouTubeDirectPlugin extends Plugin {
             visitorData = YouTubeBotGuardEngine.getCachedVisitorData();
         }
         String effectiveUa = profile.usePoToken ? YouTubeBotGuardEngine.getWebViewUserAgent() : profile.userAgent;
-        int maxAttempts = "IOS_PRODUCER".equals(profile.clientName) ? 3 : 2;
+        int maxAttempts = "IOS_PRODUCER".equals(profile.clientName) ? 3 : 1;
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
             JSONObject client = new JSONObject();
             client.put("clientName", profile.clientName);
@@ -1670,58 +1670,75 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
             final String visitorData = vd;
-            CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
-            List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length + 2);
-            Future<CachedStream> producerFuture = null;
-
+            InnerTubeClientProfile producerProfile = null;
             for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
-                Future<CachedStream> fut = ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData));
-                futures.add(fut);
                 if ("IOS_PRODUCER".equals(profile.clientName)) {
-                    producerFuture = fut;
+                    producerProfile = profile;
+                    break;
                 }
             }
 
-            try {
-                long deadlineMs = System.currentTimeMillis() + 2600L;
-                for (int i = 0; i < futures.size(); i++) {
-                    long remainingMs = (!preferProgressive && hlsFallback != null)
-                        ? Math.min(1200L, Math.max(120L, deadlineMs - System.currentTimeMillis()))
-                        : Math.max(180L, deadlineMs - System.currentTimeMillis());
-                    try {
-                        Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-                        if (finished == null) {
-                            break;
+            // Phase 1A: Single clean IOS_PRODUCER request first (zero 7-client burst spam or IP flagging)
+            if (producerProfile != null) {
+                final InnerTubeClientProfile targetProfile = producerProfile;
+                Future<CachedStream> producerFuture = PROBE_EXECUTOR.submit(
+                    (Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, targetProfile, visitorData)
+                );
+                try {
+                    CachedStream producerAttempt = producerFuture.get(4800L, TimeUnit.MILLISECONDS);
+                    if (producerAttempt != null && producerAttempt.url != null && !producerAttempt.url.isEmpty()) {
+                        if (!isHlsStreamEntry(producerAttempt)) {
+                            resolved = producerAttempt;
+                        } else if (hlsFallback == null) {
+                            hlsFallback = producerAttempt;
                         }
-                        CachedStream attempt = finished.get();
-                        if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
-                            boolean isAttemptHls = isHlsStreamEntry(attempt);
-                            if (!isAttemptHls) {
-                                resolved = attempt;
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (!producerFuture.isDone()) {
+                        producerFuture.cancel(true);
+                    }
+                }
+            }
+
+            // Phase 1B: Fallback parallel race ONLY if IOS_PRODUCER did not return a progressive stream
+            if (resolved == null) {
+                CompletionService<CachedStream> ecs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+                List<Future<CachedStream>> futures = new ArrayList<>(PLAYER_PROFILES.length);
+                for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
+                    if ("IOS_PRODUCER".equals(profile.clientName)) continue;
+                    futures.add(ecs.submit((Callable<CachedStream>) () -> resolveWithProfile(ctx, videoId, profile, visitorData)));
+                }
+
+                try {
+                    long deadlineMs = System.currentTimeMillis() + 2600L;
+                    for (int i = 0; i < futures.size(); i++) {
+                        long remainingMs = (!preferProgressive && hlsFallback != null)
+                            ? Math.min(1200L, Math.max(120L, deadlineMs - System.currentTimeMillis()))
+                            : Math.max(180L, deadlineMs - System.currentTimeMillis());
+                        try {
+                            Future<CachedStream> finished = ecs.poll(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            if (finished == null) {
                                 break;
                             }
-                            if (hlsFallback == null) {
-                                hlsFallback = attempt;
+                            CachedStream attempt = finished.get();
+                            if (attempt != null && attempt.url != null && !attempt.url.isEmpty()) {
+                                boolean isAttemptHls = isHlsStreamEntry(attempt);
+                                if (!isAttemptHls) {
+                                    resolved = attempt;
+                                    break;
+                                }
+                                if (hlsFallback == null) {
+                                    hlsFallback = attempt;
+                                }
                             }
+                        } catch (Throwable ignored) {}
+                    }
+                } finally {
+                    for (Future<CachedStream> f : futures) {
+                        if (!f.isDone()) {
+                            f.cancel(true);
                         }
-                    } catch (Throwable ignored) {}
-                }
-                if (resolved == null && producerFuture != null && !producerFuture.isDone()) {
-                    try {
-                        CachedStream producerAttempt = producerFuture.get(1800L, TimeUnit.MILLISECONDS);
-                        if (producerAttempt != null && producerAttempt.url != null && !producerAttempt.url.isEmpty()) {
-                            if (!isHlsStreamEntry(producerAttempt)) {
-                                resolved = producerAttempt;
-                            } else if (hlsFallback == null) {
-                                hlsFallback = producerAttempt;
-                            }
-                        }
-                    } catch (Throwable ignored) {}
-                }
-            } finally {
-                for (Future<CachedStream> f : futures) {
-                    if (!f.isDone()) {
-                        f.cancel(true);
                     }
                 }
             }

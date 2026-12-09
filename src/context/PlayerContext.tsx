@@ -262,7 +262,15 @@ function isRelaxedMirrorMatch(
     !normPrimaryArtist ||
     /^(?:spotify|spotify artist|artist|youtube|soundcloud|apple music|deezer|music)$/.test(normPrimaryArtist);
 
-  const candIdentityStr = norm(`${cleanCandArtist || candidateArtist || ""} ${candidateTitle}`);
+  const rawCandArtist = norm(cleanCandArtist || candidateArtist || "");
+  const candArtistVariants = rawCandArtist
+    .split(/\s+/)
+    .filter(Boolean)
+    .flatMap((w) => {
+      const s = w.replace(/(?:vevo|official|music|records|tv|topic|channel)$/i, "");
+      return s.length >= 2 && s !== w ? [w, s] : [w];
+    });
+  const candIdentityStr = `${rawCandArtist} ${candArtistVariants.join(" ")} ${norm(candidateTitle)}`.trim();
   const candIdentityTokens = new Set(candIdentityStr.split(/\s+/).filter(Boolean));
   const candIdentityCompact = candIdentityStr.replace(/\s+/g, "");
   const artistWords = normPrimaryArtist
@@ -270,11 +278,12 @@ function isRelaxedMirrorMatch(
     .filter((w) => w.length >= 2)
     .filter((w) => !MIRROR_TITLE_NOISE_TOKENS.has(w));
 
+  let artistOk = true;
   if (!isGenericArtist && artistWords.length > 0) {
     const longArtistWords = artistWords.filter((w) => w.length >= 3);
     const wordsToCheck = longArtistWords.length > 0 ? longArtistWords : artistWords;
     const compactArtist = normPrimaryArtist.replace(/\s+/g, "");
-    const artistOk =
+    artistOk =
       (compactArtist.length >= 5 && candIdentityCompact.includes(compactArtist)) ||
       wordsToCheck.some((w) => candIdentityTokens.has(w));
     if (!artistOk) {
@@ -282,21 +291,30 @@ function isRelaxedMirrorMatch(
     }
   }
 
-  const artistTokenSet = new Set(artistWords);
+  const artistTokenSet = new Set([...artistWords, ...candArtistVariants]);
+  const stripDecoratorsForMirror = (s: string) =>
+    s
+      .replace(
+        /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|audio|video|lyrics?|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|deluxe)[^)]*\)/gi,
+        " ",
+      )
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^\-–—|(\[]+$/gi, " ")
+      .replace(/\s*[-–—]\s*(?:\d{4}\s*remaster(?:ed)?|remaster(?:ed)?(?:\s*\d{4})?|radio\s*edit|single\s*version|album\s*version|explicit|clean)\s*$/gi, " ");
   const tokenizeTitle = (s: string) =>
-    norm(s.replace(/\([^)]*\)|\[[^\]]*\]/g, " "))
+    norm(stripDecoratorsForMirror(s))
       .split(/\s+/)
       .filter((w) => w.length >= 2 && !MIRROR_TITLE_NOISE_TOKENS.has(w) && !artistTokenSet.has(w));
 
   let titleWords = tokenizeTitle(cleanTargetTitle || targetTitle);
   if (titleWords.length === 0) {
-    titleWords = norm(cleanTargetTitle || targetTitle)
+    titleWords = norm(stripDecoratorsForMirror(cleanTargetTitle || targetTitle))
       .split(/\s+/)
       .filter((w) => w.length >= 2 && !MIRROR_TITLE_NOISE_TOKENS.has(w));
   }
   let candTitleWords = tokenizeTitle(cleanCandTitle || candidateTitle);
   if (candTitleWords.length === 0) {
-    candTitleWords = norm(cleanCandTitle || candidateTitle)
+    candTitleWords = norm(stripDecoratorsForMirror(cleanCandTitle || candidateTitle))
       .split(/\s+/)
       .filter((w) => w.length >= 2 && !MIRROR_TITLE_NOISE_TOKENS.has(w));
   }
@@ -309,7 +327,14 @@ function isRelaxedMirrorMatch(
     if (cSet.has(w)) overlap += 1;
   }
   if (tSet.size === 1) {
-    return overlap === 1 && cSet.size === 1;
+    if (overlap === 1 && cSet.size === 1) return true;
+    const withinCloseDur =
+      typeof targetDurationSec !== "number" ||
+      typeof candidateDurationSec !== "number" ||
+      targetDurationSec <= 20 ||
+      candidateDurationSec <= 20 ||
+      Math.abs(targetDurationSec - candidateDurationSec) <= 15;
+    return overlap === 1 && cSet.size <= 2 && !isGenericArtist && artistOk && withinCloseDur;
   }
   const recall = overlap / tSet.size;
   const f1 = (2 * overlap) / (tSet.size + cSet.size);
@@ -430,11 +455,18 @@ function hasCrossScriptSkeletonMatch(expected: string, candidateHaystack: string
   const expToks = toConsonantSkeletonTokens(expected);
   const candToks = toConsonantSkeletonTokens(candidateHaystack);
   if (expToks.length === 0 || candToks.length === 0) return false;
+  const stripSemiVowels = (tok: string) => (tok.length > 2 ? tok.replace(/[vy]/g, "") : tok);
   let hits = 0;
   for (const e of expToks) {
+    const eSemi = stripSemiVowels(e);
     if (
       candToks.some(
-        (c) => c === e || (e.length >= 3 && c.length >= 3 && (c.includes(e) || e.includes(c))),
+        (c) => {
+          if (c === e) return true;
+          if (e.length >= 3 && c.length >= 3 && (c.includes(e) || e.includes(c))) return true;
+          const cSemi = stripSemiVowels(c);
+          return eSemi.length >= 2 && eSemi === cSemi;
+        },
       )
     ) {
       hits += 1;
@@ -474,6 +506,47 @@ function pickCrossScriptMirrorCandidates<
         return false;
       }
       return true;
+    })
+    .slice(0, 3);
+}
+
+function pickSafeCutsceneOrRelaxedFallback<
+  T extends { title: string; artistName?: string; durationSec?: number },
+>(
+  candidates: T[],
+  targetTitle: string,
+  cleanArtist: string,
+  targetDurationSec?: number,
+): T[] {
+  const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
+  return candidates
+    .filter((cand) => {
+      if (!cand?.title) return false;
+      if (hasMismatchedVersionQualifier(targetTitle, cand.title)) return false;
+      if (!allowNoise && MIRROR_NOISE_RE.test(cand.title)) return false;
+      const candDur = typeof cand.durationSec === "number" ? cand.durationSec : 0;
+      if (candDur > 0 && (candDur < 35 || candDur > 600)) return false;
+      if (typeof targetDurationSec === "number" && targetDurationSec > 20 && candDur > 20) {
+        if (Math.abs(targetDurationSec - candDur) > 75) return false;
+      }
+      if (isMatchingExternalFallback(targetTitle, cleanArtist, cand.title, cand.artistName, undefined, undefined)) {
+        return true;
+      }
+      const withinRelaxedDur =
+        typeof targetDurationSec !== "number" ||
+        targetDurationSec <= 20 ||
+        candDur <= 0 ||
+        Math.abs(targetDurationSec - candDur) <= 45;
+      return (
+        withinRelaxedDur &&
+        isRelaxedMirrorMatch(targetTitle, cleanArtist, cand.title, cand.artistName, undefined, undefined)
+      );
+    })
+    .sort((a, b) => {
+      if (typeof targetDurationSec !== "number" || targetDurationSec <= 20) return 0;
+      const da = a.durationSec ? Math.abs(targetDurationSec - a.durationSec) : 999;
+      const db = b.durationSec ? Math.abs(targetDurationSec - b.durationSec) : 999;
+      return da - db;
     })
     .slice(0, 3);
 }
@@ -576,8 +649,8 @@ async function resolveDirectMirrorOnDevice(
       scList = await searchSoundCloudDirect(titleOnlyQuery, 6).catch(() => null);
     }
     if (!scList || scList.length === 0) return null;
-    let matchedSc = scList
-      .filter((cand) => Boolean(cand.pageUrl))
+    const validSc = scList.filter((cand) => Boolean(cand.pageUrl));
+    let matchedSc = validSc
       .map((cand) => ({
         cand,
         score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "soundcloud", hasPersianScript),
@@ -587,11 +660,27 @@ async function resolveDirectMirrorOnDevice(
 
     if (matchedSc.length === 0 && hasPersianScript) {
       matchedSc = pickCrossScriptMirrorCandidates(
-        scList.filter((cand) => Boolean(cand.pageUrl)),
+        validSc,
         track.title,
         track.durationSec,
         cleanArtist,
       ).map((cand) => ({ cand, score: 80 }));
+    }
+    if (matchedSc.length === 0 && isLikelyPersianLatin) {
+      matchedSc = pickCrossScriptMirrorCandidates(
+        validSc,
+        track.title,
+        track.durationSec,
+        cleanArtist,
+      ).map((cand) => ({ cand, score: 80 }));
+    }
+    if (matchedSc.length === 0) {
+      matchedSc = pickSafeCutsceneOrRelaxedFallback(
+        validSc,
+        track.title,
+        cleanArtist,
+        track.durationSec,
+      ).map((cand) => ({ cand, score: 86 }));
     }
     for (const entry of matchedSc.slice(0, 3)) {
       const cand = entry.cand;
@@ -621,11 +710,18 @@ async function resolveDirectMirrorOnDevice(
     const firstQuery = preferAudioFirst ? `${baseQuery} audio`.trim() : baseQuery;
     const secondQuery = preferAudioFirst ? baseQuery : `${baseQuery} audio`.trim();
 
+    const allSeenValidYt: Track[] = [];
+    const seenYtIds = new Set<string>();
     const scoreYtCandidates = (rawList: Track[] | null) => {
       if (!rawList || rawList.length === 0) return [];
       const validYt = rawList.filter((cand) => {
         const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
-        return Boolean(cid) && !(skipYtId && cid === skipYtId);
+        if (!cid || (skipYtId && cid === skipYtId)) return false;
+        if (!seenYtIds.has(cid)) {
+          seenYtIds.add(cid);
+          allSeenValidYt.push(cand);
+        }
+        return true;
       });
       let matchedYt = validYt
         .map((cand) => ({
@@ -641,6 +737,12 @@ async function resolveDirectMirrorOnDevice(
           score: 80,
         }));
       }
+      if (matchedYt.length === 0 && isLikelyPersianLatin) {
+        matchedYt = pickCrossScriptMirrorCandidates(validYt, track.title, track.durationSec, cleanArtist).map((cand) => ({
+          cand,
+          score: 80,
+        }));
+      }
       return matchedYt;
     };
 
@@ -650,6 +752,14 @@ async function resolveDirectMirrorOnDevice(
     }
     if (matchedYt.length === 0 && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       matchedYt = scoreYtCandidates(await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null));
+    }
+    if (matchedYt.length === 0 && allSeenValidYt.length > 0) {
+      matchedYt = pickSafeCutsceneOrRelaxedFallback(
+        allSeenValidYt,
+        track.title,
+        cleanArtist,
+        track.durationSec,
+      ).map((cand) => ({ cand, score: 86 }));
     }
     if (matchedYt.length === 0) return null;
 

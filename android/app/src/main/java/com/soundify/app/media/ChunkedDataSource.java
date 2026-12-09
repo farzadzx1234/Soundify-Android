@@ -87,9 +87,16 @@ public class ChunkedDataSource implements DataSource {
         boolean isGoogleVideo = host != null && host.contains("googlevideo.com");
         if (!isGoogleVideo || total <= 0L || position >= total) {
             passthrough = true;
-            long res = upstream.open(dataSpec);
             chunkOpen = true;
-            return res;
+            try {
+                return upstream.open(dataSpec);
+            } catch (Throwable err) {
+                chunkOpen = false;
+                try {
+                    upstream.close();
+                } catch (Throwable ignored) {}
+                throw err;
+            }
         }
 
         passthrough = false;
@@ -109,9 +116,16 @@ public class ChunkedDataSource implements DataSource {
             baseSpec = dataSpec;
             position = dataSpec.position;
             passthrough = true;
-            long res = upstream.open(dataSpec);
             chunkOpen = true;
-            return res;
+            try {
+                return upstream.open(dataSpec);
+            } catch (Throwable fallbackErr) {
+                chunkOpen = false;
+                try {
+                    upstream.close();
+                } catch (Throwable ignored) {}
+                throw fallbackErr;
+            }
         }
         return bytesRemaining;
     }
@@ -137,8 +151,17 @@ public class ChunkedDataSource implements DataSource {
             .setPosition(position)
             .setLength(reqLen)
             .build();
-        long opened = upstream.open(chunkSpec);
         chunkOpen = true;
+        long opened;
+        try {
+            opened = upstream.open(chunkSpec);
+        } catch (Throwable err) {
+            chunkOpen = false;
+            try {
+                upstream.close();
+            } catch (Throwable ignored) {}
+            throw err;
+        }
         chunkRemaining = opened != C.LENGTH_UNSET ? Math.min(opened, reqLen) : reqLen;
     }
 
@@ -187,9 +210,20 @@ public class ChunkedDataSource implements DataSource {
                                 .setPosition(position)
                                 .setLength(bytesRemaining)
                                 .build();
-                            upstream.open(fallbackSpec);
                             passthrough = true;
                             chunkOpen = true;
+                            try {
+                                upstream.open(fallbackSpec);
+                            } catch (Throwable openErr) {
+                                chunkOpen = false;
+                                try {
+                                    upstream.close();
+                                } catch (Throwable ignored) {}
+                                if (openErr instanceof IOException) {
+                                    throw (IOException) openErr;
+                                }
+                                throw new IOException(openErr);
+                            }
                             return upstream.read(buffer, offset, length);
                         } catch (IOException fallbackErr) {
                             throw lastErr != null ? lastErr : fallbackErr;
@@ -251,12 +285,10 @@ public class ChunkedDataSource implements DataSource {
         passthrough = false;
         bytesRemaining = 0L;
         chunkRemaining = 0L;
-        if (chunkOpen) {
-            try {
-                upstream.close();
-            } finally {
-                chunkOpen = false;
-            }
+        try {
+            upstream.close();
+        } finally {
+            chunkOpen = false;
         }
     }
 }

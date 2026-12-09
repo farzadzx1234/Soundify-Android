@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.15";
-    private static final String APP_VERSION_HEADER = "1.2.15";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.16";
+    private static final String APP_VERSION_HEADER = "1.2.16";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -953,7 +953,7 @@ public class SoundifyMediaService extends Service {
                     int nextIdx = resolveNextQueueIndex(true);
                     if (nextIdx >= 0 && nextIdx < nativeQueue.size()) {
                         NativeQueueEntry nextEntry = nativeQueue.get(nextIdx);
-                        if (nextEntry != null && nextEntry.url != null && !nextEntry.url.isEmpty()) {
+                        if (nextEntry != null && isPlayableDirectQueueUrl(nextEntry.url)) {
                             nativeQueueIndex = nextIdx;
                             pendingNextQueueIndex = -1;
                             playNativeQueueEntryOnMainThread(nextEntry);
@@ -4420,7 +4420,7 @@ public class SoundifyMediaService extends Service {
         }
 
         NativeQueueEntry nextEntry = nativeQueue.get(nextIdx);
-        if (nextEntry != null && nextEntry.url != null && !nextEntry.url.isEmpty()) {
+        if (nextEntry != null && isPlayableDirectQueueUrl(nextEntry.url)) {
             nativeQueueIndex = nextIdx;
             pendingNextQueueIndex = -1;
             playNativeQueueEntryOnMainThread(nextEntry);
@@ -4449,7 +4449,7 @@ public class SoundifyMediaService extends Service {
 
         int prevIdx = curIdx <= 0 ? size - 1 : curIdx - 1;
         NativeQueueEntry prevEntry = nativeQueue.get(prevIdx);
-        if (prevEntry != null && prevEntry.url != null && !prevEntry.url.isEmpty()) {
+        if (prevEntry != null && isPlayableDirectQueueUrl(prevEntry.url)) {
             nativeQueueIndex = prevIdx;
             pendingNextQueueIndex = -1;
             playNativeQueueEntryOnMainThread(prevEntry);
@@ -4467,19 +4467,25 @@ public class SoundifyMediaService extends Service {
                 String tid = rawId.substring("queue:".length());
                 int idx = findQueueIndexById(tid);
                 if (idx >= 0 && idx < nativeQueue.size()) {
-                    nativeQueueIndex = idx;
-                    playNativeQueueEntryOnMainThread(nativeQueue.get(idx));
-                    emitNativeState("trackChanged", null);
-                    return;
+                    NativeQueueEntry qEntry = nativeQueue.get(idx);
+                    if (qEntry != null && isPlayableDirectQueueUrl(qEntry.url)) {
+                        nativeQueueIndex = idx;
+                        playNativeQueueEntryOnMainThread(qEntry);
+                        emitNativeState("trackChanged", null);
+                        return;
+                    }
                 }
             } else if (rawId.startsWith("offline:")) {
                 String tid = rawId.substring("offline:".length());
                 int idx = findQueueIndexById(tid);
                 if (idx >= 0 && idx < nativeQueue.size()) {
-                    nativeQueueIndex = idx;
-                    playNativeQueueEntryOnMainThread(nativeQueue.get(idx));
-                    emitNativeState("trackChanged", null);
-                    return;
+                    NativeQueueEntry qEntry = nativeQueue.get(idx);
+                    if (qEntry != null && isPlayableDirectQueueUrl(qEntry.url)) {
+                        nativeQueueIndex = idx;
+                        playNativeQueueEntryOnMainThread(qEntry);
+                        emitNativeState("trackChanged", null);
+                        return;
+                    }
                 }
                 java.io.File privateDir = new java.io.File(getFilesDir(), "soundify_offline");
                 String safeId = tid.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
@@ -4531,10 +4537,13 @@ public class SoundifyMediaService extends Service {
                 }
                 int qIdx = findQueueIndexById(tid);
                 if (qIdx >= 0 && qIdx < nativeQueue.size()) {
-                    nativeQueueIndex = qIdx;
-                    playNativeQueueEntryOnMainThread(nativeQueue.get(qIdx));
-                    emitNativeState("trackChanged", null);
-                    return;
+                    NativeQueueEntry qEntry = nativeQueue.get(qIdx);
+                    if (qEntry != null && isPlayableDirectQueueUrl(qEntry.url)) {
+                        nativeQueueIndex = qIdx;
+                        playNativeQueueEntryOnMainThread(qEntry);
+                        emitNativeState("trackChanged", null);
+                        return;
+                    }
                 }
                 File privateDir = new File(getFilesDir(), "soundify_offline");
                 String safeId = tid.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
@@ -4624,8 +4633,12 @@ public class SoundifyMediaService extends Service {
         );
     }
 
+    private static boolean isPlayableDirectQueueUrl(final String url) {
+        return url != null && !url.trim().isEmpty() && !url.contains("/api/stream/external");
+    }
+
     private void playNativeQueueEntryOnMainThread(final NativeQueueEntry entry) {
-        if (entry == null || entry.url == null || entry.url.isEmpty()) return;
+        if (entry == null || !isPlayableDirectQueueUrl(entry.url)) return;
         ensureNativePlayerOnMainThread(lastNativeAuthToken, entry.url);
         cancelCrossfadeOnMainThread();
         resetOutroCounters();
@@ -4688,7 +4701,10 @@ public class SoundifyMediaService extends Service {
                 if (item == null) continue;
                 String id = item.optString("id", "");
                 String url = item.optString("url", "");
-                if (id.isEmpty() || url.isEmpty()) continue;
+                if (id.isEmpty()) continue;
+                if (url.contains("/api/stream/external")) {
+                    url = "";
+                }
                 parsed.add(new NativeQueueEntry(
                     id,
                     url,

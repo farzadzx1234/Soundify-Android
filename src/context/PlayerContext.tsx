@@ -35,7 +35,7 @@ import {
   hasMismatchedVersionQualifier,
   isMatchingExternalFallback,
 } from "@/lib/externalFallbackMatcher";
-import { rememberVerifiedPlayableStream } from "@/lib/verifiedStreamCache";
+import { getVerifiedPlayableStream, rememberVerifiedPlayableStream } from "@/lib/verifiedStreamCache";
 import { areTracksSameIdentity } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
@@ -899,6 +899,14 @@ async function resolveDirectMirrorOnDevice(
         track.durationSec,
         cleanArtist,
       ).map((cand) => ({ cand, score: 80 }));
+    }
+    if (matchedJio.length === 0) {
+      matchedJio = pickSafeCutsceneOrRelaxedFallback(
+        validJio,
+        track.title,
+        cleanArtist,
+        track.durationSec,
+      ).map((cand) => ({ cand, score: 86 }));
     }
     if (matchedJio.length === 0) return null;
     const top = matchedJio[0];
@@ -3942,6 +3950,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (!directAudioSource) {
+            if (nativeAudioActiveRef.current) {
+              void nativeAudioPause().catch(() => {});
+            }
             setIsPlaying(false);
             isPlayingRef.current = false;
             setIsBuffering(false);
@@ -3979,7 +3990,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         trackToPlay = {
           ...trackToPlay,
           pageUrl: canonical || trackToPlay.pageUrl,
-          audioUrl: resolvedAudio,
+          audioUrl:
+            useDirectMobileEngine && resolvedAudio.includes("/api/stream/external")
+              ? ""
+              : resolvedAudio,
         };
         if (currentTrackRef.current?.id === trackToPlay.id) {
           currentTrackRef.current = trackToPlay;
@@ -4012,8 +4026,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               } else if (offset === 1 && (nextTrack.source === "spotify" || nextTrack.source === "apple" || nextTrack.source === "deezer")) {
                 void resolveDirectMirrorOnDevice(nextTrack)
                   .then((m) => {
-                    if (m?.url && m.url.includes("tracks.monochrome.st/track/")) {
-                      void prefetchExternalStreamDirect({ monochromeUrl: m.url });
+                    if (m?.url) {
+                      rememberVerifiedPlayableStream(nextTrack.id, {
+                        url: m.url,
+                        userAgent: m.userAgent,
+                        mimeType: m.mimeType,
+                        protocol: m.protocol,
+                        source: m.source,
+                        pageUrl: m.pageUrl || nextTrack.pageUrl,
+                        durationSec: m.durationSec || nextTrack.durationSec,
+                      });
+                      syncNativeQueueSnapshotRef.current(
+                        queueRef.current,
+                        currentTrackRef.current,
+                        shuffleRef.current,
+                        repeatRef.current,
+                      );
+                      if (m.url.includes("tracks.monochrome.st/track/")) {
+                        void prefetchExternalStreamDirect({ monochromeUrl: m.url });
+                      }
                     }
                   })
                   .catch(() => {});
@@ -4951,6 +4982,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const syncNativeQueueSnapshot = useCallback(
     (qList: Track[], active: Track | null, shuf: boolean, rep: RepeatMode) => {
       if (!isNativeAudioAvailable()) return;
+      const directEngine = isYouTubeDirectAvailable();
       const items = qList
         .filter((tr): tr is Track => Boolean(tr && tr.id))
         .map((tr) => {
@@ -4958,15 +4990,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           let resolvedUrl = localUri || "";
           if (!resolvedUrl) {
             const norm = normalizeTrack(tr);
-            let rawAudio = norm.audioUrl;
-            if (isExternalTrack(norm) && (!rawAudio || rawAudio.includes("open.spotify.com") || rawAudio.includes("fallback-preview.mp3"))) {
-              const canonical = extractCanonicalExternalUrl(norm.pageUrl || norm.audioUrl, norm.id);
-              const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(norm.title, norm.artistName);
-              rawAudio = resolveMediaUrl(
-                `/api/stream/external?url=${encodeURIComponent(canonical || norm.id)}&id=${encodeURIComponent(norm.id)}&title=${encodeURIComponent(cleanT || norm.title || "")}&artist=${encodeURIComponent(cleanA || norm.artistName || "")}`,
-              );
+            let rawAudio = norm.audioUrl || "";
+            if (directEngine && isExternalTrack(norm)) {
+              const cachedDirect = getVerifiedPlayableStream(norm.id)?.url || "";
+              const isDirectCdn =
+                Boolean(cachedDirect) ||
+                (/^https?:\/\//i.test(rawAudio) &&
+                  !rawAudio.includes("/api/stream/external") &&
+                  !rawAudio.includes("open.spotify.com") &&
+                  !rawAudio.includes("fallback-preview.mp3"));
+              resolvedUrl = cachedDirect || (isDirectCdn ? stripFastStartParam(resolveMediaUrl(rawAudio)) : "");
+            } else {
+              if (
+                isExternalTrack(norm) &&
+                (!rawAudio || rawAudio.includes("open.spotify.com") || rawAudio.includes("fallback-preview.mp3"))
+              ) {
+                const canonical = extractCanonicalExternalUrl(norm.pageUrl || norm.audioUrl, norm.id);
+                const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(norm.title, norm.artistName);
+                rawAudio = resolveMediaUrl(
+                  `/api/stream/external?url=${encodeURIComponent(canonical || norm.id)}&id=${encodeURIComponent(norm.id)}&title=${encodeURIComponent(cleanT || norm.title || "")}&artist=${encodeURIComponent(cleanA || norm.artistName || "")}`,
+                );
+              }
+              resolvedUrl = stripFastStartParam(resolveMediaUrl(rawAudio));
             }
-            resolvedUrl = stripFastStartParam(resolveMediaUrl(rawAudio));
           }
           const rawCover =
             tr.coverUrl && !tr.coverUrl.startsWith("blob:")
@@ -4984,7 +5030,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             duration: tr.durationSec || 0,
           };
         })
-        .filter((item) => Boolean(item.url));
+        .filter((item) => directEngine || Boolean(item.url));
       const curIdx = active ? items.findIndex((it) => it.id === active.id) : -1;
       void nativeAudioSyncQueue({
         queue: items,
@@ -4998,6 +5044,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
+  const syncNativeQueueSnapshotRef = useRef(syncNativeQueueSnapshot);
+  useEffect(() => {
+    syncNativeQueueSnapshotRef.current = syncNativeQueueSnapshot;
+  }, [syncNativeQueueSnapshot]);
 
   useEffect(() => {
     if (!isNativeAudioAvailable()) return;
@@ -6335,6 +6385,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (curr.pageUrl) tried.add(curr.pageUrl);
       if (lastNativeStreamUrlRef.current) tried.add(lastNativeStreamUrlRef.current);
 
+      let recovered = false;
       setIsBuffering(true);
       isBufferingRef.current = true;
 
@@ -6376,6 +6427,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   broadcastCurrentState();
                   noticeTypeRef.current = null;
                   setOfflineNotice(null);
+                  recovered = true;
                   return true;
                 }
               }
@@ -6401,6 +6453,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   broadcastCurrentState();
                   noticeTypeRef.current = null;
                   setOfflineNotice(null);
+                  recovered = true;
                   return true;
                 }
               }
@@ -6439,6 +6492,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                     broadcastCurrentState();
                     noticeTypeRef.current = null;
                     setOfflineNotice(null);
+                    recovered = true;
                     return true;
                   }
                 }
@@ -6486,6 +6540,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 broadcastCurrentState();
                 noticeTypeRef.current = null;
                 setOfflineNotice(null);
+                recovered = true;
                 return true;
               }
             } catch {}
@@ -6541,6 +6596,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 broadcastCurrentState();
                 noticeTypeRef.current = null;
                 setOfflineNotice(null);
+                recovered = true;
                 return true;
               }
             } catch {}
@@ -6673,11 +6729,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           broadcastCurrentState();
           noticeTypeRef.current = null;
           setOfflineNotice(null);
+          recovered = true;
           return true;
         }
         return false;
       } catch {
         return false;
+      } finally {
+        if (!recovered && !isStaleFallback()) {
+          setIsBuffering(false);
+          isBufferingRef.current = false;
+        }
       }
     },
     [broadcastCurrentState, broadcastLeaderState, startNativeStreamForTrack, updateTrackInQueue],
@@ -7835,6 +7897,32 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           savePlayerState(newPos);
           broadcastLeaderState();
           broadcastCurrentState();
+          if (
+            isExternalTrack(promoted) &&
+            !resolveDownloadedTrackId(promoted) &&
+            Boolean(state.isBuffering) &&
+            !getVerifiedPlayableStream(promoted.id)
+          ) {
+            void triggerExternalFallback(promoted, 0).then((recovered) => {
+              if (
+                !recovered &&
+                !userPausedIntentRef.current &&
+                currentTrackRef.current?.id === promoted.id
+              ) {
+                void nativeAudioPause().catch(() => {});
+                setIsBuffering(false);
+                isBufferingRef.current = false;
+                setIsPlaying(false);
+                isPlayingRef.current = false;
+                noticeTypeRef.current = "stream";
+                setOfflineNotice(
+                  lang === "fa"
+                    ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
+                    : "Stream unavailable right now — try another result or retry",
+                );
+              }
+            });
+          }
         }
         return;
       }
@@ -7850,7 +7938,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setDuration(state.duration);
         }
         const roundedDur = Math.round(state.duration);
-        if (curr && (curr.durationSec <= 0 || Math.abs(curr.durationSec - roundedDur) > 2)) {
+        const isCatalogTrackWithAuthDur = Boolean(
+          curr &&
+            (curr.id.startsWith("ext-deezer-") ||
+              curr.id.startsWith("ext-spotify-") ||
+              curr.id.startsWith("ext-apple-")) &&
+            curr.durationSec > 30 &&
+            curr.durationSec !== 210,
+        );
+        const allowDurationSync = !(isCatalogTrackWithAuthDur && curr && Math.abs(curr.durationSec - roundedDur) > 15);
+        if (curr && allowDurationSync && (curr.durationSec <= 0 || Math.abs(curr.durationSec - roundedDur) > 2)) {
           const updatedCurr = { ...curr, durationSec: roundedDur };
           currentTrackRef.current = updatedCurr;
           setCurrentTrack(updatedCurr);
@@ -8065,6 +8162,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                     return;
                   }
                 }
+                setIsBuffering(false);
+                isBufferingRef.current = false;
                 setIsPlaying(false);
                 isPlayingRef.current = false;
                 const offlineAfterRetry = typeof navigator !== "undefined" && navigator.onLine === false;
@@ -8083,6 +8182,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             return;
           }
         }
+        setIsBuffering(false);
+        isBufferingRef.current = false;
         setIsPlaying(false);
         isPlayingRef.current = false;
         if (curr && isExternalTrack(curr)) {
@@ -8224,11 +8325,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTimeRef.current < 0.4 &&
         !(lastValidProgressRef.current.trackId === targetTrack.id && lastValidProgressRef.current.sec > 0.8)
       ) {
-        void triggerExternalFallback(targetTrack, 0);
+        void triggerExternalFallback(targetTrack, 0).then((recovered) => {
+          if (
+            !recovered &&
+            !userPausedIntentRef.current &&
+            currentTrackRef.current?.id === targetTrack.id
+          ) {
+            void nativeAudioPause().catch(() => {});
+            setIsBuffering(false);
+            isBufferingRef.current = false;
+            setIsPlaying(false);
+            isPlayingRef.current = false;
+            noticeTypeRef.current = "stream";
+            setOfflineNotice(
+              lang === "fa"
+                ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
+                : "Stream unavailable right now — try another result or retry",
+            );
+          }
+        });
       }
     }, 12_000);
     return () => clearTimeout(timer);
-  }, [currentTrack, isBuffering, triggerExternalFallback]);
+  }, [currentTrack, isBuffering, lang, triggerExternalFallback]);
 
   // Keep Native ExoPlayer Repeat Mode synchronized with repeat toggle
   useEffect(() => {

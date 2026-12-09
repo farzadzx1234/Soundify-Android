@@ -9,6 +9,7 @@ import {
   resolveDirectPortalAudio,
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
+  searchJioSaavnDirect,
   searchMonochromeDirect,
   searchSoundCloudDirect,
   searchYouTubeDirect,
@@ -329,10 +330,14 @@ async function resolveProgressiveDownloadFallback(
       }
     }
 
-    // 3. Check Monochrome Lossless direct progressive FLAC mirror as lossless backup
-    const monoList = (await searchMonochromeDirect(query, 6).catch(() => null)) || [];
+    // 3. Check Monochrome Lossless direct progressive FLAC mirror as lossless backup (plus JioSaavn 320kbps AAC)
+    const [jioRaw, monoRaw] = await Promise.all([
+      searchJioSaavnDirect(query, 6).catch(() => null),
+      searchMonochromeDirect(query, 6).catch(() => null),
+    ]);
+    const directPool = [...(jioRaw || []), ...(monoRaw || [])];
     const monoMatched: Track[] = [];
-    for (const m of monoList) {
+    for (const m of directPool) {
       if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
       if (
         isMatchingExternalFallback(
@@ -348,7 +353,7 @@ async function resolveProgressiveDownloadFallback(
       }
     }
     if (monoMatched.length === 0 && isCrossScriptTarget) {
-      for (const m of monoList) {
+      for (const m of directPool) {
         if (hasMismatchedVersionQualifier(targetTitleForMatch, m.title)) continue;
         if (
           track.durationSec > 20 &&
@@ -363,8 +368,9 @@ async function resolveProgressiveDownloadFallback(
       }
     }
     monoMatched.sort((a, b) => scoreFallbackCandidate(b) - scoreFallbackCandidate(a));
-    for (const m of monoMatched.slice(0, 2)) {
-      if (m.audioUrl && isProgressiveDownloadableAudio(m.audioUrl, "audio/flac")) {
+    for (const m of monoMatched.slice(0, 3)) {
+      const mimeHint = (m.qualityLabel || "").toLowerCase().includes("flac") ? "audio/flac" : "audio/mp4";
+      if (m.audioUrl && isProgressiveDownloadableAudio(m.audioUrl, mimeHint)) {
         return {
           url: m.audioUrl,
           userAgent: "",

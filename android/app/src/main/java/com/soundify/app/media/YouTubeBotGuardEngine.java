@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -469,8 +470,11 @@ public final class YouTubeBotGuardEngine {
                         }
                     }
 
+                    String errLog = "";
                     if (bgChallenge == null) {
+                        errLog = "bgChallenge=null";
                         readyLatch.countDown();
+                        Log.w("SoundifyYT", "Minter init FAIL: " + errLog);
                         return;
                     }
                     JSONObject interpUrlObj = bgChallenge.optJSONObject("interpreterUrl");
@@ -574,6 +578,7 @@ public final class YouTubeBotGuardEngine {
 
         @JavascriptInterface
         public void onInitError(String err) {
+            Log.w("SoundifyYT", "Minter onInitError: " + err);
             readyLatch.countDown();
         }
 
@@ -709,6 +714,7 @@ public final class YouTubeBotGuardEngine {
                         String lower = urlStr.toLowerCase(Locale.ROOT);
 
                         if (lower.contains("googlevideo.com/videoplayback")) {
+                            Log.w("SoundifyYT", "StealthWV gvid sabr=" + lower.contains("sabr=1") + " ump=" + (lower.contains("ump=1") || lower.contains("ump%3d1")) + " audio=" + (lower.contains("mime=audio") || lower.contains("mime%3daudio")));
                             // Reject SABR/UMP protobuf payloads that ExoPlayer cannot play progressively
                             if (lower.contains("sabr=1") || lower.contains("ump=1") || lower.contains("ump%3d1")) {
                                 return null;
@@ -771,6 +777,7 @@ public final class YouTubeBotGuardEngine {
 
                     @Override
                     public void onPageFinished(WebView view, String url) {
+                        Log.w("SoundifyYT", "StealthWV onPageFinished url=" + url);
                         if (finished.get()) return;
                         try {
                             view.evaluateJavascript(

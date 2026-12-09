@@ -120,6 +120,7 @@ import {
   resolveSoundCloudStreamDirect,
   resolveYouTubeStreamDirect,
   searchDirectPortals,
+  searchJioSaavnDirect,
   searchMonochromeDirect,
   searchSoundCloudDirect,
   searchYouTubeDirect,
@@ -855,17 +856,57 @@ async function resolveDirectMirrorOnDevice(
     return null;
   };
 
+  const tryResolveJioSaavnPipeline = async (): Promise<MirrorMatch | null> => {
+    let jioList = await searchJioSaavnDirect(baseQuery, 8).catch(() => null);
+    if ((!jioList || jioList.length === 0) && fullQuery && fullQuery !== baseQuery) {
+      jioList = await searchJioSaavnDirect(fullQuery, 8).catch(() => null);
+    }
+    if ((!jioList || jioList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+      jioList = await searchJioSaavnDirect(titleOnlyQuery, 6).catch(() => null);
+    }
+    if (!jioList || jioList.length === 0) return null;
+
+    const validJio = jioList.filter((cand) => Boolean(cand.audioUrl && cand.audioUrl.startsWith("https://")));
+    let matchedJio = validJio
+      .map((cand) => ({
+        cand,
+        score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript),
+      }))
+      .filter((entry) => entry.score >= 85)
+      .sort((a, b) => b.score - a.score);
+
+    if (matchedJio.length === 0 && (hasPersianScript || isLikelyPersianLatin)) {
+      matchedJio = pickCrossScriptMirrorCandidates(
+        validJio,
+        track.title,
+        track.durationSec,
+        cleanArtist,
+      ).map((cand) => ({ cand, score: 80 }));
+    }
+    if (matchedJio.length === 0) return null;
+    const top = matchedJio[0];
+    return {
+      url: top.cand.audioUrl,
+      source: "direct",
+      pageUrl: top.cand.pageUrl || top.cand.audioUrl,
+      durationSec: top.cand.durationSec,
+      mimeType: "audio/mp4",
+      score: top.score,
+    };
+  };
+
   const monoPromise = tryResolveMonochromePipeline().catch(() => null);
   const ytPromise = tryResolveYouTubePipeline().catch(() => null);
   const scPromise = tryResolveSoundCloudPipeline().catch(() => null);
+  const jioPromise = tryResolveJioSaavnPipeline().catch(() => null);
   const dpPromise =
     hasPersianScript || isLikelyPersianLatin
       ? tryResolveDirectPortalsPipeline().catch(() => null)
       : Promise.resolve(null);
   const includeDirectPortals = hasPersianScript || isLikelyPersianLatin;
   const fastPipelines: Array<Promise<MirrorMatch | null>> = includeDirectPortals
-    ? [ytPromise, scPromise, dpPromise]
-    : [ytPromise, scPromise];
+    ? [ytPromise, scPromise, dpPromise, jioPromise]
+    : [ytPromise, scPromise, jioPromise];
 
   return await new Promise<MirrorMatch | null>((resolve) => {
     const startedAt = Date.now();
@@ -918,10 +959,9 @@ async function resolveDirectMirrorOnDevice(
             return;
           }
           if (!graceTimer && bestFastCandidate.score >= 100) {
-            const graceDelayMs = match.source === "soundcloud" && match.score >= 105 ? 250 : 450;
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
-            }, graceDelayMs);
+            }, 450);
           } else if (!graceTimer && fastRemaining > 1) {
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
@@ -3524,16 +3564,90 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             void verifyGlobalSearchAccessFromServer(() => api.me()).catch(() => {});
           }
           if (ytId) {
+            const hasMirrorQuery = Boolean(
+              trackToPlay.title &&
+                trackToPlay.artistName &&
+                trackToPlay.title !== "External Track" &&
+                !/^(?:spotify|spotify\s*artist|apple|apple\s*music|artist|youtube|soundcloud|deezer)$/i.test(
+                  trackToPlay.artistName.trim(),
+                ),
+            );
             try {
-              const [allowed, directYt] = directAllowed
-                ? [true, await resolveYouTubeStreamDirect(ytId)]
+              const ytResolvePromise = resolveYouTubeStreamDirect(ytId).catch(() => null);
+              const mirrorHeadStartPromise =
+                hasMirrorQuery && directAllowed
+                  ? resolveDirectMirrorOnDevice(trackToPlay, ytId).catch(() => null)
+                  : Promise.resolve(null);
+              if (hasMirrorQuery && directAllowed) {
+                mirrorAlreadyAttempted = true;
+              }
+
+              const ytOrMirrorWinnerPromise = new Promise<
+                | { kind: "yt"; stream: NonNullable<Awaited<ReturnType<typeof resolveYouTubeStreamDirect>>> }
+                | { kind: "mirror"; mirror: NonNullable<Awaited<ReturnType<typeof resolveDirectMirrorOnDevice>>> }
+                | null
+              >((resolve) => {
+                let settled = false;
+                let ytDone = false;
+                let mirrorDone = !(hasMirrorQuery && directAllowed);
+                let mirrorResult: Awaited<ReturnType<typeof resolveDirectMirrorOnDevice>> = null;
+                let preferWindowElapsed = false;
+
+                const finishRace = (
+                  val:
+                    | { kind: "yt"; stream: NonNullable<Awaited<ReturnType<typeof resolveYouTubeStreamDirect>>> }
+                    | { kind: "mirror"; mirror: NonNullable<Awaited<ReturnType<typeof resolveDirectMirrorOnDevice>>> }
+                    | null,
+                ) => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(preferTimer);
+                  resolve(val);
+                };
+
+                const preferTimer = setTimeout(() => {
+                  preferWindowElapsed = true;
+                  if (!settled && mirrorDone && mirrorResult?.url) {
+                    finishRace({ kind: "mirror", mirror: mirrorResult });
+                  }
+                }, 1500);
+
+                void ytResolvePromise.then((res) => {
+                  ytDone = true;
+                  if (settled) return;
+                  if (res?.url) {
+                    finishRace({ kind: "yt", stream: res });
+                    return;
+                  }
+                  if (mirrorDone) {
+                    finishRace(mirrorResult?.url ? { kind: "mirror", mirror: mirrorResult } : null);
+                  }
+                });
+
+                void mirrorHeadStartPromise.then((mir) => {
+                  mirrorDone = true;
+                  mirrorResult = mir;
+                  if (settled) return;
+                  if (mir?.url && (ytDone || preferWindowElapsed)) {
+                    finishRace({ kind: "mirror", mirror: mir });
+                    return;
+                  }
+                  if (ytDone && !mir?.url) {
+                    finishRace(null);
+                  }
+                });
+              });
+
+              const [allowed, winner] = directAllowed
+                ? [true, await ytOrMirrorWinnerPromise]
                 : await Promise.all([
                     verifyGlobalSearchAccessFromServer(() => api.me()),
-                    resolveYouTubeStreamDirect(ytId),
+                    ytOrMirrorWinnerPromise,
                   ]);
               directAllowed = Boolean(allowed);
               if (isStalePlay()) return;
-              if (allowed && directYt?.url) {
+              if (allowed && winner?.kind === "yt") {
+                const directYt = winner.stream;
                 directAudioSource = directYt.url;
                 directStreamMeta = {
                   userAgent: directYt.userAgent,
@@ -3542,6 +3656,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 if (directYt.durationSec > 0 && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)) {
                   trackToPlay = { ...trackToPlay, durationSec: directYt.durationSec };
                 }
+              } else if (allowed && winner?.kind === "mirror") {
+                const mir = winner.mirror;
+                directAudioSource = mir.url;
+                directStreamMeta = {
+                  userAgent: mir.userAgent,
+                  mimeType: mir.mimeType,
+                  protocol: mir.protocol,
+                };
+                trackToPlay = {
+                  ...trackToPlay,
+                  source: mir.source,
+                  pageUrl: mir.pageUrl || trackToPlay.pageUrl,
+                  durationSec:
+                    mir.durationSec && (!trackToPlay.durationSec || trackToPlay.durationSec === 210)
+                      ? mir.durationSec
+                      : trackToPlay.durationSec,
+                };
               }
             } catch {}
             if (isStalePlay()) return;

@@ -94,6 +94,7 @@ import {
   searchAppleDirect,
   searchDeezerDirect,
   searchDirectPortals,
+  searchJioSaavnDirect,
   searchMonochromeDirect,
   searchSoundCloudDirect,
   searchYouTubeDirect,
@@ -656,15 +657,17 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
     let candidates: Track[] = [];
     const hasDirectEngine = isYouTubeDirectAvailable();
     if (hasDirectEngine) {
-      const [monoSettled, scSettled, ytSettled] = await Promise.allSettled([
+      const [jioSettled, monoSettled, scSettled, ytSettled] = await Promise.allSettled([
+        searchJioSaavnDirect(query, 6),
         searchMonochromeDirect(query, 6),
         searchSoundCloudDirect(query, 6),
         searchYouTubeDirect(query, 8),
       ]);
+      const jioList = jioSettled.status === "fulfilled" && jioSettled.value ? jioSettled.value : [];
       const monoList = monoSettled.status === "fulfilled" && monoSettled.value ? monoSettled.value : [];
       const scList = scSettled.status === "fulfilled" && scSettled.value ? scSettled.value : [];
       const ytList = ytSettled.status === "fulfilled" && ytSettled.value ? ytSettled.value : [];
-      candidates = [...monoList, ...scList, ...ytList];
+      candidates = [...jioList, ...monoList, ...scList, ...ytList];
     }
     if (!hasDirectEngine && candidates.length === 0) {
       const searchRes = await api.searchExternal(query, "youtube", 10);

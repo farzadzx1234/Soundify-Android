@@ -11,12 +11,12 @@ function readRel(relPath: string): string {
 describe("v1.2.17 AutoMix Vocal Guard, YouTube Native Sign-In, InnerTube UA/Auth Fix & Mirror Recall", () => {
   it("1. SoundifyMediaService protects active/whispered outro vocals across Stage 2 plan, Live DSP tail, synced lyrics, and startNativeCrossfade", () => {
     const svc = readRel("android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java");
-    expect(svc).toContain("vocal >= 0.0022f");
-    expect(svc).toContain("vocal >= bodyVocal * 0.14f");
-    expect(svc).toContain("(!vocalSafeNow && remSec <= 0.55 && remSec >= 0.15)");
-    expect(svc).toContain("(vocalSafeNow || quickRemSec <= 0.55)");
+    expect(svc).toContain("vocal >= 0.0055f");
+    expect(svc).toContain("vocal >= bodyVocal * 0.34f");
+    expect(svc).toContain("(!vocalSafeNow && remSec <= 2.8 && remSec >= 0.45)");
+    expect(svc).toContain("(vocalSafeNow || quickRemSec <= 2.6)");
     expect(svc).toContain("long lineDurMs = Math.max(4200L, Math.min(8500L, 2600L + textLen * 75L));");
-    expect(svc).toContain("if (remSecNow > 0.65 && (lrcVocalsActive || !vocalSafe)) {\n                    return;\n                }");
+    expect(svc).toContain("if (remSecNow > 2.8 && (lrcVocalsActive || !vocalSafe)) {\n                    return;\n                }");
   });
 
   it("2. AutoMixPcmAnalyzer protects whispered and rap-over-beat outro vocals with 0.6s breath margin", () => {

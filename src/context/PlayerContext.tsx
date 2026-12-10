@@ -2367,12 +2367,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (autoMixModeRef.current === "native" && nativeAudioActiveRef.current) {
-          // On native Android, SoundifyMediaService handles sample-accurate & vocal-safe triggering directly
-          // to avoid cutting active/whispered outro vocals at blind heuristic plan.mixOutSec.
-          if (hasKnownDur && durSec > 12 && durSec - posSec <= 0.65) {
+          // SoundifyMediaService handles sample-accurate & vocal-safe triggering directly;
+          // JS safety net kicks in at <=2.4s so a stalled trigger still gets a smooth >=1.2s blend instead of a 300ms cut.
+          if (hasKnownDur && durSec > 12 && durSec - posSec <= 2.4) {
             autoMixStartedRef.current = true;
             void nativeAudioStartCrossfade({
-              crossfadeMs: Math.max(300, Math.min(550, Math.round((durSec - posSec - 0.1) * 1000))),
+              crossfadeMs: Math.max(1200, Math.min(2400, Math.round((durSec - posSec - 0.15) * 1000))),
               volume: targetVol,
               title: targetNext.title,
               artist: targetNext.artistName,
@@ -7918,6 +7918,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (state.event === "crossfadeFailed") {
+        const failedTarget = autoMixTargetTrackRef.current;
+        if (failedTarget && isYouTubeDirectAvailable()) {
+          const ytVid = extractYouTubeIdClient(failedTarget.pageUrl || failedTarget.audioUrl || failedTarget.id);
+          const scUrl =
+            failedTarget.source === "soundcloud" && failedTarget.pageUrl?.includes("soundcloud.com/")
+              ? failedTarget.pageUrl
+              : "";
+          if (ytVid || scUrl) {
+            void invalidateYouTubeStreamCache({
+              videoId: ytVid || undefined,
+              soundcloudUrl: scUrl || undefined,
+            }).catch(() => {});
+          }
+        }
         autoMixStartedRef.current = false;
         autoMixPreparedKeyRef.current = null;
         autoMixPreparingKeyRef.current = null;

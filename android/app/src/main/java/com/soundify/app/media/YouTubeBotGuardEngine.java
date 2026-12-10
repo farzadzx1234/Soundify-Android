@@ -84,6 +84,7 @@ public final class YouTubeBotGuardEngine {
     private static volatile int cachedSts = DEFAULT_STS;
     private static volatile MinterInstance activeMinter = null;
     private static final AtomicBoolean PREWARM_STARTED = new AtomicBoolean(false);
+    private static final java.util.concurrent.Semaphore STEALTH_SEMAPHORE = new java.util.concurrent.Semaphore(1);
 
     private static final class CachedPoToken {
         final String token;
@@ -676,6 +677,10 @@ public final class YouTubeBotGuardEngine {
         if (ctx == null || videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
             return null;
         }
+        if (!STEALTH_SEMAPHORE.tryAcquire()) {
+            return null;
+        }
+        try {
         final Context appCtx = ctx.getApplicationContext();
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<CapturedAudioResult> capturedRef = new AtomicReference<>();
@@ -696,7 +701,7 @@ public final class YouTubeBotGuardEngine {
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
-                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setMediaPlaybackRequiresUserGesture(true);
                 ws.setLoadsImagesAutomatically(false);
                 ws.setBlockNetworkImage(true);
                 ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -715,9 +720,13 @@ public final class YouTubeBotGuardEngine {
 
                         if (lower.contains("googlevideo.com/videoplayback")) {
                             Log.w("SoundifyYT", "StealthWV gvid sabr=" + lower.contains("sabr=1") + " ump=" + (lower.contains("ump=1") || lower.contains("ump%3d1")) + " audio=" + (lower.contains("mime=audio") || lower.contains("mime%3daudio")));
-                            // Reject SABR/UMP protobuf payloads that ExoPlayer cannot play progressively
+                            // Reject SABR/UMP protobuf payloads AND prevent Chromium from decoding/playing any googlevideo media
                             if (lower.contains("sabr=1") || lower.contains("ump=1") || lower.contains("ump%3d1")) {
-                                return null;
+                                return new WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    new ByteArrayInputStream(new byte[0])
+                                );
                             }
                             boolean isAudio = lower.contains("mime=audio")
                                 || lower.contains("mime%3daudio")
@@ -737,6 +746,7 @@ public final class YouTubeBotGuardEngine {
                                     latch.countDown();
                                     MAIN_HANDLER.post(() -> {
                                         try {
+                                            wv.onPause();
                                             wv.stopLoading();
                                             wv.loadUrl("about:blank");
                                         } catch (Throwable ignored) {}
@@ -748,13 +758,11 @@ public final class YouTubeBotGuardEngine {
                                     new ByteArrayInputStream(new byte[0])
                                 );
                             }
-                            if (lower.contains("mime=video") || lower.contains("mime%3dvideo")) {
-                                return new WebResourceResponse(
-                                    "text/plain",
-                                    "utf-8",
-                                    new ByteArrayInputStream(new byte[0])
-                                );
-                            }
+                            return new WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                new ByteArrayInputStream(new byte[0])
+                            );
                         }
 
                         if (lower.contains("doubleclick.net")
@@ -781,8 +789,7 @@ public final class YouTubeBotGuardEngine {
                         if (finished.get()) return;
                         try {
                             view.evaluateJavascript(
-                                "(function(){try{var v=document.querySelector('video,audio');if(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}"
-                                    + "var b=document.querySelector('.ytp-large-play-button,.ytm-play-button,button[aria-label*=\"Play\"]');if(b)b.click();"
+                                "(function(){try{var vids=document.querySelectorAll('video,audio');for(var j=0;j<vids.length;j++){vids[j].muted=true;vids[j].volume=0;vids[j].pause();}"
                                     + "var sd=(window.ytInitialPlayerResponse&&window.ytInitialPlayerResponse.streamingData)||null;"
                                     + "if(sd){var h=sd.hlsManifestUrl||'';if(h&&h.indexOf('http')===0&&h.indexOf('sabr=1')<0){fetch(h).catch(function(){});}"
                                     + "var af=sd.adaptiveFormats||[];for(var i=0;i<af.length;i++){var u=af[i]&&af[i].url;var mt=(af[i]&&af[i].mimeType)||'';if(u&&u.indexOf('http')===0&&mt.indexOf('audio/')===0&&u.indexOf('sabr=1')<0&&u.indexOf('ump=1')<0){fetch(u,{headers:{Range:'bytes=0-1023'}}).catch(function(){});break;}}}"
@@ -808,7 +815,7 @@ public final class YouTubeBotGuardEngine {
                 MAIN_HANDLER.postDelayed(() -> {
                     if (!finished.get()) {
                         try {
-                            wv.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=1&playsinline=1&mute=1&enablejsapi=1");
+                            wv.loadUrl("https://www.youtube.com/embed/" + videoId + "?autoplay=0&playsinline=1&mute=1&enablejsapi=1");
                         } catch (Throwable ignored) {}
                     }
                 }, Math.min(3800L, (budgetMs * 2L) / 3L));
@@ -828,6 +835,7 @@ public final class YouTubeBotGuardEngine {
                 WebView wv = webViewRef.getAndSet(null);
                 if (wv != null) {
                     try {
+                        wv.onPause();
                         wv.stopLoading();
                         wv.loadUrl("about:blank");
                         wv.destroy();
@@ -836,6 +844,9 @@ public final class YouTubeBotGuardEngine {
             });
         }
         return capturedRef.get();
+        } finally {
+            STEALTH_SEMAPHORE.release();
+        }
     }
 
     static String stripRangeQueryParams(String rawUrl) {

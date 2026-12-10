@@ -564,21 +564,6 @@ public class YouTubeDirectPlugin extends Plugin {
             true
         ),
         new InnerTubeClientProfile(
-            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            "85",
-            "2.0",
-            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
-            "Cobalt",
-            "25",
-            "Samsung",
-            "SmartTV",
-            null,
-            "https://www.youtube.com",
-            false,
-            true,
-            true
-        ),
-        new InnerTubeClientProfile(
             "WEB_EMBEDDED_PLAYER",
             "56",
             "1.20260707.01.00",
@@ -1097,7 +1082,7 @@ public class YouTubeDirectPlugin extends Plugin {
                             && INFLIGHT_PREFETCH.add("yt:" + warmVid)) {
                             PREFETCH_EXECUTOR.execute(() -> {
                                 try {
-                                    resolveYouTubeInternal(appCtx, warmVid, false, false);
+                                    resolveYouTubeInternal(appCtx, warmVid, false, false, false);
                                 } catch (Throwable ignored) {
                                 } finally {
                                     INFLIGHT_PREFETCH.remove("yt:" + warmVid);
@@ -1873,7 +1858,7 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static CachedStream resolveYouTubeInternal(Context ctx, String videoId, boolean forceRefresh) {
-        return resolveYouTubeInternal(ctx, videoId, forceRefresh, false);
+        return resolveYouTubeInternal(ctx, videoId, forceRefresh, false, false);
     }
 
     private static CachedStream resolveYouTubeInternal(
@@ -1881,6 +1866,16 @@ public class YouTubeDirectPlugin extends Plugin {
         String videoId,
         boolean forceRefresh,
         boolean preferProgressive
+    ) {
+        return resolveYouTubeInternal(ctx, videoId, forceRefresh, preferProgressive, false);
+    }
+
+    private static CachedStream resolveYouTubeInternal(
+        Context ctx,
+        String videoId,
+        boolean forceRefresh,
+        boolean preferProgressive,
+        boolean allowStealthFallback
     ) {
         if (!forceRefresh) {
             if (preferProgressive) {
@@ -1949,7 +1944,6 @@ public class YouTubeDirectPlugin extends Plugin {
                 for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
                     if ("WEB_REMIX".equals(profile.clientName)
                         || "TVHTML5".equals(profile.clientName)
-                        || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)
                         || "MWEB".equals(profile.clientName)) {
                         authFutures.add(authEcs.submit((Callable<CachedStream>) () -> {
                             try {
@@ -2071,8 +2065,8 @@ public class YouTubeDirectPlugin extends Plugin {
             }
 
             boolean anonBotBlocked = phase1aBotCheck.get() && phase1bBotCheck.get() && !hasSignedInYouTubeCookie();
-            // Phase 2: Stealth Chromium WebView Rescue when InnerTube API profiles face bot blocks
-            if (resolved == null && ctx != null && (!anonBotBlocked || !stealthAttemptedSinceBlock)) {
+            // Phase 2: Stealth Chromium WebView Rescue ONLY when explicitly resolving playback (never on search/prefetch)
+            if (allowStealthFallback && resolved == null && ctx != null && (!anonBotBlocked || !stealthAttemptedSinceBlock)) {
                 if (anonBotBlocked) {
                     stealthAttemptedSinceBlock = true;
                 }
@@ -2417,7 +2411,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
         IO_EXECUTOR.execute(() -> {
-            CachedStream resolved = resolveYouTubeInternal(appCtx, videoId, forceRefresh, preferProgressive);
+            CachedStream resolved = resolveYouTubeInternal(appCtx, videoId, forceRefresh, preferProgressive, true);
             if (resolved == null) {
                 call.reject("YT_DIRECT_RESOLVE_FAILED: No playable audio format");
                 return;
@@ -2513,7 +2507,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 && INFLIGHT_PREFETCH.add("yt:" + videoId)) {
                 PREFETCH_EXECUTOR.execute(() -> {
                     try {
-                        resolveYouTubeInternal(appCtx, videoId, false);
+                        resolveYouTubeInternal(appCtx, videoId, false, false, false);
                     } finally {
                         INFLIGHT_PREFETCH.remove("yt:" + videoId);
                     }
@@ -4434,6 +4428,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(true);
                 // Use standard mobile Chrome UA (without WebView "; wv" token) so Google Sign-In permits OAuth cleanly
                 String baseUa = ws.getUserAgentString();
                 if (baseUa != null && baseUa.contains("; wv)")) {
@@ -4477,7 +4472,9 @@ public class YouTubeDirectPlugin extends Plugin {
                 dialog.setContentView(root);
                 dialog.setOnDismissListener(d -> {
                     try {
+                        wv.onPause();
                         wv.stopLoading();
+                        wv.loadUrl("about:blank");
                         wv.destroy();
                     } catch (Throwable ignored) {}
                     if (resolvedOnce.compareAndSet(false, true)) {

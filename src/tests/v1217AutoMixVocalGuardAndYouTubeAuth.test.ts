@@ -41,7 +41,6 @@ describe("v1.2.17 AutoMix Vocal Guard, YouTube Native Sign-In, InnerTube UA/Auth
     const plugin = readRel("android/app/src/main/java/com/soundify/app/media/YouTubeDirectPlugin.java");
     expect(plugin).toContain("private static boolean isWebClientProfile(String clientName)");
     expect(plugin).toContain("isWebClientProfile(profile.clientName)");
-    expect(plugin).toContain("TVHTML5_SIMPLY_EMBEDDED_PLAYER");
     expect(plugin).toContain("WEB_EMBEDDED_PLAYER");
     expect(plugin).toContain('? "https://music.youtube.com"\n                : "https://www.youtube.com"');
     expect(plugin).toContain("public void getYouTubeAuthStatus(PluginCall call)");

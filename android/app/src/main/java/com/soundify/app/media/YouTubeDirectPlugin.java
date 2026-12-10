@@ -1,9 +1,21 @@
 package com.soundify.app.media;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.util.Log;
+import android.view.Gravity;
+import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import java.security.MessageDigest;
 
@@ -551,7 +563,44 @@ public class YouTubeDirectPlugin extends Plugin {
             true,
             true
         ),
+        new InnerTubeClientProfile(
+            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            "85",
+            "2.0",
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+            "Cobalt",
+            "25",
+            "Samsung",
+            "SmartTV",
+            null,
+            "https://www.youtube.com",
+            false,
+            true,
+            true
+        ),
+        new InnerTubeClientProfile(
+            "WEB_EMBEDDED_PLAYER",
+            "56",
+            "1.20260707.01.00",
+            WEB_USER_AGENT,
+            "Web",
+            "",
+            "Google",
+            "Web",
+            null,
+            "https://www.youtube.com",
+            false,
+            true,
+            true
+        ),
     };
+
+    private static boolean isWebClientProfile(String clientName) {
+        return "WEB_REMIX".equals(clientName)
+            || "MWEB".equals(clientName)
+            || "WEB_EMBEDDED_PLAYER".equals(clientName)
+            || "WEB".equals(clientName);
+    }
 
     private static String normalizeDigits(String s) {
         if (s == null) return "";
@@ -1252,27 +1301,34 @@ public class YouTubeDirectPlugin extends Plugin {
         return "";
     }
 
-    private static boolean hasSignedInYouTubeCookie() {
+    private static String getYouTubeAuthCookieString() {
         try {
             CookieManager cm = CookieManager.getInstance();
-            if (cm == null) return false;
-            String c = cm.getCookie("https://www.youtube.com");
-            return !extractSapisidFromCookie(c).isEmpty();
-        } catch (Throwable ignored) {
-            return false;
-        }
+            if (cm == null) return "";
+            for (String domain : new String[] {"https://www.youtube.com", "https://music.youtube.com"}) {
+                String c = cm.getCookie(domain);
+                if (c != null && !extractSapisidFromCookie(c).isEmpty()) {
+                    return c;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static boolean hasSignedInYouTubeCookie() {
+        return !extractSapisidFromCookie(getYouTubeAuthCookieString()).isEmpty();
     }
 
     private static void attachYouTubeCookieAuth(Map<String, String> headers, String apiHost) {
         try {
-            CookieManager cm = CookieManager.getInstance();
-            if (cm == null) return;
-            String cookie = cm.getCookie("https://www.youtube.com");
+            String cookie = getYouTubeAuthCookieString();
             if (cookie == null || cookie.isEmpty()) return;
             String sapisid = extractSapisidFromCookie(cookie);
             if (sapisid.isEmpty()) return;
             long ts = System.currentTimeMillis() / 1000L;
-            String origin = (apiHost != null && !apiHost.isEmpty()) ? apiHost : "https://www.youtube.com";
+            String origin = (apiHost != null && apiHost.contains("music.youtube.com"))
+                ? "https://music.youtube.com"
+                : "https://www.youtube.com";
             String input = ts + " " + sapisid + " " + origin;
             MessageDigest md = MessageDigest.getInstance("SHA-1");
             byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
@@ -1306,7 +1362,9 @@ public class YouTubeDirectPlugin extends Plugin {
         if ((visitorData == null || visitorData.isEmpty()) && profile.usePoToken) {
             visitorData = YouTubeBotGuardEngine.getCachedVisitorData();
         }
-        String effectiveUa = profile.usePoToken ? YouTubeBotGuardEngine.getWebViewUserAgent() : profile.userAgent;
+        String effectiveUa = isWebClientProfile(profile.clientName)
+            ? YouTubeBotGuardEngine.getWebViewUserAgent()
+            : profile.userAgent;
         int maxAttempts = "IOS_PRODUCER".equals(profile.clientName) ? 3 : 1;
         for (int attempt = 0; attempt < maxAttempts; attempt++) {
             JSONObject client = new JSONObject();
@@ -1328,7 +1386,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
             JSONObject context = new JSONObject();
             context.put("client", client);
-            if (profile.clientName.startsWith("TVHTML5")) {
+            if (profile.clientName.startsWith("TVHTML5") || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)) {
                 JSONObject thirdParty = new JSONObject();
                 thirdParty.put("embedUrl", "https://www.youtube.com/watch?v=" + videoId);
                 context.put("thirdParty", thirdParty);
@@ -1361,12 +1419,15 @@ public class YouTubeDirectPlugin extends Plugin {
             Map<String, String> headers = new java.util.HashMap<>();
             headers.put("X-YouTube-Client-Name", profile.clientNameId);
             headers.put("X-YouTube-Client-Version", profile.clientVersion);
+            boolean signedInNow = hasSignedInYouTubeCookie();
             if (!profile.useNativeCleanHeaders) {
                 headers.put("Origin", profile.apiHost);
                 headers.put("Referer", profile.apiHost + "/");
                 headers.put("Cookie", YouTubeBotGuardEngine.getCookieForUrl(profile.apiHost + "/"));
+                attachYouTubeCookieAuth(headers, profile.apiHost);
+            } else if (signedInNow && ("ANDROID".equals(profile.clientName) || "IOS".equals(profile.clientName))) {
+                attachYouTubeCookieAuth(headers, "https://www.youtube.com");
             }
-            attachYouTubeCookieAuth(headers, profile.apiHost);
             if (visitorData != null && !visitorData.isEmpty()) {
                 headers.put("X-Goog-Visitor-Id", visitorData);
             }
@@ -1881,10 +1942,52 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
 
+            // Authenticated Fast-Path: When user signed into YouTube in-app, prioritize authenticated web/TV clients
+            if (hasSignedInYouTubeCookie()) {
+                CompletionService<CachedStream> authEcs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
+                List<Future<CachedStream>> authFutures = new ArrayList<>(4);
+                for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
+                    if ("WEB_REMIX".equals(profile.clientName)
+                        || "TVHTML5".equals(profile.clientName)
+                        || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)
+                        || "MWEB".equals(profile.clientName)) {
+                        authFutures.add(authEcs.submit((Callable<CachedStream>) () -> {
+                            try {
+                                return resolveWithProfile(ctx, videoId, profile, visitorData, null);
+                            } catch (Throwable ex) {
+                                return null;
+                            }
+                        }));
+                    }
+                }
+                try {
+                    long authDeadline = System.currentTimeMillis() + 2800L;
+                    for (int i = 0; i < authFutures.size(); i++) {
+                        long rem = Math.max(120L, authDeadline - System.currentTimeMillis());
+                        Future<CachedStream> fin = authEcs.poll(rem, TimeUnit.MILLISECONDS);
+                        if (fin == null) break;
+                        CachedStream hit = fin.get();
+                        if (hit != null && hit.url != null && !hit.url.isEmpty()) {
+                            if (!isHlsStreamEntry(hit)) {
+                                resolved = hit;
+                                break;
+                            } else if (hlsFallback == null) {
+                                hlsFallback = hit;
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    for (Future<CachedStream> f : authFutures) {
+                        if (!f.isDone()) f.cancel(true);
+                    }
+                }
+            }
+
             // Phase 1A: Single clean IOS_PRODUCER request first (zero 7-client burst spam or IP flagging)
             final AtomicBoolean phase1aBotCheck = new AtomicBoolean(false);
             final AtomicBoolean phase1bBotCheck = new AtomicBoolean(false);
-            if (producerProfile != null) {
+            if (resolved == null && producerProfile != null) {
                 final InnerTubeClientProfile targetProfile = producerProfile;
                 Future<CachedStream> producerFuture = PROBE_EXECUTOR.submit(
                     (Callable<CachedStream>) () -> {
@@ -1993,6 +2096,31 @@ public class YouTubeDirectPlugin extends Plugin {
                         "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"
                     );
                 }
+            }
+            if (resolved == null) {
+                try {
+                    Future<CachedStream> invFut = BRIDGE_EXECUTOR.submit(() -> resolveWithInvidiousBridge(videoId));
+                    Future<CachedStream> pipFut = BRIDGE_EXECUTOR.submit(() -> resolveWithPipedBridge(videoId));
+                    long bridgeDeadline = System.currentTimeMillis() + 2200L;
+                    try {
+                        CachedStream invRes = invFut.get(Math.max(200L, bridgeDeadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                        if (invRes != null && invRes.url != null && !invRes.url.isEmpty()) {
+                            if (!isHlsStreamEntry(invRes)) resolved = invRes;
+                            else if (hlsFallback == null) hlsFallback = invRes;
+                        }
+                    } catch (Throwable ignored) {}
+                    if (resolved == null) {
+                        try {
+                            CachedStream pipRes = pipFut.get(Math.max(200L, bridgeDeadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                            if (pipRes != null && pipRes.url != null && !pipRes.url.isEmpty()) {
+                                if (!isHlsStreamEntry(pipRes)) resolved = pipRes;
+                                else if (hlsFallback == null) hlsFallback = pipRes;
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                    if (!invFut.isDone()) invFut.cancel(true);
+                    if (!pipFut.isDone()) pipFut.cancel(true);
+                } catch (Throwable ignored) {}
             }
             if (resolved == null && hlsFallback != null) {
                 resolved = hlsFallback;
@@ -4214,6 +4342,165 @@ public class YouTubeDirectPlugin extends Plugin {
             ret.put("ok", winner.length() > 0);
             ret.put("results", winner);
             call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void getYouTubeAuthStatus(PluginCall call) {
+        boolean signedIn = hasSignedInYouTubeCookie();
+        boolean botBlocked = !signedIn && System.currentTimeMillis() < ytAnonBotBlockedUntilMs;
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("signedIn", signedIn);
+        ret.put("botBlocked", botBlocked);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearYouTubeSignIn(PluginCall call) {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (cm != null) {
+                String[] domains = new String[] {
+                    "https://www.youtube.com",
+                    "https://music.youtube.com",
+                    "https://accounts.google.com",
+                    "https://.youtube.com",
+                    "https://.google.com"
+                };
+                String[] authNames = new String[] {
+                    "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID",
+                    "SID", "__Secure-3PSID", "__Secure-1PSID",
+                    "HSID", "SSID", "APISID", "LOGIN_INFO", "__Secure-3PSIDTS", "__Secure-1PSIDTS"
+                };
+                for (String domain : domains) {
+                    for (String name : authNames) {
+                        cm.setCookie(domain, name + "=; Max-Age=0; Path=/; Secure");
+                    }
+                }
+                cm.flush();
+            }
+        } catch (Throwable ignored) {}
+        STREAM_CACHE.clear();
+        PROGRESSIVE_CACHE.clear();
+        ytAnonBotBlockedUntilMs = 0L;
+        stealthAttemptedSinceBlock = false;
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("signedIn", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openYouTubeSignIn(final PluginCall call) {
+        final Activity act = getActivity();
+        if (act == null || act.isFinishing()) {
+            call.reject("Activity unavailable");
+            return;
+        }
+        act.runOnUiThread(() -> {
+            final AtomicBoolean resolvedOnce = new AtomicBoolean(false);
+            try {
+                final Dialog dialog = new Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+                LinearLayout root = new LinearLayout(act);
+                root.setOrientation(LinearLayout.VERTICAL);
+                root.setBackgroundColor(Color.parseColor("#0F0F12"));
+
+                LinearLayout header = new LinearLayout(act);
+                header.setOrientation(LinearLayout.HORIZONTAL);
+                header.setGravity(Gravity.CENTER_VERTICAL);
+                int pad = Math.round(act.getResources().getDisplayMetrics().density * 12);
+                header.setPadding(pad, pad, pad, pad);
+                header.setBackgroundColor(Color.parseColor("#18181D"));
+
+                TextView titleView = new TextView(act);
+                titleView.setText("YouTube Sign-In");
+                titleView.setTextColor(Color.WHITE);
+                titleView.setTextSize(16f);
+                LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                header.addView(titleView, titleLp);
+
+                Button closeBtn = new Button(act);
+                closeBtn.setText("Close");
+                closeBtn.setTextColor(Color.WHITE);
+                closeBtn.setBackgroundColor(Color.parseColor("#2A2A32"));
+                closeBtn.setOnClickListener(v -> dialog.dismiss());
+                header.addView(closeBtn);
+
+                final WebView wv = new WebView(act);
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.setAcceptThirdPartyCookies(wv, true);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                // Use standard mobile Chrome UA (without WebView "; wv" token) so Google Sign-In permits OAuth cleanly
+                String baseUa = ws.getUserAgentString();
+                if (baseUa != null && baseUa.contains("; wv)")) {
+                    ws.setUserAgentString(baseUa.replace("; wv)", ")"));
+                } else {
+                    ws.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
+                }
+
+                wv.setWebViewClient(new WebViewClient() {
+                    private void checkSignedIn() {
+                        if (hasSignedInYouTubeCookie() && resolvedOnce.compareAndSet(false, true)) {
+                            try {
+                                CookieManager.getInstance().flush();
+                            } catch (Throwable ignored) {}
+                            ytAnonBotBlockedUntilMs = 0L;
+                            stealthAttemptedSinceBlock = false;
+                            STREAM_CACHE.clear();
+                            PROGRESSIVE_CACHE.clear();
+                            JSObject ret = new JSObject();
+                            ret.put("ok", true);
+                            ret.put("signedIn", true);
+                            call.resolve(ret);
+                            dialog.dismiss();
+                        }
+                    }
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        checkSignedIn();
+                        return false;
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        checkSignedIn();
+                    }
+                });
+
+                root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                root.addView(wv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                dialog.setContentView(root);
+                dialog.setOnDismissListener(d -> {
+                    try {
+                        wv.stopLoading();
+                        wv.destroy();
+                    } catch (Throwable ignored) {}
+                    if (resolvedOnce.compareAndSet(false, true)) {
+                        boolean signedIn = hasSignedInYouTubeCookie();
+                        if (signedIn) {
+                            ytAnonBotBlockedUntilMs = 0L;
+                            stealthAttemptedSinceBlock = false;
+                            STREAM_CACHE.clear();
+                            PROGRESSIVE_CACHE.clear();
+                        }
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("signedIn", signedIn);
+                        call.resolve(ret);
+                    }
+                });
+                dialog.show();
+                wv.loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F");
+            } catch (Throwable ex) {
+                if (resolvedOnce.compareAndSet(false, true)) {
+                    call.reject("Unable to open YouTube sign-in: " + ex.getMessage());
+                }
+            }
         });
     }
 }

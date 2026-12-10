@@ -220,6 +220,9 @@ interface YouTubeDirectNativePlugin {
       provider?: string;
     }>;
   }>;
+  getYouTubeAuthStatus?: () => Promise<{ ok?: boolean; signedIn?: boolean; botBlocked?: boolean }>;
+  openYouTubeSignIn?: () => Promise<{ ok?: boolean; signedIn?: boolean }>;
+  clearYouTubeSignIn?: () => Promise<{ ok?: boolean; signedIn?: boolean }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -1152,5 +1155,48 @@ export async function fetchTrackRadioDirect(seed: {
     return { inferredGenre, tracks };
   } catch {
     return null;
+  }
+}
+
+export async function getYouTubeAuthStatus(): Promise<{ signedIn: boolean; botBlocked: boolean }> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.getYouTubeAuthStatus) {
+    return { signedIn: false, botBlocked: false };
+  }
+  try {
+    const res = await plugin.getYouTubeAuthStatus();
+    return {
+      signedIn: Boolean(res?.signedIn),
+      botBlocked: Boolean(res?.botBlocked),
+    };
+  } catch {
+    return { signedIn: false, botBlocked: false };
+  }
+}
+
+export async function openYouTubeSignIn(): Promise<{ ok: boolean; signedIn: boolean }> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.openYouTubeSignIn) {
+    return { ok: false, signedIn: false };
+  }
+  try {
+    const res = await plugin.openYouTubeSignIn();
+    return {
+      ok: Boolean(res?.ok),
+      signedIn: Boolean(res?.signedIn),
+    };
+  } catch {
+    return { ok: false, signedIn: false };
+  }
+}
+
+export async function clearYouTubeSignIn(): Promise<boolean> {
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.clearYouTubeSignIn) return false;
+  try {
+    const res = await plugin.clearYouTubeSignIn();
+    return Boolean(res?.ok);
+  } catch {
+    return false;
   }
 }

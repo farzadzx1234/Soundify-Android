@@ -110,6 +110,7 @@ import {
   type NativeAudioStateEvent,
 } from "@/lib/nativeAudioBridge";
 import {
+  getYouTubeAuthStatus,
   hasGlobalSearchPrivilege,
   hasPersistedGlobalAccess,
   invalidateYouTubeStreamCache,
@@ -591,6 +592,9 @@ function pickSafeCutsceneOrRelaxedFallback<
     .slice(0, 3);
 }
 
+let monochromeFailStreak = 0;
+let monochromeSessionDeadUntilMs = 0;
+
 async function resolveDirectMirrorOnDevice(
   track: Track,
   skipYtId?: string | null,
@@ -637,6 +641,7 @@ async function resolveDirectMirrorOnDevice(
     );
 
   const tryResolveMonochromePipeline = async (): Promise<MirrorMatch | null> => {
+    if (Date.now() < monochromeSessionDeadUntilMs) return null;
     let monoList = await searchMonochromeDirect(baseQuery, 8).catch(() => null);
     if ((!monoList || monoList.length === 0) && fullQuery && fullQuery !== baseQuery) {
       monoList = await searchMonochromeDirect(fullQuery, 8).catch(() => null);
@@ -667,6 +672,8 @@ async function resolveDirectMirrorOnDevice(
     for (const top of matchedMono.slice(0, 2)) {
       const monoAlive = await probeDirectStreamUrl(top.cand.audioUrl, 2800).catch(() => false);
       if (monoAlive) {
+        monochromeFailStreak = 0;
+        monochromeSessionDeadUntilMs = 0;
         return {
           url: top.cand.audioUrl,
           source: "direct",
@@ -676,6 +683,10 @@ async function resolveDirectMirrorOnDevice(
           score: top.score,
         };
       }
+    }
+    monochromeFailStreak += 1;
+    if (monochromeFailStreak >= 2) {
+      monochromeSessionDeadUntilMs = Date.now() + 10 * 60 * 1000;
     }
     return null;
   };
@@ -688,39 +699,41 @@ async function resolveDirectMirrorOnDevice(
     if ((!scList || scList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       scList = await searchSoundCloudDirect(titleOnlyQuery, 6).catch(() => null);
     }
-    if (!scList || scList.length === 0) return null;
-    const validSc = scList.filter((cand) => Boolean(cand.pageUrl));
-    let matchedSc = validSc
-      .map((cand) => ({
-        cand,
-        score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "soundcloud", hasPersianScript),
-      }))
-      .filter((entry) => entry.score >= 85)
-      .sort((a, b) => b.score - a.score);
-
-    if (matchedSc.length === 0 && hasPersianScript) {
-      matchedSc = pickCrossScriptMirrorCandidates(
-        validSc,
-        track.title,
-        track.durationSec,
-        cleanArtist,
-      ).map((cand) => ({ cand, score: 80 }));
-    }
-    if (matchedSc.length === 0 && isLikelyPersianLatin) {
-      matchedSc = pickCrossScriptMirrorCandidates(
-        validSc,
-        track.title,
-        track.durationSec,
-        cleanArtist,
-      ).map((cand) => ({ cand, score: 80 }));
-    }
-    if (matchedSc.length === 0) {
-      matchedSc = pickSafeCutsceneOrRelaxedFallback(
-        validSc,
-        track.title,
-        cleanArtist,
-        track.durationSec,
-      ).map((cand) => ({ cand, score: 86 }));
+    const scoreScPool = (list: typeof scList) => {
+      const validSc = (list || []).filter((cand) => Boolean(cand.pageUrl));
+      let matchedSc = validSc
+        .map((cand) => ({
+          cand,
+          score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "soundcloud", hasPersianScript),
+        }))
+        .filter((entry) => entry.score >= 85)
+        .sort((a, b) => b.score - a.score);
+      if (matchedSc.length === 0 && hasPersianScript) {
+        matchedSc = pickCrossScriptMirrorCandidates(validSc, track.title, track.durationSec, cleanArtist).map((cand) => ({
+          cand,
+          score: 80,
+        }));
+      }
+      if (matchedSc.length === 0 && isLikelyPersianLatin) {
+        matchedSc = pickCrossScriptMirrorCandidates(validSc, track.title, track.durationSec, cleanArtist).map((cand) => ({
+          cand,
+          score: 80,
+        }));
+      }
+      if (matchedSc.length === 0) {
+        matchedSc = pickSafeCutsceneOrRelaxedFallback(validSc, track.title, cleanArtist, track.durationSec).map((cand) => ({
+          cand,
+          score: 86,
+        }));
+      }
+      return matchedSc;
+    };
+    let matchedSc = scoreScPool(scList);
+    if (matchedSc.length === 0 && titleOnlyQuery.length >= 4 && titleOnlyQuery !== baseQuery) {
+      const titleOnlySc = await searchSoundCloudDirect(titleOnlyQuery, 8).catch(() => null);
+      if (titleOnlySc && titleOnlySc.length > 0) {
+        matchedSc = scoreScPool([...(scList || []), ...titleOnlySc]);
+      }
     }
     for (const entry of matchedSc.slice(0, 3)) {
       const cand = entry.cand;
@@ -881,32 +894,35 @@ async function resolveDirectMirrorOnDevice(
     if ((!jioList || jioList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       jioList = await searchJioSaavnDirect(titleOnlyQuery, 6).catch(() => null);
     }
-    if (!jioList || jioList.length === 0) return null;
-
-    const validJio = jioList.filter((cand) => Boolean(cand.audioUrl && cand.audioUrl.startsWith("https://")));
-    let matchedJio = validJio
-      .map((cand) => ({
-        cand,
-        score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript),
-      }))
-      .filter((entry) => entry.score >= 85)
-      .sort((a, b) => b.score - a.score);
-
-    if (matchedJio.length === 0 && (hasPersianScript || isLikelyPersianLatin)) {
-      matchedJio = pickCrossScriptMirrorCandidates(
-        validJio,
-        track.title,
-        track.durationSec,
-        cleanArtist,
-      ).map((cand) => ({ cand, score: 80 }));
-    }
-    if (matchedJio.length === 0) {
-      matchedJio = pickSafeCutsceneOrRelaxedFallback(
-        validJio,
-        track.title,
-        cleanArtist,
-        track.durationSec,
-      ).map((cand) => ({ cand, score: 86 }));
+    const scoreJioPool = (list: typeof jioList) => {
+      const valid = (list || []).filter((cand) => Boolean(cand.audioUrl && cand.audioUrl.startsWith("https://")));
+      let matched = valid
+        .map((cand) => ({
+          cand,
+          score: scoreMirrorCandidate(track.title, cleanArtist, track.durationSec, cand, "direct", hasPersianScript),
+        }))
+        .filter((entry) => entry.score >= 85)
+        .sort((a, b) => b.score - a.score);
+      if (matched.length === 0 && (hasPersianScript || isLikelyPersianLatin)) {
+        matched = pickCrossScriptMirrorCandidates(valid, track.title, track.durationSec, cleanArtist).map((cand) => ({
+          cand,
+          score: 80,
+        }));
+      }
+      if (matched.length === 0) {
+        matched = pickSafeCutsceneOrRelaxedFallback(valid, track.title, cleanArtist, track.durationSec).map((cand) => ({
+          cand,
+          score: 86,
+        }));
+      }
+      return matched;
+    };
+    let matchedJio = scoreJioPool(jioList);
+    if (matchedJio.length === 0 && titleOnlyQuery.length >= 4 && titleOnlyQuery !== baseQuery) {
+      const titleOnlyJio = await searchJioSaavnDirect(titleOnlyQuery, 15).catch(() => null);
+      if (titleOnlyJio && titleOnlyJio.length > 0) {
+        matchedJio = scoreJioPool([...(jioList || []), ...titleOnlyJio]);
+      }
     }
     if (matchedJio.length === 0) return null;
     const top = matchedJio[0];
@@ -2098,19 +2114,78 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
             const prepareNativeIncoming = async (mode: "native" | "web-to-native"): Promise<boolean> => {
               const localDeviceInUri = resolveLocalDeviceAudioUri(resolvedNext);
-              if (
-                !localDeviceInUri &&
-                (resolvedNext.source === "spotify" || resolvedNext.source === "apple" || resolvedNext.source === "deezer") &&
-                (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com") || resolvedNext.audioUrl.includes("deezer.com"))
-              ) {
-                try {
-                  resolvedNext = await resolveSpotifyTrackStream(resolvedNext);
-                } catch {}
+              let streamUrl = localDeviceInUri || "";
+              if (!streamUrl && isYouTubeDirectAvailable() && isExternalTrack(resolvedNext)) {
+                const cachedNext = getVerifiedPlayableStream(resolvedNext.id);
+                if (cachedNext?.url) {
+                  streamUrl = cachedNext.url;
+                } else {
+                  const nextCanonical = extractCanonicalExternalUrl(
+                    resolvedNext.pageUrl || resolvedNext.audioUrl,
+                    resolvedNext.id,
+                  );
+                  const nextYtId = extractYouTubeIdClient(nextCanonical || resolvedNext.audioUrl || resolvedNext.id);
+                  if (nextYtId) {
+                    const ytRes = await resolveYouTubeStreamDirect(nextYtId).catch(() => null);
+                    if (ytRes?.url) {
+                      streamUrl = ytRes.url;
+                      rememberVerifiedPlayableStream(resolvedNext.id, {
+                        url: ytRes.url,
+                        userAgent: ytRes.userAgent,
+                        mimeType: ytRes.mimeType,
+                        source: "youtube",
+                        pageUrl: nextCanonical || resolvedNext.pageUrl,
+                        durationSec: ytRes.durationSec || resolvedNext.durationSec,
+                      });
+                    }
+                  } else if (
+                    nextCanonical &&
+                    (nextCanonical.includes("soundcloud.com/") || nextCanonical.includes("api.soundcloud.com/tracks/"))
+                  ) {
+                    const scRes = await resolveSoundCloudStreamDirect(nextCanonical).catch(() => null);
+                    if (scRes?.url) {
+                      streamUrl = scRes.url;
+                      rememberVerifiedPlayableStream(resolvedNext.id, {
+                        url: scRes.url,
+                        userAgent: scRes.userAgent,
+                        mimeType: scRes.mimeType,
+                        protocol: scRes.protocol,
+                        source: "soundcloud",
+                        pageUrl: nextCanonical || resolvedNext.pageUrl,
+                        durationSec: scRes.durationSec || resolvedNext.durationSec,
+                      });
+                    }
+                  } else {
+                    const mirRes = await resolveDirectMirrorOnDevice(resolvedNext).catch(() => null);
+                    if (mirRes?.url) {
+                      streamUrl = mirRes.url;
+                      rememberVerifiedPlayableStream(resolvedNext.id, {
+                        url: mirRes.url,
+                        userAgent: mirRes.userAgent,
+                        mimeType: mirRes.mimeType,
+                        protocol: mirRes.protocol,
+                        source: mirRes.source,
+                        pageUrl: mirRes.pageUrl || resolvedNext.pageUrl,
+                        durationSec: mirRes.durationSec || resolvedNext.durationSec,
+                      });
+                    }
+                  }
+                }
+              } else if (!streamUrl) {
+                if (
+                  (resolvedNext.source === "spotify" || resolvedNext.source === "apple" || resolvedNext.source === "deezer") &&
+                  (!resolvedNext.audioUrl || resolvedNext.audioUrl.includes("open.spotify.com") || resolvedNext.audioUrl.includes("music.apple.com") || resolvedNext.audioUrl.includes("deezer.com"))
+                ) {
+                  try {
+                    resolvedNext = await resolveSpotifyTrackStream(resolvedNext);
+                  } catch {}
+                }
+                streamUrl = stripFastStartParam(resolveMediaUrl(resolvedNext.audioUrl));
               }
               if (currentTrackRef.current?.id !== curr.id || autoMixStartedRef.current) return false;
-              const streamUrl = localDeviceInUri || stripFastStartParam(resolveMediaUrl(resolvedNext.audioUrl));
               if (
                 !streamUrl ||
+                streamUrl.includes("/api/stream/external") ||
                 (!streamUrl.startsWith("http://") &&
                   !streamUrl.startsWith("https://") &&
                   !streamUrl.startsWith("content://") &&
@@ -2292,18 +2367,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         };
 
         if (autoMixModeRef.current === "native" && nativeAudioActiveRef.current) {
-          autoMixStartedRef.current = true;
-          // UI isCrossfading & track handoff wait for "crossfadeStarted" from ExoPlayer once nextDeckPlayer is READY
-          void nativeAudioStartCrossfade({
-            crossfadeMs: Math.round(plan.crossfadeSec * 1000),
-            volume: targetVol,
-            title: targetNext.title,
-            artist: targetNext.artistName,
-            album: targetNext.album,
-            coverUrl: buildNativeArtworkUrl(targetNext),
-            duration: targetNext.durationSec || 0,
-            trackId: targetNext.id,
-          });
+          // On native Android, SoundifyMediaService handles sample-accurate & vocal-safe triggering directly
+          // to avoid cutting active/whispered outro vocals at blind heuristic plan.mixOutSec.
+          if (hasKnownDur && durSec > 12 && durSec - posSec <= 0.65) {
+            autoMixStartedRef.current = true;
+            void nativeAudioStartCrossfade({
+              crossfadeMs: Math.max(300, Math.min(550, Math.round((durSec - posSec - 0.1) * 1000))),
+              volume: targetVol,
+              title: targetNext.title,
+              artist: targetNext.artistName,
+              album: targetNext.album,
+              coverUrl: buildNativeArtworkUrl(targetNext),
+              duration: targetNext.durationSec || 0,
+              trackId: targetNext.id,
+            });
+          }
           return;
         }
 
@@ -3953,19 +4031,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (nativeAudioActiveRef.current) {
               void nativeAudioPause().catch(() => {});
             }
+            const ytAuth = directAllowed ? await getYouTubeAuthStatus().catch(() => ({ signedIn: false, botBlocked: false })) : { signedIn: false, botBlocked: false };
+            if (isStalePlay()) return;
             setIsPlaying(false);
             isPlayingRef.current = false;
             setIsBuffering(false);
             isBufferingRef.current = false;
             noticeTypeRef.current = "stream";
             setOfflineNotice(
-              directAllowed
+              !directAllowed
                 ? lang === "fa"
-                  ? "این قطعه در حال حاضر به صورت مستقیم قابل پخش نیست"
-                  : "This track is currently unavailable for direct playback"
-                : lang === "fa"
                   ? "دسترسی به بخش پخش جهانی نیازمند تایید مدیر است."
-                  : "Global playback access requires admin approval",
+                  : "Global playback access requires admin approval"
+                : ytAuth.botBlocked && !ytAuth.signedIn
+                  ? lang === "fa"
+                    ? "آی‌پی VPN شما توسط یوتیوب محدود شده — از تنظیمات > «اتصال حساب یوتیوب» وارد شوید تا همه آهنگ‌ها پخش شوند."
+                    : "Your VPN IP is bot-limited by YouTube — open Settings > YouTube Account to sign in."
+                  : lang === "fa"
+                    ? "این قطعه در حال حاضر به صورت مستقیم قابل پخش نیست"
+                    : "This track is currently unavailable for direct playback",
             );
             broadcastLeaderState();
             return;

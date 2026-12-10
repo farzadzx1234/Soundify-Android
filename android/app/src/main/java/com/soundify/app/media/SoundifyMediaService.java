@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.16";
-    private static final String APP_VERSION_HEADER = "1.2.16";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.17";
+    private static final String APP_VERSION_HEADER = "1.2.17";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -661,7 +661,20 @@ public class SoundifyMediaService extends Service {
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET && syncedVocalEndMs > durMs - 400L) {
                     syncedVocalEndMs = Math.max(0L, durMs - 400L);
                 }
-                boolean lrcVocalsStillActive = syncedVocalEndMs > 0L && posMs < syncedVocalEndMs && quickRemSec > 0.9;
+                boolean lrcVocalsStillActive = syncedVocalEndMs > 0L && posMs < syncedVocalEndMs && quickRemSec > 0.55;
+
+                float body = nativeDeckDsp != null ? nativeDeckDsp.getBodyRms() : 0.1f;
+                float live = nativeDeckDsp != null ? nativeDeckDsp.getLiveRms() : 0.1f;
+                float bodyBass = nativeDeckDsp != null ? nativeDeckDsp.getBodyBassRms() : 0.08f;
+                float bass = nativeDeckDsp != null ? nativeDeckDsp.getBassRms() : 0.08f;
+                float bodyVocal = nativeDeckDsp != null ? nativeDeckDsp.getBodyVocalRms() : 0.08f;
+                float vocal = nativeDeckDsp != null ? nativeDeckDsp.getVocalMidRms() : 0.08f;
+
+                // Protect low-level & whispered vocals (vocal mid >= 14% of body vocal or dominating bass)
+                boolean whisperedVocalPresent =
+                    vocal >= 0.0022f &&
+                    ((bodyVocal > 0.010f && vocal >= bodyVocal * 0.14f) || vocal >= Math.max(0.0022f, bass * 0.42f));
+                boolean vocalSafeNow = !whisperedVocalPresent && (bodyVocal <= 0.014f || vocal < bodyVocal * 0.24f);
 
                 AutoMixPcmAnalyzer.AutoMixPlanNative activePlan = scheduledAutoMixPlan;
                 boolean hasValidPlanForPair =
@@ -677,6 +690,7 @@ public class SoundifyMediaService extends Service {
                     !pendingCrossfade &&
                     !"one".equals(nativeRepeatMode) &&
                     !lrcVocalsStillActive &&
+                    (vocalSafeNow || quickRemSec <= 0.55) &&
                     hasValidPlanForPair &&
                     nextDeckPlayer != null &&
                     nextDeckPlayer.getPlaybackState() == Player.STATE_READY
@@ -689,10 +703,14 @@ public class SoundifyMediaService extends Service {
                         planStartMsA = Math.max(planStartMsA, syncedVocalEndMs);
                     }
                     long planDurMs = Math.min(7000L, Math.max(1200L, (activePlan.durationSamples * 1000L) / Math.max(8000, activePlan.sampleRate)));
-                    if (posMs >= planStartMsA || (currentDurationSec >= 12.0 && quickRemSec <= 2.4 && quickRemSec >= 0.8)) {
-                        long effectivePlanDurMs = posMs >= planStartMsA
-                            ? planDurMs
-                            : Math.max(1200L, Math.min(planDurMs, (long) ((quickRemSec - 0.18) * 1000.0)));
+                    boolean shouldStartPlan =
+                        (vocalSafeNow && (posMs >= planStartMsA || (currentDurationSec >= 12.0 && quickRemSec <= 2.4 && quickRemSec >= 0.8))) ||
+                        (!vocalSafeNow && quickRemSec <= 0.55);
+                    if (shouldStartPlan) {
+                        long remCapMs = Math.max(300L, (long) ((quickRemSec - 0.15) * 1000.0));
+                        long effectivePlanDurMs = !vocalSafeNow
+                            ? Math.min(450L, Math.max(250L, remCapMs))
+                            : Math.min(planDurMs, Math.max(600L, remCapMs));
                         resetOutroCounters();
                         executeReadyNativeCrossfade(
                             effectivePlanDurMs,
@@ -722,22 +740,10 @@ public class SoundifyMediaService extends Service {
                 ) {
                     double remSec = currentDurationSec - currentPositionSec;
                     int nextState = nextDeckPlayer.getPlaybackState();
-                    float body = nativeDeckDsp != null ? nativeDeckDsp.getBodyRms() : 0.1f;
-                    float live = nativeDeckDsp != null ? nativeDeckDsp.getLiveRms() : 0.1f;
-                    float bodyBass = nativeDeckDsp != null ? nativeDeckDsp.getBodyBassRms() : 0.08f;
-                    float bass = nativeDeckDsp != null ? nativeDeckDsp.getBassRms() : 0.08f;
-                    float bodyVocal = nativeDeckDsp != null ? nativeDeckDsp.getBodyVocalRms() : 0.08f;
-                    float vocal = nativeDeckDsp != null ? nativeDeckDsp.getVocalMidRms() : 0.08f;
 
                     if (nextDeckIntroScanning && (remSec <= 8.0 || live < Math.max(0.014f, body * 0.14f))) {
                         abortNextDeckIntroScanOnMainThread();
                     }
-
-                    // Protect low-level & whispered vocals (vocal mid >= 22% of body vocal or dominating bass)
-                    boolean whisperedVocalPresent =
-                        vocal >= 0.0032f &&
-                        ((bodyVocal > 0.012f && vocal >= bodyVocal * 0.22f) || vocal >= Math.max(0.003f, bass * 0.52f));
-                    boolean vocalSafeNow = !whisperedVocalPresent && (bodyVocal <= 0.018f || vocal < bodyVocal * 0.34f);
 
                     if (!nextDeckIntroScanning && nextState == Player.STATE_READY && nativeDeckDsp != null && nativeDeckDsp.getProcessedBlocks() >= 16) {
                         // 1. Near-silence tail only when whispered vocals are truly finished
@@ -782,7 +788,7 @@ public class SoundifyMediaService extends Service {
                                 instrumentalOutroTicks = 0;
                             }
 
-                            if (remSec <= 6.5 && remSec >= 2.6 && vocalSafeNow && bodyVocal > 0.02f && vocal < bodyVocal * 0.34f) {
+                            if (remSec <= 6.5 && remSec >= 2.6 && vocalSafeNow && bodyVocal > 0.02f && vocal < bodyVocal * 0.24f) {
                                 vocalDipTicks++;
                             } else {
                                 vocalDipTicks = 0;
@@ -805,9 +811,11 @@ public class SoundifyMediaService extends Service {
                             triggerCrossfadeMs = Math.min(6500L, maxSafeMs);
                         } else if (!hasValidPlanForPair && vocalDipTicks >= 3) {
                             triggerCrossfadeMs = Math.min(5400L, maxSafeMs);
-                        } else if (((vocalSafeNow && remSec <= 4.3) || (!vocalSafeNow && remSec <= 1.5)) && remSec >= 0.65) {
-                            // Delay fallback tail mix until <=1.5s if vocals/whispers persisted near the end
+                        } else if (vocalSafeNow && remSec <= 4.3 && remSec >= 0.65) {
                             triggerCrossfadeMs = Math.max(900L, Math.min(4200L, maxSafeMs));
+                        } else if (!vocalSafeNow && remSec <= 0.55 && remSec >= 0.15) {
+                            // Micro-tail handoff only in final 0.55s so active/whispered outro words never get cut mid-phrase
+                            triggerCrossfadeMs = Math.min(450L, Math.max(250L, (long) ((remSec - 0.10) * 1000.0)));
                         }
 
                         if (triggerCrossfadeMs > 0L) {
@@ -828,10 +836,11 @@ public class SoundifyMediaService extends Service {
                     } else if (
                         !nextDeckIntroScanning &&
                         nextState == Player.STATE_READY &&
-                        ((vocalSafeNow && remSec <= 4.3) || (!vocalSafeNow && remSec <= 1.5)) &&
-                        remSec >= 0.65
+                        ((vocalSafeNow && remSec <= 4.3 && remSec >= 0.65) || (!vocalSafeNow && remSec <= 0.55 && remSec >= 0.15))
                     ) {
-                        long maxSafeMs = Math.max(900L, Math.min(4200L, (long) ((remSec - 0.22) * 1000.0)));
+                        long maxSafeMs = !vocalSafeNow
+                            ? Math.min(450L, Math.max(250L, (long) ((remSec - 0.10) * 1000.0)))
+                            : Math.max(900L, Math.min(4200L, (long) ((remSec - 0.22) * 1000.0)));
                         resetOutroCounters();
                         executeReadyNativeCrossfade(
                             maxSafeMs,
@@ -2273,9 +2282,12 @@ public class SoundifyMediaService extends Service {
         if (lines == null || lines.isEmpty() || (!this.nativeSyncedLyricsTrackId.isEmpty() && !activeId.equals(this.nativeSyncedLyricsTrackId))) {
             return -1L;
         }
-        long lastLineMs = lines.get(lines.size() - 1).timeMs;
+        NativeLyricLine lastLine = lines.get(lines.size() - 1);
+        long lastLineMs = lastLine.timeMs;
         if (lastLineMs <= 0L) return -1L;
-        return lastLineMs + this.nativeLyricsOffsetMs + 3100L;
+        int textLen = lastLine.text != null ? lastLine.text.trim().length() : 0;
+        long lineDurMs = Math.max(4200L, Math.min(8500L, 2600L + textLen * 75L));
+        return lastLineMs + this.nativeLyricsOffsetMs + lineDurMs;
     }
 
     public void setSyncedLyricsForTrack(final String trackId, final String lyricsJson, final long offsetMs, final boolean enabled) {
@@ -4085,6 +4097,29 @@ public class SoundifyMediaService extends Service {
                     true
                 );
                 return;
+            }
+            if (nativeAudioActive && nativePlayer != null && nativeAutoMixEnabled) {
+                long posMsNow = Math.max(0L, nativePlayer.getCurrentPosition());
+                long durMsNow = nativePlayer.getDuration();
+                double effDurSecNow = durMsNow > 0 && durMsNow != androidx.media3.common.C.TIME_UNSET
+                    ? (durMsNow / 1000.0)
+                    : currentDurationSec;
+                double remSecNow = effDurSecNow > 0 ? Math.max(0.0, effDurSecNow - (posMsNow / 1000.0)) : 99.0;
+                long syncedVocalEndMsNow = getLastSyncedVocalMsForActiveTrack();
+                if (durMsNow > 0 && durMsNow != androidx.media3.common.C.TIME_UNSET && syncedVocalEndMsNow > durMsNow - 400L) {
+                    syncedVocalEndMsNow = Math.max(0L, durMsNow - 400L);
+                }
+                boolean lrcVocalsActive = syncedVocalEndMsNow > 0L && posMsNow < syncedVocalEndMsNow && remSecNow > 0.55;
+                float bVoc = nativeDeckDsp != null ? nativeDeckDsp.getBodyVocalRms() : 0.08f;
+                float voc = nativeDeckDsp != null ? nativeDeckDsp.getVocalMidRms() : 0.08f;
+                float bss = nativeDeckDsp != null ? nativeDeckDsp.getBassRms() : 0.08f;
+                boolean whispered =
+                    voc >= 0.0022f &&
+                    ((bVoc > 0.010f && voc >= bVoc * 0.14f) || voc >= Math.max(0.0022f, bss * 0.42f));
+                boolean vocalSafe = !whispered && (bVoc <= 0.014f || voc < bVoc * 0.24f);
+                if (remSecNow > 0.65 && (lrcVocalsActive || !vocalSafe)) {
+                    return;
+                }
             }
             if (nextDeckPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
                 // Wait until incoming stream has decoded audio ready before switching UI or ducking outgoing audio

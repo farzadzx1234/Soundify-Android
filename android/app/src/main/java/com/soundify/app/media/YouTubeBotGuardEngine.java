@@ -782,7 +782,11 @@ public final class YouTubeBotGuardEngine {
                         try {
                             view.evaluateJavascript(
                                 "(function(){try{var v=document.querySelector('video,audio');if(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}"
-                                    + "var b=document.querySelector('.ytp-large-play-button,.ytm-play-button,button[aria-label*=\"Play\"]');if(b)b.click();}catch(e){}})();",
+                                    + "var b=document.querySelector('.ytp-large-play-button,.ytm-play-button,button[aria-label*=\"Play\"]');if(b)b.click();"
+                                    + "var sd=(window.ytInitialPlayerResponse&&window.ytInitialPlayerResponse.streamingData)||null;"
+                                    + "if(sd){var h=sd.hlsManifestUrl||'';if(h&&h.indexOf('http')===0&&h.indexOf('sabr=1')<0){fetch(h).catch(function(){});}"
+                                    + "var af=sd.adaptiveFormats||[];for(var i=0;i<af.length;i++){var u=af[i]&&af[i].url;var mt=(af[i]&&af[i].mimeType)||'';if(u&&u.indexOf('http')===0&&mt.indexOf('audio/')===0&&u.indexOf('sabr=1')<0&&u.indexOf('ump=1')<0){fetch(u,{headers:{Range:'bytes=0-1023'}}).catch(function(){});break;}}}"
+                                    + "}catch(e){}})();",
                                 null
                             );
                         } catch (Throwable ignored) {}

@@ -58,6 +58,7 @@ import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
+import { clearYouTubeSignIn, getYouTubeAuthStatus, openYouTubeSignIn } from "@/lib/youtubeDirect";
 import { setMotionArtworkEnabled, useMotionArtworkEnabled } from "@/lib/motionArtwork";
 import { LiquidGlassSettingsCard } from "@/liquidglass/LiquidGlassSettingsCard";
 
@@ -135,6 +136,40 @@ export default function SettingsPage() {
   };
   const autoMixEnabled = useAutoMixEnabled();
   const motionArtworkEnabled = useMotionArtworkEnabled();
+  const [ytSignedIn, setYtSignedIn] = useState(false);
+  const [ytBotBlocked, setYtBotBlocked] = useState(false);
+  const [ytAuthBusy, setYtAuthBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isAndroidMounted) return;
+    let active = true;
+    void getYouTubeAuthStatus().then((st) => {
+      if (!active) return;
+      setYtSignedIn(st.signedIn);
+      setYtBotBlocked(st.botBlocked);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAndroidMounted]);
+
+  const handleYouTubeSignInToggle = async () => {
+    if (ytAuthBusy) return;
+    void triggerHapticFeedback("selection");
+    setYtAuthBusy(true);
+    try {
+      if (ytSignedIn) {
+        await clearYouTubeSignIn();
+        setYtSignedIn(false);
+      } else {
+        const res = await openYouTubeSignIn();
+        setYtSignedIn(res.signedIn);
+        if (res.signedIn) setYtBotBlocked(false);
+      }
+    } finally {
+      setYtAuthBusy(false);
+    }
+  };
 
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [releaseUpdateInfo, setReleaseUpdateInfo] = useState<AppReleaseUpdateInfo | null>(null);
@@ -895,6 +930,49 @@ export default function SettingsPage() {
                 checked={carLiveLyrics}
                 onCheckedChange={handleToggleCarLiveLyrics}
               />
+            </div>
+          )}
+          {isAndroidMounted && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-red-600 text-white shadow-sm shrink-0">
+                  <KeyIcon size={17} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <span className="block font-semibold text-sm text-[var(--sf-text)] truncate">
+                    {lang === "fa" ? "اتصال حساب یوتیوب" : "YouTube Account"}
+                  </span>
+                  <span className="block text-xs text-[var(--sf-muted)] truncate">
+                    {ytSignedIn
+                      ? lang === "fa"
+                        ? "متصل ✓ — رفع محدودیت ربات و VPN یوتیوب"
+                        : "Connected ✓ — bypasses VPN bot checks"
+                      : ytBotBlocked
+                        ? lang === "fa"
+                          ? "متصل نیست — برای رفع خطای پخش VPN متصل شوید"
+                          : "Disconnected — sign in to fix VPN playback"
+                        : lang === "fa"
+                          ? "برای پخش بدون محدودیت یوتیوب روی VPN متصل شوید"
+                          : "Sign in for reliable YouTube playback on VPN"}
+                  </span>
+                </div>
+              </div>
+              <Button
+                variant={ytSignedIn ? "glass" : "filled"}
+                className="px-3.5 py-1.5 text-xs shrink-0"
+                disabled={ytAuthBusy}
+                onClick={handleYouTubeSignInToggle}
+              >
+                {ytAuthBusy
+                  ? "..."
+                  : ytSignedIn
+                    ? lang === "fa"
+                      ? "خروج"
+                      : "Sign out"
+                    : lang === "fa"
+                      ? "اتصال"
+                      : "Sign in"}
+              </Button>
             </div>
           )}
           <button

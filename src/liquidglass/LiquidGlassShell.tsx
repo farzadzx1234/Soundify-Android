@@ -1087,10 +1087,12 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
 
         {/* Mobile Liquid Glass Top Header (Editorial Brand + Split Theme/Language Glass Pill + Profile Avatar) */}
         <header
-          className={`lg:hidden sticky top-0 z-30 pt-[max(0.65rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-3 flex items-center justify-between gap-3 pointer-events-none ${
+          className={`lg:hidden sticky top-0 z-30 pt-[max(0.65rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-3 flex items-center justify-between gap-3 pointer-events-none transition-[background-color,box-shadow,backdrop-filter] duration-200 ${
             isPlaylistDetail
               ? "bg-transparent"
-              : "bg-gradient-to-b from-[#f4f4f6]/95 via-[#f4f4f6]/68 to-transparent dark:from-[#09090b]/95 dark:via-[#09090b]/68"
+              : headerScrolled
+                ? "bg-[#f4f4f6]/92 dark:bg-[#09090b]/92 backdrop-blur-xl border-b border-black/[0.04] dark:border-white/[0.05] shadow-[0_6px_22px_rgba(0,0,0,0.06)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+                : "bg-gradient-to-b from-[#f4f4f6]/96 via-[#f4f4f6]/76 to-transparent dark:from-[#09090b]/96 dark:via-[#09090b]/76"
           }`}
         >
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">

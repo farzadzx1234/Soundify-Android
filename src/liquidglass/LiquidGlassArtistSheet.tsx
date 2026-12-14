@@ -37,6 +37,7 @@ import { formatDuration } from "@/lib/lrc";
 import {
   fetchArtistCollectionTracks,
   lookupArtistProfile,
+  setArtistLookupSeed,
   type ArtistPlaylistItem,
   type ArtistProfileResult,
   type ArtistReleaseItem,
@@ -172,8 +173,11 @@ function mergeTrackMetadata(existing: Track, incoming: Track): Track {
 const COMPILATION_NOISE_RE =
   /\b(?:terbaru|koplo|dangdut|full\s*album|megamix|nonstop|compilation|playlist\s*mix|1\s*hour|2\s*hour|full\s*concert|podcast|interview|reaction)\b/i;
 
-function isValidArtistTrack(track: Track, targetName: string): boolean {
-  if (!matchesArtist(track, targetName)) return false;
+function isValidArtistTrack(track: Track, targetName: string, resolvedAlias?: string): boolean {
+  const matched =
+    matchesArtist(track, targetName) ||
+    Boolean(resolvedAlias && resolvedAlias.trim() && matchesArtist(track, resolvedAlias));
+  if (!matched) return false;
   if (typeof track.durationSec === "number" && track.durationSec > 660) return false;
   const combinedTitle = `${track.title || ""} ${track.titleFa || ""}`;
   if (COMPILATION_NOISE_RE.test(combinedTitle)) return false;
@@ -208,7 +212,7 @@ function matchesArtist(track: Track, targetName: string): boolean {
     if (creditParts.some((part) => part === cleanTarget)) {
       return true;
     }
-    if (cleanTarget.length >= 4 && wholeWordRegex && wholeWordRegex.test(strippedChannel)) {
+    if (cleanTarget.includes(" ") && cleanTarget.length >= 4 && wholeWordRegex && wholeWordRegex.test(strippedChannel)) {
       return true;
     }
 
@@ -359,10 +363,23 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       try {
         const knownTitles = seedTrack?.title?.trim() ? [seedTrack.title.trim()] : [];
         const hasPersianArtist = /[\u0600-\u06FF]/.test(artistName);
+        const seedTitleClean = seedTrack ? pickText(seedTrack.title, seedTrack.titleFa)?.trim() : "";
+        const seedAlbumClean = seedTrack ? pickText(seedTrack.album, seedTrack.albumFa)?.trim() : "";
+        setArtistLookupSeed(
+          artistName,
+          seedTitleClean || seedAlbumClean || seedTrack?.id
+            ? { title: seedTitleClean, album: seedAlbumClean, trackId: seedTrack?.id }
+            : null,
+        );
 
-        const mergeTracksIncremental = (incoming: Track[]) => {
+        let resolvedAliasName = "";
+        const isAmbiguousSingleToken =
+          !canonicalizeArtistString(artistName).includes(" ") &&
+          canonicalizeArtistString(artistName).length <= 7;
+        const mergeTracksIncremental = (incoming: Track[], aliasOverride?: string) => {
           if (!active || incoming.length === 0) return;
-          const validIncoming = incoming.filter((tr) => isValidArtistTrack(tr, artistName));
+          const alias = aliasOverride ?? resolvedAliasName;
+          const validIncoming = incoming.filter((tr) => isValidArtistTrack(tr, artistName, alias));
           if (validIncoming.length === 0) return;
           setRemoteTracks((prev) => {
             const next = [...prev];
@@ -387,13 +404,16 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         // 2. Run global profile & external tracks in parallel with bounded timeout
         const profilePromise = Promise.race([
           lookupArtistProfile(artistName).catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), hasPersianArtist ? 3500 : 5500)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 7000)),
         ]).then((profile) => {
           if (!active) return null;
           if (profile) {
+            if (profile.artistName?.trim()) {
+              resolvedAliasName = profile.artistName.trim();
+            }
             setArtistProfile(profile);
             if (Array.isArray(profile.tracks) && profile.tracks.length > 0) {
-              mergeTracksIncremental(profile.tracks);
+              mergeTracksIncremental(profile.tracks, resolvedAliasName);
             }
           }
           setProfileLoading(false);
@@ -432,6 +452,52 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
         // Only run web fallback if native plugin wasn't available at all
         const profileData = profileRes.status === "fulfilled" ? profileRes.value : null;
+        if (
+          profileData &&
+          isAmbiguousSingleToken &&
+          Boolean(seedTitleClean) &&
+          Array.isArray(profileData.tracks) &&
+          profileData.tracks.length >= 2
+        ) {
+          const verifiedTitleSet = new Set(
+            [
+              seedTitleClean,
+              ...profileData.tracks.map((t) => t.title || ""),
+              ...(Array.isArray(profileData.albums) ? profileData.albums.map((a) => a.title || "") : []),
+            ]
+              .map((s) => canonicalizeArtistString(s))
+              .filter(Boolean),
+          );
+          const profileSpecificName = canonicalizeArtistString(profileData.artistName || "");
+          const origArtistCanon = canonicalizeArtistString(artistName);
+          const profileIsMoreSpecific =
+            Boolean(profileSpecificName) &&
+            profileSpecificName !== origArtistCanon &&
+            profileSpecificName.includes(" ");
+
+          setRemoteTracks((prev) =>
+            prev.filter((tr) => {
+              if (tr.id?.startsWith("ext-spotify-am-") || tr.id?.startsWith("ext-spotify-dz-")) {
+                return true;
+              }
+              if (seedTrack && (tr.id === seedTrack.id || areTracksSameIdentity(tr, seedTrack))) {
+                return true;
+              }
+              const trArtCanon = canonicalizeArtistString(tr.artistName || "");
+              if (profileIsMoreSpecific && trArtCanon.includes(profileSpecificName)) {
+                return true;
+              }
+              const titleCanon = canonicalizeArtistString(pickText(tr.title, tr.titleFa) || "");
+              if (!titleCanon) return false;
+              for (const vt of verifiedTitleSet) {
+                if (titleCanon === vt || titleCanon.includes(vt) || vt.includes(titleCanon)) {
+                  return true;
+                }
+              }
+              return false;
+            }),
+          );
+        }
         const enrichedKnown = Array.from(
           new Set([
             ...knownTitles,
@@ -472,29 +538,87 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     return () => {
       active = false;
     };
-  }, [artistName, seedTrack]);
+  }, [artistName, seedTrack, pickText]);
+
+  const resolvedArtistAlias = artistProfile?.artistName?.trim() || "";
+  const verifiedDisambigTitles = useMemo(() => {
+    const cleanTarget = canonicalizeArtistString(artistName || "");
+    const seedTitleClean = seedTrack ? pickText(seedTrack.title, seedTrack.titleFa)?.trim() : "";
+    const isAmbiguousSingleToken =
+      Boolean(cleanTarget) && !cleanTarget.includes(" ") && cleanTarget.length <= 7;
+    if (
+      !isAmbiguousSingleToken ||
+      !seedTitleClean ||
+      !artistProfile?.tracks ||
+      artistProfile.tracks.length < 2
+    ) {
+      return null;
+    }
+    const titleSet = new Set(
+      [
+        seedTitleClean,
+        ...artistProfile.tracks.map((t) => t.title || ""),
+        ...(Array.isArray(artistProfile.albums) ? artistProfile.albums.map((a) => a.title || "") : []),
+      ]
+        .map((s) => canonicalizeArtistString(s))
+        .filter(Boolean),
+    );
+    const profileSpecificName = canonicalizeArtistString(artistProfile.artistName || "");
+    const profileIsMoreSpecific =
+      Boolean(profileSpecificName) &&
+      profileSpecificName !== cleanTarget &&
+      profileSpecificName.includes(" ");
+    return { titleSet, profileSpecificName, profileIsMoreSpecific };
+  }, [artistName, artistProfile, pickText, seedTrack]);
 
   // Deterministic, playback-independent discography pool sorted newest release first.
   // Never injects `currentTrack` or `queue` so tapping track #20 never jumps it to #1.
   const artistTracks = useMemo(() => {
     if (!artistName) return [] as Track[];
+    const matchesDisambigPool = (tr: Track): boolean => {
+      if (!verifiedDisambigTitles) return true;
+      if (tr.id?.startsWith("ext-spotify-am-") || tr.id?.startsWith("ext-spotify-dz-")) return true;
+      if (seedTrack && (tr.id === seedTrack.id || areTracksSameIdentity(tr, seedTrack))) return true;
+      const trArtCanon = canonicalizeArtistString(tr.artistName || "");
+      if (
+        verifiedDisambigTitles.profileIsMoreSpecific &&
+        trArtCanon.includes(verifiedDisambigTitles.profileSpecificName)
+      ) {
+        return true;
+      }
+      const titleCanon = canonicalizeArtistString(pickText(tr.title, tr.titleFa) || "");
+      if (!titleCanon) return false;
+      for (const vt of verifiedDisambigTitles.titleSet) {
+        if (titleCanon === vt || titleCanon.includes(vt) || vt.includes(titleCanon)) return true;
+      }
+      return false;
+    };
+
     const pool: Track[] = [];
     for (const rt of remoteTracks) {
-      pool.push(rt);
+      if (matchesDisambigPool(rt)) pool.push(rt);
     }
     for (const d of downloadedTracks) {
-      if (isValidArtistTrack(d.track, artistName)) pool.push(d.track);
+      if (isValidArtistTrack(d.track, artistName, resolvedArtistAlias) && matchesDisambigPool(d.track)) {
+        pool.push(d.track);
+      }
     }
     for (const cached of getCachedCatalogTracks() ?? []) {
-      if (isValidArtistTrack(cached, artistName)) pool.push(cached);
+      if (isValidArtistTrack(cached, artistName, resolvedArtistAlias) && matchesDisambigPool(cached)) {
+        pool.push(cached);
+      }
     }
     for (const fb of FALLBACK_TRACKS) {
-      if (isValidArtistTrack(fb, artistName)) pool.push(fb);
+      if (isValidArtistTrack(fb, artistName, resolvedArtistAlias) && matchesDisambigPool(fb)) {
+        pool.push(fb);
+      }
     }
     externalTracksCache.forEach((tr) => {
-      if (isValidArtistTrack(tr, artistName)) pool.push(tr);
+      if (isValidArtistTrack(tr, artistName, resolvedArtistAlias) && matchesDisambigPool(tr)) {
+        pool.push(tr);
+      }
     });
-    if (seedTrack && isValidArtistTrack(seedTrack, artistName)) {
+    if (seedTrack && isValidArtistTrack(seedTrack, artistName, resolvedArtistAlias)) {
       pool.push(seedTrack);
     }
 
@@ -511,7 +635,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     }
 
     return sortExternalTracksByReleaseDate(deduped);
-  }, [artistName, downloadedTracks, remoteTracks, seedTrack]);
+  }, [artistName, downloadedTracks, pickText, remoteTracks, resolvedArtistAlias, seedTrack, verifiedDisambigTitles]);
 
   const sourceCounts = useMemo(() => {
     const counts = { spotify: 0, youtube: 0, soundcloud: 0 };
@@ -617,9 +741,17 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
   const realArtistPortrait = !heroPhotoFailed ? artistProfile?.heroImageUrl || "" : "";
   const resolvedTitleArtist = seedTrack ? extractTrueArtist(seedTrack) : null;
+  const preferredCanonicalName =
+    resolvedArtistAlias &&
+    resolvedArtistAlias.toLowerCase() !== artistName.trim().toLowerCase() &&
+    canonicalizeArtistString(resolvedArtistAlias).includes(" ")
+      ? resolvedArtistAlias
+      : artistName;
   const displayArtistName =
-    artistName && !isAggregatorOrGenericChannel(artistName) && !PORTAL_WATERMARK_REGEX.test(artistName)
-      ? artistName
+    preferredCanonicalName &&
+    !isAggregatorOrGenericChannel(preferredCanonicalName) &&
+    !PORTAL_WATERMARK_REGEX.test(preferredCanonicalName)
+      ? preferredCanonicalName
       : (resolvedTitleArtist?.displayName && !isAggregatorOrGenericChannel(resolvedTitleArtist.displayName)
           ? resolvedTitleArtist.displayName
           : lang === "fa"

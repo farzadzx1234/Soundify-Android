@@ -8,6 +8,8 @@ import {
   ArrowsOutSimpleIcon,
   BroadcastIcon,
   CaretDownIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
   ChatCircleTextIcon,
   CheckIcon,
   CircleNotchIcon,
@@ -838,7 +840,9 @@ export function NowPlayingOverlay() {
   const isClosingRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
   const [artworkDeltaX, setArtworkDeltaX] = useState(0);
+  const [artworkRawDeltaX, setArtworkRawDeltaX] = useState(0);
   const [isSwipingArtwork, setIsSwipingArtwork] = useState(false);
+  const swipeArmedRef = useRef<"next" | "prev" | null>(null);
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
   const touchStartY = useRef(0);
   const touchStartX = useRef(0);
@@ -1004,6 +1008,33 @@ export function NowPlayingOverlay() {
     setDragY(0);
   };
 
+  const { nextPreviewTrack, prevPreviewTrack } = useMemo(() => {
+    if (!currentTrack || queue.length <= 1) {
+      return { nextPreviewTrack: null, prevPreviewTrack: null };
+    }
+    const idx = queue.findIndex((item) => item.id === currentTrack.id);
+    if (idx < 0) return { nextPreviewTrack: null, prevPreviewTrack: null };
+    const nextItem =
+      idx + 1 < queue.length ? queue[idx + 1] : repeat === "all" ? queue[0] : null;
+    const prevItem =
+      idx - 1 >= 0 ? queue[idx - 1] : repeat === "all" ? queue[queue.length - 1] : null;
+    return { nextPreviewTrack: nextItem, prevPreviewTrack: prevItem };
+  }, [currentTrack, queue, repeat]);
+
+  useEffect(() => {
+    const nextArmed: "next" | "prev" | null = isSwipingArtwork
+      ? artworkRawDeltaX <= -38
+        ? "next"
+        : artworkRawDeltaX >= 38
+          ? "prev"
+          : null
+      : null;
+    if (nextArmed && nextArmed !== swipeArmedRef.current) {
+      void triggerHapticFeedback("selection");
+    }
+    swipeArmedRef.current = nextArmed;
+  }, [isSwipingArtwork, artworkRawDeltaX]);
+
   // Horizontal swipe gesture on mobile artwork to skip Next / Prev track
   const artworkTouchHandlers = useMemo(
     () =>
@@ -1015,6 +1046,7 @@ export function NowPlayingOverlay() {
         onDragMove: (deltaX, deltaY) => {
           if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 6) {
             setIsSwipingArtwork(true);
+            setArtworkRawDeltaX(deltaX);
             setArtworkDeltaX(calculateElasticDrag(deltaX, 52));
           }
         },
@@ -1027,6 +1059,7 @@ export function NowPlayingOverlay() {
         onDragEnd: () => {
           setIsSwipingArtwork(false);
           setArtworkDeltaX(0);
+          setArtworkRawDeltaX(0);
         },
       }),
     [dir, next, prev],
@@ -1813,7 +1846,7 @@ export function NowPlayingOverlay() {
               )}
               <main className="flex-1 min-h-0 flex flex-col px-3.5 pb-2 overflow-hidden">
             {mobileTab === "hero" && (
-              <div key="tab-hero" className="sf-view-fade flex-1 min-h-0 flex flex-col items-center justify-evenly gap-1 min-[375px]:gap-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5 min-[375px]:py-1">
+              <div key="tab-hero" className="sf-view-fade relative flex-1 min-h-0 flex flex-col items-center justify-evenly gap-1 min-[375px]:gap-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5 min-[375px]:py-1">
                 <div
                   {...artworkTouchHandlers}
                   style={{
@@ -1874,6 +1907,68 @@ export function NowPlayingOverlay() {
                     )}
                   </div>
                 </div>
+
+                {isSwipingArtwork && Math.abs(artworkRawDeltaX) >= 8 && (() => {
+                  const swipeDir: "next" | "prev" = artworkRawDeltaX < 0 ? "next" : "prev";
+                  const progress = Math.min(1, Math.abs(artworkRawDeltaX) / 38);
+                  const armed = Math.abs(artworkRawDeltaX) >= 38;
+                  const previewTrack = swipeDir === "next" ? nextPreviewTrack : prevPreviewTrack;
+                  const previewTitle = previewTrack ? pickText(previewTrack.title, previewTrack.titleFa) : null;
+                  const label =
+                    swipeDir === "next"
+                      ? lang === "fa"
+                        ? "آهنگ بعدی"
+                        : "Next track"
+                      : lang === "fa"
+                        ? "آهنگ قبلی"
+                        : "Previous track";
+
+                  return (
+                    <div
+                      data-testid="artwork-swipe-indicator"
+                      data-swipe-direction={swipeDir}
+                      data-swipe-armed={armed ? "true" : "false"}
+                      aria-live="polite"
+                      style={{
+                        opacity: 0.45 + 0.55 * progress,
+                        transform: `translate3d(0, -50%, 0) scale(${0.92 + 0.08 * progress})`,
+                      }}
+                      className={`sf-swipe-pill-enter pointer-events-none absolute top-[26%] z-30 flex items-center gap-2 max-w-[66vw] rounded-full px-3 py-1.5 backdrop-blur-2xl border transition-colors duration-150 ${
+                        swipeDir === "next" ? "right-2" : "left-2 flex-row-reverse"
+                      } ${
+                        armed
+                          ? "bg-white/95 text-slate-950 border-white shadow-[0_14px_38px_rgba(255,255,255,0.28)]"
+                          : "bg-black/70 text-white border-white/25 shadow-[0_12px_32px_rgba(0,0,0,0.52)]"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                          armed ? "bg-slate-950 text-white" : "bg-white/15 text-white"
+                        }`}
+                      >
+                        {swipeDir === "next" ? (
+                          <CaretLeftIcon size={14} weight="bold" aria-hidden="true" />
+                        ) : (
+                          <CaretRightIcon size={14} weight="bold" aria-hidden="true" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex flex-col text-start">
+                        <span className="text-[11px] font-extrabold leading-tight whitespace-nowrap">
+                          {label}
+                        </span>
+                        {previewTitle && (
+                          <span
+                            className={`truncate text-[10px] font-medium leading-tight max-w-[132px] ${
+                              armed ? "text-slate-700" : "text-white/75"
+                            }`}
+                          >
+                            {previewTitle}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div key={`info-${currentTrack.id}`} className="sf-view-fade w-full max-w-[356px] sm:max-w-md flex items-center justify-between gap-2.5 px-1 shrink-0">
                   <div className="min-w-0 flex-1 overflow-hidden text-start">

@@ -73,6 +73,7 @@ import {
   extractCleanTitleAndArtist,
   fetchMultiSourceLyricsDirectly,
   searchAllLyricsSourcesDirectly,
+  translateLyricsDirectly,
 } from "./lyricsCleaner";
 import {
   encryptPayload,
@@ -1204,7 +1205,8 @@ async function executeFetch(path: string, init: RequestInit, token: string | nul
       path.includes("/api/spotify") ||
       path.includes("/api/stream/") ||
       path.includes("/api/admin/external") ||
-      path.includes("/api/admin/ytdlp");
+      path.includes("/api/admin/ytdlp") ||
+      path.includes("/lyrics/translate");
     const defaultTimeout = isTestEnv ? 2000 : isExternalLongOp ? 35000 : 8500;
     timeoutId = setTimeout(() => controller.abort(), defaultTimeout);
   }
@@ -3698,6 +3700,17 @@ export const api = {
         }
         return out;
       });
+    const directRes = await translateLyricsDirectly(payload.lines, payload.targetLang, {
+      title: payload.title,
+      artist: payload.artist,
+    });
+    if (directRes && directRes.translatedLines.length > 0) {
+      return {
+        ...directRes,
+        translatedLines: cleanLines(directRes.translatedLines),
+      };
+    }
+
     try {
       const res = await apiFetch<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string }>(
         "/api/mobile/v1/lyrics/translate",

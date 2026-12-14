@@ -212,6 +212,8 @@ export function LyricsPanel({
   );
   const [translatedLines, setTranslatedLines] = useState<string[]>([]);
   const [translatingLyrics, setTranslatingLyrics] = useState(false);
+  const [translateError, setTranslateError] = useState(false);
+  const [translateRetryNonce, setTranslateRetryNonce] = useState(0);
   const [showShareStudio, setShowShareStudio] = useState(false);
   const [shareAnchorIndex, setShareAnchorIndex] = useState<number | null>(null);
   const longPressRef = useRef<{ timer: number | null; fired: boolean; startX: number; startY: number }>({
@@ -257,10 +259,15 @@ export function LyricsPanel({
     setShowSourcesModal(false);
     setOffsetSavedMsg("");
     setTranslatedLines([]);
+    setTranslateError(false);
   }
 
   useEffect(() => {
     if (translateTarget === "off" || !currentTrack?.id || lyrics.length === 0) {
+      Promise.resolve().then(() => {
+        setTranslateError(false);
+        setTranslatingLyrics(false);
+      });
       return;
     }
     const rawLines = lyrics.map((l) => l.text || "");
@@ -269,6 +276,7 @@ export function LyricsPanel({
     if (cached && cached.length === rawLines.length) {
       Promise.resolve().then(() => {
         setTranslatedLines(cached);
+        setTranslateError(false);
         setTranslatingLyrics(false);
       });
       return;
@@ -276,7 +284,10 @@ export function LyricsPanel({
 
     let active = true;
     Promise.resolve().then(() => {
-      if (active) setTranslatingLyrics(true);
+      if (active) {
+        setTranslateError(false);
+        setTranslatingLyrics(true);
+      }
     });
     void api
       .translateLyrics({
@@ -287,12 +298,22 @@ export function LyricsPanel({
       })
       .then((res) => {
         if (!active) return;
-        if (Array.isArray(res?.translatedLines) && res.translatedLines.length === rawLines.length) {
-          translationCacheRef.current.set(cacheKey, res.translatedLines);
-          setTranslatedLines(res.translatedLines);
+        const incoming = Array.isArray(res?.translatedLines) ? res.translatedLines : [];
+        if (incoming.length > 0 && incoming.some((line) => Boolean(line && line.trim()))) {
+          const normalized =
+            incoming.length === rawLines.length
+              ? incoming
+              : rawLines.map((_, idx) => incoming[idx] ?? "");
+          translationCacheRef.current.set(cacheKey, normalized);
+          setTranslatedLines(normalized);
+          setTranslateError(false);
+        } else {
+          setTranslateError(true);
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setTranslateError(true);
+      })
       .finally(() => {
         if (active) setTranslatingLyrics(false);
       });
@@ -300,7 +321,14 @@ export function LyricsPanel({
     return () => {
       active = false;
     };
-  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artistName, lyrics, translateTarget]);
+  }, [
+    currentTrack?.id,
+    currentTrack?.title,
+    currentTrack?.artistName,
+    lyrics,
+    translateTarget,
+    translateRetryNonce,
+  ]);
 
   useEffect(() => {
     hasInitialScrolledRef.current = false;
@@ -923,6 +951,26 @@ export function LyricsPanel({
         </div>
       )}
 
+      {translateTarget !== "off" && translatingLyrics && (
+        <div className="mb-2 rounded-xl px-3 py-1.5 text-xs font-semibold bg-emerald-500/15 text-emerald-200 border border-emerald-400/25 flex items-center gap-2 shrink-0">
+          <GlobeHemisphereWestIcon size={14} className="animate-spin shrink-0" aria-hidden="true" />
+          <span>{lang === "fa" ? "در حال ترجمه متن آهنگ..." : "Translating lyrics..."}</span>
+        </div>
+      )}
+
+      {translateTarget !== "off" && translateError && !translatingLyrics && (
+        <div className="mb-2 rounded-xl px-3 py-1.5 text-xs font-semibold bg-amber-500/15 text-amber-200 border border-amber-400/30 flex items-center justify-between gap-2 shrink-0">
+          <span>{lang === "fa" ? "ترجمه متن انجام نشد. اتصال را بررسی و دوباره تلاش کنید." : "Lyrics translation failed."}</span>
+          <button
+            type="button"
+            onClick={() => setTranslateRetryNonce((n) => n + 1)}
+            className="sf-press shrink-0 rounded-full bg-amber-400/25 hover:bg-amber-400/35 px-2.5 py-0.5 text-[11px] font-bold text-amber-100 cursor-pointer"
+          >
+            {lang === "fa" ? "تلاش مجدد" : "Retry"}
+          </button>
+        </div>
+      )}
+
       {/* Custom multi-source lyrics search bar */}
       {showCustomSearch && (
         <div className="space-y-2 pt-3 shrink-0">
@@ -1213,7 +1261,7 @@ export function LyricsPanel({
                   <span
                     dir={translateTarget === "fa" ? "rtl" : "ltr"}
                     style={{ textAlign: "center", width: "100%" }}
-                    className="block text-center w-full mx-auto text-[0.58em] font-medium opacity-80 mt-1 leading-snug text-emerald-200/95 dark:text-emerald-200/90 break-words"
+                    className="sf-lyric-trans-reveal block text-center w-full mx-auto text-[0.58em] font-medium opacity-85 mt-1 leading-snug text-emerald-200/95 dark:text-emerald-200/90 break-words"
                   >
                     {translatedLines[index]}
                   </span>

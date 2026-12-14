@@ -321,6 +321,18 @@ interface LyricsDirectNativePlugin {
       providerArtistName?: string;
     }>;
   }>;
+  translateLyrics?: (options: {
+    lines: string[];
+    targetLang: "fa" | "en";
+    title?: string;
+    artist?: string;
+  }) => Promise<{
+    ok?: boolean;
+    translatedLines?: string[];
+    targetLang?: "fa" | "en";
+    provider?: string;
+    error?: string;
+  }>;
 }
 
 function getLyricsDirectNativePlugin(): LyricsDirectNativePlugin | null {
@@ -328,6 +340,38 @@ function getLyricsDirectNativePlugin(): LyricsDirectNativePlugin | null {
   const plugins = (window as unknown as { Capacitor?: { Plugins?: Record<string, unknown> } })
     .Capacitor?.Plugins;
   return (plugins?.LyricsDirect as LyricsDirectNativePlugin) || null;
+}
+
+export async function translateLyricsDirectly(
+  lines: string[],
+  targetLang: "fa" | "en",
+  meta?: { title?: string; artist?: string },
+): Promise<{ translatedLines: string[]; targetLang: "fa" | "en"; provider: string } | null> {
+  if (!Array.isArray(lines) || lines.length === 0) return null;
+  const nativePlugin = getLyricsDirectNativePlugin();
+  if (!nativePlugin?.translateLyrics) return null;
+
+  try {
+    const res = await nativePlugin.translateLyrics({
+      lines,
+      targetLang,
+      title: meta?.title,
+      artist: meta?.artist,
+    });
+    if (res?.ok && Array.isArray(res.translatedLines) && res.translatedLines.length === lines.length) {
+      const hasAny = res.translatedLines.some((s) => typeof s === "string" && s.trim().length > 0);
+      if (hasAny) {
+        return {
+          translatedLines: res.translatedLines.map((s) => (typeof s === "string" ? s : "")),
+          targetLang: res.targetLang === "en" ? "en" : "fa",
+          provider: res.provider || "google-direct",
+        };
+      }
+    }
+  } catch {
+    // Fall back cleanly to backend translation API
+  }
+  return null;
 }
 
 /**

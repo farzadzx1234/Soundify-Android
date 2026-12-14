@@ -78,6 +78,9 @@ interface MotionArtworkNativePlugin {
   }>;
   lookupArtistProfile?: (options: {
     artist: string;
+    seedTitle?: string;
+    seedAlbum?: string;
+    seedTrackId?: string;
   }) => Promise<{
     ok?: boolean;
     found?: boolean;
@@ -328,6 +331,31 @@ export async function lookupArtistMotionArtwork(
   }
 }
 
+export interface ArtistLookupSeed {
+  title?: string;
+  album?: string;
+  trackId?: string;
+}
+
+const artistLookupSeeds = new Map<string, ArtistLookupSeed>();
+
+export function setArtistLookupSeed(
+  artistName: string | null | undefined,
+  seed: ArtistLookupSeed | null | undefined,
+): void {
+  const cleanArtist = (artistName || "").trim().toLowerCase();
+  if (!cleanArtist) return;
+  if (!seed || (!seed.title && !seed.album && !seed.trackId)) {
+    artistLookupSeeds.delete(cleanArtist);
+    return;
+  }
+  artistLookupSeeds.set(cleanArtist, {
+    title: seed.title?.trim() || undefined,
+    album: seed.album?.trim() || undefined,
+    trackId: seed.trackId?.trim() || undefined,
+  });
+}
+
 export async function lookupArtistProfile(
   artistName: string | null | undefined,
 ): Promise<ArtistProfileResult> {
@@ -337,7 +365,9 @@ export async function lookupArtistProfile(
     return empty;
   }
 
-  const key = cleanArtist.toLowerCase();
+  const seed = artistLookupSeeds.get(cleanArtist.toLowerCase());
+  const seedKey = seed?.title ? `::${seed.title.trim().toLowerCase()}` : "";
+  const key = `${cleanArtist.toLowerCase()}${seedKey}`;
   const cached = artistProfileLruCache.get(key);
   if (cached) {
     setBoundedLruEntry(artistProfileLruCache, ARTIST_LRU_LIMIT, key, cached);
@@ -350,7 +380,12 @@ export async function lookupArtistProfile(
   }
 
   try {
-    const res = await plugin.lookupArtistProfile({ artist: cleanArtist });
+    const res = await plugin.lookupArtistProfile({
+      artist: cleanArtist,
+      ...(seed?.title ? { seedTitle: seed.title } : {}),
+      ...(seed?.album ? { seedAlbum: seed.album } : {}),
+      ...(seed?.trackId ? { seedTrackId: seed.trackId } : {}),
+    });
     if (!res?.ok) {
       return empty;
     }

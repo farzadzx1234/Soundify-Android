@@ -52,6 +52,7 @@ public class LyricsDirectPlugin extends Plugin {
         "Soundify-Android/1.0 (+https://github.com/farzadzx1234/Soundify-Android)";
 
     private static final int CACHE_CAPACITY = 64;
+    private static final int TRANSLATE_CACHE_CAPACITY = 96;
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
 
     private static final Pattern NOISE_PATTERN = Pattern.compile(
@@ -105,6 +106,14 @@ public class LyricsDirectPlugin extends Plugin {
             return size() > CACHE_CAPACITY;
         }
     };
+
+    private static final Map<String, List<String>> TRANSLATE_LRU_CACHE =
+        new LinkedHashMap<String, List<String>>(TRANSLATE_CACHE_CAPACITY, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, List<String>> eldest) {
+                return size() > TRANSLATE_CACHE_CAPACITY;
+            }
+        };
 
     private static String cleanTitleNoise(String raw) {
         if (raw == null) return "";
@@ -964,5 +973,250 @@ public class LyricsDirectPlugin extends Plugin {
             return bestSynced.lrcContent;
         }
         return "";
+    }
+
+    private static String httpGetTranslate(String urlStr) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(6500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+            conn.setRequestProperty("User-Agent", UA);
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return null;
+            }
+            try (InputStream is = conn.getInputStream();
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    baos.write(buf, 0, n);
+                }
+                return baos.toString(StandardCharsets.UTF_8.name());
+            }
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String translateSingleGoogle(String text, String targetLang) {
+        if (text == null || text.trim().isEmpty()) return "";
+        try {
+            String url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
+                + URLEncoder.encode(targetLang, "UTF-8")
+                + "&dt=t&q=" + URLEncoder.encode(text, "UTF-8");
+            String body = httpGetTranslate(url);
+            if (body == null || body.isEmpty()) return null;
+            JSONArray root = new JSONArray(body);
+            JSONArray segs = root.optJSONArray(0);
+            if (segs == null) return null;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < segs.length(); i++) {
+                JSONArray seg = segs.optJSONArray(i);
+                if (seg != null) {
+                    String piece = seg.optString(0, "");
+                    if (!"null".equals(piece)) {
+                        sb.append(piece);
+                    }
+                }
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static List<String> translateChunkWithAlignedFallback(List<String> chunkLines, String targetLang) {
+        if (chunkLines.isEmpty()) return Collections.emptyList();
+        if (chunkLines.size() == 1) {
+            String single = translateSingleGoogle(chunkLines.get(0), targetLang);
+            if (single == null) return null;
+            return Collections.singletonList(single.trim());
+        }
+
+        StringBuilder joined = new StringBuilder();
+        for (int i = 0; i < chunkLines.size(); i++) {
+            if (i > 0) joined.append('\n');
+            joined.append(chunkLines.get(i).replace('\n', ' ').trim());
+        }
+        String translatedJoined = translateSingleGoogle(joined.toString(), targetLang);
+        if (translatedJoined != null) {
+            String[] split = translatedJoined.split("\\r?\\n", -1);
+            if (split.length == chunkLines.size()) {
+                List<String> aligned = new ArrayList<>(chunkLines.size());
+                for (String s : split) {
+                    aligned.add(s != null ? s.trim() : "");
+                }
+                return aligned;
+            }
+        }
+
+        // Fallback: translate lines in this batch individually in parallel so line count always stays 1:1
+        List<Callable<String>> tasks = new ArrayList<>(chunkLines.size());
+        for (final String line : chunkLines) {
+            tasks.add(() -> translateSingleGoogle(line, targetLang));
+        }
+        List<String> perLineOut = new ArrayList<>(chunkLines.size());
+        int okCount = 0;
+        try {
+            List<Future<String>> futures = IO_EXECUTOR.invokeAll(tasks, 5000, TimeUnit.MILLISECONDS);
+            for (int i = 0; i < futures.size(); i++) {
+                String res = null;
+                Future<String> f = futures.get(i);
+                if (f.isDone() && !f.isCancelled()) {
+                    try {
+                        res = f.get();
+                    } catch (Throwable ignored) {}
+                }
+                if (res != null && !res.trim().isEmpty()) {
+                    perLineOut.add(res.trim());
+                    okCount++;
+                } else {
+                    perLineOut.add("");
+                }
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+        return okCount > 0 ? perLineOut : null;
+    }
+
+    @PluginMethod
+    public void translateLyrics(PluginCall call) {
+        JSArray linesArr = call.getArray("lines");
+        String targetLangRaw = call.getString("targetLang", "fa");
+        final String targetLang = "en".equalsIgnoreCase(targetLangRaw) ? "en" : "fa";
+        if (linesArr == null || linesArr.length() == 0) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            ret.put("error", "empty_lines");
+            call.resolve(ret);
+            return;
+        }
+
+        final List<String> inputLines = new ArrayList<>(linesArr.length());
+        final StringBuilder cacheKeyBuilder = new StringBuilder(targetLang).append('|').append(linesArr.length());
+        for (int i = 0; i < linesArr.length(); i++) {
+            String line = linesArr.optString(i, "");
+            if (line == null || "null".equals(line)) line = "";
+            line = line.trim();
+            inputLines.add(line);
+            if (i < 4) {
+                cacheKeyBuilder.append('|').append(line);
+            }
+        }
+        final String cacheKey = cacheKeyBuilder.toString();
+
+        synchronized (TRANSLATE_LRU_CACHE) {
+            List<String> cached = TRANSLATE_LRU_CACHE.get(cacheKey);
+            if (cached != null && cached.size() == inputLines.size()) {
+                JSArray outArr = new JSArray();
+                for (String s : cached) outArr.put(s);
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("translatedLines", outArr);
+                ret.put("targetLang", targetLang);
+                ret.put("provider", "google-direct-cache");
+                call.resolve(ret);
+                return;
+            }
+        }
+
+        IO_EXECUTOR.submit(() -> {
+            List<Integer> nonEmptyIndices = new ArrayList<>();
+            for (int i = 0; i < inputLines.size(); i++) {
+                if (!inputLines.get(i).isEmpty()) {
+                    nonEmptyIndices.add(i);
+                }
+            }
+
+            if (nonEmptyIndices.isEmpty()) {
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("translatedLines", linesArr);
+                ret.put("targetLang", targetLang);
+                ret.put("provider", "google-direct");
+                call.resolve(ret);
+                return;
+            }
+
+            // Build batches <= 12 lines and <= 750 chars each, then translate batches in parallel
+            final List<List<Integer>> indexBatches = new ArrayList<>();
+            List<Integer> curBatch = new ArrayList<>();
+            int curChars = 0;
+            for (int idx : nonEmptyIndices) {
+                String txt = inputLines.get(idx);
+                if (!curBatch.isEmpty() && (curBatch.size() >= 12 || curChars + txt.length() > 750)) {
+                    indexBatches.add(curBatch);
+                    curBatch = new ArrayList<>();
+                    curChars = 0;
+                }
+                curBatch.add(idx);
+                curChars += txt.length() + 1;
+            }
+            if (!curBatch.isEmpty()) {
+                indexBatches.add(curBatch);
+            }
+
+            List<Callable<List<String>>> batchTasks = new ArrayList<>(indexBatches.size());
+            for (final List<Integer> batch : indexBatches) {
+                final List<String> chunkTexts = new ArrayList<>(batch.size());
+                for (int idx : batch) {
+                    chunkTexts.add(inputLines.get(idx));
+                }
+                batchTasks.add(() -> translateChunkWithAlignedFallback(chunkTexts, targetLang));
+            }
+
+            List<String> finalOut = new ArrayList<>(Collections.nCopies(inputLines.size(), ""));
+            int translatedNonEmpty = 0;
+            try {
+                List<Future<List<String>>> futures = IO_EXECUTOR.invokeAll(batchTasks, 9500, TimeUnit.MILLISECONDS);
+                for (int b = 0; b < futures.size(); b++) {
+                    Future<List<String>> f = futures.get(b);
+                    if (!f.isDone() || f.isCancelled()) continue;
+                    try {
+                        List<String> res = f.get();
+                        List<Integer> batchIdx = indexBatches.get(b);
+                        if (res != null && res.size() == batchIdx.size()) {
+                            for (int j = 0; j < batchIdx.size(); j++) {
+                                String t = res.get(j);
+                                if (t != null && !t.isEmpty()) {
+                                    finalOut.set(batchIdx.get(j), t);
+                                    translatedNonEmpty++;
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+
+            if (translatedNonEmpty <= 0) {
+                JSObject ret = new JSObject();
+                ret.put("ok", false);
+                ret.put("error", "translation_failed");
+                call.resolve(ret);
+                return;
+            }
+
+            synchronized (TRANSLATE_LRU_CACHE) {
+                TRANSLATE_LRU_CACHE.put(cacheKey, finalOut);
+            }
+
+            JSArray outArr = new JSArray();
+            for (String s : finalOut) outArr.put(s);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("translatedLines", outArr);
+            ret.put("targetLang", targetLang);
+            ret.put("provider", "google-direct");
+            call.resolve(ret);
+        });
     }
 }

@@ -596,7 +596,9 @@ export function LiquidGlassNowPlaying() {
   const reducedMotion = usePrefersReducedMotion();
   const [isClosing, setIsClosing] = useState(false);
   const [artworkDeltaX, setArtworkDeltaX] = useState(0);
+  const [artworkRawDeltaX, setArtworkRawDeltaX] = useState(0);
   const [isSwipingArtwork, setIsSwipingArtwork] = useState(false);
+  const swipeArmedRef = useRef<"next" | "prev" | null>(null);
   const [nextTapCount, setNextTapCount] = useState(0);
   const [prevTapCount, setPrevTapCount] = useState(0);
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
@@ -952,6 +954,33 @@ export function LiquidGlassNowPlaying() {
     }
   };
 
+  const { nextPreviewTrack, prevPreviewTrack } = useMemo(() => {
+    if (!currentTrack || queue.length <= 1) {
+      return { nextPreviewTrack: null, prevPreviewTrack: null };
+    }
+    const idx = queue.findIndex((item) => item.id === currentTrack.id);
+    if (idx < 0) return { nextPreviewTrack: null, prevPreviewTrack: null };
+    const nextItem =
+      idx + 1 < queue.length ? queue[idx + 1] : repeat === "all" ? queue[0] : null;
+    const prevItem =
+      idx - 1 >= 0 ? queue[idx - 1] : repeat === "all" ? queue[queue.length - 1] : null;
+    return { nextPreviewTrack: nextItem, prevPreviewTrack: prevItem };
+  }, [currentTrack, queue, repeat]);
+
+  useEffect(() => {
+    const nextArmed: "next" | "prev" | null = isSwipingArtwork
+      ? artworkRawDeltaX <= -38
+        ? "next"
+        : artworkRawDeltaX >= 38
+          ? "prev"
+          : null
+      : null;
+    if (nextArmed && nextArmed !== swipeArmedRef.current) {
+      void triggerHapticFeedback("selection");
+    }
+    swipeArmedRef.current = nextArmed;
+  }, [isSwipingArtwork, artworkRawDeltaX]);
+
   const artworkTouchHandlers = useMemo(
     () =>
       createSwipeTouchHandlers({
@@ -962,6 +991,7 @@ export function LiquidGlassNowPlaying() {
         onDragMove: (deltaX, deltaY) => {
           if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 6) {
             setIsSwipingArtwork(true);
+            setArtworkRawDeltaX(deltaX);
             setArtworkDeltaX(calculateElasticDrag(deltaX, 48));
           }
         },
@@ -978,6 +1008,7 @@ export function LiquidGlassNowPlaying() {
         onDragEnd: () => {
           setIsSwipingArtwork(false);
           setArtworkDeltaX(0);
+          setArtworkRawDeltaX(0);
         },
       }),
     [dir, next, prev],
@@ -1745,6 +1776,76 @@ export function LiquidGlassNowPlaying() {
                     )}
                   </div>
                 </div>
+
+                {/* Edge-anchored tactile swipe feedback pill while dragging artwork left/right */}
+                {isSwipingArtwork && Math.abs(artworkRawDeltaX) >= 8 && (() => {
+                  const swipeDir: "next" | "prev" = artworkRawDeltaX < 0 ? "next" : "prev";
+                  const progress = Math.min(1, Math.abs(artworkRawDeltaX) / 38);
+                  const armed = Math.abs(artworkRawDeltaX) >= 38;
+                  const previewTrack = swipeDir === "next" ? nextPreviewTrack : prevPreviewTrack;
+                  const previewTitle = previewTrack ? pickText(previewTrack.title, previewTrack.titleFa) : null;
+                  const label =
+                    swipeDir === "next"
+                      ? lang === "fa"
+                        ? "آهنگ بعدی"
+                        : "Next track"
+                      : lang === "fa"
+                        ? "آهنگ قبلی"
+                        : "Previous track";
+
+                  return (
+                    <div
+                      data-testid="artwork-swipe-indicator"
+                      data-swipe-direction={swipeDir}
+                      data-swipe-armed={armed ? "true" : "false"}
+                      aria-live="polite"
+                      style={{
+                        opacity: 0.45 + 0.55 * progress,
+                        transform: `translate3d(0, -50%, 0) scale(${0.92 + 0.08 * progress})`,
+                      }}
+                      className={`sf-swipe-pill-enter pointer-events-none absolute top-[32%] z-30 flex items-center gap-2.5 max-w-[66vw] rounded-full px-3.5 py-2 backdrop-blur-2xl border transition-colors duration-150 ${
+                        swipeDir === "next" ? "right-4" : "left-4 flex-row-reverse"
+                      } ${
+                        armed
+                          ? "bg-white/95 text-slate-950 border-white shadow-[0_14px_40px_rgba(255,255,255,0.28)]"
+                          : "bg-black/68 text-white border-white/25 shadow-[0_12px_32px_rgba(0,0,0,0.52)]"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
+                          armed ? "bg-slate-950 text-white" : "bg-white/15 text-white"
+                        }`}
+                      >
+                        {swipeDir === "next" ? (
+                          <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />
+                        ) : (
+                          <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
+                        )}
+                      </span>
+                      {previewTrack?.coverUrl && (
+                        <img
+                          src={previewTrack.coverUrl}
+                          alt=""
+                          className="h-7 w-7 shrink-0 rounded-full object-cover ring-1 ring-black/15"
+                        />
+                      )}
+                      <div className="min-w-0 flex flex-col text-start">
+                        <span className="text-[11px] font-extrabold leading-tight whitespace-nowrap">
+                          {label}
+                        </span>
+                        {previewTitle && (
+                          <span
+                            className={`truncate text-[10px] font-medium leading-tight max-w-[140px] ${
+                              armed ? "text-slate-700" : "text-white/75"
+                            }`}
+                          >
+                            {previewTitle}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Controls Stage melting directly below artwork */}
                 <div className="shrink-0 px-6 pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))] -mt-8 relative z-20 space-y-3.5">

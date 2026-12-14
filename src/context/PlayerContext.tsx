@@ -2037,6 +2037,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!hasKnownDur && posSec < 12) {
         return;
       }
+      // Anti ping-pong: never plan/start a transition in the first seconds of a track (stale duration => A->B->A)
+      if (posSec < 10 || (hasKnownDur && posSec > durSec + 1)) {
+        return;
+      }
       const effectiveDur = hasKnownDur ? durSec : 180;
 
       let nextTrack = autoMixTargetTrackRef.current;

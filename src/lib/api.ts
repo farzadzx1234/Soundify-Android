@@ -560,7 +560,19 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
     return existingPromise;
   }
 
-  const pending = resolveSpotifyTrackStreamInternal(track).finally(() => {
+  const pending = (async () => {
+    const first = await resolveSpotifyTrackStreamInternal(track);
+    if (streamResolutionCache.has(track.id)) return first;
+    // Random Deezer/Apple/Spotify misses are usually a bad search phrase (feat., brackets, multi-artist names)
+    // or a flaky source. Retry with progressively simpler queries before giving up.
+    for (const alt of buildAlternateResolveQueries(track)) {
+      try {
+        const retried = await resolveSpotifyTrackStreamInternal(track, alt);
+        if (streamResolutionCache.has(track.id)) return retried;
+      } catch {}
+    }
+    return first;
+  })().finally(() => {
     if (inFlightSpotifyResolutions.get(track.id) === pending) {
       inFlightSpotifyResolutions.delete(track.id);
     }
@@ -569,7 +581,36 @@ export async function resolveSpotifyTrackStream(track: Track): Promise<Track> {
   return pending;
 }
 
-async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
+function buildAlternateResolveQueries(track: Track): string[] {
+  const rawTitle = (track.title || "").trim();
+  if (!rawTitle) return [];
+  const cleanTitle = rawTitle
+    .replace(/[\(\[][^\)\]]*[\)\]]/g, " ")
+    .replace(/\s[-–—]\s*(?:remaster(?:ed)?(?:\s*\d{4})?|live|version|radio edit|single version|mono|stereo|bonus track).*$/i, " ")
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*$/i, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const firstArtist = (track.artistName || "")
+    .split(/\s*(?:,|&|\band\b|feat\.?|ft\.?|x|×)\s*/i)[0]
+    .trim();
+  const baseTitle = cleanTitle || rawTitle;
+  const candidates = [
+    firstArtist ? `${firstArtist} ${baseTitle}` : "",
+    `${baseTitle} ${firstArtist} official audio`.trim(),
+    baseTitle,
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const q of candidates) {
+    const key = q.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(q.replace(/\s+/g, " ").trim());
+  }
+  return out.slice(0, 3);
+}
+
+async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: string): Promise<Track> {
   if (track.source !== "spotify" && track.source !== "apple" && track.source !== "deezer") return track;
 
   // Check in-memory stream resolution cache
@@ -650,7 +691,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track): Promise<Track> {
     effectiveArtist && !stillGenericArtist ? effectiveArtist : "",
     effectiveTitle && (!isInitiallyGenericTitle || foundOembedTitle) ? effectiveTitle : "",
   ].filter(Boolean);
-  const query = queryParts.join(" ").replace(/Spotify\s*Stream/i, "").trim() || effectiveTitle;
+  const query = queryOverride || queryParts.join(" ").replace(/Spotify\s*Stream/i, "").trim() || effectiveTitle;
   if (!query) return track;
 
   try {

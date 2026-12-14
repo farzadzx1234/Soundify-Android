@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.26";
-    private static final String APP_VERSION_HEADER = "1.2.26";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.27";
+    private static final String APP_VERSION_HEADER = "1.2.27";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -681,6 +681,14 @@ public class SoundifyMediaService extends Service {
                     bodyVocal > 0.015f && vocal >= bodyVocal * 0.34f;
                 boolean vocalSafeNow = !whisperedVocalPresent && !leadVocalPresent;
 
+                // Anti ping-pong guard: never start an automatic transition right after a track starts/gets promoted,
+                // or while the reported duration is implausible (stale/short metadata would make remSec tiny and chain A->B->A).
+                boolean autoMixWindowOpen =
+                    (nowMs - lastNativeStreamStartElapsedMs) >= 12000L &&
+                    currentPositionSec >= 10.0 &&
+                    currentDurationSec >= 30.0 &&
+                    currentPositionSec <= currentDurationSec + 1.0;
+
                 AutoMixPcmAnalyzer.AutoMixPlanNative activePlan = scheduledAutoMixPlan;
                 boolean hasValidPlanForPair =
                     nativeAutoMixEnabled &&
@@ -690,6 +698,7 @@ public class SoundifyMediaService extends Service {
                     nextDeckTrackId.equals(activePlan.trackBId);
 
                 if (
+                    autoMixWindowOpen &&
                     nativeAutoMixEnabled &&
                     !isCrossfading &&
                     !pendingCrossfade &&
@@ -753,6 +762,7 @@ public class SoundifyMediaService extends Service {
 
                 // Live DSP Fade-Out & Seamless DJ Blend Trigger
                 if (
+                    autoMixWindowOpen &&
                     nativeAutoMixEnabled &&
                     !isCrossfading &&
                     !pendingCrossfade &&
@@ -4122,6 +4132,7 @@ public class SoundifyMediaService extends Service {
             }
         }
         pendingNextQueueIndex = -1;
+        lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();
 
         long initialPosMs = Math.max(0L, nextDeckStartMs);
         crossfadePositionFloorMs = initialPosMs;

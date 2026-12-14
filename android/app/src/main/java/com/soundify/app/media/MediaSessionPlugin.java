@@ -124,7 +124,7 @@ public class MediaSessionPlugin extends Plugin {
 
             SoundifyMediaService service = SoundifyMediaService.getInstance();
             if (service != null) {
-                service.updateMetadata(lastTitle, lastArtist, lastAlbum, lastCoverUrl, lastDuration, lastTrackId);
+                service.updateMetadataFromBridge(lastTitle, lastArtist, lastAlbum, lastCoverUrl, lastDuration, lastTrackId);
             }
             call.resolve();
         } catch (Exception ex) {

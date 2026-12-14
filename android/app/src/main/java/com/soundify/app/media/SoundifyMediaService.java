@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.21";
-    private static final String APP_VERSION_HEADER = "1.2.21";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.22";
+    private static final String APP_VERSION_HEADER = "1.2.22";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -1866,7 +1866,7 @@ public class SoundifyMediaService extends Service {
                 String coverUrl = intent.getStringExtra("coverUrl");
                 double duration = intent.getDoubleExtra("duration", 0.0);
                 String trackId = intent.getStringExtra("trackId");
-                updateMetadata(title, artist, album, coverUrl, duration, trackId);
+                updateMetadataFromBridge(title, artist, album, coverUrl, duration, trackId);
                 break;
 
             case ACTION_MEDIA_BUTTON:
@@ -2239,6 +2239,31 @@ public class SoundifyMediaService extends Service {
                 isBecomingNoisyRegistered = false;
             } catch (Exception ignored) {}
         }
+    }
+
+    /**
+     * Guards external JS/WebView metadata pushes so a waking or remounting WebView holding a stale
+     * trackId (e.g. Track 1 after background auto-advance reached Track 4) can never clobber the
+     * live native ExoPlayer trackId or notification metadata.
+     */
+    public void updateMetadataFromBridge(
+        final String title,
+        final String artist,
+        final String album,
+        final String coverUrl,
+        final double durationSec,
+        final String trackId
+    ) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> updateMetadataFromBridge(title, artist, album, coverUrl, durationSec, trackId));
+            return;
+        }
+        String safeTrackId = (trackId != null) ? trackId.trim() : "";
+        String liveTrackId = (this.currentTrackId != null) ? this.currentTrackId.trim() : "";
+        if (this.nativeAudioActive && !liveTrackId.isEmpty() && !safeTrackId.isEmpty() && !safeTrackId.equals(liveTrackId)) {
+            return;
+        }
+        updateMetadata(title, artist, album, coverUrl, durationSec, trackId);
     }
 
     public void updateMetadata(
@@ -4733,6 +4758,7 @@ public class SoundifyMediaService extends Service {
         mainHandler.removeCallbacks(nativeProgressTicker);
         mainHandler.postDelayed(nativeProgressTicker, 250L);
         updatePlaybackState(true, 0.0, currentDurationSec, currentPlaybackRate);
+        persistLiveSnapshotIfDue(true);
     }
 
     public void syncNativeQueue(
@@ -4779,9 +4805,17 @@ public class SoundifyMediaService extends Service {
         mainHandler.post(() -> {
             nativeQueue.clear();
             nativeQueue.addAll(parsed);
-            int idxById = findQueueIndexById(activeTrackId != null && !activeTrackId.isEmpty() ? activeTrackId : currentTrackId);
-            if (idxById >= 0) {
-                nativeQueueIndex = idxById;
+            // When ExoPlayer is actively playing a track (e.g. after background auto-advance to Track 4),
+            // NEVER let a stale WebView syncQueue (reporting Track 1 / index 0 on screen wake) overwrite
+            // nativeQueueIndex back to 0.
+            String liveId = (this.currentTrackId != null) ? this.currentTrackId.trim() : "";
+            String jsId = (activeTrackId != null) ? activeTrackId.trim() : "";
+            int idxByLive = (this.nativeAudioActive && !liveId.isEmpty()) ? findQueueIndexById(liveId) : -1;
+            int idxByJs = (!jsId.isEmpty()) ? findQueueIndexById(jsId) : -1;
+            if (idxByLive >= 0) {
+                nativeQueueIndex = idxByLive;
+            } else if (idxByJs >= 0) {
+                nativeQueueIndex = idxByJs;
             } else if (currentIndex >= 0 && currentIndex < nativeQueue.size()) {
                 nativeQueueIndex = currentIndex;
             } else {

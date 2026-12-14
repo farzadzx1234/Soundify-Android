@@ -8,7 +8,6 @@ import {
   FireIcon,
   PauseIcon,
   PlayIcon,
-  SparkleIcon,
 } from "@phosphor-icons/react";
 import {
   api,
@@ -24,27 +23,18 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
-import { Button, GlassSegmented } from "@/components/GlassControls";
+import { GlassSegmented } from "@/components/GlassControls";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import { formatPlaylistTotalDuration } from "@/lib/lrc";
-import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
+import { buildPersonalizedMixes, getListeningProfile } from "@/lib/listeningPersonalization";
 import { isServerCatalogTrack } from "@/lib/smartMetadataResolver";
 import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
 import type { Playlist, Track } from "@/lib/types";
 
 function getDailyPlaysScore(tr: Track): number {
   return tr.dailyPlaysCount ?? tr.playsToday ?? tr.todayPlays ?? tr.playsCount ?? 0;
-}
-
-function getExplicitDailyPlays(tr: Track): number | null {
-  if (!tr) return null;
-  if (typeof tr.dailyPlaysCount === "number" && tr.dailyPlaysCount > 0) return tr.dailyPlaysCount;
-  if (typeof tr.playsToday === "number" && tr.playsToday > 0) return tr.playsToday;
-  if (typeof tr.todayPlays === "number" && tr.todayPlays > 0) return tr.todayPlays;
-  return null;
 }
 
 class HomeSectionErrorBoundary extends React.Component<
@@ -155,7 +145,49 @@ export default function HomePage() {
     );
   }, [safeTracks]);
   const featuredPlaying = featured && currentTrack?.id === featured.id && isPlaying;
-  const featuredDailyPlays = featured ? getExplicitDailyPlays(featured) : null;
+
+  // Real Recently Played (2x2 Quick Resume grid): local listening history first, cleanly backfilled from catalog
+  const currentTrackId = currentTrack?.id ?? null;
+  const quickResumeTracks = useMemo(() => {
+    const byId = new Map(safeTracks.map((tr) => [tr.id, tr]));
+    const picked: Track[] = [];
+    const seen = new Set<string>();
+
+    if (currentTrackId && (!featured || currentTrackId !== featured.id)) {
+      const activeCatalogTrack = byId.get(currentTrackId);
+      if (activeCatalogTrack) {
+        seen.add(activeCatalogTrack.id);
+        picked.push(activeCatalogTrack);
+      }
+    }
+
+    try {
+      const profile = getListeningProfile();
+      const recentEntries = Object.values(profile.tracks)
+        .filter((s) => Boolean(s?.trackId))
+        .sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
+
+      for (const entry of recentEntries) {
+        if (picked.length >= 4) break;
+        const resolved = byId.get(entry.trackId) ?? entry.trackSnapshot;
+        if (!resolved || !resolved.id || seen.has(resolved.id)) continue;
+        seen.add(resolved.id);
+        picked.push(resolved);
+      }
+    } catch {
+      // ignore storage read errors
+    }
+
+    for (const tr of safeTracks) {
+      if (picked.length >= 4) break;
+      if (featured && tr.id === featured.id) continue;
+      if (seen.has(tr.id)) continue;
+      seen.add(tr.id);
+      picked.push(tr);
+    }
+
+    return picked.slice(0, 4);
+  }, [safeTracks, featured, currentTrackId]);
 
   const personalizedMixes = useMemo(() => {
     try {
@@ -185,198 +217,244 @@ export default function HomePage() {
 
   return (
     <PullToRefresh onRefresh={handleRefresh}>
-      <div className="mx-auto max-w-7xl space-y-7">
-        {/* Hero Spotlight (Apple Music Style Immersive Card) */}
+      <div className="mx-auto max-w-7xl space-y-6 sm:space-y-7">
+        {/* 1. Editorial Full-Bleed Hero Spotlight (Concept 1 — Apple Music Liquid Glass Editorial) */}
         {featured && (
           <HomeSectionErrorBoundary>
             <section aria-label={t("heroBadge")}>
-            <div className="sf-content-surface [contain:layout_paint] relative overflow-hidden rounded-[28px] sm:rounded-3xl p-5 sm:p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_28px_rgba(0,0,0,0.34)] border border-white/[0.08]">
-              {/* Vibrant blurred artwork glow inside Hero (desktop only for Android scroll fps) */}
-              <img
-                src={featured.coverUrl}
-                alt=""
-                aria-hidden="true"
-                onError={(e) => {
-                  const img = e.currentTarget as HTMLImageElement;
-                  img.onerror = null;
-                  img.src = "/covers/track-01.jpg";
-                }}
-                className="hidden md:block pointer-events-none select-none absolute inset-0 h-full w-full object-cover scale-125 blur-3xl opacity-35 dark:opacity-65"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background: `radial-gradient(circle at 22% 28%, ${featured.accentColor}55 0%, transparent 60%)`,
-                }}
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/80 via-white/60 to-white/40 dark:from-[#0d0f18]/75 dark:via-[#0d0f18]/55 dark:to-[#0d0f18]/35"
-              />
+              <div className="[contain:layout_paint] group relative overflow-hidden rounded-[26px] sm:rounded-[30px] aspect-[16/10] sm:aspect-[21/9] min-h-[214px] max-h-[268px] sm:max-h-[340px] border border-black/[0.08] dark:border-white/[0.13] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_16px_38px_rgba(0,0,0,0.34)] bg-[#0b0e14]">
+                <img
+                  src={featured.coverUrl}
+                  alt={pickText(featured.title, featured.titleFa)}
+                  decoding="async"
+                  fetchPriority="high"
+                  onError={(e) => {
+                    const img = e.currentTarget as HTMLImageElement;
+                    img.onerror = null;
+                    img.src = "/covers/track-01.jpg";
+                  }}
+                  className={`absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 ease-out ${
+                    featuredPlaying ? "scale-[1.03]" : "group-hover:scale-[1.02]"
+                  }`}
+                />
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5 sm:gap-6 items-center relative z-10">
-                <div className="md:col-span-5 lg:col-span-4 xl:col-span-3 flex justify-center relative">
-                  <div
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute inset-2 rounded-full opacity-60 transition-transform duration-700 ${
-                      featuredPlaying ? "sf-cover-pulse" : ""
-                    }`}
-                    style={{
-                      background: `radial-gradient(circle, ${featured.accentColor}77 0%, transparent 72%)`,
-                    }}
-                  />
-                  <img
-                    src={featured.coverUrl}
-                    alt={pickText(featured.title, featured.titleFa)}
-                    width={280}
-                    height={280}
-                    decoding="async"
-                    fetchPriority="high"
-                    onError={(e) => {
-                      const img = e.currentTarget as HTMLImageElement;
-                      img.onerror = null;
-                      img.src = "/covers/track-01.jpg";
-                    }}
-                    className={`relative h-48 w-48 sm:h-56 sm:w-56 lg:h-56 lg:w-56 xl:h-64 xl:w-64 max-w-full aspect-square rounded-2xl object-cover shadow-[0_20px_45px_rgba(0,0,0,0.4)] transition-transform duration-500 ${
-                      featuredPlaying ? "scale-[1.03]" : "hover:scale-[1.02]"
-                    }`}
-                  />
-                </div>
-                <div className="md:col-span-7 lg:col-span-8 xl:col-span-9 space-y-3.5 text-center md:text-start">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 dark:bg-white/[0.12] px-3 py-1 text-xs font-bold text-indigo-700 dark:text-indigo-200">
-                    <SparkleIcon size={14} weight="fill" aria-hidden="true" />
-                    {t("heroBadge")}
-                  </span>
+                {/* Smooth cinematic dark scrim for guaranteed WCAG AA contrast over any artwork */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#06080d]/92 via-[#06080d]/38 to-[#06080d]/18"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background: `radial-gradient(circle at 82% 16%, ${featured.accentColor || "#14b8a6"}33 0%, transparent 52%)`,
+                  }}
+                />
 
-                  <h2 className="text-2xl sm:text-4xl xl:text-5xl font-black tracking-tight leading-tight text-slate-950 dark:text-white">
-                    {pickText(featured.title, featured.titleFa)}
-                  </h2>
+                <div className="relative z-10 flex h-full flex-col justify-between p-4 sm:p-6">
+                  {/* Top-start frosted editorial badge */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center rounded-full bg-black/42 backdrop-blur-md border border-white/20 px-3.5 py-1 text-[11.5px] font-bold text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                      {lang === "fa" ? "پیشنهاد امروز" : t("heroBadge")}
+                    </span>
+                  </div>
 
-                  <p className="text-sm sm:text-base text-[var(--sf-muted)] dark:text-slate-200 font-medium">
-                    {pickText(featured.artistName, featured.artistNameFa)} • {pickText(featured.album, featured.albumFa)} •{" "}
-                    {featuredDailyPlays !== null
-                      ? `${formatNum(featuredDailyPlays)} ${pickText("plays today", "پخش امروز")}`
-                      : `${formatNum(featured.playsCount ?? 0)} ${t("plays")}`}
-                  </p>
-
-                  <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-1">
-                    <Button
-                      type="button"
-                      variant="filled"
-                      onClick={() => {
-                        void triggerHapticFeedback("playPause");
-                        playTrack(featured, safeTracks);
-                      }}
-                      icon={
-                        featuredPlaying ? (
-                          <PauseIcon size={20} weight="fill" aria-hidden="true" />
-                        ) : (
-                          <PlayIcon size={20} weight="fill" aria-hidden="true" />
-                        )
-                      }
-                      className="min-h-[44px] px-6 text-sm font-bold shadow-[0_10px_28px_rgba(16,185,129,0.36)] !bg-emerald-500 hover:!bg-emerald-400 !text-white !border-emerald-400/50"
-                    >
-                      {featuredPlaying ? t("pause") : t("playNow")}
-                    </Button>
-
+                  {/* Bottom row: Title & Artist on start, frosted Play pill on end */}
+                  <div className="flex items-end justify-between gap-3">
                     <Link
                       href={getTrackDetailHref(featured.id)}
-                      className="sf-btn inline-flex min-h-[44px] items-center rounded-full px-5 py-2 text-sm font-bold bg-black/[0.06] hover:bg-black/[0.1] dark:bg-white/[0.12] dark:hover:bg-white/[0.18] transition-all active:scale-95 text-slate-900 dark:text-white"
+                      className="min-w-0 flex-1 space-y-1 text-start group/title"
                     >
-                      {t("openTrackPage")}
+                      <h2 className="text-[22px] sm:text-[34px] font-black tracking-tight leading-[1.15] text-white line-clamp-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)] group-hover/title:underline decoration-white/40 underline-offset-4">
+                        {pickText(featured.title, featured.titleFa)}
+                      </h2>
+                      <p className="text-[13px] sm:text-[15px] font-semibold text-white/75 truncate">
+                        {pickText(featured.artistName, featured.artistNameFa)}
+                      </p>
                     </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void triggerHapticFeedback("playPause");
+                        if (featuredPlaying) {
+                          togglePlay();
+                        } else {
+                          playTrack(featured, safeTracks);
+                        }
+                      }}
+                      aria-label={featuredPlaying ? t("pause") : t("playNow")}
+                      className={`shrink-0 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full text-[13.5px] font-bold backdrop-blur-xl transition-all active:scale-95 cursor-pointer ${
+                        featuredPlaying
+                          ? "bg-white text-slate-950 border border-white shadow-[0_10px_24px_rgba(0,0,0,0.35)]"
+                          : "bg-white/18 hover:bg-white/26 text-white border border-white/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_10px_24px_rgba(0,0,0,0.35)]"
+                      }`}
+                    >
+                      <span>{featuredPlaying ? t("pause") : lang === "fa" ? "پخش" : "Play"}</span>
+                      {featuredPlaying ? (
+                        <PauseIcon size={16} weight="fill" aria-hidden="true" />
+                      ) : (
+                        <PlayIcon size={16} weight="fill" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 </div>
               </div>
-            </div>
             </section>
           </HomeSectionErrorBoundary>
         )}
 
-        {/* Personalized Spotify-style Mixes Built from User Taste */}
+        {/* 2. Recently Played / Quick Resume 2x2 Compact Grid */}
+        {quickResumeTracks.length > 0 && (
+          <HomeSectionErrorBoundary>
+            <section aria-label={pickText("Recently Played", "پخش اخیر")} className="space-y-3">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight text-slate-950 dark:text-white">
+                  {pickText("Recently Played", "پخش اخیر")}
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                {quickResumeTracks.map((tr, idx) => {
+                  const isActiveTrack = currentTrack?.id === tr.id;
+                  const isTrackPlaying = isActiveTrack && isPlaying;
+                  return (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() => {
+                        void triggerHapticFeedback("playPause");
+                        if (isActiveTrack) {
+                          togglePlay();
+                        } else {
+                          playTrack(tr, quickResumeTracks, idx);
+                        }
+                      }}
+                      className={`group flex items-center gap-2.5 h-[58px] px-2 rounded-[18px] text-start transition-all active:scale-[0.98] cursor-pointer border ${
+                        isActiveTrack
+                          ? "bg-emerald-500/[0.12] dark:bg-white/[0.11] border-emerald-500/35 dark:border-white/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+                          : "bg-white/88 hover:bg-white dark:bg-white/[0.055] dark:hover:bg-white/[0.095] border-black/[0.07] dark:border-white/[0.09] shadow-[0_4px_14px_rgba(15,23,42,0.04)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]"
+                      }`}
+                    >
+                      <div className="relative h-[42px] w-[42px] shrink-0 overflow-hidden rounded-[12px] bg-black/15 dark:bg-white/10 shadow-sm">
+                        <img
+                          src={tr.coverUrl || "/covers/track-01.jpg"}
+                          alt={pickText(tr.title, tr.titleFa)}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => {
+                            const img = e.currentTarget as HTMLImageElement;
+                            img.onerror = null;
+                            img.src = "/covers/track-01.jpg";
+                          }}
+                          className="h-full w-full object-cover"
+                        />
+                        {isTrackPlaying && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-0 flex items-center justify-center bg-black/45 text-white"
+                          >
+                            <PauseIcon size={14} weight="fill" />
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 pe-1">
+                        <span
+                          className={`block text-[13px] font-bold leading-snug truncate ${
+                            isActiveTrack
+                              ? "text-emerald-700 dark:text-emerald-300"
+                              : "text-slate-950 dark:text-white/95"
+                          }`}
+                        >
+                          {pickText(tr.title, tr.titleFa)}
+                        </span>
+                        <span className="block text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">
+                          {pickText(tr.artistName, tr.artistNameFa)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </HomeSectionErrorBoundary>
+        )}
+
+        {/* 3. Made For You — Horizontal Scroll-Snap Editorial Carousel (Mobile) / Grid (Desktop) */}
         {personalizedMixes.length > 0 && (
           <HomeSectionErrorBoundary>
-            <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
-                <SparkleIcon size={20} weight="duotone" className="text-emerald-500 dark:text-emerald-400" aria-hidden="true" />
-                <span>{pickText("Made For You", "ساخته‌شده اختصاصی برای شما")}</span>
-              </h2>
-              <span className="text-[11px] font-semibold text-[var(--sf-muted)]">
-                {pickText("Auto Artist & Daily Mixes", "میکس‌های هوشمند و خواننده")}
-              </span>
-            </div>
+            <section aria-label={pickText("Made For You", "ساخته‌شده برای شما")} className="space-y-3">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight text-slate-950 dark:text-white">
+                  {pickText("Made For You", "ساخته‌شده برای شما")}
+                </h2>
+                <span className="hidden sm:inline text-[11.5px] font-semibold text-[var(--sf-muted)]">
+                  {pickText("Auto Artist & Daily Mixes", "میکس‌های هوشمند روزانه")}
+                </span>
+              </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
-              {personalizedMixes.map((mix) => {
-                const isMixPlaying = isPlaylistContextPlaying({
-                  isPlaying,
-                  currentTrack,
-                  playbackContextId,
-                  playlistId: mix.id,
-                  tracks: mix.tracks,
-                });
-                return (
-                  <div
-                    key={mix.id}
-                    className="sf-scroll-card group sf-content-card rounded-2xl p-2 sm:p-3 flex flex-col gap-2"
-                  >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
-                      <Link href={getPlaylistDetailHref(mix.id)} className="block h-full w-full">
-                        <PlaylistMosaic
-                          coverUrls={mix.coverUrls}
-                          tracks={mix.tracks}
-                          coverText={lang === "fa" ? mix.titleFa : mix.title}
-                          accentColor={mix.accentColor}
-                          overlaySize="md"
-                          reserveCornerAction
-                          className="h-full w-full rounded-xl"
-                          lazy
-                        />
+              <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {personalizedMixes.map((mix) => {
+                  const isMixPlaying = isPlaylistContextPlaying({
+                    isPlaying,
+                    currentTrack,
+                    playbackContextId,
+                    playlistId: mix.id,
+                    tracks: mix.tracks,
+                  });
+                  return (
+                    <div
+                      key={mix.id}
+                      className="sf-scroll-card group w-[calc((100%-0.75rem)/2)] sm:w-auto shrink-0 snap-start rounded-[22px] p-2.5 flex flex-col gap-2.5 bg-white/88 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_rgba(0,0,0,0.28)]"
+                    >
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[15px] shadow-md bg-black/20">
+                        <Link href={getPlaylistDetailHref(mix.id)} className="block h-full w-full">
+                          <PlaylistMosaic
+                            coverUrls={mix.coverUrls}
+                            tracks={mix.tracks}
+                            coverText={lang === "fa" ? mix.titleFa : mix.title}
+                            accentColor={mix.accentColor}
+                            overlaySize="md"
+                            reserveCornerAction
+                            className="h-full w-full rounded-[15px]"
+                            lazy
+                          />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (mix.tracks.length === 0) return;
+                            void triggerHapticFeedback("playPause");
+                            if (isMixPlaying) {
+                              togglePlay();
+                            } else {
+                              playTrack(mix.tracks[0], mix.tracks, 0, true, `playlist:${mix.id}`);
+                            }
+                          }}
+                          aria-label={`${t("playNow")}: ${lang === "fa" ? mix.titleFa : mix.title}`}
+                          className="sf-press absolute bottom-2 end-2 flex h-9 w-9 items-center justify-center rounded-full text-slate-950 shadow-[0_6px_16px_rgba(0,0,0,0.45)] cursor-pointer"
+                          style={{ backgroundColor: isMixPlaying ? "#10b981" : "#ffffff" }}
+                        >
+                          {isMixPlaying ? (
+                            <PauseIcon size={15} weight="fill" />
+                          ) : (
+                            <PlayIcon size={15} weight="fill" className="translate-x-[0.5px]" />
+                          )}
+                        </button>
+                      </div>
+                      <Link href={getPlaylistDetailHref(mix.id)} className="min-w-0 space-y-0.5 px-0.5 w-full block">
+                        <h3 className="font-bold text-[13.5px] sm:text-sm truncate text-slate-950 dark:text-white">
+                          {lang === "fa" ? mix.titleFa : mix.title}
+                        </h3>
+                        <p className="text-[11px] text-[var(--sf-muted)] dark:text-zinc-400 truncate">
+                          {lang === "fa" ? mix.subtitleFa : mix.subtitle}
+                        </p>
                       </Link>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (mix.tracks.length === 0) return;
-                          void triggerHapticFeedback("playPause");
-                          if (isMixPlaying) {
-                            togglePlay();
-                          } else {
-                            playTrack(mix.tracks[0], mix.tracks, 0, true, `playlist:${mix.id}`);
-                          }
-                        }}
-                        aria-label={`${t("playNow")}: ${lang === "fa" ? mix.titleFa : mix.title}`}
-                        className="sf-press absolute bottom-2 end-2 flex h-9 w-9 items-center justify-center rounded-full text-slate-950 shadow-[0_6px_16px_rgba(0,0,0,0.45)] cursor-pointer"
-                        style={{ backgroundColor: isMixPlaying ? "#10b981" : "#ffffff" }}
-                      >
-                        {isMixPlaying ? (
-                          <PauseIcon size={16} weight="fill" />
-                        ) : (
-                          <PlayIcon size={16} weight="fill" className="translate-x-[0.5px]" />
-                        )}
-                      </button>
                     </div>
-                    <Link href={getPlaylistDetailHref(mix.id)} className="min-w-0 space-y-0.5 px-0.5 w-full block">
-                      <h3 className="font-bold text-[13px] sm:text-sm truncate text-slate-950 dark:text-white">
-                        {lang === "fa" ? mix.titleFa : mix.title}
-                      </h3>
-                      <p className="text-[11px] text-[var(--sf-muted)] dark:text-slate-400 truncate">
-                        {lang === "fa" ? mix.subtitleFa : mix.subtitle}
-                      </p>
-                      <span className="inline-block text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 pt-0.5 tabular-nums">
-                        {formatNum(mix.tracks.length)} {t("tracksCount")}
-                        {(() => {
-                          const sec = mix.tracks.reduce((sum, tr) => sum + (tr.durationSec || 0), 0);
-                          const dur = formatPlaylistTotalDuration(sec, lang);
-                          return dur ? ` • ${dur}` : "";
-                        })()}
-                      </span>
-                    </Link>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
             </section>
           </HomeSectionErrorBoundary>
         )}

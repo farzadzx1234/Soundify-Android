@@ -1406,6 +1406,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     >
   >({});
   const nativeAudioActiveRef = useRef<boolean>(false);
+  const nativeMountHydratingRef = useRef<boolean>(false);
+  const hydrateFromNativeAudioStateRef = useRef<((st: NativeAudioStateEvent | null) => void) | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -4504,6 +4506,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           !isPlayingRef.current &&
           !isBufferingRef.current
         ) {
+          if (isNativeAudioAvailable()) {
+            void nativeAudioGetState()
+              .then((st) => {
+                if (st && st.active && (st.isPlaying || st.isBuffering || (st.trackId && st.trackId !== activeCurr.id))) {
+                  hydrateFromNativeAudioStateRef.current?.(st);
+                  return;
+                }
+                if (
+                  currentTrackRef.current?.id === activeCurr.id &&
+                  !userPausedIntentRef.current &&
+                  !isPlayingRef.current &&
+                  !isBufferingRef.current
+                ) {
+                  void playTrack(
+                    activeCurr,
+                    queueRef.current,
+                    resumeAt > 0.5 ? resumeAt : undefined,
+                    true,
+                    playbackContextIdRef.current,
+                  );
+                }
+              })
+              .catch(() => {});
+            return;
+          }
           void playTrack(
             activeCurr,
             queueRef.current,
@@ -5135,6 +5162,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isNativeAudioAvailable()) return;
+    if (nativeMountHydratingRef.current) return;
     syncNativeQueueSnapshot(queue, currentTrack, shuffle, repeat);
   }, [queue, currentTrack, shuffle, repeat, downloadVersion, syncNativeQueueSnapshot]);
 
@@ -5644,6 +5672,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           queueRef.current = [resolvedTrack];
           setQueue([resolvedTrack]);
         }
+        savePlayerState(
+          typeof st.position === "number" && Number.isFinite(st.position) && st.position >= 0
+            ? st.position
+            : 0,
+        );
       }
 
       if (typeof st.position === "number" && Number.isFinite(st.position) && st.position >= 0) {
@@ -5673,8 +5706,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsCrossfading(false);
       setCrossfadeFromTrack(null);
     },
-    [loadLyricsForTrack, resetLyricsForTrackSwitch],
+    [loadLyricsForTrack, resetLyricsForTrackSwitch, savePlayerState],
   );
+  useEffect(() => {
+    hydrateFromNativeAudioStateRef.current = hydrateFromNativeAudioState;
+  }, [hydrateFromNativeAudioState]);
 
   // Immediate state restoration on mount (so refreshed or force-closed page has latest track, position, and queue immediately)
   useEffect(() => {
@@ -5739,9 +5775,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
 
       if (isNativeAudioAvailable()) {
+        nativeMountHydratingRef.current = true;
         const mountSyncSeq = playRequestIdRef.current;
         void Promise.all([nativeAudioGetState(), nativeAudioGetLastSnapshot()])
           .then(([st, snap]) => {
+            nativeMountHydratingRef.current = false;
             if (playRequestIdRef.current !== mountSyncSeq) return;
             if (st && st.active) {
               hydrateFromNativeAudioState(st);
@@ -5860,7 +5898,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               savePlayerState(bestTime);
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            nativeMountHydratingRef.current = false;
+          });
       }
     }, 0);
     return () => clearTimeout(timer);
@@ -7474,6 +7514,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onPageHideOrVisibility = () => {
       if (document.visibilityState === "hidden") {
         savePlayerState(currentTimeRef.current);
+      } else if (document.visibilityState === "visible" && isNativeAudioAvailable()) {
+        const syncSeq = playRequestIdRef.current;
+        void nativeAudioGetState()
+          .then((st) => {
+            if (playRequestIdRef.current !== syncSeq) return;
+            if (st && st.active) {
+              hydrateFromNativeAudioState(st);
+            }
+          })
+          .catch(() => {});
       }
     };
     window.addEventListener("pagehide", onPageHideOrVisibility);
@@ -7557,13 +7607,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         nativeErrorRetryCountRef.current[curr.id] = 0;
         refreshAttemptsRef.current[curr.id] = 0;
         streamFallbackAttemptsRef.current[curr.id] = false;
-        void handlersRef.current.playTrack(
-          curr,
-          queueRef.current,
-          resumeSec > 0.5 ? resumeSec : undefined,
-          true,
-          playbackContextIdRef.current,
-        );
+        void nativeAudioGetState()
+          .then((st) => {
+            if (st && st.active && (st.isPlaying || st.isBuffering || (st.trackId && st.trackId !== curr.id))) {
+              hydrateFromNativeAudioState(st);
+              return;
+            }
+            if (
+              currentTrackRef.current?.id === curr.id &&
+              !userPausedIntentRef.current &&
+              !isPlayingRef.current &&
+              !isBufferingRef.current
+            ) {
+              void handlersRef.current.playTrack(
+                curr,
+                queueRef.current,
+                resumeSec > 0.5 ? resumeSec : undefined,
+                true,
+                playbackContextIdRef.current,
+              );
+            }
+          })
+          .catch(() => {});
         return;
       }
 
@@ -7607,7 +7672,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       void attemptPlayWithRetry(audio, curr, isDownloaded, targetUrl, webResumeSec);
     });
     return unsubscribe;
-  }, [attemptPlayWithRetry]);
+  }, [attemptPlayWithRetry, hydrateFromNativeAudioState]);
 
   // Track ended handler bound to latest `next`
   useEffect(() => {
@@ -8026,6 +8091,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (state.trackId && currentTrackRef.current && currentTrackRef.current.id !== state.trackId) {
+        // Reconcile automatically if native ExoPlayer advanced tracks in background (screen off / Doze)
+        // and the "trackChanged" event was missed while WebView was suspended.
+        if (
+          state.active &&
+          (state.isPlaying || state.isBuffering) &&
+          !inFlightPlayTrackIdRef.current &&
+          !userPausedIntentRef.current &&
+          Date.now() - nativeStopIssuedAtRef.current >= 3_500
+        ) {
+          hydrateFromNativeAudioState(state);
+        }
         return;
       }
       const curr = currentTrackRef.current;
@@ -8369,6 +8445,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
 
     const syncMetadata = async () => {
+      // Never push stale WebView metadata while native ExoPlayer is actively playing a different track
+      // (e.g. Track 4 after background screen-off auto-advance while React still holds Track 1).
+      if (
+        nativeMountHydratingRef.current ||
+        (nativeAudioActiveRef.current &&
+          nativeLoadedTrackIdRef.current &&
+          nativeLoadedTrackIdRef.current !== currentTrack.id)
+      ) {
+        return;
+      }
       // Prefer offline downloaded cover artwork (converted to compact JPEG data URI)
       // so downloaded tracks display album art reliably in Android notification shade even offline.
       let finalArtwork = artworkSrc;

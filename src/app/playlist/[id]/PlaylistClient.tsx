@@ -323,8 +323,8 @@ export default function PlaylistClient() {
         </p>
       )}
 
-      {/* DetailScreen-inspired Full-Bleed Atmospheric Playlist Hero (No Clunky Box Border) */}
-      <section className="relative overflow-hidden -mx-3 sm:-mx-4 md:mx-0 md:rounded-[34px] px-5 pt-6 pb-7 sm:px-9 sm:pt-9 sm:pb-8">
+      {/* DetailScreen-inspired Full-Bleed Atmospheric Playlist Hero extending cleanly under the transparent floating mobile header */}
+      <section className="relative overflow-hidden -mx-4 -mt-[calc(4.4rem+max(0.65rem,var(--sat,env(safe-area-inset-top,0px))))] pt-[calc(5.1rem+max(0.65rem,var(--sat,env(safe-area-inset-top,0px))))] pb-7 px-5 sm:-mx-6 sm:px-9 md:mx-0 md:mt-0 md:rounded-[34px] md:pt-9 sm:pb-8">
         {/* Soft Dynamic Artwork Backdrop Dissolving Into Stage */}
         <div
           aria-hidden="true"
@@ -459,14 +459,14 @@ export default function PlaylistClient() {
               </p>
             )}
 
-            {/* Signature Stark Action Row (Filled High-Contrast Play Pill + Glass Action Circles) */}
-            <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3">
+            {/* Signature Stark Action Row (Play + Shuffle + Inline Delete on one unified row) */}
+            <div className="pt-2 flex flex-nowrap items-center justify-center sm:justify-start gap-2.5 w-full max-w-[360px] sm:max-w-none mx-auto sm:mx-0">
               {tracks.length > 0 && (
                 <>
                   <button
                     type="button"
                     onClick={handlePlayAll}
-                    className="sf-press h-12 sm:h-[50px] min-w-[158px] px-7 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2.5 shadow-[0_12px_30px_rgba(0,0,0,0.22)] dark:shadow-[0_12px_30px_rgba(255,255,255,0.16)] cursor-pointer"
+                    className="sf-press flex-1 sm:flex-none min-w-0 sm:min-w-[156px] h-12 sm:h-[50px] px-4 sm:px-7 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-extrabold text-[13.5px] sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-[0_12px_30px_rgba(0,0,0,0.22)] dark:shadow-[0_12px_30px_rgba(255,255,255,0.16)] cursor-pointer"
                   >
                     {isPlaylistPlaying ? (
                       <PauseIcon size={18} weight="fill" aria-hidden="true" />
@@ -479,9 +479,9 @@ export default function PlaylistClient() {
                   <button
                     type="button"
                     onClick={handleShuffle}
-                    className="sf-lg-pill-glass sf-press h-12 sm:h-[50px] px-5 rounded-full font-bold text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className="sf-lg-pill-glass sf-press flex-1 sm:flex-none min-w-0 h-12 sm:h-[50px] px-3.5 sm:px-5 rounded-full font-bold text-[13.5px] sm:text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                   >
-                    <ShuffleIcon size={18} weight="bold" aria-hidden="true" />
+                    <ShuffleIcon size={17} weight="bold" aria-hidden="true" />
                     <span>{t("shuffle")}</span>
                   </button>
                 </>
@@ -491,14 +491,24 @@ export default function PlaylistClient() {
                 <button
                   type="button"
                   onClick={handleSaveMixToCustom}
-                  className="sf-lg-pill-glass sf-press h-12 sm:h-[50px] px-5 rounded-full font-bold text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 cursor-pointer"
+                  aria-label={
+                    savedNotice
+                      ? pickText("Saved!", "ذخیره شد!")
+                      : pickText("Save to My Playlists", "ذخیره در پلی‌لیست‌ها")
+                  }
+                  title={
+                    savedNotice
+                      ? pickText("Saved!", "ذخیره شد!")
+                      : pickText("Save to My Playlists", "ذخیره در پلی‌لیست‌ها")
+                  }
+                  className="sf-lg-pill-glass sf-press h-12 w-12 sm:h-[50px] sm:w-auto sm:px-5 rounded-full font-bold text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer shrink-0"
                 >
                   {savedNotice ? (
                     <CheckIcon size={18} weight="bold" className="text-emerald-500" aria-hidden="true" />
                   ) : (
                     <BookmarkSimpleIcon size={18} weight="bold" aria-hidden="true" />
                   )}
-                  <span>
+                  <span className="hidden sm:inline">
                     {savedNotice
                       ? pickText("Saved!", "ذخیره شد!")
                       : pickText("Save to My Playlists", "ذخیره در پلی‌لیست‌ها")}
@@ -512,7 +522,7 @@ export default function PlaylistClient() {
                   onClick={handleDeleteCustom}
                   aria-label={t("deletePlaylist")}
                   title={t("deletePlaylist")}
-                  className="sf-press h-12 w-12 sm:h-[50px] sm:w-[50px] rounded-full bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center cursor-pointer"
+                  className="sf-press h-12 w-12 sm:h-[50px] sm:w-[50px] shrink-0 rounded-full bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/25 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center cursor-pointer"
                 >
                   <TrashIcon size={18} weight="bold" aria-hidden="true" />
                 </button>

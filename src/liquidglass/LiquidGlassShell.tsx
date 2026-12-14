@@ -13,8 +13,10 @@ import {
   GearSixIcon,
   HouseIcon,
   MagnifyingGlassIcon,
+  MoonIcon,
   SignOutIcon,
   SlidersHorizontalIcon,
+  SunIcon,
   UserCircleIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -33,6 +35,7 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { useTheme } from "@/context/ThemeContext";
 import { checkBackendHealth } from "@/lib/api";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
@@ -405,7 +408,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="lg:hidden fixed inset-x-[19px] sf-lg-floating-nav z-40 select-none touch-manipulation"
+      className="lg:hidden fixed inset-x-4 sf-lg-floating-nav z-40 select-none touch-manipulation"
     >
       <div className="sf-lg-pill-glass mx-auto max-w-md rounded-full p-1">
         <div
@@ -546,6 +549,12 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   const { user, openAuthDialog, logout } = useAuth();
   const { lang, dir, toggleLang, t } = useI18n();
   const { isOffline, currentTrack } = usePlayer();
+  const { resolved: resolvedTheme, setChoice: setThemeChoice } = useTheme();
+  const isDarkTheme = resolvedTheme === "dark";
+  const handleToggleTheme = useCallback(() => {
+    void triggerHapticFeedback("selection");
+    setThemeChoice(isDarkTheme ? "light" : "dark");
+  }, [isDarkTheme, setThemeChoice]);
   const [quickQuery, setQuickQuery] = useState("");
   const [artistView, setArtistView] = useState<{ name: string; seedTrack: Track | null } | null>(null);
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
@@ -713,8 +722,9 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
     [navItems, pathname],
   );
 
+  const isPlaylistDetail = pathname.startsWith("/playlist/");
   const isSubPage =
-    pathname.startsWith("/playlist/") ||
+    isPlaylistDetail ||
     pathname.startsWith("/track/") ||
     pathname.startsWith("/profile") ||
     pathname.startsWith("/history") ||
@@ -919,6 +929,27 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                   </Link>
                 )}
 
+                <button
+                  type="button"
+                  onClick={handleToggleTheme}
+                  aria-label={
+                    lang === "fa"
+                      ? isDarkTheme
+                        ? "تغییر به حالت روشن"
+                        : "تغییر به حالت تاریک"
+                      : isDarkTheme
+                        ? "Switch to light mode"
+                        : "Switch to dark mode"
+                  }
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-slate-800 dark:text-zinc-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.14] transition-colors cursor-pointer"
+                >
+                  {isDarkTheme ? (
+                    <MoonIcon size={16} weight="regular" aria-hidden="true" />
+                  ) : (
+                    <SunIcon size={16} weight="regular" aria-hidden="true" />
+                  )}
+                </button>
+
                 <div
                   role="group"
                   aria-label="Language selector"
@@ -954,8 +985,14 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Mobile Liquid Glass Top Header (photo_2 / photo_4 frosted circular & pill controls) */}
-        <header className="lg:hidden sticky top-0 z-30 pt-[max(0.6rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-4 flex items-center justify-between gap-2 pointer-events-none bg-gradient-to-b from-[#f4f4f6]/95 via-[#f4f4f6]/68 to-transparent dark:from-[#09090b]/95 dark:via-[#09090b]/68">
+        {/* Mobile Liquid Glass Top Header (Editorial Brand + Split Theme/Language Glass Pill + Profile Avatar) */}
+        <header
+          className={`lg:hidden sticky top-0 z-30 pt-[max(0.65rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-3 flex items-center justify-between gap-3 pointer-events-none ${
+            isPlaylistDetail
+              ? "bg-transparent"
+              : "bg-gradient-to-b from-[#f4f4f6]/95 via-[#f4f4f6]/68 to-transparent dark:from-[#09090b]/95 dark:via-[#09090b]/68"
+          }`}
+        >
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             {isSubPage ? (
               <button
@@ -980,78 +1017,87 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
             ) : (
               <Link
                 href="/"
-                className="sf-lg-pill-glass inline-flex items-center gap-2 rounded-full ps-2 pe-3.5 py-1.5 min-h-[40px]"
+                className="inline-flex items-center gap-2 py-1 min-h-[44px] active:scale-[0.98] transition-transform"
               >
                 <img
-                  src="/images/logo-icon.png"
-                  alt={t("brandName")}
-                  width={24}
-                  height={24}
-                  className="h-6 w-6 rounded-lg object-contain"
+                  src="/images/logo-glyph-white.png"
+                  alt=""
+                  aria-hidden="true"
+                  width={44}
+                  height={44}
+                  className="h-11 w-11 -ms-1.5 -my-1 scale-[1.18] object-contain invert dark:invert-0 shrink-0"
                 />
-                <span className="font-black text-sm tracking-tight text-slate-900 dark:text-white">
+                <span className="font-black text-[22px] leading-none tracking-tight text-slate-950 dark:text-white">
                   {t("brandName")}
                 </span>
               </Link>
             )}
           </div>
 
-          <div className="sf-lg-pill-glass pointer-events-auto inline-flex items-center gap-1 rounded-full px-2 py-1 min-h-[42px] shrink-0">
-            <span
-              aria-label="Server status"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10.5px] font-bold text-slate-700 dark:text-zinc-200"
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  backendOnline
-                    ? "bg-emerald-500"
-                    : connectivityStatus === "vpn_or_server_down"
-                      ? "bg-rose-500"
-                      : "bg-cyan-400"
-                }`}
-              />
-              <span>
-                {backendOnline
-                  ? lang === "fa"
-                    ? "آنلاین"
-                    : "Online"
-                  : connectivityStatus === "vpn_or_server_down"
-                    ? lang === "fa"
-                      ? "قطع"
-                      : "Blocked"
-                    : lang === "fa"
-                      ? "آفلاین"
-                      : "Offline"}
-              </span>
-            </span>
-
+          <div className="pointer-events-auto flex items-center gap-2.5 shrink-0">
             {isOffline && (
               <Link
                 href="/library"
                 aria-label={t("offlineMode")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-amber-500/15 text-amber-500"
+                className="sf-lg-pill-glass inline-flex h-11 w-11 items-center justify-center rounded-full text-amber-500"
               >
-                <CloudSlashIcon size={15} weight="bold" />
+                <CloudSlashIcon size={18} weight="bold" aria-hidden="true" />
               </Link>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                void triggerHapticFeedback("selection");
-                toggleLang();
-              }}
-              aria-label="Toggle language"
-              className="h-8 min-w-[32px] px-2 rounded-full bg-black/[0.06] dark:bg-white/[0.12] text-[11px] font-bold text-slate-900 dark:text-white cursor-pointer"
+            {/* Unified Split Liquid Glass Pill: [ Theme Toggle | Language Toggle ] */}
+            <div
+              role="group"
+              aria-label={lang === "fa" ? "تنظیمات سریع ظاهر و زبان" : "Quick theme and language controls"}
+              data-testid="mobile-split-control-pill"
+              className="sf-lg-pill-glass inline-flex items-center rounded-full h-11 overflow-hidden"
             >
-              {lang === "fa" ? "فا" : "EN"}
-            </button>
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                aria-label={
+                  lang === "fa"
+                    ? isDarkTheme
+                      ? "تغییر به حالت روشن"
+                      : "تغییر به حالت تاریک"
+                    : isDarkTheme
+                      ? "Switch to light mode"
+                      : "Switch to dark mode"
+                }
+                aria-pressed={isDarkTheme}
+                className="inline-flex h-11 min-w-[44px] px-3 items-center justify-center rounded-s-full text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer"
+              >
+                {isDarkTheme ? (
+                  <MoonIcon size={18} weight="regular" aria-hidden="true" />
+                ) : (
+                  <SunIcon size={18} weight="regular" aria-hidden="true" />
+                )}
+              </button>
+
+              <span
+                aria-hidden="true"
+                data-testid="mobile-split-pill-divider"
+                className="h-[18px] w-px shrink-0 bg-slate-900/18 dark:bg-white/22"
+              />
+
+              <button
+                type="button"
+                onClick={() => {
+                  void triggerHapticFeedback("selection");
+                  toggleLang();
+                }}
+                aria-label={lang === "fa" ? "تغییر زبان به انگلیسی" : "Switch language to Persian"}
+                className="inline-flex h-11 min-w-[44px] px-3 items-center justify-center rounded-e-full text-[13px] font-extrabold tracking-tight text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer select-none"
+              >
+                {lang === "fa" ? "فا" : "EN"}
+              </button>
+            </div>
 
             {user ? (
               <Link
                 href="/profile"
                 aria-label={t("navProfile")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold text-white shrink-0"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-sm font-extrabold text-white shrink-0 ring-1 ring-black/10 dark:ring-white/20 shadow-[0_6px_18px_rgba(0,0,0,0.3)] active:scale-95 transition-transform"
                 style={{ backgroundColor: user.avatarColor }}
               >
                 {user.displayName.slice(0, 1).toUpperCase()}
@@ -1061,9 +1107,9 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={openAuthDialog}
                 aria-label={t("signIn")}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white dark:bg-white dark:text-zinc-950 cursor-pointer"
+                className="sf-lg-pill-glass inline-flex h-11 w-11 items-center justify-center rounded-full text-slate-900 dark:text-white active:scale-95 transition-transform cursor-pointer shrink-0"
               >
-                <UserCircleIcon size={17} weight="bold" aria-hidden="true" />
+                <UserCircleIcon size={22} weight="regular" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -1122,7 +1168,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 px-3 sm:px-6 pt-2 pb-[max(15.5rem,calc(13.5rem+var(--sab,env(safe-area-inset-bottom,0px))))] lg:pb-32"
+          className="flex-1 px-4 sm:px-6 pt-2 pb-[max(15.5rem,calc(13.5rem+var(--sab,env(safe-area-inset-bottom,0px))))] lg:pb-32"
         >
           <div className="mx-auto w-full max-w-[1600px]">
             <PrimaryTabsHost effectivePathname={pathname} enterClassName="sf-lg-page-enter">

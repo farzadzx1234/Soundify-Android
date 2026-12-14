@@ -851,10 +851,11 @@ function SearchPageInner() {
               <span className="text-[11px] font-bold text-[var(--sf-muted)] shrink-0">
                 {pickText("Source:", "منبع:")}
               </span>
-              <div className="w-full overflow-x-auto no-scrollbar">
+              <div className="w-full min-w-0">
                 <GlassSegmented
                   aria-label="External Channel"
                   size="sm"
+                  className="w-full sm:w-auto"
                   value={extSubSource}
                   onValueChange={handleExtSubSourceChange}
                   items={[
@@ -862,7 +863,7 @@ function SearchPageInner() {
                       value: "all",
                       label: (
                         <span className="inline-flex items-center gap-1 font-semibold">
-                          <SparkleIcon size={13} weight="fill" className="text-indigo-400 shrink-0" aria-hidden="true" />
+                          <SparkleIcon size={13} weight="fill" className="text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
                           <span>{t("allGenres")}</span>
                         </span>
                       ),
@@ -870,7 +871,7 @@ function SearchPageInner() {
                     {
                       value: "apple",
                       label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-rose-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400">
                           <AppleLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
                           <span>{t("searchSourceApple")}</span>
                         </span>
@@ -879,7 +880,7 @@ function SearchPageInner() {
                     {
                       value: "youtube",
                       label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-red-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-red-600 dark:text-red-400">
                           <YoutubeLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
                           <span>{t("searchSourceYouTube")}</span>
                         </span>
@@ -888,7 +889,7 @@ function SearchPageInner() {
                     {
                       value: "soundcloud",
                       label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-orange-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-orange-600 dark:text-orange-400">
                           <SoundcloudLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
                           <span>{t("searchSourceSoundCloud")}</span>
                         </span>
@@ -897,7 +898,7 @@ function SearchPageInner() {
                     {
                       value: "deezer",
                       label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-purple-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-purple-600 dark:text-purple-400">
                           <DiscIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
                           <span>{t("searchSourceDeezer")}</span>
                         </span>
@@ -906,7 +907,7 @@ function SearchPageInner() {
                     {
                       value: "spotify",
                       label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
                           <SpotifyLogoIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
                           <span>{t("searchSourceSpotify")}</span>
                         </span>
@@ -915,7 +916,7 @@ function SearchPageInner() {
                     {
                       value: "direct",
                       label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-cyan-500">
+                        <span className="inline-flex items-center gap-1 font-semibold text-cyan-700 dark:text-cyan-400">
                           <LightningIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
                           <span>{t("searchSourceDirect")}</span>
                         </span>

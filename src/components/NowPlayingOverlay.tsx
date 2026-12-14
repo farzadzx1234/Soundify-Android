@@ -1047,7 +1047,12 @@ export function NowPlayingOverlay() {
           if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 6) {
             setIsSwipingArtwork(true);
             setArtworkRawDeltaX(deltaX);
-            setArtworkDeltaX(calculateElasticDrag(deltaX, 52));
+            const hasNeighbor = deltaX < 0 ? Boolean(nextPreviewTrack) : Boolean(prevPreviewTrack);
+            setArtworkDeltaX(
+              hasNeighbor
+                ? Math.sign(deltaX) * Math.min(136, Math.abs(deltaX) * 0.72)
+                : calculateElasticDrag(deltaX, 24),
+            );
           }
         },
         onSwipeNext: () => {
@@ -1062,7 +1067,7 @@ export function NowPlayingOverlay() {
           setArtworkRawDeltaX(0);
         },
       }),
-    [dir, next, prev],
+    [dir, next, prev, nextPreviewTrack, prevPreviewTrack],
   );
 
   const handleTogglePlay = () => {
@@ -1849,62 +1854,102 @@ export function NowPlayingOverlay() {
               <div key="tab-hero" className="sf-view-fade relative flex-1 min-h-0 flex flex-col items-center justify-evenly gap-1 min-[375px]:gap-2 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden py-0.5 min-[375px]:py-1">
                 <div
                   {...artworkTouchHandlers}
-                  style={{
-                    transform:
-                      artworkDeltaX !== 0
-                        ? `translate3d(${artworkDeltaX}px, 0, 0) rotate(${artworkDeltaX * 0.025}deg)`
-                        : undefined,
-                    transition: isSwipingArtwork
-                      ? "none"
-                      : "transform 0.32s cubic-bezier(0.18, 0.89, 0.32, 1)",
-                  }}
                   data-prevent-sheet-drag="true"
-                  className="sf-mobile-hero-cover relative aspect-square w-[min(46vw,172px,24dvh)] min-[375px]:w-[min(68vw,272px,31dvh)] shrink-0 touch-pan-y cursor-grab active:cursor-grabbing select-none"
+                  className="relative w-full flex items-center justify-center overflow-hidden py-1 touch-pan-y select-none shrink-0"
                 >
                   <div
-                    className="pointer-events-none absolute -inset-8 rounded-full opacity-60 transition-opacity duration-500"
-                    style={{ background: `radial-gradient(circle, ${coverPalette.haloRgba} 0%, transparent 72%)` }}
-                    aria-hidden="true"
-                  />
-                  <div
-                    key={currentTrack.id}
-                    className={`${
-                      isCrossfading && crossfadeFromTrack ? "sf-automix-artwork-in" : "sf-track-swap"
-                    } relative h-full w-full rounded-[22px] min-[375px]:rounded-[26px] overflow-hidden shadow-[0_28px_64px_rgba(0,0,0,0.78)] ring-1 ring-white/15 bg-white/[0.05] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                      isPlaying ? "scale-100" : "scale-[0.92]"
-                    }`}
+                    style={{
+                      transform:
+                        artworkDeltaX !== 0
+                          ? `translate3d(${artworkDeltaX}px, 0, 0) rotate(${artworkDeltaX * 0.025}deg)`
+                          : undefined,
+                      transition: isSwipingArtwork
+                        ? "none"
+                        : "transform 0.32s cubic-bezier(0.18, 0.89, 0.32, 1)",
+                    }}
+                    className="sf-mobile-hero-cover relative aspect-square w-[min(46vw,172px,24dvh)] min-[375px]:w-[min(68vw,272px,31dvh)] shrink-0 cursor-grab active:cursor-grabbing will-change-transform"
                   >
-                    <OptimizedTrackImage
-                      src={currentTrack.coverUrl}
-                      trackId={currentTrack.id}
-                      trackTitle={currentTrack.title}
-                      artistName={currentTrack.artistName}
-                      pageUrl={currentTrack.pageUrl}
-                      alt={title}
-                      priority
-                      className="h-full w-full object-cover pointer-events-none"
-                    />
-                    <MotionCoverOverlay
-                      track={currentTrack}
-                      active={expanded}
-                      playing={isPlaying}
-                    />
-                    {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
+                    {artworkDeltaX > 1 && prevPreviewTrack && (
                       <div
+                        data-testid="artwork-swipe-peek-prev"
                         aria-hidden="true"
-                        className="sf-automix-dissolve-out pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                        className="pointer-events-none absolute inset-y-0 right-[calc(100%+18px)] aspect-square h-full rounded-[22px] min-[375px]:rounded-[26px] overflow-hidden opacity-85 ring-1 ring-white/15 shadow-[0_20px_48px_rgba(0,0,0,0.65)] [&>div]:!aspect-auto [&>div]:!bg-transparent"
                       >
                         <OptimizedTrackImage
-                          src={crossfadeFromTrack.coverUrl}
-                          trackId={crossfadeFromTrack.id}
-                          trackTitle={crossfadeFromTrack.title}
-                          artistName={crossfadeFromTrack.artistName}
-                          pageUrl={crossfadeFromTrack.pageUrl}
+                          src={prevPreviewTrack.coverUrl}
+                          trackId={prevPreviewTrack.id}
+                          trackTitle={prevPreviewTrack.title}
+                          artistName={prevPreviewTrack.artistName}
+                          pageUrl={prevPreviewTrack.pageUrl}
                           alt=""
-                          className="h-full w-full object-cover pointer-events-none"
+                          priority
+                          className="h-full w-full object-cover"
                         />
                       </div>
                     )}
+                    {artworkDeltaX < -1 && nextPreviewTrack && (
+                      <div
+                        data-testid="artwork-swipe-peek-next"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-[calc(100%+18px)] aspect-square h-full rounded-[22px] min-[375px]:rounded-[26px] overflow-hidden opacity-85 ring-1 ring-white/15 shadow-[0_20px_48px_rgba(0,0,0,0.65)] [&>div]:!aspect-auto [&>div]:!bg-transparent"
+                      >
+                        <OptimizedTrackImage
+                          src={nextPreviewTrack.coverUrl}
+                          trackId={nextPreviewTrack.id}
+                          trackTitle={nextPreviewTrack.title}
+                          artistName={nextPreviewTrack.artistName}
+                          pageUrl={nextPreviewTrack.pageUrl}
+                          alt=""
+                          priority
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <div
+                      className="pointer-events-none absolute -inset-8 rounded-full opacity-60 transition-opacity duration-500"
+                      style={{ background: `radial-gradient(circle, ${coverPalette.haloRgba} 0%, transparent 72%)` }}
+                      aria-hidden="true"
+                    />
+                    <div
+                      key={currentTrack.id}
+                      className={`${
+                        isCrossfading && crossfadeFromTrack ? "sf-automix-artwork-in" : "sf-track-swap"
+                      } relative h-full w-full rounded-[22px] min-[375px]:rounded-[26px] overflow-hidden shadow-[0_28px_64px_rgba(0,0,0,0.78)] ring-1 ring-white/15 bg-white/[0.05] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isPlaying ? "scale-100" : "scale-[0.92]"
+                      }`}
+                    >
+                      <OptimizedTrackImage
+                        src={currentTrack.coverUrl}
+                        trackId={currentTrack.id}
+                        trackTitle={currentTrack.title}
+                        artistName={currentTrack.artistName}
+                        pageUrl={currentTrack.pageUrl}
+                        alt={title}
+                        priority
+                        className="h-full w-full object-cover pointer-events-none"
+                      />
+                      <MotionCoverOverlay
+                        track={currentTrack}
+                        active={expanded}
+                        playing={isPlaying}
+                      />
+                      {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
+                        <div
+                          aria-hidden="true"
+                          className="sf-automix-dissolve-out pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                        >
+                          <OptimizedTrackImage
+                            src={crossfadeFromTrack.coverUrl}
+                            trackId={crossfadeFromTrack.id}
+                            trackTitle={crossfadeFromTrack.title}
+                            artistName={crossfadeFromTrack.artistName}
+                            pageUrl={crossfadeFromTrack.pageUrl}
+                            alt=""
+                            className="h-full w-full object-cover pointer-events-none"
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1952,6 +1997,20 @@ export function NowPlayingOverlay() {
                           <CaretRightIcon size={14} weight="bold" aria-hidden="true" />
                         )}
                       </span>
+                      {previewTrack && (
+                        <div className="h-6 w-6 shrink-0 rounded-full overflow-hidden ring-1 ring-black/15 bg-black/20 [&>div]:!h-full [&>div]:!w-full [&>div]:!aspect-auto">
+                          <OptimizedTrackImage
+                            src={previewTrack.coverUrl}
+                            trackId={previewTrack.id}
+                            trackTitle={previewTrack.title}
+                            artistName={previewTrack.artistName}
+                            pageUrl={previewTrack.pageUrl}
+                            alt=""
+                            priority
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      )}
                       <div className="min-w-0 flex flex-col text-start">
                         <span className="text-[11px] font-extrabold leading-tight whitespace-nowrap">
                           {label}

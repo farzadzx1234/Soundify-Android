@@ -868,7 +868,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static String getYouTubeVisitorData(Context ctx, boolean forceRefresh) {
         long now = System.currentTimeMillis();
-        if (!forceRefresh && cachedVisitorData != null && (now - visitorDataFetchedAtMs) < VISITOR_DATA_TTL_MS) {
+        if (!forceRefresh && cachedVisitorData != null && cachedVisitorData.length() >= 100 && (now - visitorDataFetchedAtMs) < VISITOR_DATA_TTL_MS) {
             return cachedVisitorData;
         }
         if (forceRefresh) {
@@ -906,6 +906,21 @@ public class YouTubeDirectPlugin extends Plugin {
         }
 
         try {
+            String watchVd = YouTubeBotGuardEngine.ensureWatchPageMeta(null);
+            if (watchVd != null && watchVd.length() >= 80) {
+                cachedVisitorData = watchVd;
+                visitorDataFetchedAtMs = now;
+                if (ctx != null) {
+                    try {
+                        ctx.getSharedPreferences(YT_PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(YT_PREF_VISITOR_DATA, watchVd)
+                            .putLong(YT_PREF_VISITOR_AT, now)
+                            .apply();
+                    } catch (Throwable ignored) {}
+                }
+                return watchVd;
+            }
             String fresh = YouTubeBotGuardEngine.fetchSwVisitorData();
             if (fresh != null && !fresh.isEmpty()) {
                 cachedVisitorData = fresh;
@@ -1189,7 +1204,8 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static int scoreAudioFormat(JSONObject fmt, boolean adaptive) {
         String url = fmt.optString("url", "");
-        if (url.isEmpty() || !url.startsWith("http")) return -1;
+        String sigCipher = fmt.optString("signatureCipher", fmt.optString("cipher", ""));
+        if ((url.isEmpty() || !url.startsWith("http")) && sigCipher.trim().isEmpty()) return -1;
         if (fmt.has("contentLength")) {
             try {
                 if (Long.parseLong(fmt.optString("contentLength", "-1")) == 0L) return -1;
@@ -1210,8 +1226,60 @@ public class YouTubeDirectPlugin extends Plugin {
         else if (itag == 250) score += 11000;
         else if (itag == 249) score += 10000;
         else if (mime.contains("audio/webm")) score += 9000;
-        else if (!adaptive && itag == 18) score += 1000;
+        else if (!adaptive && itag == 18) score += 2000;
+        else if (!adaptive && itag == 22) score += 1500;
         return score;
+    }
+
+    private static List<JSONObject> collectOrderedAudioCandidates(JSONObject streamingData) {
+        List<JSONObject> candidates = new ArrayList<>();
+        if (streamingData == null) return candidates;
+
+        JSONObject bestMp4 = null;
+        int bestMp4Score = -1;
+        JSONObject bestWebm = null;
+        int bestWebmScore = -1;
+
+        JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
+        if (adaptive != null) {
+            for (int i = 0; i < adaptive.length(); i++) {
+                JSONObject fmt = adaptive.optJSONObject(i);
+                if (fmt == null) continue;
+                int s = scoreAudioFormat(fmt, true);
+                if (s < 0) continue;
+                String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                if (mime.contains("mp4")) {
+                    if (s > bestMp4Score) {
+                        bestMp4Score = s;
+                        bestMp4 = fmt;
+                    }
+                } else {
+                    if (s > bestWebmScore) {
+                        bestWebmScore = s;
+                        bestWebm = fmt;
+                    }
+                }
+            }
+        }
+        if (bestMp4 != null) candidates.add(bestMp4);
+        if (bestWebm != null) candidates.add(bestWebm);
+
+        JSONObject bestMuxed = null;
+        int bestMuxedScore = -1;
+        JSONArray muxed = streamingData.optJSONArray("formats");
+        if (muxed != null) {
+            for (int i = 0; i < muxed.length(); i++) {
+                JSONObject fmt = muxed.optJSONObject(i);
+                if (fmt == null) continue;
+                int s = scoreAudioFormat(fmt, false);
+                if (s > bestMuxedScore) {
+                    bestMuxedScore = s;
+                    bestMuxed = fmt;
+                }
+            }
+        }
+        if (bestMuxed != null) candidates.add(bestMuxed);
+        return candidates;
     }
 
     private static JSONObject pickBestAudioFormat(JSONObject streamingData) {
@@ -1371,7 +1439,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
             JSONObject context = new JSONObject();
             context.put("client", client);
-            if (profile.clientName.startsWith("TVHTML5") || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)) {
+            if ("TVHTML5_SIMPLY".equals(profile.clientName) || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)) {
                 JSONObject thirdParty = new JSONObject();
                 thirdParty.put("embedUrl", "https://www.youtube.com/watch?v=" + videoId);
                 context.put("thirdParty", thirdParty);
@@ -1393,7 +1461,10 @@ public class YouTubeDirectPlugin extends Plugin {
                 body.put("playbackContext", pc);
             }
             if (profile.usePoToken) {
-                String sessionPot = YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData);
+                String contentPot = YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, videoId);
+                String sessionPot = (contentPot != null && !contentPot.isEmpty())
+                    ? contentPot
+                    : YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData);
                 if (sessionPot != null && !sessionPot.isEmpty()) {
                     JSONObject sid = new JSONObject();
                     sid.put("poToken", sessionPot);
@@ -1407,7 +1478,7 @@ public class YouTubeDirectPlugin extends Plugin {
             boolean signedInNow = hasSignedInYouTubeCookie();
             if (!profile.useNativeCleanHeaders) {
                 headers.put("Origin", profile.apiHost);
-                headers.put("Referer", profile.apiHost + "/");
+                headers.put("Referer", profile.apiHost + "/watch?v=" + videoId);
                 headers.put("Cookie", YouTubeBotGuardEngine.getCookieForUrl(profile.apiHost + "/"));
                 attachYouTubeCookieAuth(headers, profile.apiHost);
             } else if (signedInNow && ("ANDROID".equals(profile.clientName) || "IOS".equals(profile.clientName))) {
@@ -1446,7 +1517,7 @@ public class YouTubeDirectPlugin extends Plugin {
             if (isBotCheck && botCheckFlag != null) {
                 botCheckFlag.set(true);
             }
-            if (isBotCheck && attempt == 0 && visitorData != null && !visitorData.isEmpty() && !hasSignedInYouTubeCookie()) {
+            if (isBotCheck && attempt == 0 && visitorData != null && !visitorData.isEmpty()) {
                 return null;
             }
             boolean shouldRotateVisitor = (!status.isEmpty() && !"OK".equalsIgnoreCase(status));
@@ -1460,48 +1531,77 @@ public class YouTubeDirectPlugin extends Plugin {
             }
 
             JSONObject streamingData = json.optJSONObject("streamingData");
-            JSONObject bestFmt = pickBestAudioFormat(streamingData);
+            List<JSONObject> candidates = collectOrderedAudioCandidates(streamingData);
             String streamUrl = "";
             String mimeType = "audio/mp4";
             int bitrate = 128000;
             long contentLength = 0L;
             long approxDurationMs = 0L;
 
-            if (bestFmt != null) {
-                streamUrl = bestFmt.optString("url", "").trim();
-                String rawMime = bestFmt.optString("mimeType", "audio/mp4");
-                mimeType = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
-                bitrate = bestFmt.optInt("bitrate", 128000);
-                approxDurationMs = bestFmt.optLong("approxDurationMs", 0L);
+            for (JSONObject cand : candidates) {
+                String rawUrl = cand.optString("url", "").trim();
+                String sigCipher = cand.optString("signatureCipher", cand.optString("cipher", "")).trim();
+                String candidateUrl = (!sigCipher.isEmpty() || rawUrl.contains("n="))
+                    ? YouTubeBotGuardEngine.solveStreamUrl(ctx, rawUrl, sigCipher)
+                    : rawUrl;
+                if (candidateUrl == null || candidateUrl.isEmpty() || !candidateUrl.startsWith("http")) {
+                    continue;
+                }
+                String rawMime = cand.optString("mimeType", "audio/mp4");
+                String candMime = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
+                int candBitrate = cand.optInt("bitrate", 128000);
+                long candApproxDur = cand.optLong("approxDurationMs", 0L);
+                long candCl = 0L;
                 try {
-                    String clStr = bestFmt.optString("contentLength", "0");
-                    contentLength = Long.parseLong(clStr);
+                    candCl = Long.parseLong(cand.optString("contentLength", "0"));
                 } catch (NumberFormatException ignored) {}
-            } else if (streamingData != null) {
+
+                int candItag = cand.optInt("itag", 0);
+                boolean isMuxedProgressive = !candMime.toLowerCase(Locale.ROOT).startsWith("audio/") && (candItag == 18 || candItag == 22 || candMime.toLowerCase(Locale.ROOT).startsWith("video/"));
+                if (profile.usePoToken && !isMuxedProgressive && candidateUrl.contains("googlevideo.com") && !candidateUrl.contains("pot=")) {
+                    String sessionGvsPot = (visitorData != null && !visitorData.isEmpty())
+                        ? YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData)
+                        : "";
+                    String videoPot = (sessionGvsPot != null && !sessionGvsPot.isEmpty())
+                        ? sessionGvsPot
+                        : YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, videoId);
+                    if (videoPot != null && !videoPot.isEmpty()) {
+                        candidateUrl += (candidateUrl.contains("?") ? "&" : "?") + "pot=" + URLEncoder.encode(videoPot, "UTF-8");
+                    }
+                }
+                boolean isHlsStream = false;
+                boolean skipProducerProbe = "IOS_PRODUCER".equals(profile.clientName) && candidateUrl.contains("googlevideo.com");
+                streamUrl = candidateUrl;
+                if (skipProducerProbe || probePlayableUrl(streamUrl, effectiveUa, isHlsStream)) {
+                    mimeType = candMime.isEmpty() ? "audio/mp4" : candMime;
+                    bitrate = candBitrate;
+                    contentLength = candCl;
+                    approxDurationMs = candApproxDur;
+                    Log.w("SoundifyYT", "profile=" + profile.clientName + " SUCCESS itag=" + candItag + " mime=" + mimeType + " skipProbe=" + skipProducerProbe);
+                    break;
+                }
+                streamUrl = "";
+                Log.w("SoundifyYT", "profile=" + profile.clientName + " CAND_PROBE_FAILED itag=" + candItag + " mime=" + candMime);
+            }
+
+            if (streamUrl.isEmpty() && streamingData != null) {
                 String hlsManifest = streamingData.optString("hlsManifestUrl", "").trim();
                 if (hlsManifest.startsWith("http")) {
+                    boolean isHlsStream = true;
                     streamUrl = hlsManifest;
-                    mimeType = "application/x-mpegURL";
+                    if (probePlayableUrl(streamUrl, effectiveUa, isHlsStream)) {
+                        mimeType = "application/x-mpegURL";
+                        Log.w("SoundifyYT", "profile=" + profile.clientName + " SUCCESS hls=true");
+                    } else {
+                        streamUrl = "";
+                    }
                 }
             }
 
             if (streamUrl.isEmpty() || !streamUrl.startsWith("http")) {
-                Log.w("SoundifyYT", "profile=" + profile.clientName + " NO_DIRECT_URL bestFmt=" + (bestFmt != null));
+                Log.w("SoundifyYT", "profile=" + profile.clientName + " NO_PLAYABLE_URL candidates=" + candidates.size());
                 return null;
             }
-            if (profile.usePoToken && streamUrl.contains("googlevideo.com") && !streamUrl.contains("pot=")) {
-                String videoPot = YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, videoId);
-                if (videoPot != null && !videoPot.isEmpty()) {
-                    streamUrl += (streamUrl.contains("?") ? "&" : "?") + "pot=" + URLEncoder.encode(videoPot, "UTF-8");
-                }
-            }
-            boolean isHlsStream = mimeType.toLowerCase(Locale.ROOT).contains("mpegurl") || streamUrl.contains(".m3u8");
-            boolean skipProducerProbe = "IOS_PRODUCER".equals(profile.clientName) && !isHlsStream && streamUrl.contains("googlevideo.com");
-            if (!skipProducerProbe && !probePlayableUrl(streamUrl, effectiveUa, isHlsStream)) {
-                Log.w("SoundifyYT", "profile=" + profile.clientName + " PROBE_FAILED hls=" + isHlsStream + " mime=" + mimeType);
-                return null;
-            }
-            Log.w("SoundifyYT", "profile=" + profile.clientName + " SUCCESS hls=" + isHlsStream + " skipProbe=" + skipProducerProbe);
 
             JSONObject videoDetails = json.optJSONObject("videoDetails");
             String title = videoDetails != null ? videoDetails.optString("title", "") : "";
@@ -1749,9 +1849,14 @@ public class YouTubeDirectPlugin extends Plugin {
             if (userAgent != null && !userAgent.isEmpty()) {
                 conn.setRequestProperty("User-Agent", userAgent);
             }
-            boolean isBrowserUa = userAgent == null || (!userAgent.startsWith("com.google.") && !userAgent.contains("Safari/605.1.15"));
+            boolean isBrowserUa = userAgent == null || !userAgent.startsWith("com.google.");
             if ((lowerReq.contains("googlevideo.com") || lowerReq.contains("youtube.com")) && isBrowserUa) {
-                conn.setRequestProperty("Cookie", YouTubeBotGuardEngine.getCookieForUrl(streamUrl));
+                conn.setRequestProperty("Origin", "https://m.youtube.com");
+                conn.setRequestProperty("Referer", "https://m.youtube.com/");
+                String ytCookie = YouTubeBotGuardEngine.getCookieForUrl(streamUrl);
+                if (ytCookie != null && !ytCookie.isEmpty()) {
+                    conn.setRequestProperty("Cookie", ytCookie);
+                }
             }
             if (!isHls && !hasPathOrQueryRange) {
                 long clen = parseQueryLongParam(streamUrl, "clen");
@@ -1918,15 +2023,18 @@ public class YouTubeDirectPlugin extends Plugin {
         CachedStream resolved = null;
         CachedStream hlsFallback = null;
         try {
-            // Fetch cold visitorData briefly (or use cached) so bot-checked InnerTube clients stand a clean chance
-            String vd = cachedVisitorData;
-            if (vd == null || vd.isEmpty()) {
+            // Fetch full watch-page visitorData (~452 chars) + STS + player jsUrl before launching InnerTube race
+            String vd = YouTubeBotGuardEngine.getCachedVisitorData();
+            if (vd == null || vd.length() < 100) {
                 try {
-                    Future<String> vdFuture = PREFETCH_EXECUTOR.submit(() -> getYouTubeVisitorData(ctx, false));
-                    vd = vdFuture.get(900L, TimeUnit.MILLISECONDS);
+                    Future<String> vdFuture = PREFETCH_EXECUTOR.submit(() -> YouTubeBotGuardEngine.ensureWatchPageMeta(videoId));
+                    vd = vdFuture.get(3800L, TimeUnit.MILLISECONDS);
                 } catch (Throwable ignored) {
-                    vd = cachedVisitorData;
+                    vd = YouTubeBotGuardEngine.getCachedVisitorData();
                 }
+            }
+            if (vd == null || vd.isEmpty()) {
+                vd = cachedVisitorData;
             }
             final String visitorData = vd;
             InnerTubeClientProfile producerProfile = null;
@@ -2029,6 +2137,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
                 try {
                     long deadlineMs = System.currentTimeMillis() + 2600L;
+                    deadlineMs += 4400L; // Extra budget for first cold PlayerJsSolver base.js load/solve
                     for (int i = 0; i < futures.size(); i++) {
                         long remainingMs = (!preferProgressive && hlsFallback != null)
                             ? Math.min(1200L, Math.max(120L, deadlineMs - System.currentTimeMillis()))
@@ -2066,29 +2175,38 @@ public class YouTubeDirectPlugin extends Plugin {
 
             boolean anonBotBlocked = phase1aBotCheck.get() && phase1bBotCheck.get() && !hasSignedInYouTubeCookie();
             // Phase 2: Stealth Chromium WebView Rescue ONLY when explicitly resolving playback (never on search/prefetch)
-            if (allowStealthFallback && resolved == null && ctx != null && (!anonBotBlocked || !stealthAttemptedSinceBlock)) {
+            if (allowStealthFallback && resolved == null && ctx != null && (forceRefresh || !anonBotBlocked || !stealthAttemptedSinceBlock)) {
                 if (anonBotBlocked) {
                     stealthAttemptedSinceBlock = true;
                 }
                 YouTubeBotGuardEngine.CapturedAudioResult stealth =
-                    YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 6000L);
+                    YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 8000L);
                 if (stealth != null
                     && stealth.url != null
                     && !stealth.url.isEmpty()
-                    && !stealth.url.contains("sabr=1")
-                    && !stealth.url.contains("ump=1")
-                    && probePlayableUrl(stealth.url, stealth.userAgent, false, 0, true)) {
-                    resolved = new CachedStream(
-                        stealth.url,
-                        stealth.mimeType != null && !stealth.mimeType.isEmpty() ? stealth.mimeType : "audio/mp4",
-                        128000,
-                        stealth.contentLength,
-                        0,
-                        stealth.userAgent,
-                        "",
-                        "",
-                        "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"
-                    );
+                    && !stealth.url.contains("sabr=1")) {
+                    boolean isStealthHls = stealth.url.contains(".m3u8")
+                        || "application/x-mpegURL".equalsIgnoreCase(stealth.mimeType);
+                    boolean stealthProbeOk = !(preferProgressive && isStealthHls)
+                        && (isStealthHls
+                            ? probePlayableUrl(stealth.url, stealth.userAgent, true, 0, true)
+                            : probePlayableUrl(stealth.url, stealth.userAgent, false, 0, true));
+                    if (stealthProbeOk) {
+                        String resolvedMime = (stealth.mimeType != null && !stealth.mimeType.isEmpty())
+                            ? stealth.mimeType
+                            : (isStealthHls ? "application/x-mpegURL" : "audio/mp4");
+                        resolved = new CachedStream(
+                            stealth.url,
+                            resolvedMime,
+                            128000,
+                            stealth.contentLength,
+                            0,
+                            stealth.userAgent,
+                            "",
+                            "",
+                            "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"
+                        );
+                    }
                 }
             }
             if (resolved == null) {

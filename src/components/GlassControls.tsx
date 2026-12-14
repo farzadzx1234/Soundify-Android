@@ -936,6 +936,7 @@ export function GlassSegmented({
 
   const isExtraSmall = size === "xs";
   const isSmall = size === "sm" || isExtraSmall;
+  const paddingClass = isExtraSmall ? "p-[3px]" : isSmall ? "p-[3px] sm:p-1" : "p-1";
 
   return (
     <div
@@ -944,14 +945,14 @@ export function GlassSegmented({
       className={`sf-lg-segmented-glass relative max-w-full overflow-hidden select-none rounded-full ${
         darkSurface
           ? "bg-white/[0.09] border border-white/[0.16] backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_16px_rgba(0,0,0,0.32)]"
-          : "bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.04] dark:border-white/[0.04] backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]"
-      } ${isExtraSmall ? "p-[3px]" : isSmall ? "p-[3px] sm:p-1" : "p-1"} ${
-        fullWidth ? "flex w-full" : "inline-flex"
-      } ${className}`}
+          : "bg-black/[0.055] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/[0.04] backdrop-blur-xl shadow-[inset_0_1px_2px_rgba(0,0,0,0.12)]"
+      } ${fullWidth ? `${paddingClass} flex w-full` : "inline-flex"} ${className}`}
     >
       <div
         className={`relative z-[1] flex w-full items-center ${
-          fullWidth ? "overflow-visible" : "overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          fullWidth
+            ? "overflow-visible"
+            : `${paddingClass} overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`
         }`}
       >
         <div

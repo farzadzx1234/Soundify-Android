@@ -27,6 +27,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
@@ -57,8 +58,11 @@ public final class YouTubeBotGuardEngine {
     private static final String ATT_GET_URL = "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false";
     private static final String SW_JS_DATA_URL = "https://www.youtube.com/sw.js_data";
     private static final Pattern SW_VISITOR_DATA_PATTERN = Pattern.compile("(Cg[a-zA-Z0-9_%-]{18,64})");
-    private static final String CONSENT_COOKIE = "SOCS=CAI";
-    private static final int DEFAULT_STS = 20788;
+    private static final String CONSENT_COOKIE = "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg";
+    private static final int DEFAULT_STS = 20796001;
+    private static final String WATCH_WEB_USER_AGENT =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+    private static final long WATCH_META_TTL_MS = 25L * 60L * 1000L;
 
     private static final long TOKEN_CACHE_TTL_MS = 20L * 60L * 1000L;
     private static final long MINTER_INIT_TIMEOUT_MS = 15_000L;
@@ -77,12 +81,21 @@ public final class YouTubeBotGuardEngine {
         Pattern.compile("\"EVENT_ID\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern STS_PATTERN =
         Pattern.compile("\"STS\"\\s*:\\s*(\\d+)");
+    private static final Pattern PLAYER_JS_URL_PATTERN =
+        Pattern.compile("\"jsUrl\"\\s*:\\s*\"([^\"]+base\\.js[^\"]*)\"");
+    private static final Pattern FULL_VISITOR_DATA_PATTERN =
+        Pattern.compile("\"visitorData\"\\s*:\\s*\"([^\"]{80,})\"");
 
     private static volatile String cachedWebViewUserAgent =
         "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     private static volatile String cachedVisitorData = "";
     private static volatile int cachedSts = DEFAULT_STS;
+    private static volatile String cachedPlayerJsUrl = "";
+    private static volatile long watchMetaFetchedAtMs = 0L;
     private static volatile MinterInstance activeMinter = null;
+    private static volatile PlayerJsSolver activePlayerSolver = null;
+    private static final Object SOLVER_LOCK = new Object();
+    private static final ConcurrentHashMap<String, String> SOLVED_N_CACHE = new ConcurrentHashMap<>();
     private static final AtomicBoolean PREWARM_STARTED = new AtomicBoolean(false);
     private static final java.util.concurrent.Semaphore STEALTH_SEMAPHORE = new java.util.concurrent.Semaphore(1);
 
@@ -223,15 +236,65 @@ public final class YouTubeBotGuardEngine {
         return base;
     }
 
+    public static String getCachedPlayerJsUrl() {
+        return cachedPlayerJsUrl;
+    }
+
+    public static String ensureWatchPageMeta(String sampleVideoId) {
+        long now = System.currentTimeMillis();
+        if (cachedVisitorData != null
+            && cachedVisitorData.length() >= 100
+            && cachedPlayerJsUrl != null
+            && !cachedPlayerJsUrl.isEmpty()
+            && (now - watchMetaFetchedAtMs) < WATCH_META_TTL_MS) {
+            return cachedVisitorData;
+        }
+        String vid = (sampleVideoId != null && sampleVideoId.matches("^[a-zA-Z0-9_-]{11}$"))
+            ? sampleVideoId
+            : "dQw4w9WgXcQ";
+        try {
+            String html = httpGetText(
+                "https://www.youtube.com/watch?v=" + vid,
+                WATCH_WEB_USER_AGENT,
+                CONSENT_COOKIE,
+                4500,
+                6000
+            );
+            if (html != null && !html.isEmpty()) {
+                extractPageMetadata(html);
+                String fullVd = extractRegexGroup(FULL_VISITOR_DATA_PATTERN, html);
+                if (fullVd != null && fullVd.length() >= 80) {
+                    cachedVisitorData = fullVd;
+                }
+                String jsUrl = extractRegexGroup(PLAYER_JS_URL_PATTERN, html);
+                if (jsUrl != null && !jsUrl.trim().isEmpty()) {
+                    cachedPlayerJsUrl = jsUrl.trim();
+                }
+                if (cachedVisitorData != null && cachedVisitorData.length() >= 80) {
+                    watchMetaFetchedAtMs = System.currentTimeMillis();
+                }
+            }
+        } catch (Throwable ex) {
+            Log.w("SoundifyYT", "ensureWatchPageMeta err=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+        return cachedVisitorData != null ? cachedVisitorData : "";
+    }
+
     public static void prewarmAsync(final Context ctx) {
         if (ctx == null) return;
         if (!PREWARM_STARTED.compareAndSet(false, true)) return;
         final Context appCtx = ctx.getApplicationContext();
         MAIN_HANDLER.postDelayed(() -> ENGINE_EXECUTOR.execute(() -> {
             try {
+                ensureWatchPageMeta(null);
+            } catch (Throwable ignored) {}
+            try {
+                ensurePlayerSolverReady(appCtx);
+            } catch (Throwable ignored) {}
+            try {
                 ensureMinterReady(appCtx);
             } catch (Throwable ignored) {}
-        }), 1800L);
+        }), 1500L);
     }
 
     public static String mintPoTokenIfWarm(Context ctx, String identifier) {
@@ -663,6 +726,30 @@ public final class YouTubeBotGuardEngine {
         }
     }
 
+    private static Map<String, String> buildCorsHeaders(WebResourceRequest request) {
+        Map<String, String> headers = new HashMap<>();
+        String origin = "https://m.youtube.com";
+        if (request != null && request.getRequestHeaders() != null) {
+            String reqOrigin = request.getRequestHeaders().get("Origin");
+            if (reqOrigin != null && reqOrigin.startsWith("https://")) {
+                origin = reqOrigin;
+            }
+        }
+        headers.put("Access-Control-Allow-Origin", origin);
+        headers.put("Access-Control-Allow-Credentials", "true");
+        headers.put("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        headers.put("Access-Control-Allow-Headers", "*");
+        headers.put("Cache-Control", "no-store");
+        return headers;
+    }
+
+    private static String patchWatchHtmlDisableSabr(String html) {
+        if (html == null || html.isEmpty()) return html;
+        String patched = html.replaceAll("\"serverAbrStreamingUrl\"\\s*:\\s*\"[^\"]*\"", "\"serverAbrStreamingUrl\":\"\"");
+        String sabrHook = "<script>(function(){try{var origFetch=window.fetch;if(typeof origFetch==='function'){window.fetch=function(input){var u=typeof input==='string'?input:(input&&input.url)||'';if(u.indexOf('/youtubei/v1/player')>=0){return origFetch.apply(this,arguments).then(function(resp){return resp.clone().text().then(function(txt){if(txt.indexOf('serverAbrStreamingUrl')>=0){var cleaned=txt.replace(/\"serverAbrStreamingUrl\"\\s*:\\s*\"[^\"]*\"/g,'\"serverAbrStreamingUrl\":\"\"');return new Response(cleaned,{status:resp.status,statusText:resp.statusText,headers:resp.headers});}return resp;}).catch(function(){return resp;});});}return origFetch.apply(this,arguments);};}}catch(_){}})();</script>";
+        return patched.replaceFirst("(?i)<head[^>]*>", "$0" + Matcher.quoteReplacement(sabrHook));
+    }
+
     /**
      * Real Chromium Stealth Media Interceptor.
      * Loads the video inside an ephemeral headless WebView and intercepts the genuine browser-signed
@@ -684,9 +771,10 @@ public final class YouTubeBotGuardEngine {
         final Context appCtx = ctx.getApplicationContext();
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<CapturedAudioResult> capturedRef = new AtomicReference<>();
+        final AtomicReference<CapturedAudioResult> fallbackProgressiveRef = new AtomicReference<>();
         final AtomicReference<WebView> webViewRef = new AtomicReference<>();
         final AtomicBoolean finished = new AtomicBoolean(false);
-        final long budgetMs = Math.max(2500L, Math.min(timeoutMs, 8000L));
+        final long budgetMs = Math.max(2500L, Math.min(timeoutMs, 9000L));
 
         MAIN_HANDLER.post(() -> {
             try {
@@ -718,13 +806,38 @@ public final class YouTubeBotGuardEngine {
                         String urlStr = request.getUrl().toString();
                         String lower = urlStr.toLowerCase(Locale.ROOT);
 
+                        if (request.isForMainFrame()
+                            && "GET".equalsIgnoreCase(request.getMethod())
+                            && urlStr.startsWith("https://m.youtube.com/watch?v=")) {
+                            try {
+                                String rawHtml = httpGetText(urlStr, effectiveUa, getCookieForUrl(urlStr), 3200, 4500);
+                                if (rawHtml != null && !rawHtml.isEmpty()) {
+                                    String patched = patchWatchHtmlDisableSabr(rawHtml);
+                                    Map<String, String> htmlHeaders = new HashMap<>();
+                                    htmlHeaders.put("Content-Type", "text/html; charset=utf-8");
+                                    htmlHeaders.put("Cache-Control", "no-store");
+                                    return new WebResourceResponse(
+                                        "text/html",
+                                        "utf-8",
+                                        200,
+                                        "OK",
+                                        htmlHeaders,
+                                        new ByteArrayInputStream(patched.getBytes(StandardCharsets.UTF_8))
+                                    );
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+
                         if (lower.contains("googlevideo.com/videoplayback")) {
                             Log.w("SoundifyYT", "StealthWV gvid sabr=" + lower.contains("sabr=1") + " ump=" + (lower.contains("ump=1") || lower.contains("ump%3d1")) + " audio=" + (lower.contains("mime=audio") || lower.contains("mime%3daudio")));
-                            // Reject SABR/UMP protobuf payloads AND prevent Chromium from decoding/playing any googlevideo media
-                            if (lower.contains("sabr=1") || lower.contains("ump=1") || lower.contains("ump%3d1")) {
+                            // Reject SABR protobuf payloads AND prevent Chromium from decoding/playing any googlevideo media
+                            if (lower.contains("sabr=1")) {
                                 return new WebResourceResponse(
                                     "text/plain",
                                     "utf-8",
+                                    200,
+                                    "OK",
+                                    buildCorsHeaders(request),
                                     new ByteArrayInputStream(new byte[0])
                                 );
                             }
@@ -736,11 +849,11 @@ public final class YouTubeBotGuardEngine {
                                 || lower.contains("itag=251")
                                 || lower.contains("itag=250")
                                 || lower.contains("itag=249");
+                            String cleanUrl = stripRangeQueryParams(urlStr);
+                            String cookie = getCookieForUrl(cleanUrl);
                             if (isAudio) {
-                                String cleanUrl = stripRangeQueryParams(urlStr);
                                 String mime = parseAudioMimeFromUrl(cleanUrl);
                                 long clen = parseClenFromUrl(cleanUrl);
-                                String cookie = getCookieForUrl(cleanUrl);
                                 if (finished.compareAndSet(false, true)) {
                                     capturedRef.set(new CapturedAudioResult(cleanUrl, mime, clen, effectiveUa, cookie));
                                     latch.countDown();
@@ -755,13 +868,38 @@ public final class YouTubeBotGuardEngine {
                                 return new WebResourceResponse(
                                     "text/plain",
                                     "utf-8",
+                                    200,
+                                    "OK",
+                                    buildCorsHeaders(request),
                                     new ByteArrayInputStream(new byte[0])
+                                );
+                            }
+                            boolean isMuxedWithAudio = lower.contains("itag=18")
+                                || lower.contains("itag=22")
+                                || lower.contains("mime=video%2fmp4")
+                                || lower.contains("mime=video/mp4");
+                            if (isMuxedWithAudio && fallbackProgressiveRef.get() == null) {
+                                long clen = parseClenFromUrl(cleanUrl);
+                                fallbackProgressiveRef.compareAndSet(
+                                    null,
+                                    new CapturedAudioResult(cleanUrl, "video/mp4", clen, effectiveUa, cookie)
                                 );
                             }
                             return new WebResourceResponse(
                                 "text/plain",
                                 "utf-8",
+                                200,
+                                "OK",
+                                buildCorsHeaders(request),
                                 new ByteArrayInputStream(new byte[0])
+                            );
+                        }
+
+                        if ((lower.contains(".m3u8") && (lower.contains("googlevideo.com") || lower.contains("manifest.googlevideo.com")))
+                            && fallbackProgressiveRef.get() == null) {
+                            fallbackProgressiveRef.compareAndSet(
+                                null,
+                                new CapturedAudioResult(urlStr, "application/x-mpegURL", 0L, effectiveUa, getCookieForUrl(urlStr))
                             );
                         }
 
@@ -777,6 +915,9 @@ public final class YouTubeBotGuardEngine {
                             return new WebResourceResponse(
                                 "text/plain",
                                 "utf-8",
+                                200,
+                                "OK",
+                                buildCorsHeaders(request),
                                 new ByteArrayInputStream(new byte[0])
                             );
                         }
@@ -843,7 +984,7 @@ public final class YouTubeBotGuardEngine {
                 }
             });
         }
-        return capturedRef.get();
+        return capturedRef.get() != null ? capturedRef.get() : fallbackProgressiveRef.get();
         } finally {
             STEALTH_SEMAPHORE.release();
         }
@@ -852,7 +993,7 @@ public final class YouTubeBotGuardEngine {
     static String stripRangeQueryParams(String rawUrl) {
         if (rawUrl == null || rawUrl.isEmpty()) return "";
         String cleaned = rawUrl
-            .replaceAll("([?&])(?:range|rn|rbuf)=[^&]*", "$1")
+            .replaceAll("([?&])(?:range|rn|rbuf|ump|srfvp|alr)=[^&]*", "$1")
             .replaceAll("\\?&+", "?")
             .replaceAll("&{2,}", "&")
             .replaceAll("[?&]$", "");
@@ -887,6 +1028,9 @@ public final class YouTubeBotGuardEngine {
     private static void extractPageMetadata(String html) {
         if (html == null || html.isEmpty()) return;
         String vd = extractRegexGroup(VISITOR_DATA_PATTERN, html);
+        if (vd == null || vd.trim().isEmpty()) {
+            vd = extractRegexGroup(FULL_VISITOR_DATA_PATTERN, html);
+        }
         if (vd != null && !vd.isEmpty()) {
             cachedVisitorData = vd;
         }
@@ -896,6 +1040,10 @@ public final class YouTubeBotGuardEngine {
                 int parsed = Integer.parseInt(sts.trim());
                 if (parsed > 10000) cachedSts = parsed;
             } catch (NumberFormatException ignored) {}
+        }
+        String jsUrl = extractRegexGroup(PLAYER_JS_URL_PATTERN, html);
+        if (jsUrl != null && !jsUrl.trim().isEmpty()) {
+            cachedPlayerJsUrl = jsUrl.trim();
         }
     }
 
@@ -1130,8 +1278,511 @@ public final class YouTubeBotGuardEngine {
                 }
                 return baos.toString(StandardCharsets.UTF_8.name());
             }
-        } finally {
-            if (conn != null) conn.disconnect();
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
-    }
+
+        private static final String SOLVER_JS_BRIDGE = "PlayerJsBridge";
+
+        private static PlayerJsSolver ensurePlayerSolverReady(Context ctx) {
+            if (ctx == null) return null;
+            String jsUrl = cachedPlayerJsUrl;
+            if (jsUrl == null || jsUrl.isEmpty()) {
+                ensureWatchPageMeta(null);
+                jsUrl = cachedPlayerJsUrl;
+            }
+            if (jsUrl == null || jsUrl.isEmpty()) return null;
+            PlayerJsSolver cur = activePlayerSolver;
+            if (cur != null && cur.isUsable(jsUrl)) {
+                return cur;
+            }
+            synchronized (SOLVER_LOCK) {
+                cur = activePlayerSolver;
+                if (cur != null && cur.isUsable(jsUrl)) {
+                    return cur;
+                }
+                if (cur != null) {
+                    cur.close();
+                    activePlayerSolver = null;
+                }
+                PlayerJsSolver created = PlayerJsSolver.createSync(ctx.getApplicationContext(), jsUrl);
+                if (created != null && created.isUsable(jsUrl)) {
+                    activePlayerSolver = created;
+                    return created;
+                }
+                if (created != null) {
+                    created.close();
+                }
+                return null;
+            }
+        }
+
+        public static String solveStreamUrl(Context ctx, String rawUrl, String signatureCipher) {
+            String baseUrl = rawUrl != null ? rawUrl.trim() : "";
+            String sigValue = "";
+            String sigParam = "sig";
+            if (baseUrl.isEmpty() && signatureCipher != null && !signatureCipher.trim().isEmpty()) {
+                try {
+                    String cipher = signatureCipher.trim();
+                    for (String part : cipher.split("&")) {
+                        int eq = part.indexOf('=');
+                        if (eq <= 0) continue;
+                        String k = java.net.URLDecoder.decode(part.substring(0, eq), "UTF-8");
+                        String v = java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8");
+                        if ("url".equals(k)) baseUrl = v;
+                        else if ("s".equals(k)) sigValue = v;
+                        else if ("sp".equals(k) && !v.isEmpty()) sigParam = v;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (baseUrl.isEmpty() || !baseUrl.startsWith("http")) {
+                return "";
+            }
+
+            String rawN = "";
+            try {
+                Matcher nm = Pattern.compile("[?&]n=([^&]+)").matcher(baseUrl);
+                if (nm.find()) {
+                    rawN = java.net.URLDecoder.decode(nm.group(1), "UTF-8");
+                }
+            } catch (Throwable ignored) {}
+
+            if (sigValue.isEmpty() && rawN.isEmpty()) {
+                return baseUrl;
+            }
+
+            String solvedN = "";
+            if (sigValue.isEmpty() && !rawN.isEmpty()) {
+                String cachedN = SOLVED_N_CACHE.get(rawN);
+                if (cachedN != null && !cachedN.isEmpty()) {
+                    solvedN = cachedN;
+                }
+            }
+
+            String solvedSig = "";
+            if ((!rawN.isEmpty() && solvedN.isEmpty()) || !sigValue.isEmpty()) {
+                PlayerJsSolver solver = ensurePlayerSolverReady(ctx);
+                if (solver != null) {
+                    String jsonRes = solver.solve(rawN, sigValue);
+                    if (jsonRes != null && !jsonRes.isEmpty()) {
+                        try {
+                            JSONObject obj = new JSONObject(jsonRes);
+                            String nOut = obj.optString("n", "");
+                            String sOut = obj.optString("sig", "");
+                            if (!nOut.isEmpty() && !"null".equals(nOut)) {
+                                solvedN = nOut;
+                                if (!rawN.isEmpty() && !nOut.equals(rawN)) {
+                                    if (SOLVED_N_CACHE.size() > 256) SOLVED_N_CACHE.clear();
+                                    SOLVED_N_CACHE.put(rawN, solvedN);
+                                }
+                            }
+                            if (!sOut.isEmpty() && !"null".equals(sOut)) {
+                                solvedSig = sOut;
+                            }
+                            Log.w("SoundifyYT", "PlayerJsSolver nChanged=" + (!solvedN.isEmpty() && !solvedN.equals(rawN)) + " sigSolved=" + !solvedSig.isEmpty());
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+
+            String outUrl = baseUrl;
+            if (!solvedN.isEmpty() && !rawN.isEmpty()) {
+                try {
+                    String encN = java.net.URLEncoder.encode(solvedN, "UTF-8");
+                    outUrl = outUrl.replaceAll("([?&]n=)[^&]*", "$1" + Matcher.quoteReplacement(encN));
+                } catch (Throwable ignored) {}
+            }
+            if (!solvedSig.isEmpty()) {
+                try {
+                    String encSig = java.net.URLEncoder.encode(solvedSig, "UTF-8");
+                    String encParam = java.net.URLEncoder.encode(sigParam, "UTF-8");
+                    if (!outUrl.contains("&" + encParam + "=") && !outUrl.contains("?" + encParam + "=")) {
+                        outUrl += (outUrl.contains("?") ? "&" : "?") + encParam + "=" + encSig;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            return outUrl;
+        }
+
+        private static final class PlayerJsSolver {
+            private final String jsUrl;
+            private final WebView webView;
+            private final CountDownLatch readyLatch = new CountDownLatch(1);
+            private final AtomicBoolean closed = new AtomicBoolean(false);
+            private final AtomicBoolean dead = new AtomicBoolean(false);
+            private final AtomicBoolean ready = new AtomicBoolean(false);
+            private final AtomicLong reqSeq = new AtomicLong(0L);
+            private final ConcurrentHashMap<String, MinterInstance.TokenWaiter> pending = new ConcurrentHashMap<>();
+            private final long createdAtMs = System.currentTimeMillis();
+
+            @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+            private PlayerJsSolver(Context appCtx, String jsUrl) {
+                this.jsUrl = jsUrl;
+                final AtomicReference<WebView> wvRef = new AtomicReference<>();
+                final CountDownLatch createLatch = new CountDownLatch(1);
+                Runnable createTask = () -> {
+                    try {
+                        WebView wv = new WebView(appCtx);
+                        WebSettings ws = wv.getSettings();
+                        ws.setJavaScriptEnabled(true);
+                        ws.setBlockNetworkLoads(true);
+                        ws.setMediaPlaybackRequiresUserGesture(true);
+                        ws.setAllowFileAccess(false);
+                        ws.setAllowContentAccess(false);
+                        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+                        ws.setSupportMultipleWindows(false);
+                        wv.addJavascriptInterface(this, SOLVER_JS_BRIDGE);
+                        wv.setWebViewClient(new WebViewClient() {
+                            @Override
+                            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                                dead.set(true);
+                                readyLatch.countDown();
+                                return true;
+                            }
+                        });
+                        wvRef.set(wv);
+                    } catch (Throwable ignored) {
+                        dead.set(true);
+                    } finally {
+                        createLatch.countDown();
+                    }
+                };
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    createTask.run();
+                } else {
+                    MAIN_HANDLER.post(createTask);
+                    try {
+                        createLatch.await(3000L, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                this.webView = wvRef.get();
+            }
+
+            static PlayerJsSolver createSync(Context appCtx, String jsUrl) {
+                PlayerJsSolver solver = new PlayerJsSolver(appCtx, jsUrl);
+                if (solver.webView == null || solver.dead.get()) return null;
+                solver.startInit();
+                try {
+                    solver.readyLatch.await(10_000L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                return solver.isUsable(jsUrl) ? solver : null;
+            }
+
+            private void startInit() {
+                ENGINE_EXECUTOR.execute(() -> {
+                    try {
+                        String fullJsUrl = jsUrl.startsWith("http") ? jsUrl : ("https://www.youtube.com" + jsUrl);
+                        String baseJs = httpGetText(fullJsUrl, WATCH_WEB_USER_AGENT, CONSENT_COOKIE, 5000, 8000);
+                        String patched = buildPatchedSolverJs(baseJs);
+                        if (patched == null || patched.isEmpty()) {
+                            Log.w("SoundifyYT", "PlayerJsSolver patch failed for " + jsUrl);
+                            readyLatch.countDown();
+                            return;
+                        }
+                        String safeScript = patched.replace("</script", "<\\/script");
+                        String html =
+                            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body><script>\n"
+                                + "try {\n"
+                                + safeScript
+                                + "\n} catch (e) {}\n"
+                                + "try { " + SOLVER_JS_BRIDGE + ".onSolverReady(typeof window.__sfSolve === 'function'); } catch (e) {}\n"
+                                + "</script></body></html>";
+                        MAIN_HANDLER.post(() -> {
+                            if (closed.get() || dead.get()) {
+                                readyLatch.countDown();
+                                return;
+                            }
+                            try {
+                                webView.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null);
+                            } catch (Throwable ignored) {
+                                dead.set(true);
+                                readyLatch.countDown();
+                            }
+                        });
+                    } catch (Throwable ex) {
+                        Log.w("SoundifyYT", "PlayerJsSolver load err=" + ex.getMessage());
+                        readyLatch.countDown();
+                    }
+                });
+            }
+
+            @JavascriptInterface
+            public void onSolverReady(boolean ok) {
+                Log.w("SoundifyYT", "PlayerJsSolver ready=" + ok + " url=" + jsUrl);
+                ready.set(ok);
+                readyLatch.countDown();
+            }
+
+            @JavascriptInterface
+            public void onSolveResult(String key, String json) {
+                MinterInstance.TokenWaiter w = pending.remove(key);
+                if (w != null) {
+                    w.token = json != null ? json : "";
+                    w.latch.countDown();
+                }
+            }
+
+            boolean isUsable(String targetJsUrl) {
+                return !closed.get()
+                    && !dead.get()
+                    && ready.get()
+                    && targetJsUrl != null
+                    && targetJsUrl.equals(jsUrl)
+                    && (System.currentTimeMillis() - createdAtMs) < WATCH_META_TTL_MS;
+            }
+
+            String solve(String nVal, String sigVal) {
+                if (closed.get() || dead.get() || !ready.get()) return "";
+                final String key = String.valueOf(reqSeq.incrementAndGet());
+                final MinterInstance.TokenWaiter w = new MinterInstance.TokenWaiter();
+                pending.put(key, w);
+                final String jsCall =
+                    "(function(){try{var r=window.__sfSolve("
+                        + JSONObject.quote(nVal != null ? nVal : "")
+                        + ","
+                        + JSONObject.quote(sigVal != null ? sigVal : "")
+                        + ");"
+                        + SOLVER_JS_BRIDGE + ".onSolveResult(" + JSONObject.quote(key) + ", r);"
+                        + "}catch(e){"
+                        + SOLVER_JS_BRIDGE + ".onSolveResult(" + JSONObject.quote(key) + ", '');"
+                        + "}})();";
+                MAIN_HANDLER.post(() -> {
+                    if (closed.get() || dead.get()) {
+                        w.latch.countDown();
+                        return;
+                    }
+                    try {
+                        webView.evaluateJavascript(jsCall, null);
+                    } catch (Throwable ignored) {
+                        w.latch.countDown();
+                    }
+                });
+                try {
+                    w.latch.await(2500L, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    pending.remove(key);
+                }
+                return w.token != null ? w.token : "";
+            }
+
+            void close() {
+                if (!closed.compareAndSet(false, true)) return;
+                ready.set(false);
+                readyLatch.countDown();
+                MAIN_HANDLER.post(() -> {
+                    try {
+                        if (webView != null) {
+                            webView.stopLoading();
+                            webView.removeJavascriptInterface(SOLVER_JS_BRIDGE);
+                            webView.destroy();
+                        }
+                    } catch (Throwable ignored) {}
+                });
+            }
+        }
+
+        private static String buildPatchedSolverJs(String baseJs) {
+            if (baseJs == null || baseJs.isEmpty()) return null;
+            int searchHeadLen = Math.min(baseJs.length(), 240_000);
+            String head = baseJs.substring(0, searchHeadLen);
+
+            int iSet = -1;
+            int iAlr = -1;
+            int iYes = -1;
+            int splitIdx = 0;
+            while ((splitIdx = head.indexOf(".split(", splitIdx)) >= 0) {
+                int qEnd = splitIdx - 1;
+                if (qEnd > 20) {
+                    char quoteChar = head.charAt(qEnd);
+                    if (quoteChar == '\'' || quoteChar == '"') {
+                        int qStart = findJsStringLiteralStart(head, qEnd, quoteChar);
+                        int parenClose = head.indexOf(')', splitIdx + 7);
+                        if (qStart >= 0 && parenClose > splitIdx + 7 && (parenClose - (splitIdx + 7)) <= 16) {
+                            String rawDelimLiteral = head.substring(splitIdx + 7, parenClose).trim();
+                            if (rawDelimLiteral.length() >= 2) {
+                                String rawStr = decodeJsStringLiteral(head.substring(qStart + 1, qEnd));
+                                String rawDelim = decodeJsStringLiteral(rawDelimLiteral.substring(1, rawDelimLiteral.length() - 1));
+                                if (!rawDelim.isEmpty() && rawStr.length() > 2000) {
+                                    String[] pool = rawStr.split(Pattern.quote(rawDelim), -1);
+                                    if (pool.length > 400) {
+                                        int cSet = indexOfExact(pool, "set");
+                                        int cAlr = indexOfExact(pool, "alr");
+                                        int cYes = indexOfExact(pool, "yes");
+                                        if (cSet >= 0 && cAlr >= 0 && cYes >= 0) {
+                                            iSet = cSet;
+                                            iAlr = cAlr;
+                                            iYes = cYes;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                splitIdx += 7;
+            }
+
+            int hitIdx = -1;
+            int xorKey = -1;
+            if (iSet >= 0 && iAlr >= 0 && iYes >= 0) {
+                int d1 = iSet ^ iAlr;
+                int d2 = iAlr ^ iYes;
+                Pattern xorCallPat = Pattern.compile(
+                    "\\[[a-zA-Z0-9_$.]+\\[(?:\\w+\\^(\\d+)|(\\d+)\\^\\w+|(\\d+))\\]\\]\\([a-zA-Z0-9_$.]+\\[(?:\\w+\\^(\\d+)|(\\d+)\\^\\w+|(\\d+))\\],\\s*[a-zA-Z0-9_$.]+\\[(?:\\w+\\^(\\d+)|(\\d+)\\^\\w+|(\\d+))\\]\\)"
+                );
+                Matcher xm = xorCallPat.matcher(baseJs);
+                while (xm.find()) {
+                    int a = firstPresentInt(xm, 1, 2, 3);
+                    int b = firstPresentInt(xm, 4, 5, 6);
+                    int c = firstPresentInt(xm, 7, 8, 9);
+                    if (a >= 0 && b >= 0 && c >= 0 && (a ^ b) == d1 && (b ^ c) == d2) {
+                        hitIdx = xm.start();
+                        xorKey = a ^ iSet;
+                        break;
+                    }
+                }
+            }
+
+            if (hitIdx < 0) {
+                Matcher plainM = Pattern.compile("\\.set\\(\\s*[\"']alr[\"']\\s*,\\s*[\"']yes[\"']\\s*\\)").matcher(baseJs);
+                while (plainM.find()) {
+                    int start = Math.max(0, plainM.start() - 250);
+                    String ctxSlice = baseJs.substring(start, plainM.start());
+                    if (ctxSlice.contains("new ") && ctxSlice.contains("!0")) {
+                        hitIdx = plainM.start();
+                        xorKey = -1;
+                        break;
+                    }
+                }
+            }
+            if (hitIdx < 0) return null;
+
+            String before = baseJs.substring(Math.max(0, hitIdx - 500), hitIdx);
+            Pattern fnPat = Pattern.compile("(?:^|[;\\n,])\\s*([a-zA-Z0-9_$.]+)\\s*=\\s*function\\s*\\([^)]*\\)\\s*\\{([^}]*)$");
+            Matcher fm = fnPat.matcher(before);
+            String fnName = "";
+            String fnBodyStart = "";
+            while (fm.find()) {
+                fnName = fm.group(1);
+                fnBodyStart = fm.group(2);
+            }
+            if (fnName.isEmpty()) return null;
+
+            String slotInit = "";
+            if (xorKey >= 0) {
+                Matcher sm = Pattern.compile("=\\s*([a-zA-Z0-9_$.]+\\[\\d+\\])\\s*(?:([%^+&|-])\\s*(\\d+))?").matcher(fnBodyStart);
+                if (sm.find()) {
+                    String slot = sm.group(1);
+                    String op = sm.group(2);
+                    String valStr = sm.group(3);
+                    if (op == null || valStr == null) {
+                        slotInit = slot + "=" + xorKey + ";";
+                    } else {
+                        int val = Integer.parseInt(valStr);
+                        if ("%".equals(op)) {
+                            slotInit = slot + "=" + (val > xorKey ? xorKey : xorKey + val) + ";";
+                        } else if ("^".equals(op)) {
+                            slotInit = slot + "=" + (xorKey ^ val) + ";";
+                        } else if ("+".equals(op)) {
+                            slotInit = slot + "=" + (xorKey - val) + ";";
+                        } else if ("-".equals(op)) {
+                            slotInit = slot + "=" + (xorKey + val) + ";";
+                        } else {
+                            slotInit = slot + "=" + xorKey + ";";
+                        }
+                    }
+                }
+            }
+
+            int lastClose = baseJs.lastIndexOf("})(_yt_player)");
+            if (lastClose < 0) return null;
+            String exportCode =
+                ";window.__sfSolve=function(nVal,sigVal){"
+                    + slotInit
+                    + "var u=" + fnName + "(\"https://youtube.com/watch?v=sf\",\"s\",sigVal?encodeURIComponent(sigVal):undefined);"
+                    + "if(nVal)u.set(\"n\",nVal);"
+                    + "var pr=Object.getPrototypeOf(u);"
+                    + "var ks=Object.keys(pr).concat(Object.getOwnPropertyNames(pr));"
+                    + "for(var i=0;i<ks.length;i++){var k=ks[i];if(k!==\"constructor\"&&k!==\"set\"&&k!==\"get\"&&k!==\"clone\"&&typeof u[k]===\"function\"){u[k]();break;}}"
+                    + "return JSON.stringify({n:u.get(\"n\")||null,sig:u.get(\"s\")?decodeURIComponent(u.get(\"s\")):null});"
+                    + "};";
+            return baseJs.substring(0, lastClose) + exportCode + baseJs.substring(lastClose);
+        }
+
+        private static int findJsStringLiteralStart(String s, int endQuotePos, char quoteChar) {
+            for (int i = endQuotePos - 1; i >= 0; i--) {
+                if (s.charAt(i) == quoteChar) {
+                    int backslashes = 0;
+                    for (int j = i - 1; j >= 0 && s.charAt(j) == '\\'; j--) {
+                        backslashes++;
+                    }
+                    if ((backslashes & 1) == 0) {
+                        return i;
+                    }
+                }
+            }
+            return -1;
+        }
+
+        private static String decodeJsStringLiteral(String raw) {
+            if (raw == null || raw.isEmpty()) return "";
+            StringBuilder out = new StringBuilder(raw.length());
+            for (int i = 0; i < raw.length(); i++) {
+                char c = raw.charAt(i);
+                if (c != '\\' || i + 1 >= raw.length()) {
+                    out.append(c);
+                    continue;
+                }
+                char next = raw.charAt(++i);
+                if (next == 'n') out.append('\n');
+                else if (next == 'r') out.append('\r');
+                else if (next == 't') out.append('\t');
+                else if (next == 'x' && i + 2 < raw.length()) {
+                    try {
+                        out.append((char) Integer.parseInt(raw.substring(i + 1, i + 3), 16));
+                        i += 2;
+                    } catch (NumberFormatException e) {
+                        out.append(next);
+                    }
+                } else if (next == 'u' && i + 4 < raw.length()) {
+                    try {
+                        out.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
+                        i += 4;
+                    } catch (NumberFormatException e) {
+                        out.append(next);
+                    }
+                } else {
+                    out.append(next);
+                }
+            }
+            return out.toString();
+        }
+
+        private static int indexOfExact(String[] arr, String target) {
+            for (int i = 0; i < arr.length; i++) {
+                if (target.equals(arr[i])) return i;
+            }
+            return -1;
+        }
+
+        private static int firstPresentInt(Matcher m, int g1, int g2, int g3) {
+            for (int g : new int[] {g1, g2, g3}) {
+                String s = m.group(g);
+                if (s != null && !s.isEmpty()) {
+                    try {
+                        return Integer.parseInt(s);
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+            return -1;
+        }
 }

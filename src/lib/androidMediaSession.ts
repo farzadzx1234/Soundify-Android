@@ -35,7 +35,7 @@ export interface MediaSessionActionHandler {
   onPause?: () => void;
   onTogglePlay?: () => void;
   onNext?: () => void;
-  onPrev?: () => void;
+  onPrev?: (forcePrev?: boolean) => void;
   onSeek?: (seconds: number) => void;
   onStop?: () => void;
   onBecomingNoisy?: () => void;
@@ -135,7 +135,7 @@ export function dispatchMediaAction(
       break;
 
     case "prev":
-      if (handler.onPrev) handler.onPrev();
+      if (handler.onPrev) handler.onPrev(Boolean(data?.forcePrev));
       break;
 
     case "seek": {

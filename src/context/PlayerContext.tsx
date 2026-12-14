@@ -1096,7 +1096,7 @@ interface PlayerContextValue {
   ) => void;
   togglePlay: () => void;
   next: (fromEnded?: boolean) => void;
-  prev: () => void;
+  prev: (forcePrev?: boolean) => void;
   seek: (seconds: number) => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
@@ -1383,6 +1383,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const stallProbeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bufferingDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAdvancingPlaybackPosRef = useRef(0);
+  const lastPrevReplayAtRef = useRef(0);
   const lastNativeStreamUrlRef = useRef<string>("");
   const originalCoverUrlsRef = useRef<Record<string, string>>({});
 
@@ -1704,7 +1705,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     isThisDeviceActiveRef.current = isThisDeviceActive;
-    if (!isThisDeviceActive && activeDeviceId && activeDeviceId !== deviceId) {
+    if (
+      !isThisDeviceActive &&
+      activeDeviceId &&
+      activeDeviceId !== deviceId &&
+      !isPlayingRef.current &&
+      !isBufferingRef.current &&
+      !nativeAudioActiveRef.current
+    ) {
       localSessionStartedRef.current = false;
     }
   }, [isThisDeviceActive, activeDeviceId, deviceId]);
@@ -4663,7 +4671,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [broadcastLeaderState, getTabId, playTrack, sendRemoteCommand, shouldActAsRemoteController],
   );
 
-  const prev = useCallback(() => {
+  const prev = useCallback((forcePrev = false) => {
     if (shouldActAsRemoteController()) {
       void sendRemoteCommand("PREV");
       return;
@@ -4682,17 +4690,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const q = queueRef.current;
     if (!curr || q.length === 0) return;
     const currPos = nativeAudioActiveRef.current ? currentTimeRef.current : (audio ? audio.currentTime : 0);
-    if (currPos > 3) {
+    if (!forcePrev && currPos > 3 && Date.now() - lastPrevReplayAtRef.current > 2_500) {
+      lastPrevReplayAtRef.current = Date.now();
       if (nativeAudioActiveRef.current) {
         void nativeAudioSeek(0);
       } else if (audio) {
         audio.currentTime = 0;
       }
       currentTimeRef.current = 0;
+      lastValidProgressRef.current = { trackId: curr.id, sec: 0 };
       setCurrentTime(0);
       broadcastLeaderState();
       return;
     }
+    lastPrevReplayAtRef.current = 0;
     const idx = q.findIndex((t) => t.id === curr.id);
 
     // When offline, seek previous downloaded track in queue
@@ -5805,9 +5816,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           .then(([st, snap]) => {
             nativeMountHydratingRef.current = false;
             if (playRequestIdRef.current !== mountSyncSeq) return;
-            if (st && st.active) {
+            if (st && st.active && (st.isPlaying || st.isBuffering)) {
               hydrateFromNativeAudioState(st);
               return;
+            }
+            if (!localSessionStartedRef.current) {
+              userPausedIntentRef.current = true;
+              setIsPlaying(false);
+              isPlayingRef.current = false;
+              setIsBuffering(false);
+              isBufferingRef.current = false;
+              clearPreservedPlaybackIntent();
+              networkInterruptedResumeRef.current = null;
             }
             if (!snap || localSessionStartedRef.current) return;
 
@@ -5906,6 +5926,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
 
             if (bestTrack && (!currentTrackRef.current || bestTrack.id !== currentTrackRef.current.id || Math.abs(bestTime - currentTimeRef.current) > 1.5)) {
+              userPausedIntentRef.current = true;
+              setIsPlaying(false);
+              isPlayingRef.current = false;
+              setIsBuffering(false);
+              isBufferingRef.current = false;
+              clearPreservedPlaybackIntent();
+              networkInterruptedResumeRef.current = null;
               currentTrackRef.current = bestTrack;
               setCurrentTrack(bestTrack);
               durationRef.current = bestTrack.durationSec || 0;
@@ -6172,7 +6199,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     const audio = getSingletonAudio();
-    if ((audio && !audio.paused) || (nativeAudioActiveRef.current && isPlayingRef.current)) return;
+    if (
+      (audio && !audio.paused) ||
+      nativeAudioActiveRef.current ||
+      isPlayingRef.current ||
+      isBufferingRef.current ||
+      userPausedIntentRef.current ||
+      Boolean(inFlightPlayTrackIdRef.current) ||
+      isSettingSourceRef.current ||
+      Date.now() - lastUserTrackSwitchAtRef.current < 10_000
+    ) {
+      return;
+    }
     if (syncState.activeDeviceId && activeDeviceId && syncState.activeDeviceId !== activeDeviceId) {
       return;
     }
@@ -7555,12 +7593,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onPageHideOrVisibility = () => {
       if (document.visibilityState === "hidden") {
         savePlayerState(currentTimeRef.current);
+        if (!isPlayingRef.current) {
+          clearPreservedPlaybackIntent();
+          networkInterruptedResumeRef.current = null;
+        }
       } else if (document.visibilityState === "visible" && isNativeAudioAvailable()) {
+        const activeWebAudio = getSingletonAudio();
+        const webAudioPlaying = Boolean(activeWebAudio && !activeWebAudio.paused && !activeWebAudio.ended);
+        if (
+          webAudioPlaying ||
+          inFlightPlayTrackIdRef.current ||
+          isSettingSourceRef.current ||
+          Date.now() - lastUserTrackSwitchAtRef.current < 4_500 ||
+          Date.now() - nativeStopIssuedAtRef.current < 4_500
+        ) {
+          return;
+        }
         const syncSeq = playRequestIdRef.current;
         void nativeAudioGetState()
           .then((st) => {
-            if (playRequestIdRef.current !== syncSeq) return;
-            if (st && st.active) {
+            if (
+              playRequestIdRef.current !== syncSeq ||
+              inFlightPlayTrackIdRef.current ||
+              isSettingSourceRef.current ||
+              Date.now() - lastUserTrackSwitchAtRef.current < 4_500 ||
+              Date.now() - nativeStopIssuedAtRef.current < 4_500
+            ) {
+              return;
+            }
+            if (st && st.active && (st.isPlaying || st.isBuffering)) {
               hydrateFromNativeAudioState(st);
             }
           })
@@ -7838,15 +7899,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           mediaActionsRef.current.next(false);
         }
       },
-      onPrev: () => {
+      onPrev: (forcePrev) => {
         if (shouldActAsRemoteControllerRef.current()) {
           void sendRemoteCommandRef.current("PREV");
           return;
         }
         if (handlersRef.current?.prev) {
-          handlersRef.current.prev();
+          handlersRef.current.prev(Boolean(forcePrev));
         } else {
-          mediaActionsRef.current.prev();
+          mediaActionsRef.current.prev(Boolean(forcePrev));
         }
       },
       onSeek: (seconds) => {
@@ -8237,6 +8298,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           crossfadePositionGuardUntilRef.current = 0;
         }
         currentTimeRef.current = stablePos;
+        if (
+          stablePos > lastAdvancingPlaybackPosRef.current + 0.15 &&
+          state.isPlaying !== false &&
+          isPlayingRef.current &&
+          isBufferingRef.current
+        ) {
+          setIsBuffering(false);
+          isBufferingRef.current = false;
+        }
+        if (stablePos > lastAdvancingPlaybackPosRef.current || stablePos < lastAdvancingPlaybackPosRef.current - 1) {
+          lastAdvancingPlaybackPosRef.current = stablePos;
+        }
         if (curr && stablePos > 1.2) {
           lastValidProgressRef.current = { trackId: curr.id, sec: stablePos };
           if (isPlayingRef.current && !userPausedIntentRef.current) {
@@ -8300,6 +8373,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             broadcastCurrentState();
           }
         }
+      }
+
+      if (state.event !== "buffering" && state.isBuffering === false && isBufferingRef.current) {
+        setIsBuffering(false);
+        isBufferingRef.current = false;
       }
 
       if (state.event === "buffering") {

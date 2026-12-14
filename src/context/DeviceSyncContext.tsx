@@ -124,6 +124,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
   const commandHandlersRef = useRef<Set<(command: string, payload: unknown) => void>>(new Set());
   const eventSourceRef = useRef<EventSource | null>(null);
   const localOwnershipUntilRef = useRef<number>(0);
+  const localOwnershipPinnedRef = useRef<boolean>(false);
   const remoteOwnershipTargetRef = useRef<string | null>(null);
   const remoteOwnershipUntilRef = useRef<number>(0);
   const activeDeviceIdRef = useRef<string | null>(null);
@@ -141,6 +142,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     localOwnershipUntilRef.current = 0;
+    localOwnershipPinnedRef.current = false;
     remoteOwnershipTargetRef.current = null;
     remoteOwnershipUntilRef.current = 0;
     activeDeviceIdRef.current = deviceId;
@@ -200,6 +202,10 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       }
 
       const hasLocalClaimLock = Date.now() < localOwnershipUntilRef.current;
+      const curLocalPlayingState = syncStateRef.current;
+      const isActivelyPlayingHere = Boolean(
+        localOwnershipPinnedRef.current && curLocalPlayingState?.isPlaying && curLocalPlayingState?.trackId,
+      );
       const hasRemoteHandoverLock = Boolean(
         remoteOwnershipTargetRef.current && Date.now() < remoteOwnershipUntilRef.current
       );
@@ -211,6 +217,8 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       if (patch.activeDeviceId !== undefined) {
         if (hasRemoteHandoverLock && patch.activeDeviceId === deviceId) {
           // preserve remote active device during handover lock
+        } else if (isActivelyPlayingHere && patch.activeDeviceId && patch.activeDeviceId !== deviceId) {
+          // Never allow passive SSE snapshots to hijack active local playback on this device
         } else if (!hasLocalClaimLock || !patch.activeDeviceId || patch.activeDeviceId === deviceId) {
           activeDeviceIdRef.current = patch.activeDeviceId;
           setActiveDeviceId(patch.activeDeviceId);
@@ -221,6 +229,8 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         const incomingOwner = patch.state.activeDeviceId;
         if (hasRemoteHandoverLock && incomingOwner === deviceId) {
           // preserve remote active state during handover lock
+        } else if (isActivelyPlayingHere && incomingOwner && incomingOwner !== deviceId) {
+          // preserve local track while this device is actively playing
         } else if (!hasLocalClaimLock || !incomingOwner || incomingOwner === deviceId) {
           const normalizedState: PlaybackStateSync = {
             ...patch.state,
@@ -378,12 +388,16 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
 
         if (res && typeof res.isActivePlayer === "boolean") {
           const hasLocalClaimLock = Date.now() < localOwnershipUntilRef.current;
+          const isPinnedLocalPlaying = Boolean(
+            localOwnershipPinnedRef.current && isLocalActive && curState?.isPlaying && curState?.trackId,
+          );
           const hasRemoteHandoverLock = Boolean(
             remoteOwnershipTargetRef.current && Date.now() < remoteOwnershipUntilRef.current
           );
           if (
             isSyncEnabledRef.current &&
             !hasLocalClaimLock &&
+            !isPinnedLocalPlaying &&
             !hasRemoteHandoverLock &&
             !res.isActivePlayer &&
             res.activeDeviceId &&
@@ -508,10 +522,12 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           }
           if (data.targetDeviceId && data.targetDeviceId !== deviceId) {
             localOwnershipUntilRef.current = 0;
+            localOwnershipPinnedRef.current = false;
             remoteOwnershipTargetRef.current = data.targetDeviceId;
             remoteOwnershipUntilRef.current = Date.now() + 8000;
           } else if (data.targetDeviceId === deviceId) {
-            localOwnershipUntilRef.current = Date.now() + 8000;
+            localOwnershipUntilRef.current = Date.now() + 20000;
+            localOwnershipPinnedRef.current = true;
             remoteOwnershipTargetRef.current = null;
             remoteOwnershipUntilRef.current = 0;
           }
@@ -629,11 +645,13 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       if (!deviceId || !isSyncEnabled) return;
       const claimingLocally = targetDeviceId === deviceId;
       if (claimingLocally) {
-        localOwnershipUntilRef.current = Date.now() + 8000;
+        localOwnershipUntilRef.current = Date.now() + 20000;
+        localOwnershipPinnedRef.current = true;
         remoteOwnershipTargetRef.current = null;
         remoteOwnershipUntilRef.current = 0;
       } else {
         localOwnershipUntilRef.current = 0;
+        localOwnershipPinnedRef.current = false;
         remoteOwnershipTargetRef.current = targetDeviceId;
         remoteOwnershipUntilRef.current = Date.now() + 15000;
       }
@@ -702,7 +720,8 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     async (playback?: ClaimDevicePlaybackPayload) => {
       if (!deviceId || !isSyncEnabled) return;
       const previousOwner = activeDeviceIdRef.current;
-      localOwnershipUntilRef.current = Date.now() + 8000;
+      localOwnershipUntilRef.current = Date.now() + 20000;
+      localOwnershipPinnedRef.current = true;
       remoteOwnershipTargetRef.current = null;
       remoteOwnershipUntilRef.current = 0;
       activeDeviceIdRef.current = deviceId;

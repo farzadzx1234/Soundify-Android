@@ -1155,7 +1155,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                     ? "Server status: Online — tap to refresh"
                     : "Server status: Offline — tap to reconnect"
               }
-              className="sf-lg-pill-glass inline-flex h-9 px-2.5 items-center gap-1.5 rounded-full text-[11px] font-bold text-slate-900 dark:text-white/95 active:scale-95 transition-all cursor-pointer select-none shrink-0"
+              className="sf-lg-pill-glass inline-flex h-10 px-2.5 items-center gap-1.5 rounded-full text-[11px] font-bold text-slate-900 dark:text-white/95 active:scale-95 transition-all cursor-pointer select-none shrink-0"
             >
               <span
                 aria-hidden="true"
@@ -1188,7 +1188,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               <Link
                 href="/library"
                 aria-label={t("offlineMode")}
-                className="sf-lg-pill-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-amber-500 shrink-0"
+                className="sf-lg-pill-glass inline-flex h-10 w-10 items-center justify-center rounded-full text-amber-500 shrink-0"
               >
                 <CloudSlashIcon size={16} weight="bold" aria-hidden="true" />
               </Link>

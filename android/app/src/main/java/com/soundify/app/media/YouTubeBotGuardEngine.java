@@ -1633,6 +1633,10 @@ public final class YouTubeBotGuardEngine {
 
             int hitIdx = -1;
             int xorKey = -1;
+            String fnName = "";
+            String fnBodyStart = "";
+            Pattern fnPat = Pattern.compile("(?:^|[;\\n,])\\s*([a-zA-Z0-9_$.]+)\\s*=\\s*function\\s*\\([^)]*\\)\\s*\\{([^}]*)$");
+
             if (iSet >= 0 && iAlr >= 0 && iYes >= 0) {
                 int d1 = iSet ^ iAlr;
                 int d2 = iAlr ^ iYes;
@@ -1645,9 +1649,26 @@ public final class YouTubeBotGuardEngine {
                     int b = firstPresentInt(xm, 4, 5, 6);
                     int c = firstPresentInt(xm, 7, 8, 9);
                     if (a >= 0 && b >= 0 && c >= 0 && (a ^ b) == d1 && (b ^ c) == d2) {
-                        hitIdx = xm.start();
-                        xorKey = a ^ iSet;
-                        break;
+                        int mStart = xm.start();
+                        String ctxBefore = baseJs.substring(Math.max(0, mStart - 260), mStart);
+                        if (!ctxBefore.contains("new ") || (!ctxBefore.contains(",!0)") && !ctxBefore.contains(",true)"))) {
+                            continue;
+                        }
+                        String before = baseJs.substring(Math.max(0, mStart - 500), mStart);
+                        Matcher fm = fnPat.matcher(before);
+                        String candFn = "";
+                        String candBody = "";
+                        while (fm.find()) {
+                            candFn = fm.group(1);
+                            candBody = fm.group(2);
+                        }
+                        if (!candFn.isEmpty()) {
+                            hitIdx = mStart;
+                            xorKey = a ^ iSet;
+                            fnName = candFn;
+                            fnBodyStart = candBody;
+                            break;
+                        }
                     }
                 }
             }
@@ -1655,27 +1676,29 @@ public final class YouTubeBotGuardEngine {
             if (hitIdx < 0) {
                 Matcher plainM = Pattern.compile("\\.set\\(\\s*[\"']alr[\"']\\s*,\\s*[\"']yes[\"']\\s*\\)").matcher(baseJs);
                 while (plainM.find()) {
-                    int start = Math.max(0, plainM.start() - 250);
-                    String ctxSlice = baseJs.substring(start, plainM.start());
-                    if (ctxSlice.contains("new ") && ctxSlice.contains("!0")) {
-                        hitIdx = plainM.start();
+                    int mStart = plainM.start();
+                    String ctxSlice = baseJs.substring(Math.max(0, mStart - 260), mStart);
+                    if (!ctxSlice.contains("new ") || (!ctxSlice.contains(",!0)") && !ctxSlice.contains(",true)") && !ctxSlice.contains("!0"))) {
+                        continue;
+                    }
+                    String before = baseJs.substring(Math.max(0, mStart - 500), mStart);
+                    Matcher fm = fnPat.matcher(before);
+                    String candFn = "";
+                    String candBody = "";
+                    while (fm.find()) {
+                        candFn = fm.group(1);
+                        candBody = fm.group(2);
+                    }
+                    if (!candFn.isEmpty()) {
+                        hitIdx = mStart;
                         xorKey = -1;
+                        fnName = candFn;
+                        fnBodyStart = candBody;
                         break;
                     }
                 }
             }
-            if (hitIdx < 0) return null;
-
-            String before = baseJs.substring(Math.max(0, hitIdx - 500), hitIdx);
-            Pattern fnPat = Pattern.compile("(?:^|[;\\n,])\\s*([a-zA-Z0-9_$.]+)\\s*=\\s*function\\s*\\([^)]*\\)\\s*\\{([^}]*)$");
-            Matcher fm = fnPat.matcher(before);
-            String fnName = "";
-            String fnBodyStart = "";
-            while (fm.find()) {
-                fnName = fm.group(1);
-                fnBodyStart = fm.group(2);
-            }
-            if (fnName.isEmpty()) return null;
+            if (hitIdx < 0 || fnName.isEmpty()) return null;
 
             String slotInit = "";
             if (xorKey >= 0) {
@@ -1715,6 +1738,7 @@ public final class YouTubeBotGuardEngine {
                     + "for(var i=0;i<ks.length;i++){var k=ks[i];if(k!==\"constructor\"&&k!==\"set\"&&k!==\"get\"&&k!==\"clone\"&&typeof u[k]===\"function\"){u[k]();break;}}"
                     + "return JSON.stringify({n:u.get(\"n\")||null,sig:u.get(\"s\")?decodeURIComponent(u.get(\"s\")):null});"
                     + "};";
+            Log.w("SoundifyYT", "PlayerJsSolver matched fn=" + fnName + " key=" + xorKey + " idx=" + hitIdx);
             return baseJs.substring(0, lastClose) + exportCode + baseJs.substring(lastClose);
         }
 

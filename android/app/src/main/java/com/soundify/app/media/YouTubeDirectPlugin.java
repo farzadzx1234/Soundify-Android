@@ -247,6 +247,7 @@ public class YouTubeDirectPlugin extends Plugin {
     private static volatile String cachedVisitorData = null;
     private static volatile long visitorDataFetchedAtMs = 0L;
     private static volatile long ytAnonBotBlockedUntilMs = 0L;
+    private static volatile long webAdaptive403UntilMs = 0L;
     private static volatile boolean stealthAttemptedSinceBlock = false;
 
     private static volatile String cachedScClientId = null;
@@ -1232,6 +1233,10 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static List<JSONObject> collectOrderedAudioCandidates(JSONObject streamingData) {
+        return collectOrderedAudioCandidates(streamingData, false);
+    }
+
+    private static List<JSONObject> collectOrderedAudioCandidates(JSONObject streamingData, boolean preferMuxedFirst) {
         List<JSONObject> candidates = new ArrayList<>();
         if (streamingData == null) return candidates;
 
@@ -1261,8 +1266,6 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
         }
-        if (bestMp4 != null) candidates.add(bestMp4);
-        if (bestWebm != null) candidates.add(bestWebm);
 
         JSONObject bestMuxed = null;
         int bestMuxedScore = -1;
@@ -1278,7 +1281,16 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
         }
-        if (bestMuxed != null) candidates.add(bestMuxed);
+
+        if (preferMuxedFirst && bestMuxed != null) {
+            candidates.add(bestMuxed);
+            if (bestMp4 != null) candidates.add(bestMp4);
+            if (bestWebm != null) candidates.add(bestWebm);
+        } else {
+            if (bestMp4 != null) candidates.add(bestMp4);
+            if (bestWebm != null) candidates.add(bestWebm);
+            if (bestMuxed != null) candidates.add(bestMuxed);
+        }
         return candidates;
     }
 
@@ -1531,14 +1543,26 @@ public class YouTubeDirectPlugin extends Plugin {
             }
 
             JSONObject streamingData = json.optJSONObject("streamingData");
-            List<JSONObject> candidates = collectOrderedAudioCandidates(streamingData);
+            boolean isWebClient = isWebClientProfile(profile.clientName);
+            List<JSONObject> candidates = collectOrderedAudioCandidates(
+                streamingData,
+                isWebClient && System.currentTimeMillis() < webAdaptive403UntilMs
+            );
             String streamUrl = "";
             String mimeType = "audio/mp4";
             int bitrate = 128000;
             long contentLength = 0L;
             long approxDurationMs = 0L;
+            boolean adaptiveAudioFailedInProfile = false;
 
             for (JSONObject cand : candidates) {
+                String rawMime = cand.optString("mimeType", "audio/mp4");
+                String candMime = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
+                int candItag = cand.optInt("itag", 0);
+                boolean isMuxedProgressive = !candMime.toLowerCase(Locale.ROOT).startsWith("audio/") && (candItag == 18 || candItag == 22 || candMime.toLowerCase(Locale.ROOT).startsWith("video/"));
+                if (adaptiveAudioFailedInProfile && isWebClient && !isMuxedProgressive) {
+                    continue;
+                }
                 String rawUrl = cand.optString("url", "").trim();
                 String sigCipher = cand.optString("signatureCipher", cand.optString("cipher", "")).trim();
                 String candidateUrl = (!sigCipher.isEmpty() || rawUrl.contains("n="))
@@ -1547,8 +1571,6 @@ public class YouTubeDirectPlugin extends Plugin {
                 if (candidateUrl == null || candidateUrl.isEmpty() || !candidateUrl.startsWith("http")) {
                     continue;
                 }
-                String rawMime = cand.optString("mimeType", "audio/mp4");
-                String candMime = rawMime.contains(";") ? rawMime.substring(0, rawMime.indexOf(";")).trim() : rawMime.trim();
                 int candBitrate = cand.optInt("bitrate", 128000);
                 long candApproxDur = cand.optLong("approxDurationMs", 0L);
                 long candCl = 0L;
@@ -1556,8 +1578,6 @@ public class YouTubeDirectPlugin extends Plugin {
                     candCl = Long.parseLong(cand.optString("contentLength", "0"));
                 } catch (NumberFormatException ignored) {}
 
-                int candItag = cand.optInt("itag", 0);
-                boolean isMuxedProgressive = !candMime.toLowerCase(Locale.ROOT).startsWith("audio/") && (candItag == 18 || candItag == 22 || candMime.toLowerCase(Locale.ROOT).startsWith("video/"));
                 if (profile.usePoToken && !isMuxedProgressive && candidateUrl.contains("googlevideo.com") && !candidateUrl.contains("pot=")) {
                     String sessionGvsPot = (visitorData != null && !visitorData.isEmpty())
                         ? YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData)
@@ -1579,6 +1599,12 @@ public class YouTubeDirectPlugin extends Plugin {
                     approxDurationMs = candApproxDur;
                     Log.w("SoundifyYT", "profile=" + profile.clientName + " SUCCESS itag=" + candItag + " mime=" + mimeType + " skipProbe=" + skipProducerProbe);
                     break;
+                }
+                if (!isMuxedProgressive) {
+                    adaptiveAudioFailedInProfile = true;
+                    if (isWebClient) {
+                        webAdaptive403UntilMs = System.currentTimeMillis() + 15L * 60L * 1000L;
+                    }
                 }
                 streamUrl = "";
                 Log.w("SoundifyYT", "profile=" + profile.clientName + " CAND_PROBE_FAILED itag=" + candItag + " mime=" + candMime);
@@ -2063,7 +2089,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
                 try {
-                    long authDeadline = System.currentTimeMillis() + 2800L;
+                    long authDeadline = System.currentTimeMillis() + 5500L;
                     for (int i = 0; i < authFutures.size(); i++) {
                         long rem = Math.max(120L, authDeadline - System.currentTimeMillis());
                         Future<CachedStream> fin = authEcs.poll(rem, TimeUnit.MILLISECONDS);
@@ -4562,6 +4588,7 @@ public class YouTubeDirectPlugin extends Plugin {
                                 CookieManager.getInstance().flush();
                             } catch (Throwable ignored) {}
                             ytAnonBotBlockedUntilMs = 0L;
+                            webAdaptive403UntilMs = 0L;
                             stealthAttemptedSinceBlock = false;
                             STREAM_CACHE.clear();
                             PROGRESSIVE_CACHE.clear();
@@ -4599,6 +4626,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         boolean signedIn = hasSignedInYouTubeCookie();
                         if (signedIn) {
                             ytAnonBotBlockedUntilMs = 0L;
+                            webAdaptive403UntilMs = 0L;
                             stealthAttemptedSinceBlock = false;
                             STREAM_CACHE.clear();
                             PROGRESSIVE_CACHE.clear();

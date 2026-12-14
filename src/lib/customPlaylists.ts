@@ -47,6 +47,7 @@ function notifyChange(): void {
 export function isCorruptedOrBlobCover(trackId: string, coverUrl?: string): boolean {
   if (!coverUrl || !coverUrl.trim()) return true;
   if (coverUrl.startsWith("blob:")) return true;
+  if (coverUrl.startsWith("data:")) return true;
   if (trackId !== "track-01" && coverUrl === "/covers/track-01.jpg") return true;
   return false;
 }
@@ -55,12 +56,12 @@ export function sanitizeStoredCoverUrl(track: Track): string {
   if (!isCorruptedOrBlobCover(track.id, track.coverUrl)) {
     return track.coverUrl;
   }
-  if (isDeviceLocalOnlyTrack(track)) {
-    return "/images/logo-icon.png";
-  }
   const ytId = extractYouTubeIdClient(track.pageUrl || track.id);
   if (ytId) {
     return `/api/stream/external-cover?url=${encodeURIComponent(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`)}&id=${encodeURIComponent(track.id)}`;
+  }
+  if (isDeviceLocalOnlyTrack(track)) {
+    return "/images/logo-icon.png";
   }
   if (track.id && !track.id.startsWith("ext-")) {
     return `/api/tracks/${track.id}/cover`;
@@ -200,8 +201,22 @@ function scheduleCustomPlaylistsMirror(serialized: string, list: CustomPlaylistR
   }, 450);
 }
 
-function writeCustomPlaylists(list: CustomPlaylistRecord[]): void {
-  if (typeof window === "undefined") return;
+function compactPlaylistsForQuota(list: CustomPlaylistRecord[]): CustomPlaylistRecord[] {
+  return list.map((pl) => ({
+    ...pl,
+    tracks: pl.tracks.map((tr) => ({
+      ...tr,
+      waveform: [],
+      coverUrl:
+        tr.coverUrl && !tr.coverUrl.startsWith("data:") && !tr.coverUrl.startsWith("blob:") && tr.coverUrl.length <= 512
+          ? tr.coverUrl
+          : sanitizeStoredCoverUrl({ ...tr, coverUrl: "" }),
+    })),
+  }));
+}
+
+function writeCustomPlaylists(list: CustomPlaylistRecord[]): boolean {
+  if (typeof window === "undefined") return false;
   try {
     const serialized = JSON.stringify(list);
     window.localStorage.setItem(CUSTOM_PLAYLISTS_KEY, serialized);
@@ -209,8 +224,22 @@ function writeCustomPlaylists(list: CustomPlaylistRecord[]): void {
     cachedParsedList = list;
     window.dispatchEvent(new Event(CUSTOM_PLAYLISTS_EVENT));
     scheduleCustomPlaylistsMirror(serialized, list);
+    return true;
   } catch {
-    notifyChange();
+    // QuotaExceededError recovery: strip any oversized data URIs / waveforms and retry once
+    try {
+      const compacted = compactPlaylistsForQuota(list);
+      const serialized = JSON.stringify(compacted);
+      window.localStorage.setItem(CUSTOM_PLAYLISTS_KEY, serialized);
+      cachedRawJson = serialized;
+      cachedParsedList = compacted;
+      window.dispatchEvent(new Event(CUSTOM_PLAYLISTS_EVENT));
+      scheduleCustomPlaylistsMirror(serialized, compacted);
+      return true;
+    } catch {
+      notifyChange();
+      return false;
+    }
   }
 }
 
@@ -451,10 +480,10 @@ export function isTrackInCustomPlaylist(
 export function addTrackToCustomPlaylist(
   playlistId: string,
   track: Track,
-): { added: boolean; playlist: CustomPlaylistRecord | null } {
+): { added: boolean; saved: boolean; alreadyExists?: boolean; playlist: CustomPlaylistRecord | null } {
   const current = readCustomPlaylists();
   const idx = current.findIndex((p) => p.id === playlistId);
-  if (idx === -1) return { added: false, playlist: null };
+  if (idx === -1) return { added: false, saved: false, playlist: null };
 
   const existing = current[idx];
   const existingTrackIdx = existing.tracks.findIndex((t) => areTracksSameIdentity(t, track));
@@ -473,10 +502,10 @@ export function addTrackToCustomPlaylist(
       };
       const nextList = [...current];
       nextList[idx] = { ...existing, updatedAt: new Date().toISOString(), tracks: nextTracks };
-      writeCustomPlaylists(nextList);
-      return { added: false, playlist: nextList[idx] };
+      const saved = writeCustomPlaylists(nextList);
+      return { added: false, saved, alreadyExists: true, playlist: nextList[idx] };
     }
-    return { added: false, playlist: existing };
+    return { added: false, saved: true, alreadyExists: true, playlist: existing };
   }
 
   const updated: CustomPlaylistRecord = {
@@ -487,13 +516,16 @@ export function addTrackToCustomPlaylist(
 
   const nextList = [...current];
   nextList[idx] = updated;
-  writeCustomPlaylists(nextList);
+  const saved = writeCustomPlaylists(nextList);
+  if (!saved) {
+    return { added: false, saved: false, playlist: existing };
+  }
 
   // Best-effort cloud sync if playlist & track are remote catalog IDs
   if (!playlistId.startsWith("cpl-") && !track.id.startsWith("ext-") && !isDeviceLocalOnlyTrack(track)) {
     void api.addTrackToPlaylist(playlistId, track.id).catch(() => {});
   }
-  return { added: true, playlist: updated };
+  return { added: true, saved: true, playlist: updated };
 }
 
 /**

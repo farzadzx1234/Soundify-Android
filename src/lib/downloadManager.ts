@@ -35,7 +35,6 @@ import {
   downloadTrackAudioDirectNative,
   exportTrackToDeviceStorage,
   getExportFileName,
-  getLocalDeviceCoverDataUrl,
   listDeviceSoundifyAudioFiles,
   saveLocalDeviceCover,
   unmarkTrackAsExported,
@@ -75,7 +74,6 @@ import {
   getAllDownloadedTrackMeta,
   getAllDownloadedTrackSummaries,
   getDownloadedTrack,
-  getDownloadedCoverBlobUrl,
   getStorageBudgetInfo,
   isTrackDownloaded,
   registerEvictionListener,
@@ -2519,46 +2517,33 @@ export function useDownloadedTracks() {
       }
 
       const combined = [...all, ...deviceOnlyRecords];
-      const enriched = await Promise.all(
-        combined.map(async (rec) => {
-          if (rec.coverBlob) {
-            const coverUrl = await getDownloadedCoverBlobUrl(rec.trackId);
-            if (coverUrl) {
-              return {
-                ...rec,
-                track: {
-                  ...rec.track,
-                  coverUrl,
-                },
-              };
-            }
-          }
-          const localDeviceAudioUri = resolveLocalDeviceAudioUri(rec.track);
-          const localDataCover = await getLocalDeviceCoverDataUrl({
-            trackId: rec.trackId,
-            audioUri: localDeviceAudioUri || undefined,
-          }).catch(() => null);
-          if (localDataCover) {
+      // Avoid eager JNI/Base64 cover decoding across hundreds of tracks at once:
+      // OptimizedTrackImage resolves IndexedDB blob & native device covers lazily ONLY for visible rows.
+      const enriched = combined.map((rec) => {
+        const rawCover = rec.track.coverUrl || "";
+        if (rawCover && !rawCover.startsWith("blob:") && !rawCover.startsWith("data:")) {
+          const resolved = resolveMediaUrl(rawCover);
+          if (resolved !== rawCover) {
             return {
               ...rec,
               track: {
                 ...rec.track,
-                coverUrl: localDataCover,
+                coverUrl: resolved,
               },
             };
           }
-          if (rec.track.coverUrl && !rec.track.coverUrl.startsWith("blob:")) {
-            return {
-              ...rec,
-              track: {
-                ...rec.track,
-                coverUrl: resolveMediaUrl(rec.track.coverUrl),
-              },
-            };
-          }
-          return rec;
-        }),
-      );
+        }
+        if (rawCover.startsWith("data:") || rawCover.startsWith("blob:")) {
+          return {
+            ...rec,
+            track: {
+              ...rec.track,
+              coverUrl: "",
+            },
+          };
+        }
+        return rec;
+      });
       setTracks(enriched);
 
       // Keep canonical download index in sync (ID, pageUrl, device Music/Soundify files, and artist+title fingerprints)

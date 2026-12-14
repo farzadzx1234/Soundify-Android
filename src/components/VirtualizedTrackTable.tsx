@@ -57,6 +57,8 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
     if (tracks.length <= threshold || typeof window === "undefined") return;
 
     let rafId: number | null = null;
+    let lastReportedTop = -1;
+    const minDelta = Math.max(24, Math.floor(rowHeight * 0.5));
     const onScroll = () => {
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
@@ -64,7 +66,10 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
         if (!containerRef.current) return;
         const rect = containerRef.current.getBoundingClientRect();
         const topOffset = Math.max(0, -rect.top);
-        setScrollTop(topOffset);
+        if (lastReportedTop < 0 || Math.abs(topOffset - lastReportedTop) >= minDelta) {
+          lastReportedTop = topOffset;
+          setScrollTop(topOffset);
+        }
       });
     };
 
@@ -75,7 +80,7 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
       window.removeEventListener("scroll", onScroll);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [tracks.length, threshold]);
+  }, [tracks.length, threshold, rowHeight]);
 
   const renderRow = (tr: Track, index: number) => {
     const active = currentTrack
@@ -200,16 +205,20 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
   const endIdx = Math.min(tracks.length, startIdx + visibleCount);
 
   const visibleTracks = tracks.slice(startIdx, endIdx);
-  const topSpacer = Math.min(totalHeight, startIdx * rowHeight);
-  const bottomSpacer = Math.max(0, (tracks.length - endIdx) * rowHeight);
+  const offsetY = Math.min(totalHeight, startIdx * rowHeight);
 
   return (
-    <div ref={containerRef} className="relative w-full" style={{ minHeight: totalHeight }}>
-      {topSpacer > 0 && <div style={{ height: topSpacer }} aria-hidden="true" />}
-      <div className="space-y-1">
+    <div
+      ref={containerRef}
+      className="relative w-full overflow-hidden"
+      style={{ height: totalHeight, contain: "layout style" }}
+    >
+      <div
+        className="absolute inset-x-0 top-0 space-y-1 will-change-transform"
+        style={{ transform: `translate3d(0, ${offsetY}px, 0)` }}
+      >
         {visibleTracks.map((tr, i) => renderRow(tr, startIdx + i))}
       </div>
-      {bottomSpacer > 0 && <div style={{ height: bottomSpacer }} aria-hidden="true" />}
     </div>
   );
 });

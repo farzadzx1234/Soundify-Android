@@ -63,7 +63,7 @@ export function PlaylistPickerSheet() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAccent, setSelectedAccent] = useState(PLAYLIST_ACCENTS[0]);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [cloudPlaylists, setCloudPlaylists] = useState<Playlist[]>([]);
+  const [ownedCloudPlaylists, setOwnedCloudPlaylists] = useState<Playlist[]>([]);
   const [cloudMemberIds, setCloudMemberIds] = useState<Set<string>>(new Set());
 
   // Automatically restore & sync user custom playlists across reinstalls on mount / auth change
@@ -78,30 +78,30 @@ export function PlaylistPickerSheet() {
       .getPlaylists(true)
       .then((res) => {
         if (!active) return;
-        const owned = (res.playlists || []).filter(
-          (pl) => !customPlaylists.some((cp) => cp.cloudPlaylistId === pl.id),
-        );
-        setCloudPlaylists(owned);
+        setOwnedCloudPlaylists(res.playlists || []);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [targetTrack, user, customPlaylists]);
+  }, [targetTrack, user]);
+
+  const cloudPlaylists = useMemo(
+    () =>
+      ownedCloudPlaylists.filter(
+        (pl) => !customPlaylists.some((cp) => cp.cloudPlaylistId === pl.id),
+      ),
+    [ownedCloudPlaylists, customPlaylists],
+  );
 
   const handleToggleCloudPlaylist = async (pl: Playlist) => {
     if (!targetTrack) return;
     void triggerHapticFeedback("selection");
     const isAdded = cloudMemberIds.has(pl.id);
     if (!isAdded && isDeviceLocalOnlyTrack(targetTrack)) {
-      try {
-        const res = await api.getPlaylist(pl.id).catch(() => null);
-        adoptCloudPlaylistWithTrack(pl, res?.tracks || [], targetTrack);
-        setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
-      } catch {
-        adoptCloudPlaylistWithTrack(pl, [], targetTrack);
-        setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
-      }
+      const res = await api.getPlaylist(pl.id).catch(() => null);
+      adoptCloudPlaylistWithTrack(pl, res?.tracks || [], targetTrack);
+      setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
       return;
     }
     try {
@@ -119,7 +119,14 @@ export function PlaylistPickerSheet() {
         setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
       }
     } catch {
-      setFeedback(t("actionFailed"));
+      if (!isAdded) {
+        // Offline or non-indexed downloaded track fallback: adopt cloud playlist locally so adding never silently fails
+        const res = await api.getPlaylist(pl.id).catch(() => null);
+        adoptCloudPlaylistWithTrack(pl, res?.tracks || [], targetTrack);
+        setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
+      } else {
+        setFeedback(t("actionFailed"));
+      }
     }
   };
 
@@ -191,8 +198,14 @@ export function PlaylistPickerSheet() {
       removeTrackFromCustomPlaylist(playlistId, targetTrack);
       setFeedback(pickText(`Removed from "${playlistTitle}"`, `از «${playlistTitle}» حذف شد`));
     } else {
-      addTrackToCustomPlaylist(playlistId, targetTrack);
-      setFeedback(pickText(`Added to "${playlistTitle}"`, `به «${playlistTitle}» اضافه شد`));
+      const res = addTrackToCustomPlaylist(playlistId, targetTrack);
+      if (!res.saved) {
+        setFeedback(pickText("Storage full — could not save playlist", "فضای ذخیره پر است — امکان ذخیره در پلی‌لیست نبود"));
+      } else if (res.alreadyExists) {
+        setFeedback(pickText(`Already in "${playlistTitle}"`, `این آهنگ از قبل در «${playlistTitle}» موجود است`));
+      } else {
+        setFeedback(pickText(`Added to "${playlistTitle}"`, `به «${playlistTitle}» اضافه شد`));
+      }
     }
   };
 

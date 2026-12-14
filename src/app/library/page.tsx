@@ -48,7 +48,6 @@ import {
   createCustomPlaylist,
   customRecordToPlaylist,
   deleteCustomPlaylist,
-  isTrackInCustomPlaylist,
   savePersonalizedMixAsCustomPlaylist,
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
@@ -58,6 +57,7 @@ import { Button, Glass, Input } from "@/components/GlassControls";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
+import { VirtualizedRowList } from "@/components/VirtualizedRowList";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { ExternalPlaylistImporter } from "@/components/ExternalPlaylistImporter";
 import type { Playlist, Track } from "@/lib/types";
@@ -100,6 +100,15 @@ export default function LibraryPage() {
   const [historyTracks, setHistoryTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const customPlaylists = useCustomPlaylists();
+  const customPlaylistTrackIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const pl of customPlaylists) {
+      for (const tr of pl.tracks) {
+        if (tr?.id) ids.add(tr.id);
+      }
+    }
+    return ids;
+  }, [customPlaylists]);
   const [newPlaylistTitle, setNewPlaylistTitle] = useState("");
   const [newPlaylistDesc, setNewPlaylistDesc] = useState("");
   const [newPlaylistCoverBadge, setNewPlaylistCoverBadge] = useState("");
@@ -126,7 +135,6 @@ export default function LibraryPage() {
   const [localLoading, setLocalLoading] = useState(false);
   const [localPermissionDenied, setLocalPermissionDenied] = useState(false);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
-  const [localVisibleCount, setLocalVisibleCount] = useState(40);
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadLocalDeviceTracks = React.useCallback(async () => {
@@ -981,9 +989,16 @@ export default function LibraryPage() {
                 <p className="text-sm font-semibold">{t("noOfflineMatch")}</p>
               </Glass>
             ) : selectMode ? (
-              /* Multi-select Batch Management Table / List */
-              <div className="rounded-2xl sf-content-card border border-black/[0.06] dark:border-white/[0.08] shadow-sm divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
-                {filteredDownloadedTracks.map((record) => {
+              /* Multi-select Batch Management Table / List (Bidirectional Windowed) */
+              <VirtualizedRowList
+                items={filteredDownloadedTracks}
+                rowHeight={68}
+                overscan={4}
+                threshold={16}
+                className="rounded-2xl sf-content-card border border-black/[0.06] dark:border-white/[0.08] shadow-sm"
+                innerClassName="divide-y divide-black/[0.04] dark:divide-white/[0.05]"
+                getKey={(record) => record.trackId}
+                renderItem={(record) => {
                   const isChecked = selectedTrackIds.has(record.trackId);
                   const trackTitle = pickText(record.track.title, record.track.titleFa);
                   const artistTitle = pickText(record.track.artistName, record.track.artistNameFa);
@@ -992,9 +1007,8 @@ export default function LibraryPage() {
 
                   return (
                     <div
-                      key={record.trackId}
                       onClick={() => handleToggleSelectTrack(record.trackId)}
-                      className={`flex items-center justify-between gap-3 p-3 sm:px-4 cursor-pointer transition-colors ${
+                      className={`h-[68px] flex items-center justify-between gap-3 px-3 sm:px-4 cursor-pointer transition-colors ${
                         isChecked
                           ? "bg-emerald-500/10 dark:bg-emerald-500/12"
                           : "hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
@@ -1024,6 +1038,7 @@ export default function LibraryPage() {
                             trackTitle={record.track.title}
                             artistName={record.track.artistName}
                             pageUrl={record.track.pageUrl}
+                            audioUri={record.track.audioUrl}
                             accentColor={record.track.accentColor}
                             alt={trackTitle}
                             className="h-full w-full object-cover"
@@ -1061,23 +1076,30 @@ export default function LibraryPage() {
                       </div>
                     </div>
                   );
-                })}
-              </div>
+                }}
+              />
             ) : downloadViewMode === "list" ? (
-              /* Apple Music / Spotify Sleek Scannable Row List */
-              <div className="rounded-[24px] sf-content-card border border-black/[0.06] dark:border-white/[0.09] shadow-sm divide-y divide-black/[0.04] dark:divide-white/[0.06] overflow-hidden">
-                {filteredDownloadedTracks.map((record) => {
+              /* Apple Music / Spotify Sleek Scannable Row List (Bidirectional Viewport Windowed) */
+              <VirtualizedRowList
+                items={filteredDownloadedTracks}
+                rowHeight={72}
+                overscan={4}
+                threshold={16}
+                className="rounded-[24px] sf-content-card border border-black/[0.06] dark:border-white/[0.09] shadow-sm"
+                innerClassName="divide-y divide-black/[0.04] dark:divide-white/[0.06]"
+                getKey={(record) => record.trackId}
+                renderItem={(record) => {
                   const trackTitle = pickText(record.track.title, record.track.titleFa);
                   const artistTitle = pickText(record.track.artistName, record.track.artistNameFa);
                   const isCurrent = currentTrack?.id === record.trackId;
                   const isExported = exportedTrackIds.has(record.trackId);
                   const hasLyrics = Boolean(record.lyrics?.lines && record.lyrics.lines.length > 0);
+                  const inPlaylist = customPlaylistTrackIds.has(record.trackId);
 
                   return (
                     <div
-                      key={record.trackId}
                       onClick={() => handlePlayDownloadedTrack(record.track)}
-                      className={`sf-scroll-row sf-row-press group flex items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 sm:py-3 cursor-pointer select-none ${
+                      className={`sf-scroll-row sf-row-press group h-[72px] flex items-center justify-between gap-2.5 px-3 sm:px-4 cursor-pointer select-none ${
                         isCurrent
                           ? "bg-emerald-500/[0.09] dark:bg-emerald-500/[0.12]"
                           : "hover:bg-black/[0.025] dark:hover:bg-white/[0.035]"
@@ -1091,6 +1113,7 @@ export default function LibraryPage() {
                           trackTitle={record.track.title}
                           artistName={record.track.artistName}
                           pageUrl={record.track.pageUrl}
+                          audioUri={record.track.audioUrl}
                           accentColor={record.track.accentColor}
                           alt={trackTitle}
                           className="h-full w-full object-cover"
@@ -1175,7 +1198,11 @@ export default function LibraryPage() {
                           }}
                           aria-label={`${t("addToPlaylist")} ${trackTitle}`}
                           title={t("addToPlaylist")}
-                          className="sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full bg-black/[0.04] dark:bg-white/[0.06] flex items-center justify-center text-[var(--sf-text)]/80 hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
+                          className={`sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                            inPlaylist
+                              ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-emerald-500/35"
+                              : "bg-black/[0.04] dark:bg-white/[0.06] text-[var(--sf-text)]/80 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                          }`}
                         >
                           <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
                         </button>
@@ -1193,8 +1220,8 @@ export default function LibraryPage() {
                       </div>
                     </div>
                   );
-                })}
-              </div>
+                }}
+              />
             ) : (
               <div className="space-y-4">
                 <VirtualizedTrackGrid
@@ -1326,110 +1353,96 @@ export default function LibraryPage() {
                   (tr.album || "").toLowerCase().includes(q)
                 );
               });
-              const visibleLocal = filteredLocal.slice(0, localVisibleCount);
-              const remainingLocal = Math.max(0, filteredLocal.length - visibleLocal.length);
-
               return (
-                <div className="space-y-3">
-                  <div className="sf-content-card rounded-[24px] border border-black/[0.06] dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
-                    {visibleLocal.map((tr) => {
-                      const active = currentTrack?.id === tr.id;
-                      const inPlaylist = customPlaylists.some((pl) => isTrackInCustomPlaylist(pl, tr));
-                      return (
-                        <div
-                          key={tr.id}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => {
+                <VirtualizedRowList
+                  items={filteredLocal}
+                  rowHeight={68}
+                  overscan={4}
+                  threshold={16}
+                  className="sf-content-card rounded-[24px] border border-black/[0.06] dark:border-white/[0.08]"
+                  innerClassName="divide-y divide-black/[0.04] dark:divide-white/[0.05]"
+                  getKey={(tr) => tr.id}
+                  renderItem={(tr) => {
+                    const active = currentTrack?.id === tr.id;
+                    const inPlaylist = customPlaylistTrackIds.has(tr.id);
+                    return (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          if (active) {
+                            togglePlay();
+                          } else {
+                            void playTrack(tr, filteredLocal);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
                             if (active) {
                               togglePlay();
                             } else {
                               void playTrack(tr, filteredLocal);
                             }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.target !== e.currentTarget) return;
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              if (active) {
-                                togglePlay();
-                              } else {
-                                void playTrack(tr, filteredLocal);
-                              }
-                            }
-                          }}
-                          className="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer min-h-[60px]"
-                        >
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <div className="h-11 w-11 rounded-xl overflow-hidden bg-black/[0.08] dark:bg-white/[0.08] shrink-0">
-                              <OptimizedTrackImage
-                                src={tr.coverUrl}
-                                alt={tr.title}
-                                trackId={tr.id}
-                                trackTitle={tr.title}
-                                artistName={tr.artistName}
-                                audioUri={tr.audioUrl}
-                                className="h-full w-full object-cover"
-                              />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className={`text-sm font-bold truncate ${active ? "text-emerald-500" : "text-[var(--sf-text)]"}`}>
-                                {tr.title}
-                              </p>
-                              <p className="text-xs text-[var(--sf-muted)] truncate">
-                                {tr.artistName}
-                                {tr.album ? ` • ${tr.album}` : ""}
-                              </p>
-                            </div>
+                          }
+                        }}
+                        className="w-full h-[68px] flex items-center justify-between gap-3 px-3.5 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="h-11 w-11 rounded-xl overflow-hidden bg-black/[0.08] dark:bg-white/[0.08] shrink-0">
+                            <OptimizedTrackImage
+                              src={tr.coverUrl}
+                              alt={tr.title}
+                              trackId={tr.id}
+                              trackTitle={tr.title}
+                              artistName={tr.artistName}
+                              audioUri={tr.audioUrl}
+                              className="h-full w-full object-cover"
+                            />
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-xs tabular-nums text-[var(--sf-muted)]" dir="ltr">
-                              {formatDuration(tr.durationSec)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openPlaylistPicker(tr);
-                              }}
-                              aria-label={`${t("addToPlaylist")} ${tr.title}`}
-                              title={t("addToPlaylist")}
-                              className={`sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                                inPlaylist
-                                  ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-emerald-500/35"
-                                  : "bg-black/[0.04] dark:bg-white/[0.06] text-[var(--sf-text)]/80 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
-                              }`}
-                            >
-                              <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
-                            </button>
-                            <span className="h-9 w-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center text-[var(--sf-text)]">
-                              {active && isBuffering ? (
-                                <CircleNotchIcon size={16} className="animate-spin" />
-                              ) : (
-                                <PlayIcon size={15} weight="fill" />
-                              )}
-                            </span>
+                          <div className="min-w-0 flex-1">
+                            <p className={`text-sm font-bold truncate ${active ? "text-emerald-500" : "text-[var(--sf-text)]"}`}>
+                              {tr.title}
+                            </p>
+                            <p className="text-xs text-[var(--sf-muted)] truncate">
+                              {tr.artistName}
+                              {tr.album ? ` • ${tr.album}` : ""}
+                            </p>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
-
-                  {remainingLocal > 0 && (
-                    <div className="flex justify-center pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setLocalVisibleCount((prev) => prev + 40)}
-                        className="sf-lg-pill-glass inline-flex min-h-[42px] items-center justify-center gap-2 rounded-full px-5 py-2 text-xs font-bold text-slate-900 dark:text-white cursor-pointer"
-                      >
-                        {pickText(
-                          `Show More (${formatNum(remainingLocal)} remaining)`,
-                          `نمایش بیشتر (${formatNum(remainingLocal)} آهنگ دیگر)`,
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs tabular-nums text-[var(--sf-muted)]" dir="ltr">
+                            {formatDuration(tr.durationSec)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openPlaylistPicker(tr);
+                            }}
+                            aria-label={`${t("addToPlaylist")} ${tr.title}`}
+                            title={t("addToPlaylist")}
+                            className={`sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                              inPlaylist
+                                ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-emerald-500/35"
+                                : "bg-black/[0.04] dark:bg-white/[0.06] text-[var(--sf-text)]/80 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                            }`}
+                          >
+                            <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
+                          </button>
+                          <span className="h-9 w-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center text-[var(--sf-text)]">
+                            {active && isBuffering ? (
+                              <CircleNotchIcon size={16} className="animate-spin" />
+                            ) : (
+                              <PlayIcon size={15} weight="fill" />
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }}
+                />
               );
             })()}
           </div>

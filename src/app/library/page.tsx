@@ -48,6 +48,7 @@ import {
   createCustomPlaylist,
   customRecordToPlaylist,
   deleteCustomPlaylist,
+  isTrackInCustomPlaylist,
   savePersonalizedMixAsCustomPlaylist,
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
@@ -1333,15 +1334,28 @@ export default function LibraryPage() {
                   <div className="sf-content-card rounded-[24px] border border-black/[0.06] dark:border-white/[0.08] divide-y divide-black/[0.04] dark:divide-white/[0.05] overflow-hidden">
                     {visibleLocal.map((tr) => {
                       const active = currentTrack?.id === tr.id;
+                      const inPlaylist = customPlaylists.some((pl) => isTrackInCustomPlaylist(pl, tr));
                       return (
-                        <button
+                        <div
                           key={tr.id}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             if (active) {
                               togglePlay();
                             } else {
                               void playTrack(tr, filteredLocal);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              if (active) {
+                                togglePlay();
+                              } else {
+                                void playTrack(tr, filteredLocal);
+                              }
                             }
                           }}
                           className="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.05] transition-colors cursor-pointer min-h-[60px]"
@@ -1351,6 +1365,10 @@ export default function LibraryPage() {
                               <OptimizedTrackImage
                                 src={tr.coverUrl}
                                 alt={tr.title}
+                                trackId={tr.id}
+                                trackTitle={tr.title}
+                                artistName={tr.artistName}
+                                audioUri={tr.audioUrl}
                                 className="h-full w-full object-cover"
                               />
                             </div>
@@ -1364,10 +1382,26 @@ export default function LibraryPage() {
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="flex items-center gap-2 shrink-0">
                             <span className="text-xs tabular-nums text-[var(--sf-muted)]" dir="ltr">
                               {formatDuration(tr.durationSec)}
                             </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openPlaylistPicker(tr);
+                              }}
+                              aria-label={`${t("addToPlaylist")} ${tr.title}`}
+                              title={t("addToPlaylist")}
+                              className={`sf-press h-9 w-9 min-h-[36px] min-w-[36px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                                inPlaylist
+                                  ? "bg-emerald-500/15 text-emerald-500 ring-1 ring-emerald-500/35"
+                                  : "bg-black/[0.04] dark:bg-white/[0.06] text-[var(--sf-text)]/80 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                              }`}
+                            >
+                              <ListPlusIcon size={17} weight="bold" aria-hidden="true" />
+                            </button>
                             <span className="h-9 w-9 rounded-full bg-black/[0.06] dark:bg-white/[0.1] flex items-center justify-center text-[var(--sf-text)]">
                               {active && isBuffering ? (
                                 <CircleNotchIcon size={16} className="animate-spin" />
@@ -1376,7 +1410,7 @@ export default function LibraryPage() {
                               )}
                             </span>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>

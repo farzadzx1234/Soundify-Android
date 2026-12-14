@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from "react";
 import { api, extractYouTubeIdClient } from "./api";
 import { readNativePlaylistsBackupJson, saveNativePlaylistsBackupJson } from "./mediaExport";
-import { areTracksSameIdentity, type TrackIdentityLike } from "./trackIdentity";
+import { areTracksSameIdentity, isDeviceLocalOnlyTrack, type TrackIdentityLike } from "./trackIdentity";
 import type { Playlist, Track } from "./types";
 import type { PersonalizedMix } from "./listeningPersonalization";
 
@@ -54,6 +54,9 @@ export function isCorruptedOrBlobCover(trackId: string, coverUrl?: string): bool
 export function sanitizeStoredCoverUrl(track: Track): string {
   if (!isCorruptedOrBlobCover(track.id, track.coverUrl)) {
     return track.coverUrl;
+  }
+  if (isDeviceLocalOnlyTrack(track)) {
+    return "/images/logo-icon.png";
   }
   const ytId = extractYouTubeIdClient(track.pageUrl || track.id);
   if (ytId) {
@@ -487,10 +490,35 @@ export function addTrackToCustomPlaylist(
   writeCustomPlaylists(nextList);
 
   // Best-effort cloud sync if playlist & track are remote catalog IDs
-  if (!playlistId.startsWith("cpl-") && !track.id.startsWith("ext-")) {
+  if (!playlistId.startsWith("cpl-") && !track.id.startsWith("ext-") && !isDeviceLocalOnlyTrack(track)) {
     void api.addTrackToPlaylist(playlistId, track.id).catch(() => {});
   }
   return { added: true, playlist: updated };
+}
+
+/**
+ * Links an existing server/cloud playlist into the persistent local CustomPlaylists store
+ * so users can mix local phone songs (`device-audio-*`, `content://...`) with cloud tracks offline.
+ */
+export function adoptCloudPlaylistWithTrack(
+  cloudPlaylist: Pick<Playlist, "id" | "title" | "titleFa" | "description" | "descriptionFa" | "accentColor" | "coverBadge">,
+  existingServerTracks: Track[],
+  incomingTrack: Track,
+): CustomPlaylistRecord {
+  const existing = readCustomPlaylists().find((p) => p.cloudPlaylistId === cloudPlaylist.id);
+  if (existing) {
+    const res = addTrackToCustomPlaylist(existing.id, incomingTrack);
+    return res.playlist ?? existing;
+  }
+
+  return createCustomPlaylist({
+    title: cloudPlaylist.title || cloudPlaylist.titleFa || "Playlist",
+    description: cloudPlaylist.description || cloudPlaylist.descriptionFa || "",
+    accentColor: cloudPlaylist.accentColor || "#6366f1",
+    coverBadge: cloudPlaylist.coverBadge,
+    cloudPlaylistId: cloudPlaylist.id,
+    initialTracks: [...existingServerTracks, incomingTrack],
+  });
 }
 
 export function removeTrackFromCustomPlaylist(

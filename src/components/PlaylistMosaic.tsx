@@ -16,6 +16,7 @@ import type { Track } from "@/lib/types";
 export type PlaylistMosaicTrack = Pick<Track, "id" | "coverUrl" | "pageUrl" | "accentColor"> & {
   title?: string;
   artistName?: string;
+  audioUrl?: string;
 };
 
 interface PlaylistMosaicProps {
@@ -52,6 +53,7 @@ function MosaicTile({
   pageUrl = "",
   title = "",
   artistName = "",
+  audioUri = "",
   loadingAttr,
   className = "h-full w-full object-cover",
 }: {
@@ -60,6 +62,7 @@ function MosaicTile({
   pageUrl?: string;
   title?: string;
   artistName?: string;
+  audioUri?: string;
   loadingAttr?: "lazy";
   className?: string;
 }) {
@@ -77,9 +80,16 @@ function MosaicTile({
     ? resolveDownloadedTrackId(lookupTrack) ||
       (trackId && getTrackDownloadSnapshot(trackId).status === "downloaded" ? trackId : "")
     : "";
+  const isDeviceLocalTile = Boolean(
+    (trackId && (trackId.startsWith("device-") || trackId.startsWith("local-") || trackId.startsWith("web-local-"))) ||
+      (audioUri && (audioUri.startsWith("content://") || audioUri.startsWith("file://"))) ||
+      (src && src.startsWith("content://")),
+  );
   const offlineSync = offlineId
     ? getCachedCoverBlobUrl(offlineId) || getCachedLocalDeviceCoverDataUrl(offlineId)
-    : null;
+    : isDeviceLocalTile && trackId
+      ? getCachedLocalDeviceCoverDataUrl(trackId)
+      : null;
   const ytFallbackRaw = (() => {
     const ytId = extractYouTubeIdClient(cleanRaw || pageUrl || trackId);
     return ytId
@@ -89,7 +99,7 @@ function MosaicTile({
       : "";
   })();
 
-  const baseSrc = offlineSync || (offlineId ? "" : cleanRaw || ytFallbackRaw || MOSAIC_FALLBACK_SVG);
+  const baseSrc = offlineSync || (offlineId || isDeviceLocalTile ? "" : cleanRaw || ytFallbackRaw || MOSAIC_FALLBACK_SVG);
   const [override, setOverride] = useState<{ forBase: string; src: string } | null>(null);
   const imgSrc = override && override.forBase === baseSrc ? override.src : baseSrc;
 
@@ -99,7 +109,7 @@ function MosaicTile({
       trackId || title || artistName
         ? { id: trackId, title, artistName, pageUrl }
         : null;
-    if (!offlineSync && (offlineId || cleanRaw)) {
+    if (!offlineSync && (offlineId || isDeviceLocalTile || cleanRaw)) {
       void (async () => {
         if (offlineId) {
           const blobUrl = await getDownloadedCoverBlobUrl(offlineId).catch(() => null);
@@ -107,9 +117,11 @@ function MosaicTile({
             setOverride({ forBase: baseSrc, src: blobUrl });
             return;
           }
-          const localAudioUri = trackMeta ? resolveLocalDeviceAudioUri(trackMeta) : null;
+        }
+        if (offlineId || isDeviceLocalTile) {
+          const localAudioUri = audioUri || (trackMeta ? resolveLocalDeviceAudioUri(trackMeta) : null);
           const dataUrl = await getLocalDeviceCoverDataUrl({
-            trackId: offlineId,
+            trackId: offlineId || trackId,
             audioUri: localAudioUri || undefined,
           }).catch(() => null);
           if (active && dataUrl) {
@@ -117,17 +129,17 @@ function MosaicTile({
             return;
           }
         }
-        if (cleanRaw) {
+        if (cleanRaw && !cleanRaw.startsWith("content://")) {
           const cachedUrl = await getCachedCoverUrl(cleanRaw).catch(() => null);
           if (active && cachedUrl) {
             setOverride({ forBase: baseSrc, src: cachedUrl });
             return;
           }
         }
-        if (active && offlineId) {
+        if (active && (offlineId || isDeviceLocalTile)) {
           setOverride({
             forBase: baseSrc,
-            src: cleanRaw || ytFallbackRaw || MOSAIC_FALLBACK_SVG,
+            src: (!cleanRaw.startsWith("content://") ? cleanRaw : "") || ytFallbackRaw || MOSAIC_FALLBACK_SVG,
           });
         }
       })();
@@ -136,7 +148,7 @@ function MosaicTile({
     return () => {
       active = false;
     };
-  }, [trackId, offlineId, offlineSync, cleanRaw, baseSrc, title, artistName, pageUrl, ytFallbackRaw, downloadIndexVersion]);
+  }, [trackId, offlineId, offlineSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion]);
 
   const handleError = () => {
     const ytId = extractYouTubeIdClient(imgSrc || pageUrl || trackId);
@@ -187,7 +199,15 @@ export function PlaylistMosaic({
   reserveCornerAction = false,
 }: PlaylistMosaicProps) {
   const loadingAttr = lazy ? "lazy" : undefined;
-  const tiles: Array<{ key: string; src?: string; trackId?: string; pageUrl?: string; title?: string; artistName?: string }> = [];
+  const tiles: Array<{
+    key: string;
+    src?: string;
+    trackId?: string;
+    pageUrl?: string;
+    title?: string;
+    artistName?: string;
+    audioUri?: string;
+  }> = [];
 
   if (tracks && tracks.length > 0) {
     const seenIds = new Set<string>();
@@ -201,7 +221,14 @@ export function PlaylistMosaic({
         !(tr.id !== "track-01" && rawCover === "/covers/track-01.jpg")
           ? rawCover.trim()
           : "";
+      const isDeviceTile = Boolean(
+        tr.id.startsWith("device-") ||
+          tr.id.startsWith("local-") ||
+          tr.audioUrl?.startsWith("content://") ||
+          tr.audioUrl?.startsWith("file://"),
+      );
       const hasOfflineCover =
+        isDeviceTile ||
         Boolean(getCachedCoverBlobUrl(tr.id)) ||
         Boolean(
           resolveDownloadedTrackId({
@@ -225,6 +252,7 @@ export function PlaylistMosaic({
         pageUrl: tr.pageUrl,
         title: tr.title,
         artistName: tr.artistName,
+        audioUri: tr.audioUrl,
       });
       if (tiles.length >= 4) break;
     }
@@ -321,6 +349,7 @@ export function PlaylistMosaic({
           pageUrl={t0.pageUrl}
           title={t0.title}
           artistName={t0.artistName}
+          audioUri={t0.audioUri}
           loadingAttr={loadingAttr}
           className="h-full w-full object-cover"
         />
@@ -339,6 +368,7 @@ export function PlaylistMosaic({
             pageUrl={tile.pageUrl}
             title={tile.title}
             artistName={tile.artistName}
+            audioUri={tile.audioUri}
             loadingAttr={loadingAttr}
             className="h-full w-full object-cover"
           />
@@ -357,6 +387,7 @@ export function PlaylistMosaic({
           pageUrl={tiles[0].pageUrl}
           title={tiles[0].title}
           artistName={tiles[0].artistName}
+          audioUri={tiles[0].audioUri}
           loadingAttr={loadingAttr}
           className="row-span-2 h-full w-full object-cover"
         />
@@ -367,6 +398,7 @@ export function PlaylistMosaic({
           pageUrl={tiles[1].pageUrl}
           title={tiles[1].title}
           artistName={tiles[1].artistName}
+          audioUri={tiles[1].audioUri}
           loadingAttr={loadingAttr}
           className="h-full w-full object-cover"
         />
@@ -377,6 +409,7 @@ export function PlaylistMosaic({
           pageUrl={tiles[2].pageUrl}
           title={tiles[2].title}
           artistName={tiles[2].artistName}
+          audioUri={tiles[2].audioUri}
           loadingAttr={loadingAttr}
           className="h-full w-full object-cover"
         />
@@ -394,6 +427,7 @@ export function PlaylistMosaic({
           pageUrl={tile.pageUrl}
           title={tile.title}
           artistName={tile.artistName}
+          audioUri={tile.audioUri}
           loadingAttr={loadingAttr}
           className="h-full w-full object-cover"
         />

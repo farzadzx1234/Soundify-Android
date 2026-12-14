@@ -21,6 +21,7 @@ import { api } from "@/lib/api";
 import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import {
   addTrackToCustomPlaylist,
+  adoptCloudPlaylistWithTrack,
   createCustomPlaylist,
   importCustomPlaylistsBackupJson,
   isTrackInCustomPlaylist,
@@ -28,6 +29,7 @@ import {
   syncAndRestoreCustomPlaylists,
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
+import { isDeviceLocalOnlyTrack } from "@/lib/trackIdentity";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import type { Playlist, Track } from "@/lib/types";
 
@@ -91,6 +93,17 @@ export function PlaylistPickerSheet() {
     if (!targetTrack) return;
     void triggerHapticFeedback("selection");
     const isAdded = cloudMemberIds.has(pl.id);
+    if (!isAdded && isDeviceLocalOnlyTrack(targetTrack)) {
+      try {
+        const res = await api.getPlaylist(pl.id).catch(() => null);
+        adoptCloudPlaylistWithTrack(pl, res?.tracks || [], targetTrack);
+        setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
+      } catch {
+        adoptCloudPlaylistWithTrack(pl, [], targetTrack);
+        setFeedback(pickText(`Added to "${pl.title}"`, `به «${pl.titleFa || pl.title}» اضافه شد`));
+      }
+      return;
+    }
     try {
       if (isAdded) {
         await api.removeTrackFromPlaylist(pl.id, targetTrack.id);
@@ -270,6 +283,7 @@ export function PlaylistPickerSheet() {
                   trackId={targetTrack.id}
                   trackTitle={targetTrack.title}
                   artistName={targetTrack.artistName}
+                  audioUri={targetTrack.audioUrl}
                   className="h-full w-full object-cover"
                 />
               </div>

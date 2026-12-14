@@ -16,7 +16,7 @@ import {
 } from "@phosphor-icons/react";
 import { api, getCachedCatalogTracks, getPlaylistDetailHref, resolveMediaUrl } from "@/lib/api";
 import { prefetchCoverBatch } from "@/lib/coverCacheManager";
-import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
+import { isDeviceLocalOnlyTrack, isPlaylistContextPlaying } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -111,7 +111,9 @@ export default function PlaylistClient() {
   // Auto-heal missing/erased covers in custom playlists and pre-cache bounded playlist artwork
   useEffect(() => {
     if (!isCustomPlaylist || !customRecord || customRecord.tracks.length === 0) return;
-    const missingTracks = customRecord.tracks.filter((tr) => isCorruptedOrBlobCover(tr.id, tr.coverUrl));
+    const missingTracks = customRecord.tracks.filter(
+      (tr) => !isDeviceLocalOnlyTrack(tr) && isCorruptedOrBlobCover(tr.id, tr.coverUrl),
+    );
     if (missingTracks.length === 0) return;
 
     let active = true;
@@ -258,7 +260,7 @@ export default function PlaylistClient() {
     setActionErr("");
     if (isCustomPlaylist) {
       removeTrackFromCustomPlaylist(playlist.id, trackId);
-      if (customRecord?.cloudPlaylistId && !trackId.startsWith("ext-")) {
+      if (customRecord?.cloudPlaylistId && !trackId.startsWith("ext-") && !isDeviceLocalOnlyTrack({ id: trackId })) {
         void api.removeTrackFromPlaylist(customRecord.cloudPlaylistId, trackId).catch(() => {});
       }
       return;

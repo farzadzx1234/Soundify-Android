@@ -6,6 +6,42 @@ export type TrackIdentityLike = Partial<
   Pick<Track, "id" | "title" | "titleFa" | "artistName" | "artistNameFa" | "pageUrl" | "audioUrl" | "coverUrl" | "durationSec">
 >;
 
+const DEVICE_LOCAL_PREFIXES = ["device-", "local-", "web-local-", "offline-"];
+const DEVICE_LOCAL_ALBUMS = new Set(["local music", "soundify offline"]);
+
+/**
+ * Returns true when a track originates purely from a device's local storage
+ * (e.g. Android MediaStore phone songs, Web local files) and has no server catalog row.
+ */
+export function isDeviceLocalOnlyTrack(
+  track?: Partial<Pick<Track, "id" | "artistId" | "uploadedBy" | "album" | "audioUrl">> | null,
+  trackId?: string | null,
+): boolean {
+  const tid = ((trackId ?? track?.id) || "").trim().toLowerCase();
+  if (tid && DEVICE_LOCAL_PREFIXES.some((prefix) => tid.startsWith(prefix))) {
+    return true;
+  }
+  const artistId = (track?.artistId || "").trim().toLowerCase();
+  if (artistId === "local-device") return true;
+  const uploadedBy = (track?.uploadedBy || "").trim().toLowerCase();
+  if (uploadedBy === "device") return true;
+  const album = (track?.album || "").trim().toLowerCase();
+  if (album && DEVICE_LOCAL_ALBUMS.has(album)) return true;
+
+  const audioUrl = (track?.audioUrl || "").trim().toLowerCase();
+  if (
+    audioUrl &&
+    (audioUrl.startsWith("content://") ||
+      audioUrl.startsWith("file://") ||
+      audioUrl.startsWith("blob:")) &&
+    !tid.startsWith("ext-") &&
+    !tid.startsWith("track-")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const GENERIC_ARTIST_TOKENS = new Set(["", "artist", "soundify", "unknown", "unknown artist", "هنرمند", "ناشناس"]);
 
 /**
@@ -141,6 +177,17 @@ export function areTracksSameIdentity(
   const idA = (a.id || "").trim();
   const idB = (b.id || "").trim();
   if (idA && idB && idA === idB) return true;
+  if (
+    idA &&
+    idB &&
+    idA !== idB &&
+    (idA.startsWith("device-audio-") ||
+      idB.startsWith("device-audio-") ||
+      idA.startsWith("web-local-") ||
+      idB.startsWith("web-local-"))
+  ) {
+    return false;
+  }
 
   const ytA = extractTrackYouTubeId(a);
   const ytB = extractTrackYouTubeId(b);

@@ -406,7 +406,7 @@ export function normalizeYouTubeDirectItemToTrack(item: YouTubeDirectSearchItem)
   const trackId = item.id || (videoId ? `ext-youtube-${videoId}` : `ext-youtube-${Date.now()}`);
   const title = (item.title || "YouTube Audio").trim();
   const artist = (item.artistName || "YouTube").trim();
-  const coverUrl = item.coverUrl || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "/covers/track-01.jpg");
+  const coverUrl = item.coverUrl || (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "");
   const durationSec = Math.max(1, Number(item.durationSec) || 180);
 
   return {
@@ -612,7 +612,7 @@ export async function searchSoundCloudArtistTracks(
           mood: "SoundCloud",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artistName)}`,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#F97316",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -666,7 +666,7 @@ export async function searchSoundCloudDirect(query: string, limit = 6): Promise<
           mood: "SoundCloud",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#F97316",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -733,7 +733,7 @@ export async function resolveSoundCloudLinkDirect(rawUrl: string): Promise<{
           mood: "SoundCloud",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: `/api/stream/external?url=${encodeURIComponent(canonicalUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-          coverUrl: item.coverUrl || res.playlist?.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || res.playlist?.coverUrl || "",
           accentColor: "#F97316",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -800,7 +800,7 @@ export async function searchAppleDirect(query: string, limit = 24): Promise<Trac
           mood: "Apple Music",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: `/api/stream/external?url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#FA243C",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -853,7 +853,7 @@ export async function searchDeezerDirect(query: string, limit = 24): Promise<Tra
           mood: "Deezer",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: `/api/stream/external?url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#A238FF",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -908,7 +908,7 @@ export async function searchDirectPortals(query: string, limit = 12): Promise<Tr
           audioUrl:
             directMp3 ||
             `/api/stream/external?url=${encodeURIComponent(pageUrl)}&id=${encodeURIComponent(cleanId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#06B6D4",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -992,7 +992,7 @@ export async function searchMonochromeDirect(query: string, limit = 8): Promise<
           mood: "Lossless",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: streamUrl,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#06B6D4",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -1050,7 +1050,7 @@ export async function searchJioSaavnDirect(query: string, limit = 8): Promise<Tr
           mood: "Studio",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: streamUrl,
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: "#14B8A6",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,
@@ -1136,7 +1136,7 @@ export async function fetchTrackRadioDirect(seed: {
           mood: genre || "",
           durationSec: Math.max(1, Number(item.durationSec) || 180),
           audioUrl: "",
-          coverUrl: item.coverUrl || "/covers/track-01.jpg",
+          coverUrl: item.coverUrl || "",
           accentColor: source === "soundcloud" ? "#FF5500" : source === "deezer" ? "#A238FF" : "#FF0033",
           waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
           hasLyrics: false,

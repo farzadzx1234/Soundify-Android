@@ -2743,7 +2743,7 @@ export const api = {
             likedByMe: false,
             repostedByMe: false,
             audioUrl: `/api/stream/external?url=${encodeURIComponent(tr.pageUrl || detected.normalizedUrl)}&id=${encodeURIComponent(tr.id)}&title=${encodeURIComponent(tr.title)}&artist=${encodeURIComponent(tr.artistName)}`,
-            coverUrl: tr.coverUrl || resolvedLink.playlist.coverUrl || "/covers/track-01.jpg",
+            coverUrl: tr.coverUrl || resolvedLink.playlist.coverUrl || "",
             pageUrl: tr.pageUrl || detected.normalizedUrl,
             releaseDate: tr.releaseDate,
             isExplicit: tr.explicit,

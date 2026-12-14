@@ -327,20 +327,25 @@ export function LiquidGlassMiniPlayer() {
   return (
     <div className="fixed inset-x-4 lg:inset-x-6 lg:ms-[272px] sf-lg-floating-mini z-[45] pointer-events-none">
       {isRemotePlaybackActive && (
-        <div className="mx-auto max-w-5xl mb-2 px-1 pointer-events-auto flex justify-center sm:justify-start">
-          <div className="sf-lg-pill-glass inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-slate-900 dark:text-white text-xs max-w-full">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+        <div className="mx-auto max-w-5xl mb-2 pointer-events-auto flex justify-center sm:justify-start">
+          <div
+            data-testid="remote-playback-banner"
+            className="sf-lg-pill-glass flex items-center justify-between gap-2 px-3 py-1.5 rounded-full text-slate-900 dark:text-white text-xs w-full sm:w-auto max-w-full overflow-hidden"
+          >
             <button
               type="button"
               onClick={toggleDevicePicker}
-              className="font-semibold opacity-80 hover:opacity-100 truncate cursor-pointer"
+              className="inline-flex items-center gap-2 min-w-0 flex-1 text-start font-semibold opacity-85 hover:opacity-100 cursor-pointer"
             >
-              {t("playingOn")} {localizedActiveDeviceName}
+              <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {t("playingOn")} {localizedActiveDeviceName}
+              </span>
             </button>
             <button
               type="button"
               onClick={() => void transferToThisDevice()}
-              className="px-2.5 py-0.5 rounded-full bg-slate-900 text-white dark:bg-white dark:text-slate-950 font-bold text-[11px] cursor-pointer shrink-0"
+              className="px-3 py-1 rounded-full bg-slate-900 text-white dark:bg-white dark:text-slate-950 font-bold text-[11px] whitespace-nowrap cursor-pointer shrink-0 active:scale-95 transition-transform"
             >
               {t("playOnThisDevice")}
             </button>

@@ -993,3 +993,129 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
     bottom: 1rem;
   }
 }
+
+/* ==========================================================================
+   Liquid Water-Drop Brand Capsule Morph (60fps GPU Compositor-Only)
+   At top (data-scrolled="false"): bare brand aligned flush with 16px rail.
+   On scroll down (data-scrolled="true"): specular droplet falls from top &
+   splashes into a frosted Liquid Glass capsule behind the Soundify brand.
+   ========================================================================== */
+
+@keyframes sf-lg-water-drop-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -26px, 0) scale3d(0.42, 1.48, 1);
+  }
+  28% {
+    opacity: 0.96;
+    transform: translate3d(-50%, -10px, 0) scale3d(0.72, 1.24, 1);
+  }
+  62% {
+    opacity: 0.92;
+    transform: translate3d(-50%, 6px, 0) scale3d(1.42, 0.56, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale3d(2.3, 0.25, 1);
+  }
+}
+
+@keyframes sf-lg-capsule-splash-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale3d(0.28, 0.2, 1);
+  }
+  38% {
+    opacity: 0.92;
+    transform: translate3d(0, 1px, 0) scale3d(1.045, 1.07, 1);
+  }
+  72% {
+    opacity: 1;
+    transform: translate3d(0, -0.5px, 0) scale3d(0.99, 0.985, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+.sf-lg-brand-morph {
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* Bare top state: shift slightly toward start edge so logo sits flush on 16px rail */
+[dir="rtl"] .sf-lg-brand-morph[data-scrolled="false"] {
+  transform: translate3d(8px, 0, 0);
+}
+
+[dir="ltr"] .sf-lg-brand-morph[data-scrolled="false"] {
+  transform: translate3d(-8px, 0, 0);
+}
+
+.sf-lg-brand-morph[data-scrolled="true"] {
+  transform: translate3d(0, 0, 0);
+}
+
+.sf-lg-brand-drop {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 11px;
+  height: 15px;
+  border-radius: 50% 50% 50% 50% / 64% 64% 36% 36%;
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+  will-change: transform, opacity;
+  background: radial-gradient(
+    circle at 38% 32%,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(206, 232, 255, 0.72) 52%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.38);
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-brand-drop {
+  background: radial-gradient(
+    circle at 38% 32%,
+    rgba(255, 255, 255, 0.98) 0%,
+    rgba(148, 163, 184, 0.52) 60%,
+    rgba(15, 23, 42, 0.14) 100%
+  );
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+}
+
+.sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-drop {
+  animation: sf-lg-water-drop-fall 270ms cubic-bezier(0.32, 0, 0.22, 1) forwards;
+}
+
+.sf-lg-brand-capsule {
+  position: absolute !important;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  transform-origin: 50% 0%;
+  opacity: 0;
+  transform: translate3d(0, -10px, 0) scale3d(0.32, 0.18, 1);
+  transition:
+    transform 240ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 200ms ease;
+  will-change: transform, opacity;
+}
+
+.sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-capsule {
+  animation: sf-lg-capsule-splash-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 85ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-lg-brand-drop {
+    display: none !important;
+  }
+  .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-capsule {
+    animation: none !important;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}

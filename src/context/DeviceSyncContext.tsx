@@ -640,6 +640,34 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       activeDeviceIdRef.current = targetDeviceId;
       setActiveDeviceId(targetDeviceId);
 
+      const dispatchLocalHandover = (
+        serverState?: PlaybackStateSync | null,
+        serverDevices?: DeviceInfo[],
+      ) => {
+        const fallbackTrack = (payload?.track as Track | null) ?? syncState?.track ?? null;
+        for (const handler of commandHandlersRef.current) {
+          handler("TRANSFER", {
+            targetDeviceId,
+            fromDeviceId: deviceId,
+            state: serverState ?? {
+              activeDeviceId: targetDeviceId,
+              trackId: payload?.trackId ?? syncState?.trackId ?? null,
+              track: fallbackTrack,
+              currentTime: payload?.currentTime ?? syncState?.currentTime ?? 0,
+              duration: fallbackTrack?.durationSec ?? syncState?.duration ?? 0,
+              volume: syncState?.volume ?? 1,
+              repeat: syncState?.repeat ?? "off",
+              shuffle: syncState?.shuffle ?? false,
+              isPlaying: payload?.isPlaying ?? syncState?.isPlaying ?? true,
+              updatedAt: Date.now(),
+            },
+            trackId: payload?.trackId ?? serverState?.trackId ?? syncState?.trackId ?? undefined,
+            track: serverState?.track ?? fallbackTrack ?? undefined,
+            devices: Array.isArray(serverDevices) && serverDevices.length > 0 ? serverDevices : undefined,
+          });
+        }
+      };
+
       try {
         const res = await api.sendDeviceCommand({
           command: "TRANSFER",
@@ -659,30 +687,10 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         }
         // Immediate local handover: whether this device is receiving or yielding playback,
         // actuate audio immediately without waiting for network SSE round-trip
-        const fallbackTrack = (payload?.track as Track | null) ?? syncState?.track ?? null;
-        for (const handler of commandHandlersRef.current) {
-          handler("TRANSFER", {
-            targetDeviceId,
-            fromDeviceId: deviceId,
-            state: res.state ?? {
-              activeDeviceId: targetDeviceId,
-              trackId: payload?.trackId ?? syncState?.trackId ?? null,
-              track: fallbackTrack,
-              currentTime: payload?.currentTime ?? syncState?.currentTime ?? 0,
-              duration: fallbackTrack?.durationSec ?? syncState?.duration ?? 0,
-              volume: syncState?.volume ?? 1,
-              repeat: syncState?.repeat ?? "off",
-              shuffle: syncState?.shuffle ?? false,
-              isPlaying: payload?.isPlaying ?? syncState?.isPlaying ?? true,
-              updatedAt: Date.now(),
-            },
-            trackId: payload?.trackId ?? res.state?.trackId ?? syncState?.trackId ?? undefined,
-            track: res.state?.track ?? fallbackTrack ?? undefined,
-            devices: Array.isArray(res.devices) && res.devices.length > 0 ? res.devices : undefined,
-          });
-        }
+        dispatchLocalHandover(res.state, res.devices);
       } catch {
-        // Handover state was still asserted locally so local audio actuation completes cleanly
+        // Even if backend command fails (VPN/offline), complete local takeover immediately
+        dispatchLocalHandover(null, undefined);
       }
     },
     [deviceId, syncState, isSyncEnabled],

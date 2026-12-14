@@ -79,7 +79,11 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     ? resolveDownloadedTrackId(lookupTrack) ||
       (trackId && getTrackDownloadSnapshot(trackId).status === "downloaded" ? trackId : "")
     : "";
-  const resolvedTarget = resolveMediaUrl(src) || FALLBACK_PLACEHOLDER;
+  const sanitizedSrc =
+    src && trackId && trackId !== "track-01" && src.trim() === "/covers/track-01.jpg"
+      ? ""
+      : src;
+  const resolvedTarget = resolveMediaUrl(sanitizedSrc) || FALLBACK_PLACEHOLDER;
   const cachedOfflineSync = resolvedOfflineTrackId
     ? getCachedCoverBlobUrl(resolvedOfflineTrackId) ||
       getCachedLocalDeviceCoverDataUrl(resolvedOfflineTrackId) ||

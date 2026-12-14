@@ -1376,6 +1376,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const inFlightPlayStartedAtRef = useRef<number>(0);
   const nativeLoadedTrackIdRef = useRef<string | null>(null);
   const nativeStopIssuedAtRef = useRef<number>(0);
+  const lastUserTrackSwitchAtRef = useRef<number>(0);
   const lyricsRequestSeqRef = useRef(0);
   const lyricsTrackIdRef = useRef<string | null>(null);
   const remotePlayStateLockUntilRef = useRef(0);
@@ -3469,7 +3470,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         resetLyricsForTrackSwitch();
         clearPreservedPlaybackIntent();
         userPausedIntentRef.current = !resolvedAutoPlay;
-        if (nativeAudioActiveRef.current) {
+        lastUserTrackSwitchAtRef.current = Date.now();
+        if (nativeAudioActiveRef.current || isNativeAudioAvailable()) {
           nativeAudioActiveRef.current = false;
           nativeLoadedTrackIdRef.current = null;
           nativeStopIssuedAtRef.current = Date.now();
@@ -5569,7 +5571,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!st || !st.active) return;
 
       const targetId = typeof st.trackId === "string" ? st.trackId.trim() : "";
-      // Never let a trailing native event hijack while paused, switching tracks, or right after nativeAudioStop
+      // Never let a trailing native event hijack while paused, switching tracks, right after nativeAudioStop,
+      // or while HTML5 <audio> is actively playing a downloaded track.
       if (userPausedIntentRef.current && currentTrackRef.current) {
         return;
       }
@@ -5577,10 +5580,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (
-        Date.now() - nativeStopIssuedAtRef.current < 3_500 &&
+        (Date.now() - nativeStopIssuedAtRef.current < 3_500 ||
+          Date.now() - lastUserTrackSwitchAtRef.current < 4_500) &&
         currentTrackRef.current &&
+        targetId &&
         targetId !== currentTrackRef.current.id
       ) {
+        return;
+      }
+      const activeWebAudio = getSingletonAudio();
+      if (
+        activeWebAudio &&
+        !activeWebAudio.paused &&
+        !activeWebAudio.ended &&
+        currentTrackRef.current &&
+        targetId &&
+        targetId !== currentTrackRef.current.id
+      ) {
+        nativeStopIssuedAtRef.current = Date.now();
+        void nativeAudioStop();
         return;
       }
       // Never let a paused/idle old track in native background service hijack a newer selected track
@@ -7932,6 +7950,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           void nativeAudioPause();
           return;
         }
+        const activeWebAudio = getSingletonAudio();
+        if (
+          activeWebAudio &&
+          !activeWebAudio.paused &&
+          !activeWebAudio.ended &&
+          currentTrackRef.current &&
+          state.trackId &&
+          state.trackId !== currentTrackRef.current.id
+        ) {
+          nativeStopIssuedAtRef.current = Date.now();
+          void nativeAudioStop();
+          return;
+        }
+        if (
+          (Date.now() - nativeStopIssuedAtRef.current < 4_500 ||
+            Date.now() - lastUserTrackSwitchAtRef.current < 4_500) &&
+          currentTrackRef.current &&
+          state.trackId &&
+          state.trackId !== currentTrackRef.current.id
+        ) {
+          return;
+        }
         if (state.active && (state.isPlaying || state.isBuffering || state.trackId)) {
           hydrateFromNativeAudioState(state);
         }
@@ -8092,13 +8132,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (state.trackId && currentTrackRef.current && currentTrackRef.current.id !== state.trackId) {
         // Reconcile automatically if native ExoPlayer advanced tracks in background (screen off / Doze)
-        // and the "trackChanged" event was missed while WebView was suspended.
+        // and the "trackChanged" event was missed while WebView was suspended, but NEVER bounce back
+        // during a recent user track switch or while HTML5 <audio> is actively playing a downloaded track.
+        const activeWebAudio = getSingletonAudio();
+        const webAudioActive = Boolean(activeWebAudio && !activeWebAudio.paused && !activeWebAudio.ended);
         if (
           state.active &&
           (state.isPlaying || state.isBuffering) &&
+          !webAudioActive &&
           !inFlightPlayTrackIdRef.current &&
           !userPausedIntentRef.current &&
-          Date.now() - nativeStopIssuedAtRef.current >= 3_500
+          Date.now() - nativeStopIssuedAtRef.current >= 4_500 &&
+          Date.now() - lastUserTrackSwitchAtRef.current >= 4_500
         ) {
           hydrateFromNativeAudioState(state);
         }

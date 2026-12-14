@@ -406,7 +406,7 @@ export async function lookupArtistProfile(
               mood: "Energetic",
               durationSec,
               audioUrl: `/api/stream/external?url=${encodeURIComponent(trackId)}&id=${encodeURIComponent(trackId)}&title=${encodeURIComponent(title)}&artist=${encodeURIComponent(artist)}`,
-              coverUrl: cover || "/covers/track-01.jpg",
+              coverUrl: cover || "",
               accentColor: "#1DB954",
               waveform: [0.35, 0.58, 0.72, 0.45, 0.8, 0.63, 0.48, 0.7, 0.54, 0.62],
               hasLyrics: false,

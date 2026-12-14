@@ -24,6 +24,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { GlassSegmented } from "@/components/GlassControls";
+import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
@@ -231,7 +232,7 @@ export default function HomePage() {
                   onError={(e) => {
                     const img = e.currentTarget as HTMLImageElement;
                     img.onerror = null;
-                    img.src = "/covers/track-01.jpg";
+                    img.src = "/icons/icon-192.png";
                   }}
                   className={`absolute inset-0 h-full w-full object-cover object-center transition-transform duration-700 ease-out ${
                     featuredPlaying ? "scale-[1.03]" : "group-hover:scale-[1.02]"
@@ -315,7 +316,7 @@ export default function HomePage() {
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-                {quickResumeTracks.map((tr, idx) => {
+                {quickResumeTracks.map((tr) => {
                   const isActiveTrack = currentTrack?.id === tr.id;
                   const isTrackPlaying = isActiveTrack && isPlaying;
                   return (
@@ -327,7 +328,7 @@ export default function HomePage() {
                         if (isActiveTrack) {
                           togglePlay();
                         } else {
-                          playTrack(tr, quickResumeTracks, idx);
+                          playTrack(tr, quickResumeTracks, 0, true);
                         }
                       }}
                       className={`group flex items-center gap-2.5 h-[58px] px-2 rounded-[18px] text-start transition-all active:scale-[0.98] cursor-pointer border ${
@@ -337,16 +338,15 @@ export default function HomePage() {
                       }`}
                     >
                       <div className="relative h-[42px] w-[42px] shrink-0 overflow-hidden rounded-[12px] bg-black/15 dark:bg-white/10 shadow-sm">
-                        <img
-                          src={tr.coverUrl || "/covers/track-01.jpg"}
+                        <OptimizedTrackImage
+                          src={tr.coverUrl}
                           alt={pickText(tr.title, tr.titleFa)}
-                          loading="lazy"
-                          decoding="async"
-                          onError={(e) => {
-                            const img = e.currentTarget as HTMLImageElement;
-                            img.onerror = null;
-                            img.src = "/covers/track-01.jpg";
-                          }}
+                          accentColor={tr.accentColor}
+                          trackId={tr.id}
+                          trackTitle={tr.title}
+                          artistName={tr.artistName}
+                          pageUrl={tr.pageUrl}
+                          audioUri={tr.audioUrl}
                           className="h-full w-full object-cover"
                         />
                         {isTrackPlaying && (

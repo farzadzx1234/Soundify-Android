@@ -560,6 +560,29 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [connectivityStatus, setConnectivityStatus] = useState<ServerConnectivityStatus>("online");
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
+
+  // Passive scroll hysteresis for mobile liquid water-drop brand capsule morph
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let rafId: number | null = null;
+    const syncScroll = () => {
+      rafId = null;
+      const y = window.scrollY || document.documentElement.scrollTop || 0;
+      setHeaderScrolled((prev) => (prev ? y > 10 : y > 22));
+    };
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(syncScroll);
+      }
+    };
+    syncScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [pathname]);
 
   // Wire global Artist Profile overlay for New UI
   useEffect(() => {
@@ -1017,31 +1040,35 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
             ) : (
               <Link
                 href="/"
-                className="inline-flex items-center gap-2 py-1 min-h-[44px] active:scale-[0.98] transition-transform"
+                data-testid="mobile-brand-link"
+                data-scrolled={headerScrolled ? "true" : "false"}
+                className="sf-lg-brand-morph relative inline-flex items-center gap-1.5 h-10 ps-2 pe-3.5 rounded-full active:scale-[0.98]"
               >
+                <span aria-hidden="true" className="sf-lg-brand-drop" />
+                <span aria-hidden="true" className="sf-lg-brand-capsule sf-lg-pill-glass rounded-full" />
                 <img
                   src="/images/logo-glyph-white.png"
                   alt=""
                   aria-hidden="true"
-                  width={44}
-                  height={44}
-                  className="h-11 w-11 -ms-1.5 -my-1 scale-[1.18] object-contain invert dark:invert-0 shrink-0"
+                  width={40}
+                  height={40}
+                  className="relative z-10 h-10 w-10 -ms-1 scale-[1.16] object-contain invert dark:invert-0 shrink-0"
                 />
-                <span className="font-black text-[22px] leading-none tracking-tight text-slate-950 dark:text-white">
+                <span className="relative z-10 font-black text-[21px] leading-none tracking-tight text-slate-950 dark:text-white">
                   {t("brandName")}
                 </span>
               </Link>
             )}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2.5 shrink-0">
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
             {isOffline && (
               <Link
                 href="/library"
                 aria-label={t("offlineMode")}
-                className="sf-lg-pill-glass inline-flex h-11 w-11 items-center justify-center rounded-full text-amber-500"
+                className="sf-lg-pill-glass inline-flex h-10 w-10 items-center justify-center rounded-full text-amber-500"
               >
-                <CloudSlashIcon size={18} weight="bold" aria-hidden="true" />
+                <CloudSlashIcon size={17} weight="bold" aria-hidden="true" />
               </Link>
             )}
 
@@ -1050,7 +1077,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               role="group"
               aria-label={lang === "fa" ? "تنظیمات سریع ظاهر و زبان" : "Quick theme and language controls"}
               data-testid="mobile-split-control-pill"
-              className="sf-lg-pill-glass inline-flex items-center rounded-full h-11 overflow-hidden"
+              className="sf-lg-pill-glass inline-flex items-center rounded-full h-10 overflow-hidden"
             >
               <button
                 type="button"
@@ -1065,19 +1092,19 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                       : "Switch to dark mode"
                 }
                 aria-pressed={isDarkTheme}
-                className="inline-flex h-11 min-w-[44px] px-3 items-center justify-center rounded-s-full text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer"
+                className="inline-flex h-10 min-w-[42px] px-2.5 items-center justify-center rounded-s-full text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer"
               >
                 {isDarkTheme ? (
-                  <MoonIcon size={18} weight="regular" aria-hidden="true" />
+                  <MoonIcon size={17} weight="regular" aria-hidden="true" />
                 ) : (
-                  <SunIcon size={18} weight="regular" aria-hidden="true" />
+                  <SunIcon size={17} weight="regular" aria-hidden="true" />
                 )}
               </button>
 
               <span
                 aria-hidden="true"
                 data-testid="mobile-split-pill-divider"
-                className="h-[18px] w-px shrink-0 bg-slate-900/18 dark:bg-white/22"
+                className="h-[16px] w-px shrink-0 bg-slate-900/18 dark:bg-white/22"
               />
 
               <button
@@ -1087,7 +1114,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                   toggleLang();
                 }}
                 aria-label={lang === "fa" ? "تغییر زبان به انگلیسی" : "Switch language to Persian"}
-                className="inline-flex h-11 min-w-[44px] px-3 items-center justify-center rounded-e-full text-[13px] font-extrabold tracking-tight text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer select-none"
+                className="inline-flex h-10 min-w-[42px] px-2.5 items-center justify-center rounded-e-full text-[12.5px] font-extrabold tracking-tight text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer select-none"
               >
                 {lang === "fa" ? "فا" : "EN"}
               </button>
@@ -1097,7 +1124,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               <Link
                 href="/profile"
                 aria-label={t("navProfile")}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-sm font-extrabold text-white shrink-0 ring-1 ring-black/10 dark:ring-white/20 shadow-[0_6px_18px_rgba(0,0,0,0.3)] active:scale-95 transition-transform"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-xs font-extrabold text-white shrink-0 ring-1 ring-black/10 dark:ring-white/20 shadow-[0_5px_14px_rgba(0,0,0,0.28)] active:scale-95 transition-transform"
                 style={{ backgroundColor: user.avatarColor }}
               >
                 {user.displayName.slice(0, 1).toUpperCase()}
@@ -1107,9 +1134,9 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={openAuthDialog}
                 aria-label={t("signIn")}
-                className="sf-lg-pill-glass inline-flex h-11 w-11 items-center justify-center rounded-full text-slate-900 dark:text-white active:scale-95 transition-transform cursor-pointer shrink-0"
+                className="sf-lg-pill-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-slate-900 dark:text-white active:scale-95 transition-transform cursor-pointer shrink-0"
               >
-                <UserCircleIcon size={22} weight="regular" aria-hidden="true" />
+                <UserCircleIcon size={20} weight="regular" aria-hidden="true" />
               </button>
             )}
           </div>

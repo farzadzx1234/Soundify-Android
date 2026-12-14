@@ -37,6 +37,7 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme } from "@/context/ThemeContext";
 import { checkBackendHealth } from "@/lib/api";
+import { subscribeToAppState } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
   subscribeServerConnectivity,
@@ -559,8 +560,11 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   const [artistView, setArtistView] = useState<{ name: string; seedTrack: Track | null } | null>(null);
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [connectivityStatus, setConnectivityStatus] = useState<ServerConnectivityStatus>("online");
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [headerScrolled, setHeaderScrolled] = useState(false);
+  const backendOnlineRef = useRef<boolean>(true);
+  const verifyConnectivityRef = useRef<(manual?: boolean) => Promise<boolean>>(async () => true);
 
   // Passive scroll hysteresis for mobile liquid water-drop brand capsule morph
   useEffect(() => {
@@ -607,83 +611,148 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const verifyConnectivity = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        if (active) {
-          setBackendOnline(false);
-          setConnectivityStatus("offline");
-        }
-        return;
+    const scheduleNextCheck = (onlineNow: boolean) => {
+      if (!active) return;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
       }
+      // Rapid 2.5s auto-reconnect while disconnected; relaxed 25s heartbeat while healthy
+      const delayMs = onlineNow ? 25000 : 2500;
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (!active) return;
+        if (!backendOnlineRef.current) {
+          void triggerImmediateNetworkProbe();
+        }
+        void verifyConnectivity(false);
+      }, delayMs);
+    };
+
+    const verifyConnectivity = async (manual = false): Promise<boolean> => {
+      if (!manual && typeof document !== "undefined" && document.hidden) {
+        scheduleNextCheck(backendOnlineRef.current);
+        return backendOnlineRef.current;
+      }
+      if (manual && active) {
+        setIsReconnecting(true);
+      }
+      // Always actively probe backend (never short-circuit on navigator.onLine === false,
+      // which Android WebView frequently reports erroneously while VPNs are active).
       try {
         const res = await checkBackendHealth();
         if (active) {
+          backendOnlineRef.current = res.ok;
           setBackendOnline(res.ok);
-          setConnectivityStatus(res.ok ? "online" : "vpn_or_server_down");
+          const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+          setConnectivityStatus(res.ok ? "online" : navOnline ? "vpn_or_server_down" : "offline");
           if (res.ok) setBannerDismissed(false);
+          setIsReconnecting(false);
+          scheduleNextCheck(res.ok);
         }
+        return res.ok;
       } catch {
         if (active) {
+          backendOnlineRef.current = false;
           setBackendOnline(false);
-          setConnectivityStatus("vpn_or_server_down");
+          const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+          setConnectivityStatus(navOnline ? "vpn_or_server_down" : "offline");
+          setIsReconnecting(false);
+          scheduleNextCheck(false);
         }
+        return false;
       }
     };
 
+    verifyConnectivityRef.current = verifyConnectivity;
+
     startNetworkResilience();
-    void verifyConnectivity();
+    void verifyConnectivity(false);
 
     const unsub = subscribeServerConnectivity((status) => {
       if (!active) return;
+      const isNowOnline = status === "online";
+      backendOnlineRef.current = isNowOnline;
       setConnectivityStatus(status);
-      setBackendOnline(status === "online");
-      if (status === "online") setBannerDismissed(false);
+      setBackendOnline(isNowOnline);
+      if (isNowOnline) {
+        setBannerDismissed(false);
+        setIsReconnecting(false);
+      }
+      scheduleNextCheck(isNowOnline);
     });
 
     const unsubResilience = subscribeNetworkResilience((event) => {
       if (!active) return;
       if (event.isOnline) {
+        backendOnlineRef.current = true;
         setBackendOnline(true);
         setConnectivityStatus("online");
         setBannerDismissed(false);
+        setIsReconnecting(false);
+        scheduleNextCheck(true);
       } else if (event.status === "offline") {
+        backendOnlineRef.current = false;
         setBackendOnline(false);
         const browserOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
         setConnectivityStatus(browserOnline ? "vpn_or_server_down" : "offline");
+        scheduleNextCheck(false);
       }
     });
 
-    const handleOnline = () => {
+    const triggerFastReconnect = () => {
       void triggerImmediateNetworkProbe();
-      void verifyConnectivity();
+      void verifyConnectivity(false);
     };
-    const handleOffline = () => void triggerImmediateNetworkProbe();
-    const handleVisibility = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        void triggerImmediateNetworkProbe();
+
+    const handleOnline = () => triggerFastReconnect();
+    const handleOffline = () => triggerFastReconnect();
+    const handleFocus = () => {
+      if (!backendOnlineRef.current) {
+        triggerFastReconnect();
       }
     };
+    const handleVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        triggerFastReconnect();
+      }
+    };
+
+    const unsubApp = subscribeToAppState((inFg) => {
+      if (inFg) {
+        triggerFastReconnect();
+      }
+    });
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    window.addEventListener("focus", handleFocus);
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
     }
-    const interval = setInterval(verifyConnectivity, 45000);
 
     return () => {
       active = false;
+      if (pollTimer) clearTimeout(pollTimer);
       unsub();
       unsubResilience();
+      unsubApp();
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("focus", handleFocus);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
-      clearInterval(interval);
     };
+  }, []);
+
+  const handleManualReconnect = useCallback(() => {
+    void triggerHapticFeedback("selection");
+    setIsReconnecting(true);
+    void triggerImmediateNetworkProbe();
+    void verifyConnectivityRef.current(true);
   }, []);
 
   const navItems = useMemo(
@@ -913,33 +982,41 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               </form>
 
               <div className="flex items-center gap-2 ms-auto shrink-0">
-                <div
+                <button
+                  type="button"
+                  onClick={handleManualReconnect}
                   aria-label="Server status"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] text-xs font-semibold select-none"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.08] hover:bg-black/[0.08] dark:hover:bg-white/[0.14] text-xs font-semibold select-none transition-colors cursor-pointer"
                 >
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      backendOnline
-                        ? "bg-emerald-500"
-                        : connectivityStatus === "vpn_or_server_down"
-                          ? "bg-rose-500"
-                          : "bg-cyan-400"
+                      isReconnecting
+                        ? "bg-amber-400 animate-pulse"
+                        : backendOnline
+                          ? "bg-emerald-500"
+                          : connectivityStatus === "vpn_or_server_down"
+                            ? "bg-rose-500 animate-pulse"
+                            : "bg-cyan-400 animate-pulse"
                     }`}
                   />
                   <span className="text-[11px] font-bold text-slate-800 dark:text-zinc-200">
-                    {backendOnline
+                    {isReconnecting
                       ? lang === "fa"
-                        ? "سرور آنلاین"
-                        : "Server"
-                      : connectivityStatus === "vpn_or_server_down"
+                        ? "در حال اتصال..."
+                        : "Connecting..."
+                      : backendOnline
                         ? lang === "fa"
-                          ? "قطع سرور"
-                          : "Blocked"
-                        : lang === "fa"
-                          ? "آفلاین"
-                          : "Offline"}
+                          ? "سرور آنلاین"
+                          : "Server"
+                        : connectivityStatus === "vpn_or_server_down"
+                          ? lang === "fa"
+                            ? "قطع سرور"
+                            : "Blocked"
+                          : lang === "fa"
+                            ? "آفلاین"
+                            : "Offline"}
                   </span>
-                </div>
+                </button>
 
                 {isOffline && (
                   <Link
@@ -1062,14 +1139,58 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            {/* Compact Clickable Online/Offline Server Status Pill (tap to force immediate reconnect) */}
+            <button
+              type="button"
+              onClick={handleManualReconnect}
+              data-testid="mobile-connectivity-pill"
+              data-status={isReconnecting ? "reconnecting" : backendOnline ? "online" : connectivityStatus}
+              aria-label={
+                lang === "fa"
+                  ? backendOnline
+                    ? "وضعیت سرور: آنلاین — برای بررسی مجدد لمس کنید"
+                    : "وضعیت سرور: آفلاین — برای اتصال مجدد لمس کنید"
+                  : backendOnline
+                    ? "Server status: Online — tap to refresh"
+                    : "Server status: Offline — tap to reconnect"
+              }
+              className="sf-lg-pill-glass inline-flex h-9 px-2.5 items-center gap-1.5 rounded-full text-[11px] font-bold text-slate-900 dark:text-white/95 active:scale-95 transition-all cursor-pointer select-none shrink-0"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  isReconnecting
+                    ? "bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                    : backendOnline
+                      ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]"
+                      : connectivityStatus === "vpn_or_server_down"
+                        ? "bg-rose-500 animate-pulse shadow-[0_0_8px_rgba(244,63,94,0.75)]"
+                        : "bg-cyan-400 animate-pulse shadow-[0_0_8px_rgba(34,211,238,0.75)]"
+                }`}
+              />
+              <span className="leading-none whitespace-nowrap">
+                {isReconnecting
+                  ? lang === "fa"
+                    ? "اتصال..."
+                    : "Sync..."
+                  : backendOnline
+                    ? lang === "fa"
+                      ? "آنلاین"
+                      : "Online"
+                    : lang === "fa"
+                      ? "آفلاین"
+                      : "Offline"}
+              </span>
+            </button>
+
             {isOffline && (
               <Link
                 href="/library"
                 aria-label={t("offlineMode")}
-                className="sf-lg-pill-glass inline-flex h-10 w-10 items-center justify-center rounded-full text-amber-500"
+                className="sf-lg-pill-glass inline-flex h-9 w-9 items-center justify-center rounded-full text-amber-500 shrink-0"
               >
-                <CloudSlashIcon size={17} weight="bold" aria-hidden="true" />
+                <CloudSlashIcon size={16} weight="bold" aria-hidden="true" />
               </Link>
             )}
 

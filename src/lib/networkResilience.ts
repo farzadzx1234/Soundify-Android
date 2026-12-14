@@ -18,6 +18,7 @@ import {
   setServerConnectivityStatus,
   getServerConnectivityStatus,
 } from "./mobileBackend";
+import { subscribeToAppState } from "./androidBridge";
 import { APP_VERSION } from "./appVersion";
 
 export type ResilienceStatus = "online" | "degraded" | "offline";
@@ -55,6 +56,7 @@ class NetworkResilienceManager {
   private started = false;
   private listeners = new Set<ResilienceListener>();
   private preservedIntent: PreservedPlaybackIntent | null = null;
+  private unsubAppState: (() => void) | null = null;
 
   private boundOnline = () => {
     this.recoveryAttempts = 0;
@@ -63,16 +65,16 @@ class NetworkResilienceManager {
 
   private boundOffline = () => {
     // Do NOT immediately hard-lock to offline on Android WebView (VPNs trigger spurious offline events).
-    // Instead, immediately run an active probe to verify real reachability.
+    // Instead, immediately run an active fast-recovery probe to verify real reachability & reconnect fast.
     this.recoveryAttempts = 0;
-    void this.probeNow(false);
+    void this.probeNow(true);
   };
 
   private boundVisibility = () => {
     if (typeof document === "undefined") return;
     if (document.visibilityState === "visible") {
       this.recoveryAttempts = 0;
-      void this.probeNow(false);
+      void this.probeNow(true);
     } else {
       this.clearTimer();
     }
@@ -80,7 +82,7 @@ class NetworkResilienceManager {
 
   private boundConnectionChange = () => {
     this.recoveryAttempts = 0;
-    void this.probeNow(false);
+    void this.probeNow(true);
   };
 
   public start(): void {
@@ -95,6 +97,17 @@ class NetworkResilienceManager {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", this.boundVisibility);
     }
+
+    try {
+      this.unsubAppState = subscribeToAppState((inForeground) => {
+        if (inForeground) {
+          this.recoveryAttempts = 0;
+          void this.probeNow(true);
+        } else {
+          this.clearTimer();
+        }
+      });
+    } catch {}
 
     const nav = navigator as Navigator & {
       connection?: EventTarget & { addEventListener?: (t: string, cb: () => void) => void };
@@ -119,6 +132,13 @@ class NetworkResilienceManager {
 
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.boundVisibility);
+    }
+
+    if (this.unsubAppState) {
+      try {
+        this.unsubAppState();
+      } catch {}
+      this.unsubAppState = null;
     }
 
     const nav = navigator as Navigator & {

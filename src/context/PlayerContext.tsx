@@ -2393,6 +2393,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (!deckA) return;
           autoMixStartedRef.current = true;
           nativeAudioActiveRef.current = true;
+          lastUserTrackSwitchAtRef.current = Date.now();
 
           const startMs = performance.now();
           const actualRemainingMs =
@@ -7522,9 +7523,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const syncSeq = playRequestIdRef.current;
         void nativeAudioGetState().then((st) => {
           if (playRequestIdRef.current !== syncSeq) return;
-          if (st && st.active) {
+          if (
+            inFlightPlayTrackIdRef.current ||
+            isSettingSourceRef.current ||
+            Date.now() - lastUserTrackSwitchAtRef.current < 3_500 ||
+            Date.now() - nativeStopIssuedAtRef.current < 3_500
+          ) {
+            return;
+          }
+          const webAudioPlaying = Boolean(audio && !audio.paused && !audio.ended);
+          if (st && st.active && !webAudioPlaying) {
             hydrateFromNativeAudioState(st);
-          } else if (nativeAudioActiveRef.current) {
+          } else if (nativeAudioActiveRef.current && (!st || !st.active)) {
             nativeAudioActiveRef.current = false;
             nativeLoadedTrackIdRef.current = null;
             setIsPlaying(false);
@@ -7712,6 +7722,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!audio) return;
     const onEnded = () => {
       if (audio !== getSingletonAudio()) return;
+      if (
+        nativeAudioActiveRef.current ||
+        isSettingSourceRef.current ||
+        inFlightPlayTrackIdRef.current ||
+        Date.now() - lastUserTrackSwitchAtRef.current < 1_500
+      ) {
+        return;
+      }
       if (autoMixStartedRef.current) {
         if (finalizeWebAutoMixRef.current) {
           finalizeWebAutoMixRef.current();
@@ -7982,6 +8000,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           currentTrackRef.current &&
           state.trackId &&
           state.trackId !== currentTrackRef.current.id
+        ) {
+          return;
+        }
+        const webAudioActive = Boolean(activeWebAudio && !activeWebAudio.paused && !activeWebAudio.ended);
+        if (
+          webAudioActive ||
+          inFlightPlayTrackIdRef.current ||
+          isSettingSourceRef.current ||
+          userPausedIntentRef.current ||
+          Date.now() - nativeStopIssuedAtRef.current < 4_500 ||
+          Date.now() - lastUserTrackSwitchAtRef.current < 4_500 ||
+          (!state.isPlaying && !state.isBuffering)
         ) {
           return;
         }
@@ -8328,6 +8358,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       } else if (state.event === "ended") {
         if (autoMixStartedRef.current) return;
+        if (
+          inFlightPlayTrackIdRef.current ||
+          isSettingSourceRef.current ||
+          userPausedIntentRef.current ||
+          Date.now() - lastUserTrackSwitchAtRef.current < 3_500 ||
+          Date.now() - nativeStopIssuedAtRef.current < 3_500 ||
+          (state.trackId && curr && state.trackId !== curr.id)
+        ) {
+          return;
+        }
         setIsBuffering(false);
         isBufferingRef.current = false;
         handlersRef.current.next(true);

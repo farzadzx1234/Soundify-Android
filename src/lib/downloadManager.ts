@@ -3,6 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isAndroidNative } from "./androidBridge";
 import {
+  hasGlobalSearchPrivilege,
   hasPersistedGlobalAccess,
   invalidateYouTubeStreamCache,
   isYouTubeDirectAvailable,
@@ -15,6 +16,8 @@ import {
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
 } from "./youtubeDirect";
+import { getServerConnectivityStatus } from "./mobileBackend";
+import { getCachedUserSync } from "./mobileSync";
 import {
   extractTrackVersionTag,
   hasMismatchedVersionQualifier,
@@ -158,12 +161,31 @@ const EMPTY_SNAPSHOT: TrackDownloadState = Object.freeze({ trackId: "", status: 
 let initialized = false;
 let initPromise: Promise<void> | null = null;
 
-async function isDirectDownloadAllowed(): Promise<boolean> {
-  if (hasPersistedGlobalAccess()) return true;
+/**
+ * On Android WebView, VPNs (V2Ray, Outline, WireGuard) frequently leave `navigator.onLine === false`
+ * even while native Java `HttpURLConnection` has full internet connectivity. Never hard-block
+ * native Android downloads solely on `navigator.onLine`.
+ */
+function isOfflineDownloadBlocked(): boolean {
+  if (isAndroidNative()) return false;
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+async function isDirectDownloadAllowed(hasVerifiedPlayable = false): Promise<boolean> {
+  if (hasPersistedGlobalAccess() || hasVerifiedPlayable) return true;
+  try {
+    const cached = getCachedUserSync();
+    if (cached?.user && hasGlobalSearchPrivilege(cached.user)) {
+      return true;
+    }
+  } catch {}
+  if (getServerConnectivityStatus() !== "online") {
+    return hasPersistedGlobalAccess();
+  }
   try {
     const result = await Promise.race<boolean>([
       verifyGlobalSearchAccessFromServer(() => api.me()),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(hasPersistedGlobalAccess()), 2200)),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(hasPersistedGlobalAccess()), 1800)),
     ]);
     return Boolean(result);
   } catch {
@@ -1026,7 +1048,7 @@ export function subscribeToDownloads(callback: () => void): () => void {
  * Suspends queue draining if the device is offline to protect queued tracks from immediate failure.
  */
 export function processDownloadQueue(): void {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+  if (isOfflineDownloadBlocked()) {
     return;
   }
 
@@ -1098,9 +1120,14 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     }
 
     let workingTrack = track;
+    const isExternalDownload = isExternalTrack(workingTrack);
     const cachedVerifiedEarly = isAndroidNative() ? getVerifiedPlayableStream(track.id) : null;
+    const useDirectMobileEngine = isAndroidNative() && isYouTubeDirectAvailable();
+    const isBackendOnlineNow = getServerConnectivityStatus() === "online";
     if (
       !cachedVerifiedEarly &&
+      !useDirectMobileEngine &&
+      isBackendOnlineNow &&
       (workingTrack.source === "spotify" || workingTrack.source === "apple" || workingTrack.source === "deezer") &&
       (!extractYouTubeIdClient(workingTrack.pageUrl || workingTrack.audioUrl || workingTrack.id) ||
         !workingTrack.audioUrl ||
@@ -1111,12 +1138,15 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         workingTrack.audioUrl.includes("fallback-preview.mp3"))
     ) {
       try {
-        workingTrack = await resolveSpotifyTrackStream(workingTrack);
+        workingTrack = await Promise.race([
+          resolveSpotifyTrackStream(workingTrack),
+          new Promise<Track>((resolve) => setTimeout(() => resolve(workingTrack), 2500)),
+        ]);
       } catch {}
     }
 
-    let rawAudioUrl = workingTrack.audioUrl;
-    if (!rawAudioUrl) {
+    let rawAudioUrl = workingTrack.audioUrl || "";
+    if (!rawAudioUrl && !(isAndroidNative() && isExternalDownload)) {
       throw new Error("Track has no valid audio URL");
     }
 
@@ -1125,14 +1155,17 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       rawAudioUrl = `${rawAudioUrl}${sep}fastStart=true`;
     }
 
-    const resolvedAudioUrl = resolveMediaUrl(rawAudioUrl);
+    const resolvedAudioUrl = rawAudioUrl ? resolveMediaUrl(rawAudioUrl) : "";
     const token = getApiToken();
 
     // Native Android direct-to-disk download path: streams audio via Java HttpURLConnection
     // without allocating 15-40MB audio chunks/Blobs/Base64 strings inside WebView RAM.
+    // External tracks on Android intentionally clear audioUrl so they resolve 100% on-device.
     const canTryNativeDirect =
       isAndroidNative() &&
-      (resolvedAudioUrl.startsWith("http://") || resolvedAudioUrl.startsWith("https://"));
+      (isExternalDownload ||
+        resolvedAudioUrl.startsWith("http://") ||
+        resolvedAudioUrl.startsWith("https://"));
 
     if (canTryNativeDirect) {
       let trackToSave = sanitizeTrackTitleAndArtist(workingTrack);
@@ -1140,7 +1173,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         try {
           trackToSave = await Promise.race([
             resolveSmartTrackMetadata(trackToSave),
-            new Promise<Track>((resolve) => setTimeout(() => resolve(trackToSave), 3000)),
+            new Promise<Track>((resolve) => setTimeout(() => resolve(trackToSave), isBackendOnlineNow ? 2500 : 1200)),
           ]);
         } catch {}
       }
@@ -1148,29 +1181,31 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       let lyricsData: DownloadedLyrics | undefined;
       let license: OfflineLicense | undefined;
       let coverBlob: Blob | undefined;
-      const auxPromise = Promise.allSettled([
-        (async () => {
-          try {
-            const lyricsRes = await api.getLyrics(trackId);
-            if (lyricsRes && Array.isArray(lyricsRes.lines) && lyricsRes.lines.length > 0) {
-              lyricsData = {
-                lines: lyricsRes.lines,
-                source: lyricsRes.source || "lrclib",
-                lyricsOffsetMs: lyricsRes.lyricsOffsetMs || 0,
-              };
-            }
-          } catch {}
-        })(),
-        (async () => {
-          if (!token) return;
-          try {
-            const licRes = await api.getOfflineLicense(trackId);
-            if (licRes && licRes.ok && licRes.license) {
-              license = licRes.license;
-            }
-          } catch {}
-        })(),
-      ]);
+      const auxPromise = isBackendOnlineNow
+        ? Promise.allSettled([
+            (async () => {
+              try {
+                const lyricsRes = await api.getLyrics(trackId);
+                if (lyricsRes && Array.isArray(lyricsRes.lines) && lyricsRes.lines.length > 0) {
+                  lyricsData = {
+                    lines: lyricsRes.lines,
+                    source: lyricsRes.source || "lrclib",
+                    lyricsOffsetMs: lyricsRes.lyricsOffsetMs || 0,
+                  };
+                }
+              } catch {}
+            })(),
+            (async () => {
+              if (!token) return;
+              try {
+                const licRes = await api.getOfflineLicense(trackId);
+                if (licRes && licRes.ok && licRes.license) {
+                  license = licRes.license;
+                }
+              } catch {}
+            })(),
+          ])
+        : Promise.resolve([]);
 
       const coverHttpUrl =
         trackToSave.coverUrl && !trackToSave.coverUrl.startsWith("blob:") && !trackToSave.coverUrl.startsWith("data:")
@@ -1242,9 +1277,11 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         }
       }
 
-      // Priority 2: Metadata/Source mapping for unmapped Spotify/Apple/Deezer tracks (only if Priority 1 was absent or failed)
+      // Priority 2: Metadata/Source mapping for unmapped Spotify/Apple/Deezer tracks (only if backend is online & Priority 1 was absent or failed)
       if (
         !nativeRes &&
+        isBackendOnlineNow &&
+        !useDirectMobileEngine &&
         (trackToSave.source === "spotify" || trackToSave.source === "apple" || trackToSave.source === "deezer") &&
         (!extractYouTubeIdClient(trackToSave.pageUrl || trackToSave.audioUrl || trackToSave.id) ||
           !trackToSave.audioUrl ||
@@ -1255,7 +1292,10 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
           trackToSave.audioUrl.includes("fallback-preview.mp3"))
       ) {
         try {
-          const mapped = await resolveSpotifyTrackStream(trackToSave);
+          const mapped = await Promise.race([
+            resolveSpotifyTrackStream(trackToSave),
+            new Promise<Track>((resolve) => setTimeout(() => resolve(trackToSave), 2500)),
+          ]);
           if (mapped && mapped !== trackToSave) {
             workingTrack = mapped;
             trackToSave = sanitizeTrackTitleAndArtist(mapped);
@@ -1286,7 +1326,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         (directYtId || isSoundCloudDownload || trackToSave.source === "direct")
       ) {
         try {
-          const allowed = await isDirectDownloadAllowed();
+          const allowed = await isDirectDownloadAllowed(Boolean(cachedVerified));
           if (signal.aborted) {
             throw new DOMException("Download cancelled", "AbortError");
           }
@@ -1397,7 +1437,12 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       }
 
       // Priority 4: Direct HTTP / Soundify catalog track URLs (non-/api/stream/external)
-      if (!nativeRes && !resolvedAudioUrl.includes("/api/stream/external")) {
+      if (
+        !nativeRes &&
+        resolvedAudioUrl &&
+        (resolvedAudioUrl.startsWith("http://") || resolvedAudioUrl.startsWith("https://")) &&
+        !resolvedAudioUrl.includes("/api/stream/external")
+      ) {
         nativeRes = await runNativeAttempt(resolvedAudioUrl);
         if (signal.aborted) {
           throw new DOMException("Download cancelled", "AbortError");
@@ -1533,7 +1578,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         return true;
       }
 
-      if (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external")) {
+      if (isExternalTrack(trackToSave) || rawAudioUrl.includes("/api/stream/external") || !rawAudioUrl) {
         throw new Error(lastNativeError || "دانلود مستقیم قطعه ناموفق بود؛ لطفاً دوباره تلاش کنید");
       }
     }
@@ -1869,7 +1914,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       return false;
     }
 
-    const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+    const isOfflineNow = isOfflineDownloadBlocked();
     const errorMsg = isOfflineNow
       ? "اتصال اینترنت برای دانلود قطعه برقرار نیست"
       : err instanceof Error ? err.message : "Download failed";
@@ -1914,7 +1959,7 @@ export function startTrackDownload(track: Track): Promise<boolean> {
     return existingDef ? existingDef.promise : Promise.resolve(true);
   }
 
-  if (typeof window !== "undefined" && typeof navigator !== "undefined" && navigator.onLine === false) {
+  if (typeof window !== "undefined" && isOfflineDownloadBlocked()) {
     errorStates.set(trackId, "اتصال اینترنت برای دانلود قطعه برقرار نیست");
     notifyListeners();
     return Promise.resolve(false);

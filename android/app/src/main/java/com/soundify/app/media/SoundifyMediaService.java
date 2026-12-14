@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.24";
-    private static final String APP_VERSION_HEADER = "1.2.24";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.25";
+    private static final String APP_VERSION_HEADER = "1.2.25";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -306,6 +306,7 @@ public class SoundifyMediaService extends Service {
     private volatile boolean nativeAudioActive = false;
     private volatile boolean isCrossfading = false;
     private volatile boolean isSwitchingNativeTrack = false;
+    private volatile long lastNativeStreamStartElapsedMs = 0L;
     private int quietOutroTicks = 0;
     private int silenceOutroTicks = 0;
     private int instrumentalOutroTicks = 0;
@@ -946,6 +947,12 @@ public class SoundifyMediaService extends Service {
                     updatePlaybackState(readyPlaying, currentPositionSec, currentDurationSec, currentPlaybackRate);
                     emitNativeState("ready", null);
                 } else if (playbackState == Player.STATE_ENDED) {
+                    if (isSwitchingNativeTrack) {
+                        return;
+                    }
+                    if (SystemClock.elapsedRealtime() - lastNativeStreamStartElapsedMs < 1500L && currentPositionSec < 1.5) {
+                        return;
+                    }
                     if (isCrossfading) {
                         mainHandler.removeCallbacks(crossfadeTicker);
                         mainHandler.post(crossfadeTicker);
@@ -3732,9 +3739,8 @@ public class SoundifyMediaService extends Service {
                 lastKnownGoodPositionMs = startSec > 0.5 ? (long) (startSec * 1000.0) : 0L;
             }
             currentPlaybackRate = playbackRate > 0 ? playbackRate : 1.0f;
-            if (durationSec > 0) {
-                currentDurationSec = durationSec;
-            }
+            currentDurationSec = durationSec > 0 ? durationSec : 0.0;
+            lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();
             isPlaying = true;
             nativeSnapshotPlaying = true;
             nativeSnapshotBuffering = true;
@@ -3744,6 +3750,7 @@ public class SoundifyMediaService extends Service {
             if (nativePlayer != null) {
                 isSwitchingNativeTrack = true;
                 try {
+                    nativePlayer.clearMediaItems();
                     nativePlayer.setAudioAttributes(buildMediaAudioAttributes(), true);
                     nativePlayer.setVolume(currentNativeVolume);
                     nativePlayer.setRepeatMode("one".equals(nativeRepeatMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);

@@ -2394,7 +2394,12 @@ export function LiquidGlassNowPlaying() {
                       <QuotesIcon size={21} weight="fill" aria-hidden="true" />
                     </button>
 
-                    <div className="inline-flex items-center gap-1.5 rounded-full bg-white/12 border border-white/12 backdrop-blur-md h-11 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                    <div
+                      role="group"
+                      aria-label={lang === "fa" ? "کنترل‌های صف پخش" : "Queue playback controls"}
+                      data-testid="queue-mode-split-pill"
+                      className="inline-flex items-center rounded-full bg-white/[0.12] border border-white/[0.16] backdrop-blur-xl h-11 overflow-hidden shadow-[0_6px_20px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.22)]"
+                    >
                       <button
                         type="button"
                         onClick={() => {
@@ -2403,14 +2408,20 @@ export function LiquidGlassNowPlaying() {
                         }}
                         aria-label={t("shuffle")}
                         aria-pressed={shuffle}
-                        className={`h-9 min-w-[44px] px-3.5 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer ${
+                        className={`h-11 min-w-[48px] px-3.5 rounded-s-full flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
                           shuffle
-                            ? "bg-white/28 text-white shadow-[0_2px_10px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.3)]"
-                            : "text-white/70 hover:text-white hover:bg-white/10"
+                            ? "bg-white/[0.22] text-emerald-300"
+                            : "text-white/75 hover:text-white hover:bg-white/[0.08]"
                         }`}
                       >
                         <ShuffleIcon size={18} weight="bold" aria-hidden="true" />
                       </button>
+
+                      <span
+                        aria-hidden="true"
+                        data-testid="queue-mode-divider-1"
+                        className="h-[18px] w-px shrink-0 bg-white/22"
+                      />
 
                       <button
                         type="button"
@@ -2420,10 +2431,10 @@ export function LiquidGlassNowPlaying() {
                         }}
                         aria-label={`${t("repeat")}: ${repeat}`}
                         aria-pressed={repeat !== "off"}
-                        className={`h-9 min-w-[44px] px-3.5 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer ${
+                        className={`h-11 min-w-[48px] px-3.5 flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
                           repeat !== "off"
-                            ? "bg-white/28 text-white shadow-[0_2px_10px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.3)]"
-                            : "text-white/70 hover:text-white hover:bg-white/10"
+                            ? "bg-white/[0.22] text-emerald-300"
+                            : "text-white/75 hover:text-white hover:bg-white/[0.08]"
                         }`}
                       >
                         {repeat === "one" ? (
@@ -2433,6 +2444,12 @@ export function LiquidGlassNowPlaying() {
                         )}
                       </button>
 
+                      <span
+                        aria-hidden="true"
+                        data-testid="queue-mode-divider-2"
+                        className="h-[18px] w-px shrink-0 bg-white/22"
+                      />
+
                       <button
                         type="button"
                         onClick={() => {
@@ -2441,10 +2458,10 @@ export function LiquidGlassNowPlaying() {
                         }}
                         aria-label={lang === "fa" ? "ساندیفای میکس" : "Soundify Mix"}
                         aria-pressed={autoMixEnabled}
-                        className={`h-9 min-w-[44px] px-3.5 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer ${
+                        className={`h-11 min-w-[48px] px-3.5 rounded-e-full flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
                           autoMixEnabled
-                            ? "bg-white/28 text-white shadow-[0_2px_10px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.3)]"
-                            : "text-white/70 hover:text-white hover:bg-white/10"
+                            ? "bg-white/[0.22] text-emerald-300"
+                            : "text-white/75 hover:text-white hover:bg-white/[0.08]"
                         }`}
                       >
                         <InfinityIcon size={18} weight="bold" aria-hidden="true" />

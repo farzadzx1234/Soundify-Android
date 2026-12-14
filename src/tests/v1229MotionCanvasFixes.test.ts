@@ -24,16 +24,16 @@ describe("v1.2.29 Motion Canvas Fixes: Zero Play-Icon Poster, HD SDR Selection &
     expect(overlay).toContain("(!shouldPlay || !el.paused)");
   });
 
-  it("upgrades MotionArtworkPlugin HLS variant selection to crisp 720p-1440p AVC SDR while skipping HDR/HEVC and salting cache", () => {
+  it("selects lightweight data-friendly 450-640p AVC SDR HLS variants while skipping HDR/HEVC and salting cache", () => {
     const plugin = fs.readFileSync(
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/MotionArtworkPlugin.java"),
       "utf8",
     );
-    expect(plugin).toContain("MAX_ASSEMBLE_BYTES = 18 * 1024 * 1024");
-    expect(plugin).toContain("bestAvcHd");
-    expect(plugin).toContain("width >= 720 && width <= 1440");
+    expect(plugin).toContain("MAX_ASSEMBLE_BYTES = 8 * 1024 * 1024");
+    expect(plugin).toContain("bestAvcMobile");
+    expect(plugin).toContain("width >= 450 && width <= 640");
     expect(plugin).toContain('lowerInf.contains("video-range=pq")');
-    expect(plugin).toContain('md5Hex("hd2:" + cleanUrl)');
+    expect(plugin).toContain('md5Hex("sd2:" + cleanUrl)');
   });
 
   it("strips generic platform album placeholders, VEVO/Lyrics noise, and falls back to title-embedded artist for YouTube/SoundCloud uploaders", () => {

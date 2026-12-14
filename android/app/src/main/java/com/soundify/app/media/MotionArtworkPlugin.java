@@ -87,7 +87,7 @@ public class MotionArtworkPlugin extends Plugin {
     private static final int ARTIST_CACHE_CAPACITY = 32;
     private static final int ARTIST_PROFILE_CACHE_CAPACITY = 32;
     private static final int MAX_ASSEMBLE_SEGMENTS = 12;
-    private static final int MAX_ASSEMBLE_BYTES = 18 * 1024 * 1024;
+    private static final int MAX_ASSEMBLE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_CACHED_MP4_FILES = 30;
     private static final long NEGATIVE_CACHE_TTL_MS = 90_000L;
     private static final Pattern DASH_SPLIT_PATTERN = Pattern.compile("^([^\\-\\u2013\\u2014]{2,60})\\s*[\\-\\u2013\\u2014]\\s+(.+)$");
@@ -999,16 +999,14 @@ public class MotionArtworkPlugin extends Plugin {
             if (master == null || master.isEmpty()) return null;
 
             String[] masterLines = master.split("\\r?\\n");
-            String bestAvcHd = null;
-            int bestAvcHdWidth = -1;
-            int bestAvcHdBw = -1;
-            String bestAvcUltra = null;
-            int bestAvcUltraBw = Integer.MAX_VALUE;
-            String bestAvcMid = null;
-            int bestAvcMidWidth = -1;
-            int bestAvcMidBw = -1;
+            String bestAvcMobile = null;
+            int bestAvcMobileBw = Integer.MAX_VALUE;
             String bestAvcSmall = null;
             int bestAvcSmallWidth = -1;
+            String bestAvcUnder768 = null;
+            int bestAvcUnder768Bw = Integer.MAX_VALUE;
+            String bestAvcUnder1080 = null;
+            int bestAvcUnder1080Bw = Integer.MAX_VALUE;
             String bestAvcAny = null;
             String firstNonHevc = null;
             String firstAny = null;
@@ -1052,35 +1050,35 @@ public class MotionArtworkPlugin extends Plugin {
                 if (!isHevc && !isHdr && firstNonHevc == null) firstNonHevc = uri;
                 if (isAvc && !isHdr) {
                     if (bestAvcAny == null) bestAvcAny = uri;
-                    // Prefer crisp 720p-1440p AVC SDR (960x960 / 1080x1080 / 1080x1440) for sharp canvas rendering
-                    if (width >= 720 && width <= 1440) {
-                        int effectiveBw = bw <= 10_000_000 ? bw : -1;
-                        if (width > bestAvcHdWidth || (width == bestAvcHdWidth && effectiveBw > bestAvcHdBw)) {
-                            bestAvcHdWidth = width;
-                            bestAvcHdBw = effectiveBw;
-                            bestAvcHd = uri;
+                    // Prefer data-friendly 450-640px AVC SDR (456x456 / 486x486 / 540x540) to save mobile data
+                    if (width >= 450 && width <= 640) {
+                        if (bw < bestAvcMobileBw) {
+                            bestAvcMobileBw = bw;
+                            bestAvcMobile = uri;
                         }
-                    } else if (width > 1440 && width <= 2160 && bw < bestAvcUltraBw) {
-                        bestAvcUltraBw = bw;
-                        bestAvcUltra = uri;
-                    } else if (width >= 450 && width < 720) {
-                        int effectiveBw = bw <= 8_000_000 ? bw : -1;
-                        if (width > bestAvcMidWidth || (width == bestAvcMidWidth && effectiveBw > bestAvcMidBw)) {
-                            bestAvcMidWidth = width;
-                            bestAvcMidBw = effectiveBw;
-                            bestAvcMid = uri;
+                    } else if (width >= 360 && width < 450) {
+                        if (width >= bestAvcSmallWidth) {
+                            bestAvcSmallWidth = width;
+                            bestAvcSmall = uri;
                         }
-                    } else if (width >= 360 && width < 450 && width >= bestAvcSmallWidth) {
-                        bestAvcSmallWidth = width;
-                        bestAvcSmall = uri;
+                    } else if (width > 640 && width <= 768) {
+                        if (bw < bestAvcUnder768Bw) {
+                            bestAvcUnder768Bw = bw;
+                            bestAvcUnder768 = uri;
+                        }
+                    } else if (width > 768 && width <= 1080) {
+                        if (bw < bestAvcUnder1080Bw) {
+                            bestAvcUnder1080Bw = bw;
+                            bestAvcUnder1080 = uri;
+                        }
                     }
                 }
             }
 
-            String chosenVariant = bestAvcHd != null ? bestAvcHd
-                : (bestAvcUltra != null ? bestAvcUltra
-                : (bestAvcMid != null ? bestAvcMid
+            String chosenVariant = bestAvcMobile != null ? bestAvcMobile
                 : (bestAvcSmall != null ? bestAvcSmall
+                : (bestAvcUnder768 != null ? bestAvcUnder768
+                : (bestAvcUnder1080 != null ? bestAvcUnder1080
                 : (bestAvcAny != null ? bestAvcAny
                 : (firstNonHevc != null ? firstNonHevc : firstAny)))));
 
@@ -1166,7 +1164,7 @@ public class MotionArtworkPlugin extends Plugin {
             }
             int port = MotionLoopbackServer.ensureStarted(motionDir);
 
-            String hashName = md5Hex("hd2:" + cleanUrl) + ".mp4";
+            String hashName = md5Hex("sd2:" + cleanUrl) + ".mp4";
             File cachedFile = new File(motionDir, hashName);
             if (cachedFile.exists() && cachedFile.length() > 16_384L) {
                 return "http://127.0.0.1:" + port + "/" + cachedFile.getName();

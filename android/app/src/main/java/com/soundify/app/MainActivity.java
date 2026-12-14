@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.JSObject;
 import com.soundify.app.media.LyricsDirectPlugin;
 import com.soundify.app.media.MediaSessionPlugin;
@@ -363,6 +364,17 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 webView.setLayerType(android.view.View.LAYER_TYPE_NONE, null);
+                try {
+                    final Bitmap transparentVideoPoster = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+                    webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
+                        @Override
+                        public Bitmap getDefaultVideoPoster() {
+                            return transparentVideoPoster;
+                        }
+                    });
+                } catch (Exception ignored) {
+                    // Best-effort poster suppression
+                }
                 WebSettings settings = webView.getSettings();
                 // Pre-rasterize offscreen Chromium tiles in foreground so 120Hz/144Hz flick-scrolling never stutters; disabled in onPause()
                 settings.setOffscreenPreRaster(true);

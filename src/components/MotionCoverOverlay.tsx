@@ -9,6 +9,9 @@ import {
 } from "@/lib/motionArtwork";
 import type { Track } from "@/lib/types";
 
+const TRANSPARENT_VIDEO_POSTER =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 interface MotionCoverOverlayProps {
   track: Track | null;
   active: boolean;
@@ -80,6 +83,12 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const shouldPlay = Boolean(shouldLoad && (playing ?? active));
 
   useEffect(() => {
+    if (!shouldLoad) {
+      setPlayingTrackId("");
+    }
+  }, [shouldLoad]);
+
+  useEffect(() => {
     if (!shouldLoad || !trackId || !trackTitle || !trackArtist) return;
     let alive = true;
     const timer = setTimeout(() => {
@@ -121,11 +130,11 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
 
   const markReadyIfRendering = useCallback(
     (el: HTMLVideoElement) => {
-      if (playingTrackId !== trackId && el.readyState >= 2 && el.videoWidth > 0) {
+      if (playingTrackId !== trackId && el.readyState >= 2 && el.videoWidth > 0 && (!shouldPlay || !el.paused)) {
         setPlayingTrackId(trackId);
       }
     },
-    [playingTrackId, trackId],
+    [playingTrackId, trackId, shouldPlay],
   );
 
   if (!shouldLoad || !videoUrl) {
@@ -137,10 +146,14 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       ref={videoRef}
       key={`${trackId}:${videoUrl}`}
       src={videoUrl}
+      poster={TRANSPARENT_VIDEO_POSTER}
       autoPlay={shouldPlay}
       muted
       loop
       playsInline
+      controls={false}
+      disablePictureInPicture
+      disableRemotePlayback
       preload="auto"
       aria-hidden="true"
       onLoadedData={(e) => {
@@ -204,6 +217,12 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
   const shouldShow = Boolean(artistKey && active && enabled && inForeground && failedArtistKey !== artistKey);
 
   useEffect(() => {
+    if (!shouldShow) {
+      setPlayingArtistKey("");
+    }
+  }, [shouldShow]);
+
+  useEffect(() => {
     if (!shouldShow || !artistName) return;
     let alive = true;
     const timer = setTimeout(() => {
@@ -245,10 +264,14 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
       ref={videoRef}
       key={`${artistKey}:${videoUrl}`}
       src={videoUrl}
+      poster={TRANSPARENT_VIDEO_POSTER}
       autoPlay
       muted
       loop
       playsInline
+      controls={false}
+      disablePictureInPicture
+      disableRemotePlayback
       preload="auto"
       aria-hidden="true"
       onLoadedData={(e) => ensureMutedAndPlay(e.currentTarget, shouldShow)}

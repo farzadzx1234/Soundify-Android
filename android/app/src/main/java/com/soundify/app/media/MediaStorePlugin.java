@@ -756,7 +756,7 @@ public class MediaStorePlugin extends Plugin {
                 }
 
                 int probedDuration = probeFileDurationSec(tempRaw);
-                int effectiveDuration = probedDuration > 0 ? probedDuration : passedDuration;
+                int effectiveDuration = resolvePlausibleDurationSec(tempRaw, probedDuration, passedDuration);
 
                 if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
                     call.reject("Download cancelled");
@@ -802,6 +802,20 @@ public class MediaStorePlugin extends Plugin {
                 }
             }
         });
+    }
+
+    private int resolvePlausibleDurationSec(File audioFile, int probedDuration, int passedDuration) {
+        boolean largeFile = audioFile != null && audioFile.exists() && audioFile.length() > 400_000L;
+        if (probedDuration > 0 && !(largeFile && probedDuration <= 20)) {
+            return probedDuration;
+        }
+        if (passedDuration > 20) {
+            return passedDuration;
+        }
+        if (largeFile) {
+            return (int) Math.max(60L, Math.round(audioFile.length() / 16000.0));
+        }
+        return probedDuration > 0 ? probedDuration : Math.max(0, passedDuration);
     }
 
     private int probeFileDurationSec(File audioFile) {
@@ -1009,10 +1023,10 @@ public class MediaStorePlugin extends Plugin {
                 coverBytes = null;
             }
         }
-        int effectiveDurationSec = passedDurationSec;
+        int effectiveDurationSec = resolvePlausibleDurationSec(rawSourceFile, 0, passedDurationSec);
         if (effectiveDurationSec <= 0 || effectiveDurationSec == 210) {
             int probed = probeFileDurationSec(rawSourceFile);
-            if (probed > 0) effectiveDurationSec = probed;
+            effectiveDurationSec = resolvePlausibleDurationSec(rawSourceFile, probed, passedDurationSec);
         }
 
         // Write ID3v2.3 tags ONLY for MP3 containers (never prepend ID3 headers to M4A/MP4/WebM/OGG)
@@ -1279,7 +1293,12 @@ public class MediaStorePlugin extends Plugin {
                                 artist = meta.optString("artist");
                             }
                             if (meta.has("durationSec") && meta.optInt("durationSec", 0) > 0) {
-                                durationSec = meta.optInt("durationSec", 0);
+                                int metaDur = meta.optInt("durationSec", 0);
+                                if (f.length() > 400_000L && metaDur <= 20) {
+                                    durationSec = (int) Math.max(60L, Math.round(f.length() / 16000.0));
+                                } else {
+                                    durationSec = metaDur;
+                                }
                             }
                         } catch (Exception ignored) {}
                     }

@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.27";
-    private static final String APP_VERSION_HEADER = "1.2.27";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.28";
+    private static final String APP_VERSION_HEADER = "1.2.28";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -628,7 +628,10 @@ public class SoundifyMediaService extends Service {
                 long durMs = nativePlayer.getDuration();
                 currentPositionSec = posMs / 1000.0;
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
-                    currentDurationSec = durMs / 1000.0;
+                    double durSecCand = durMs / 1000.0;
+                    if (durSecCand > 20.0 || (currentDurationSec <= 0.0 && currentPositionSec <= 10.0)) {
+                        currentDurationSec = durSecCand;
+                    }
                 }
                 syncNativeCarLyricForPosition(posMs);
                 // Autonomous screen-off queue pre-buffer so AutoMix & Loop never stall when Chromium JS sleeps
@@ -921,12 +924,15 @@ public class SoundifyMediaService extends Service {
         public void onPlaybackStateChanged(int playbackState) {
             try {
                 if (nativePlayer == null || !nativeAudioActive) return;
-                long durMs = nativePlayer.getDuration();
-                if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
-                    currentDurationSec = durMs / 1000.0;
-                }
                 long posMs = resolveSafePositionMs(nativePlayer.getCurrentPosition());
                 currentPositionSec = posMs / 1000.0;
+                long durMs = nativePlayer.getDuration();
+                if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
+                    double durSecCand = durMs / 1000.0;
+                    if (durSecCand > 20.0 || (currentDurationSec <= 0.0 && posMs <= 10000L)) {
+                        currentDurationSec = durSecCand;
+                    }
+                }
 
                 if (playbackState == Player.STATE_BUFFERING) {
                     if (nativePlayer.getPlayWhenReady()) {
@@ -1697,7 +1703,7 @@ public class SoundifyMediaService extends Service {
             case ACTION_START_SERVICE:
                 String startTitle = intent.getStringExtra("title");
                 if (startTitle != null && !startTitle.isEmpty()) {
-                    updateMetadata(
+                    updateMetadataFromBridge(
                         startTitle,
                         intent.getStringExtra("artist"),
                         intent.getStringExtra("album"),
@@ -1720,7 +1726,7 @@ public class SoundifyMediaService extends Service {
             case ACTION_SYNC_STATE:
                 String syncTitle = intent.getStringExtra("title");
                 if (syncTitle != null && !syncTitle.isEmpty()) {
-                    updateMetadata(
+                    updateMetadataFromBridge(
                         syncTitle,
                         intent.getStringExtra("artist"),
                         intent.getStringExtra("album"),
@@ -1756,7 +1762,7 @@ public class SoundifyMediaService extends Service {
             case ACTION_PLAY:
                 String playTitle = intent.getStringExtra("title");
                 if (playTitle != null && !playTitle.isEmpty()) {
-                    updateMetadata(
+                    updateMetadataFromBridge(
                         playTitle,
                         intent.getStringExtra("artist"),
                         intent.getStringExtra("album"),
@@ -2344,6 +2350,14 @@ public class SoundifyMediaService extends Service {
 
         if (trackChanged || coverChanged) {
             if (trackChanged) {
+                MediaSessionPlugin.syncLastMetadata(
+                    this.currentTitle,
+                    this.currentArtist,
+                    this.currentAlbum,
+                    this.currentCoverUrl,
+                    this.currentDurationSec,
+                    safeTrackId
+                );
                 this.currentCarLyricLine = "";
                 this.lastCarLyricPushElapsedMs = 0L;
                 this.playbackStateForceNext = true;
@@ -4530,6 +4544,10 @@ public class SoundifyMediaService extends Service {
             this.artist = artist;
             this.coverUrl = coverUrl;
         }
+    }
+
+    public boolean isNativeAudioActive() {
+        return nativeAudioActive;
     }
 
     public MediaSession.Token getMediaSessionToken() {

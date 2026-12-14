@@ -161,6 +161,8 @@ function buildPrimaryMirrorSearchQuery(title: string, artist: string): string {
   const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(title, artist);
   const cleanTitle = (rawCleanT || title || "")
     .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\s*[-–—]\s*(?:single|ep|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|live|acoustic|deluxe(?:\s*edition)?)\s*$/i, " ")
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*$/i, " ")
     .replace(/\s+/g, " ")
     .trim();
   const primaryArtist = extractPrimaryArtist(rawCleanA || artist);
@@ -171,6 +173,8 @@ function buildCleanMirrorSearchQuery(title: string, artist: string): string {
   const { title: rawCleanT, artist: rawCleanA } = extractCleanTitleAndArtist(title, artist);
   const cleanTitle = (rawCleanT || title || "")
     .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/\s*[-–—]\s*(?:single|ep|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|live|acoustic|deluxe(?:\s*edition)?)\s*$/i, " ")
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*$/i, " ")
     .replace(/\s+/g, " ")
     .trim();
   const cleanArtist =
@@ -266,6 +270,18 @@ function isRelaxedMirrorMatch(
   const norm = (s: string) =>
     (s || "")
       .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/\u0131/g, "i")
+      .replace(/\u0130/g, "i")
+      .replace(/[\u015F\u015E]/g, "s")
+      .replace(/[\u011F\u011E]/g, "g")
+      .replace(/[\u00FC\u00DC]/g, "u")
+      .replace(/[\u00F6\u00D6]/g, "o")
+      .replace(/[\u00E7\u00C7]/g, "c")
+      .replace(/[يك]/g, (c) => (c === "ي" ? "ی" : "ک"))
+      .replace(/[أإآ]/g, "ا")
+      .replace(/ة/g, "ه")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s]/gu, " ")
       .replace(/\s+/g, " ")
@@ -319,12 +335,13 @@ function isRelaxedMirrorMatch(
     s
       .replace(/[\u200B-\u200D\uFEFF]/g, "")
       .replace(
-        /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|officiel(?:le)?|oficial|ufficiale|audio|video|lyrics?|paroles|letra(?:s)?|testo|songtext|tekst|traduction|traducida|subtitulad[oa]|subtitled|resmi|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|deluxe)[^)]*\)/gi,
+        /\((?:prod\.?|feat\.?|ft\.?|featuring|with|explicit|clean|official|officiel(?:le)?|oficial|ufficiale|audio|video|visualizer|performance(?:\s*video)?|lyrics?|paroles|letra(?:s)?|testo|songtext|tekst|traduction|traducida|subtitulad[oa]|subtitled|resmi|from\s+[^)]+|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|deluxe)[^)]*\)/gi,
         " ",
       )
       .replace(/\[[^\]]*\]/g, " ")
       .replace(/\b(?:feat\.?|ft\.?|featuring)\s+[^\-–—|(\[]+$/gi, " ")
-      .replace(/\s*[-–—]\s*(?:\d{4}\s*remaster(?:ed)?|remaster(?:ed)?(?:\s*\d{4})?|radio\s*edit|single\s*version|album\s*version|explicit|clean)\s*$/gi, " ");
+      .replace(/\s*\|.*$/g, " ")
+      .replace(/\s*[-–—]\s*(?:\d{4}\s*remaster(?:ed)?|remaster(?:ed)?(?:\s*\d{4})?|radio\s*edit|single\s*version|album\s*version|explicit|clean|single|ep)\s*$/gi, " ");
   const tokenizeTitle = (s: string) =>
     norm(stripDecoratorsForMirror(s))
       .split(/\s+/)
@@ -375,7 +392,7 @@ function isRelaxedMirrorMatch(
       targetDurationSec <= 20 ||
       candidateDurationSec <= 20 ||
       Math.abs(targetDurationSec - candidateDurationSec) <= 15;
-    return overlap === 1 && cSet.size <= 2 && !isGenericArtist && artistOk && withinCloseDur;
+    return overlap === 1 && cSet.size <= 4 && !isGenericArtist && artistOk && withinCloseDur;
   }
   const recall = overlap / tSet.size;
   const f1 = (2 * overlap) / (tSet.size + cSet.size);
@@ -424,7 +441,7 @@ function scoreMirrorCandidate(
       cand.durationSec,
     )
   ) {
-    score = 65;
+    score = 88;
   }
   if (score < 0) return -1;
 
@@ -438,7 +455,8 @@ function scoreMirrorCandidate(
     if (delta <= 3) score += 35;
     else if (delta <= 8) score += 25;
     else if (delta <= 15) score += 12;
-    else if (delta > 25) score -= 40;
+    else if (delta > 75) score -= 40;
+    else if (delta > 25) score -= 15;
   }
 
   const candArtist = (cand.artistName || "").trim();
@@ -578,10 +596,41 @@ function pickSafeCutsceneOrRelaxedFallback<
         targetDurationSec <= 20 ||
         candDur <= 0 ||
         Math.abs(targetDurationSec - candDur) <= 45;
-      return (
+      if (
         withinRelaxedDur &&
         isRelaxedMirrorMatch(targetTitle, cleanArtist, cand.title, cand.artistName, undefined, undefined)
-      );
+      ) {
+        return true;
+      }
+      // Tier 3 safe fallback: allows third-party channel uploads or accented titles when version/duration & title tokens match strongly
+      const foldQuick = (s: string) =>
+        (s || "")
+          .replace(/\u0131/g, "i")
+          .replace(/\u0130/g, "i")
+          .replace(/[\u015F\u015E]/g, "s")
+          .replace(/[\u011F\u011E]/g, "g")
+          .replace(/[\u00FC\u00DC]/g, "u")
+          .replace(/[\u00F6\u00D6]/g, "o")
+          .replace(/[\u00E7\u00C7]/g, "c")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}\s]/gu, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      const tToks = foldQuick(targetTitle)
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !MIRROR_TITLE_NOISE_TOKENS.has(w));
+      const cTokSet = new Set(foldQuick(cand.title).split(/\s+/).filter(Boolean));
+      if (tToks.length === 0) return false;
+      const hitCount = tToks.filter((tok) => cTokSet.has(tok)).length;
+      const tier3TitleOk = tToks.length === 1 ? hitCount === 1 : hitCount / tToks.length >= 0.75;
+      const tier3DurOk =
+        typeof targetDurationSec !== "number" ||
+        targetDurationSec <= 20 ||
+        candDur <= 20 ||
+        Math.abs(targetDurationSec - candDur) <= (tToks.length === 1 ? 15 : 35);
+      return tier3TitleOk && tier3DurOk;
     })
     .sort((a, b) => {
       if (typeof targetDurationSec !== "number" || targetDurationSec <= 20) return 0;
@@ -646,7 +695,7 @@ async function resolveDirectMirrorOnDevice(
     if ((!monoList || monoList.length === 0) && fullQuery && fullQuery !== baseQuery) {
       monoList = await searchMonochromeDirect(fullQuery, 8).catch(() => null);
     }
-    if ((!monoList || monoList.length === 0) && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+    if ((!monoList || monoList.length === 0) && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       monoList = await searchMonochromeDirect(titleOnlyQuery, 6).catch(() => null);
     }
     if (!monoList || monoList.length === 0) return null;
@@ -735,7 +784,7 @@ async function resolveDirectMirrorOnDevice(
         matchedSc = scoreScPool([...(scList || []), ...titleOnlySc]);
       }
     }
-    for (const entry of matchedSc.slice(0, 3)) {
+    for (const entry of matchedSc.slice(0, 5)) {
       const cand = entry.cand;
       if (!cand.pageUrl) continue;
       const directSc = await resolveSoundCloudStreamDirect(cand.pageUrl).catch(() => null);
@@ -807,7 +856,7 @@ async function resolveDirectMirrorOnDevice(
     const secondList = secondRes.status === "fulfilled" && Array.isArray(secondRes.value) ? secondRes.value : [];
     const combinedYtList = [...firstList, ...secondList];
     let matchedYt = scoreYtCandidates(combinedYtList.length > 0 ? combinedYtList : null);
-    if (matchedYt.length === 0 && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
+    if (matchedYt.length === 0 && titleOnlyQuery && titleOnlyQuery !== baseQuery) {
       matchedYt = scoreYtCandidates(await searchYouTubeDirect(titleOnlyQuery, 6).catch(() => null));
     }
     if (matchedYt.length === 0 && allSeenValidYt.length > 0) {
@@ -820,7 +869,7 @@ async function resolveDirectMirrorOnDevice(
     }
     if (matchedYt.length === 0) return null;
 
-    for (const entry of matchedYt.slice(0, 3)) {
+    for (const entry of matchedYt.slice(0, 5)) {
       const cand = entry.cand;
       const cid = extractYouTubeIdClient(cand.pageUrl || cand.audioUrl || cand.id);
       if (!cid) continue;
@@ -957,19 +1006,29 @@ async function resolveDirectMirrorOnDevice(
     let bestMonoBackup: MirrorMatch | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
     let fastTierWaitTimer: ReturnType<typeof setTimeout> | null = null;
+    let extendedDeadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
     const finish = (choice: MirrorMatch | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadlineTimer);
+      if (extendedDeadlineTimer) clearTimeout(extendedDeadlineTimer);
       if (graceTimer) clearTimeout(graceTimer);
       if (fastTierWaitTimer) clearTimeout(fastTierWaitTimer);
       resolve(choice);
     };
 
+    const isCatalogSource =
+      track.source === "deezer" || track.source === "apple" || track.source === "spotify";
     const deadlineTimer = setTimeout(() => {
-      finish(bestFastCandidate || bestMonoBackup);
+      if (settled) return;
+      if (!isCatalogSource || bestFastCandidate || bestMonoBackup) {
+        finish(bestFastCandidate || bestMonoBackup);
+      }
     }, 7500);
+    extendedDeadlineTimer = setTimeout(() => {
+      finish(bestFastCandidate || bestMonoBackup);
+    }, 12000);
 
     fastTierWaitTimer = setTimeout(() => {
       if (!settled && !bestFastCandidate && bestMonoBackup) {
@@ -3918,7 +3977,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 try {
                   const spotifyResolved = await Promise.race([
                     resolveSpotifyTrackStream(trackToPlay),
-                    new Promise<Track | null>((resolve) => setTimeout(() => resolve(null), 4000)),
+                    new Promise<Track | null>((resolve) => setTimeout(() => resolve(null), 7000)),
                   ]);
                   if (isStalePlay()) return;
                   if (spotifyResolved) {
@@ -8262,11 +8321,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const curr = currentTrackRef.current;
 
       if (typeof state.duration === "number" && Number.isFinite(state.duration) && state.duration > 0) {
-        if (Math.abs(durationRef.current - state.duration) > 0.2) {
+        const roundedDur = Math.round(state.duration);
+        const isImplausibleFragmentDur =
+          roundedDur <= 20 &&
+          Boolean(
+            (curr && curr.durationSec > 30) ||
+              currentTimeRef.current > 15 ||
+              curr?.audioUrl?.includes(".m4a"),
+          );
+        if (!isImplausibleFragmentDur && Math.abs(durationRef.current - state.duration) > 0.2) {
           durationRef.current = state.duration;
           setDuration(state.duration);
         }
-        const roundedDur = Math.round(state.duration);
         const isCatalogTrackWithAuthDur = Boolean(
           curr &&
             (curr.id.startsWith("ext-deezer-") ||
@@ -8276,7 +8342,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             curr.durationSec !== 210,
         );
         const allowDurationSync = !(isCatalogTrackWithAuthDur && curr && Math.abs(curr.durationSec - roundedDur) > 15);
-        if (curr && allowDurationSync && (curr.durationSec <= 0 || Math.abs(curr.durationSec - roundedDur) > 2)) {
+        if (
+          curr &&
+          !isImplausibleFragmentDur &&
+          allowDurationSync &&
+          (curr.durationSec <= 0 || Math.abs(curr.durationSec - roundedDur) > 2)
+        ) {
           const updatedCurr = { ...curr, durationSec: roundedDur };
           currentTrackRef.current = updatedCurr;
           setCurrentTrack(updatedCurr);

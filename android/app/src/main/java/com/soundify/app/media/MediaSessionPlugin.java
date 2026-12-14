@@ -38,6 +38,22 @@ public class MediaSessionPlugin extends Plugin {
         return instance;
     }
 
+    public static void syncLastMetadata(
+        String title,
+        String artist,
+        String album,
+        String coverUrl,
+        double durationSeconds,
+        String trackId
+    ) {
+        if (title != null && !title.isEmpty()) lastTitle = title;
+        if (artist != null) lastArtist = artist;
+        if (album != null) lastAlbum = album;
+        if (coverUrl != null) lastCoverUrl = coverUrl;
+        if (durationSeconds > 0.0) lastDuration = durationSeconds;
+        if (trackId != null && !trackId.isEmpty()) lastTrackId = trackId;
+    }
+
     @Override
     public void load() {
         super.load();
@@ -64,12 +80,15 @@ public class MediaSessionPlugin extends Plugin {
         try {
             Intent serviceIntent = new Intent(getContext(), SoundifyMediaService.class);
             serviceIntent.setAction(SoundifyMediaService.ACTION_START_SERVICE);
-            serviceIntent.putExtra("title", lastTitle);
-            serviceIntent.putExtra("artist", lastArtist);
-            serviceIntent.putExtra("album", lastAlbum);
-            serviceIntent.putExtra("coverUrl", lastCoverUrl);
-            serviceIntent.putExtra("duration", lastDuration);
-            serviceIntent.putExtra("trackId", lastTrackId);
+            SoundifyMediaService activeService = SoundifyMediaService.getInstance();
+            if (activeService == null || !activeService.isNativeAudioActive()) {
+                serviceIntent.putExtra("title", lastTitle);
+                serviceIntent.putExtra("artist", lastArtist);
+                serviceIntent.putExtra("album", lastAlbum);
+                serviceIntent.putExtra("coverUrl", lastCoverUrl);
+                serviceIntent.putExtra("duration", lastDuration);
+                serviceIntent.putExtra("trackId", lastTrackId);
+            }
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     getContext().startForegroundService(serviceIntent);

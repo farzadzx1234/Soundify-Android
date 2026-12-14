@@ -2485,6 +2485,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const outgoingTrack = currentTrackRef.current;
           autoMixStartedRef.current = true;
           nativeAudioActiveRef.current = false;
+          nativeLoadedTrackIdRef.current = null;
+          nativeStopIssuedAtRef.current = Date.now();
+          lastUserTrackSwitchAtRef.current = Date.now();
           setIsCrossfading(true);
           setCrossfadeFromTrack(outgoingTrack && outgoingTrack.id !== targetNext.id ? outgoingTrack : null);
           deckB.volume = 0;
@@ -2616,6 +2619,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
           const outgoingTrack = currentTrackRef.current;
           autoMixStartedRef.current = true;
+          lastUserTrackSwitchAtRef.current = Date.now();
+          nativeStopIssuedAtRef.current = Date.now();
           setIsCrossfading(true);
           setCrossfadeFromTrack(outgoingTrack && outgoingTrack.id !== targetNext.id ? outgoingTrack : null);
           deckB.volume = 0;
@@ -7142,6 +7147,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (curr && isPlayingRef.current) {
+        if (
+          Number.isFinite(audio.duration) &&
+          audio.duration > 1 &&
+          Math.abs(durationRef.current - audio.duration) > 0.35
+        ) {
+          durationRef.current = audio.duration;
+          setDuration(audio.duration);
+        }
         checkAutoMixProgressRef.current(
           playbackPos,
           audio.duration || durationRef.current || curr.durationSec || 0,
@@ -7980,6 +7993,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (state.event === "crossfadeStarted") {
         autoMixStartedRef.current = true;
+        lastUserTrackSwitchAtRef.current = Date.now();
         const outgoingTrack = currentTrackRef.current;
         const promoted =
           (state.trackId && autoMixTargetTrackRef.current?.id === state.trackId
@@ -8057,6 +8071,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (state.event === "crossfadeComplete" || state.event === "trackChanged") {
+        lastUserTrackSwitchAtRef.current = Date.now();
         const promoted =
           (state.trackId && autoMixTargetTrackRef.current?.id === state.trackId
             ? autoMixTargetTrackRef.current

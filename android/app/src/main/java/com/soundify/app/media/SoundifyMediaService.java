@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.23";
-    private static final String APP_VERSION_HEADER = "1.2.23";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.24";
+    private static final String APP_VERSION_HEADER = "1.2.24";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -3121,6 +3121,9 @@ public class SoundifyMediaService extends Service {
                 nativePlayer = null;
                 nativeDeckDsp = null;
                 nativeAudioActive = false;
+                nativeSnapshotPlaying = false;
+                nativeSnapshotBuffering = false;
+                currentTrackId = "";
                 try {
                     outgoing.removeListener(primaryPlayerListener);
                     outgoing.setAudioAttributes(buildMediaAudioAttributes(), false);
@@ -3182,11 +3185,9 @@ public class SoundifyMediaService extends Service {
     private DefaultExtractorsFactory buildExtractorsFactory() {
         return new DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
-            .setConstantBitrateSeekingAlwaysEnabled(true)
             .setMp3ExtractorFlags(
                 Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING
                     | Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING
-                    | Mp3Extractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS
             );
     }
 

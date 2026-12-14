@@ -1042,19 +1042,20 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                 href="/"
                 data-testid="mobile-brand-link"
                 data-scrolled={headerScrolled ? "true" : "false"}
-                className="sf-lg-brand-morph relative inline-flex items-center gap-1.5 h-10 ps-2 pe-3.5 rounded-full active:scale-[0.98]"
+                className="sf-lg-brand-morph relative inline-flex items-center gap-1.5 h-9 ps-1.5 pe-3 rounded-full active:scale-[0.98]"
               >
                 <span aria-hidden="true" className="sf-lg-brand-drop" />
+                <span aria-hidden="true" className="sf-lg-brand-ripple" />
                 <span aria-hidden="true" className="sf-lg-brand-capsule sf-lg-pill-glass rounded-full" />
                 <img
                   src="/images/logo-glyph-white.png"
                   alt=""
                   aria-hidden="true"
-                  width={40}
-                  height={40}
-                  className="relative z-10 h-10 w-10 -ms-1 scale-[1.16] object-contain invert dark:invert-0 shrink-0"
+                  width={33}
+                  height={33}
+                  className="relative z-10 h-[33px] w-[33px] -ms-0.5 scale-[1.16] object-contain invert dark:invert-0 shrink-0"
                 />
-                <span className="relative z-10 font-black text-[21px] leading-none tracking-tight text-slate-950 dark:text-white">
+                <span className="relative z-10 font-black text-[17.5px] leading-none tracking-tight text-slate-950 dark:text-white">
                   {t("brandName")}
                 </span>
               </Link>

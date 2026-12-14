@@ -995,43 +995,71 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 /* ==========================================================================
-   Liquid Water-Drop Brand Capsule Morph (60fps GPU Compositor-Only)
+   Realistic Liquid Water-Drop Brand Capsule Morph (60fps GPU Compositor-Only)
    At top (data-scrolled="false"): bare brand aligned flush with 16px rail.
-   On scroll down (data-scrolled="true"): specular droplet falls from top &
-   splashes into a frosted Liquid Glass capsule behind the Soundify brand.
+   On scroll down (data-scrolled="true"): realistic gravity-accelerated water
+   droplet detaches from top edge, squashes on impact with a delicate specular
+   surface ripple, and coalesces into a frosted Liquid Glass capsule.
    ========================================================================== */
 
 @keyframes sf-lg-water-drop-fall {
   0% {
     opacity: 0;
-    transform: translate3d(-50%, -26px, 0) scale3d(0.42, 1.48, 1);
+    transform: translate3d(-50%, -24px, 0) scale3d(0.75, 0.42, 1);
   }
-  28% {
+  18% {
+    opacity: 0.85;
+    transform: translate3d(-50%, -18px, 0) scale3d(0.56, 1.38, 1);
+  }
+  44% {
+    opacity: 0.94;
+    transform: translate3d(-50%, -6px, 0) scale3d(0.46, 1.62, 1);
+  }
+  66% {
     opacity: 0.96;
-    transform: translate3d(-50%, -10px, 0) scale3d(0.72, 1.24, 1);
+    transform: translate3d(-50%, 3px, 0) scale3d(0.62, 1.24, 1);
   }
-  62% {
-    opacity: 0.92;
-    transform: translate3d(-50%, 6px, 0) scale3d(1.42, 0.56, 1);
+  80% {
+    opacity: 0.72;
+    transform: translate3d(-50%, 6px, 0) scale3d(1.75, 0.28, 1);
   }
   100% {
     opacity: 0;
-    transform: translate3d(-50%, 10px, 0) scale3d(2.3, 0.25, 1);
+    transform: translate3d(-50%, 7px, 0) scale3d(2.55, 0.08, 1);
+  }
+}
+
+@keyframes sf-lg-water-ripple {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scale3d(0.18, 0.45, 1);
+  }
+  28% {
+    opacity: 0.75;
+    transform: translate3d(-50%, 0, 0) scale3d(0.62, 0.85, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, 0, 0) scale3d(1.06, 1.15, 1);
   }
 }
 
 @keyframes sf-lg-capsule-splash-in {
   0% {
     opacity: 0;
-    transform: translate3d(0, -10px, 0) scale3d(0.28, 0.2, 1);
+    transform: translate3d(0, -6px, 0) scale3d(0.2, 0.14, 1);
   }
-  38% {
-    opacity: 0.92;
-    transform: translate3d(0, 1px, 0) scale3d(1.045, 1.07, 1);
+  32% {
+    opacity: 0.84;
+    transform: translate3d(0, 1.5px, 0) scale3d(0.78, 0.92, 1);
   }
-  72% {
+  62% {
+    opacity: 0.98;
+    transform: translate3d(0, 0.5px, 0) scale3d(1.03, 1.04, 1);
+  }
+  84% {
     opacity: 1;
-    transform: translate3d(0, -0.5px, 0) scale3d(0.99, 0.985, 1);
+    transform: translate3d(0, -0.3px, 0) scale3d(0.994, 0.992, 1);
   }
   100% {
     opacity: 1;
@@ -1040,17 +1068,17 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 .sf-lg-brand-morph {
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
 /* Bare top state: shift slightly toward start edge so logo sits flush on 16px rail */
 [dir="rtl"] .sf-lg-brand-morph[data-scrolled="false"] {
-  transform: translate3d(8px, 0, 0);
+  transform: translate3d(6px, 0, 0);
 }
 
 [dir="ltr"] .sf-lg-brand-morph[data-scrolled="false"] {
-  transform: translate3d(-8px, 0, 0);
+  transform: translate3d(-6px, 0, 0);
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] {
@@ -1059,36 +1087,67 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 
 .sf-lg-brand-drop {
   position: absolute;
-  top: -4px;
+  top: -3px;
   left: 50%;
-  width: 11px;
-  height: 15px;
-  border-radius: 50% 50% 50% 50% / 64% 64% 36% 36%;
+  width: 9px;
+  height: 13px;
+  border-radius: 50% 50% 50% 50% / 68% 68% 32% 32%;
   pointer-events: none;
   z-index: 4;
   opacity: 0;
   will-change: transform, opacity;
   background: radial-gradient(
-    circle at 38% 32%,
-    rgba(255, 255, 255, 0.96) 0%,
-    rgba(206, 232, 255, 0.72) 52%,
-    rgba(255, 255, 255, 0.14) 100%
+    circle at 36% 62%,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(216, 236, 255, 0.56) 38%,
+    rgba(190, 220, 255, 0.24) 72%,
+    rgba(255, 255, 255, 0.08) 100%
   );
-  box-shadow: 0 2px 10px rgba(255, 255, 255, 0.38);
+  border: 0.5px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 -1.5px 2px rgba(255, 255, 255, 0.65),
+    0 2px 7px rgba(148, 197, 255, 0.28);
 }
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-brand-drop {
   background: radial-gradient(
-    circle at 38% 32%,
-    rgba(255, 255, 255, 0.98) 0%,
-    rgba(148, 163, 184, 0.52) 60%,
-    rgba(15, 23, 42, 0.14) 100%
+    circle at 36% 62%,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(203, 213, 225, 0.62) 48%,
+    rgba(148, 163, 184, 0.26) 80%,
+    rgba(15, 23, 42, 0.08) 100%
   );
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+  border: 0.5px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 -1.5px 2px rgba(255, 255, 255, 0.9),
+    0 2px 6px rgba(15, 23, 42, 0.14);
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-drop {
-  animation: sf-lg-water-drop-fall 270ms cubic-bezier(0.32, 0, 0.22, 1) forwards;
+  animation: sf-lg-water-drop-fall 310ms cubic-bezier(0.55, 0.05, 0.85, 0.25) forwards;
+}
+
+.sf-lg-brand-ripple {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 96%;
+  height: 100%;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  transform-origin: 50% 0%;
+  will-change: transform, opacity;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-brand-ripple {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+.sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-ripple {
+  animation: sf-lg-water-ripple 440ms cubic-bezier(0.16, 1, 0.3, 1) 185ms forwards;
 }
 
 .sf-lg-brand-capsule {
@@ -1098,7 +1157,7 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
   z-index: 0;
   transform-origin: 50% 0%;
   opacity: 0;
-  transform: translate3d(0, -10px, 0) scale3d(0.32, 0.18, 1);
+  transform: translate3d(0, -6px, 0) scale3d(0.24, 0.16, 1);
   transition:
     transform 240ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 200ms ease;
@@ -1106,11 +1165,12 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-capsule {
-  animation: sf-lg-capsule-splash-in 420ms cubic-bezier(0.22, 1, 0.36, 1) 85ms both;
+  animation: sf-lg-capsule-splash-in 460ms cubic-bezier(0.22, 1, 0.36, 1) 165ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sf-lg-brand-drop {
+  .sf-lg-brand-drop,
+  .sf-lg-brand-ripple {
     display: none !important;
   }
   .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-capsule {

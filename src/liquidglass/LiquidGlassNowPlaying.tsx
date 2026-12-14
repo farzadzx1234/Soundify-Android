@@ -1672,24 +1672,6 @@ export function LiquidGlassNowPlaying() {
                       {playingFromLabel}
                     </span>
                   </button>
-                  {isRemotePlaybackActive && (
-                    <div className="pointer-events-auto mt-1 inline-flex items-center gap-2 rounded-full bg-black/55 backdrop-blur-xl border border-white/15 px-3 py-1 text-[11px]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
-                      <span className="text-white/80 font-medium truncate max-w-[130px]">
-                        {localizedActiveDeviceName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          void transferToThisDevice();
-                        }}
-                        className="rounded-full bg-white text-slate-950 px-2 py-0.5 text-[10px] font-bold cursor-pointer shrink-0"
-                      >
-                        {t("playOnThisDevice")}
-                      </button>
-                    </div>
-                  )}
                 </div>
 
                 {/* Full-Bleed Edge-to-Edge Artwork with Smooth Bottom Gradient Fade */}
@@ -1940,19 +1922,51 @@ export function LiquidGlassNowPlaying() {
                     </div>
 
                     <div className="flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          if (outputDevice.permissionNeeded) {
-                            void requestBluetoothNamesIfNeeded();
-                          }
-                          toggleDevicePicker();
-                        }}
-                        className="px-3 py-0.5 text-[11px] font-medium text-white/60 hover:text-white/90 truncate max-w-[68%] cursor-pointer"
-                      >
-                        {outputDeviceLabel}
-                      </button>
+                      {isRemotePlaybackActive ? (
+                        <div
+                          data-testid="nowplaying-bottom-remote-pill"
+                          className="inline-flex items-center gap-2 rounded-full bg-white/[0.1] backdrop-blur-xl border border-white/15 ps-3 pe-1.5 py-1 text-[11px] max-w-full overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void triggerHapticFeedback("selection");
+                              if (outputDevice.permissionNeeded) {
+                                void requestBluetoothNamesIfNeeded();
+                              }
+                              toggleDevicePicker();
+                            }}
+                            className="inline-flex items-center gap-1.5 min-w-0 text-white/80 hover:text-white font-medium cursor-pointer"
+                          >
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-[140px]">{outputDeviceLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void triggerHapticFeedback("selection");
+                              void transferToThisDevice();
+                            }}
+                            className="rounded-full bg-white text-slate-950 px-2.5 py-0.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 active:scale-95 transition-transform"
+                          >
+                            {t("playOnThisDevice")}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void triggerHapticFeedback("selection");
+                            if (outputDevice.permissionNeeded) {
+                              void requestBluetoothNamesIfNeeded();
+                            }
+                            toggleDevicePicker();
+                          }}
+                          className="px-3 py-0.5 text-[11px] font-medium text-white/60 hover:text-white/90 truncate max-w-[68%] cursor-pointer"
+                        >
+                          {outputDeviceLabel}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

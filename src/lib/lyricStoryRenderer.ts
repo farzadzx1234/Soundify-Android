@@ -1,4 +1,5 @@
 export type StoryThemeId = "glass" | "vibrant" | "obsidian" | "minimal";
+export type StoryClipDurationSec = 15 | 20 | 30;
 
 export interface StoryLyricLineInput {
   timeMs: number;
@@ -15,6 +16,73 @@ const RTL_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
 
 export function hasRtlCharacters(text: string): boolean {
   return RTL_CHAR_RE.test(text);
+}
+
+/**
+ * Returns the maximum number of selectable lyric lines allowed for a story clip duration:
+ * - 15s -> up to 5 lines
+ * - 20s -> up to 8 lines
+ * - 30s -> up to 10 lines
+ */
+export function getMaxSelectableLyricsForDuration(durationSec: number): number {
+  if (durationSec <= 15) return 5;
+  if (durationSec <= 20) return 8;
+  if (durationSec <= 30) return 10;
+  return 12;
+}
+
+/**
+ * Automatically selects consecutive lyric indices starting near `anchorIndex` whose timestamps fit
+ * within the requested clip duration, bounded cleanly to the duration's target range & max cap:
+ * - 15s -> 4–5 lines
+ * - 20s -> 6–8 lines
+ * - 30s -> 8–10 lines
+ */
+export function selectLyricIndicesForDuration(
+  lyrics: Array<{ timeMs: number }>,
+  anchorIndex: number,
+  durationSec: StoryClipDurationSec,
+): number[] {
+  if (!lyrics.length) return [];
+  const maxLines = getMaxSelectableLyricsForDuration(durationSec);
+  const defaultMin = Math.min(lyrics.length, durationSec <= 15 ? 4 : durationSec <= 20 ? 6 : 8);
+  const anchor = Math.max(0, Math.min(lyrics.length - 1, Number.isFinite(anchorIndex) ? Math.floor(anchorIndex) : 0));
+  const startTimeMs = Math.max(0, Number(lyrics[anchor]?.timeMs ?? 0));
+  const windowEndMs = startTimeMs + durationSec * 1000 + 1500;
+
+  const selected: number[] = [];
+  const hasTimedSpan = lyrics.some((l) => Number(l?.timeMs ?? 0) > startTimeMs);
+  if (hasTimedSpan) {
+    for (let i = anchor; i < lyrics.length && selected.length < maxLines; i++) {
+      const t = Math.max(0, Number(lyrics[i]?.timeMs ?? 0));
+      if (t <= windowEndMs || selected.length === 0) {
+        selected.push(i);
+      } else {
+        break;
+      }
+    }
+  } else {
+    for (let i = anchor; i < lyrics.length && selected.length < maxLines; i++) {
+      selected.push(i);
+    }
+  }
+
+  // Ensure sparse or untimed sections still fill up to the duration's minimum count without exceeding maxLines.
+  while (selected.length < defaultMin && selected.length < maxLines) {
+    const lastIdx = selected[selected.length - 1] ?? anchor - 1;
+    if (lastIdx + 1 < lyrics.length) {
+      selected.push(lastIdx + 1);
+      continue;
+    }
+    const firstIdx = selected[0] ?? anchor;
+    if (firstIdx - 1 >= 0) {
+      selected.unshift(firstIdx - 1);
+      continue;
+    }
+    break;
+  }
+
+  return selected.slice(0, maxLines);
 }
 
 /**
@@ -386,36 +454,57 @@ export async function renderLyricStoryCardPng(options: {
   const fontStackMain = `'IRANYekanXVFaNumVF', 'IRANYekanXVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
   const fontStackBody = `'IRANYekanXVF', 'IRANYekanXVFaNumVF', 'Google Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif`;
 
-  // 3. Measure lyrics first so the editorial card hugs content cleanly
+  // 3. Measure lyrics with adaptive typographic ladder so 1-4 lines keep editorial hero scale
+  //    while 5-10 lines (20s/30s clips) fit cleanly without clipping the footer or card.
   const cw = W - 128;
   const padX = 56;
   const lyricMaxW = cw - padX * 2;
-  const lineGap = 32;
   const centerX = W / 2;
-  const measuredBlocks: Array<{ textLines: string[]; transLines: string[]; height: number }> = [];
-  let totalLyricsH = 0;
-
-  for (let i = 0; i < options.lines.length; i++) {
-    const item = options.lines[i];
-    ctx.font = `800 54px ${fontStackMain}`;
-    const textLines = wrapTextLines(ctx, item.text, lyricMaxW);
-    let transLines: string[] = [];
-    if (options.includeTranslation && item.translation?.trim()) {
-      ctx.font = `500 32px ${fontStackBody}`;
-      transLines = wrapTextLines(ctx, item.translation.trim(), lyricMaxW);
-    }
-    const blkH = textLines.length * 74 + (transLines.length > 0 ? 10 + transLines.length * 44 : 0);
-    measuredBlocks.push({ textLines, transLines, height: blkH });
-    totalLyricsH += blkH;
-    if (i < options.lines.length - 1) totalLyricsH += lineGap;
-  }
-
   const coverDim = 144;
   const topGap = 56;
   const postCoverGap = 36;
   const postDividerGap = 44;
   const footerGap = 44;
   const footerHeight = 114;
+  const maxLyricsBudget = (H - 200) - (topGap + coverDim + postCoverGap + postDividerGap + footerGap + footerHeight);
+
+  const presets = [
+    { mainPx: 54, mainLH: 74, transPx: 32, transLH: 44, lineGap: 32, transGap: 10 },
+    { mainPx: 46, mainLH: 62, transPx: 28, transLH: 38, lineGap: 24, transGap: 8 },
+    { mainPx: 40, mainLH: 54, transPx: 24, transLH: 34, lineGap: 18, transGap: 6 },
+    { mainPx: 34, mainLH: 46, transPx: 22, transLH: 30, lineGap: 14, transGap: 5 },
+    { mainPx: 30, mainLH: 40, transPx: 20, transLH: 27, lineGap: 12, transGap: 4 },
+  ];
+
+  let chosenPreset = presets[presets.length - 1];
+  let measuredBlocks: Array<{ textLines: string[]; transLines: string[]; height: number }> = [];
+  let totalLyricsH = 0;
+
+  for (const preset of presets) {
+    const blocks: Array<{ textLines: string[]; transLines: string[]; height: number }> = [];
+    let runningH = 0;
+    for (let i = 0; i < options.lines.length; i++) {
+      const item = options.lines[i];
+      ctx.font = `800 ${preset.mainPx}px ${fontStackMain}`;
+      const textLines = wrapTextLines(ctx, item.text, lyricMaxW);
+      let transLines: string[] = [];
+      if (options.includeTranslation && item.translation?.trim()) {
+        ctx.font = `500 ${preset.transPx}px ${fontStackBody}`;
+        transLines = wrapTextLines(ctx, item.translation.trim(), lyricMaxW);
+      }
+      const blkH =
+        textLines.length * preset.mainLH +
+        (transLines.length > 0 ? preset.transGap + transLines.length * preset.transLH : 0);
+      blocks.push({ textLines, transLines, height: blkH });
+      runningH += blkH;
+      if (i < options.lines.length - 1) runningH += preset.lineGap;
+    }
+    chosenPreset = preset;
+    measuredBlocks = blocks;
+    totalLyricsH = runningH;
+    if (runningH <= maxLyricsBudget) break;
+  }
+
   const ch = Math.max(
     760,
     Math.min(H - 200, topGap + coverDim + postCoverGap + postDividerGap + totalLyricsH + footerGap + footerHeight),
@@ -624,28 +713,28 @@ export async function renderLyricStoryCardPng(options: {
       ctx.shadowOffsetY = 3;
     }
     ctx.fillStyle = textMain;
-    ctx.font = `800 54px ${fontStackMain}`;
+    ctx.font = `800 ${chosenPreset.mainPx}px ${fontStackMain}`;
     for (const wl of blk.textLines) {
       if (yCursor >= maxLyricY) break;
       ctx.fillText(wl, centerX, yCursor, lyricMaxW);
-      yCursor += 74;
+      yCursor += chosenPreset.mainLH;
     }
     ctx.restore();
 
     if (blk.transLines.length > 0 && item.translation) {
-      yCursor += 10;
+      yCursor += chosenPreset.transGap;
       const tRtl = hasRtlCharacters(item.translation);
       ctx.direction = tRtl ? "rtl" : "ltr";
       ctx.textAlign = "center";
       ctx.fillStyle = textSub;
-      ctx.font = `500 32px ${fontStackBody}`;
+      ctx.font = `500 ${chosenPreset.transPx}px ${fontStackBody}`;
       for (const tw of blk.transLines) {
         if (yCursor >= maxLyricY) break;
         ctx.fillText(tw, centerX, yCursor, lyricMaxW);
-        yCursor += 44;
+        yCursor += chosenPreset.transLH;
       }
     }
-    yCursor += lineGap;
+    yCursor += chosenPreset.lineGap;
   }
 
   // 7. Editorial Footer Row: Full-Width Slim Progress Track + Playhead Dot + Logo Left / LYRICS Badge Right

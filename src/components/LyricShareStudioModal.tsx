@@ -20,8 +20,11 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
 import {
   computeClipWindowForLines,
+  getMaxSelectableLyricsForDuration,
   hasRtlCharacters,
   renderLyricStoryCardPng,
+  selectLyricIndicesForDuration,
+  type StoryClipDurationSec,
   type StoryLyricLineInput,
   type StoryThemeId,
 } from "@/lib/lyricStoryRenderer";
@@ -54,6 +57,11 @@ const THEME_ITEMS: Array<{ id: StoryThemeId; labelFa: string; labelEn: string; d
   { id: "minimal", labelFa: "مینیمال", labelEn: "Minimal", dot: "bg-[#fafafa] ring-1 ring-black/25" },
 ];
 
+const PERSIAN_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
+function toPersianDigits(value: number): string {
+  return String(value).replace(/\d/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
+}
+
 export function LyricShareStudioModal(props: LyricShareStudioModalProps) {
   if (!props.open || typeof document === "undefined") return null;
   return <LyricShareStudioModalContent {...props} />;
@@ -71,17 +79,11 @@ function LyricShareStudioModalContent({
   const isFa = lang === "fa";
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
-  const [selectedIndices, setSelectedIndices] = useState<number[]>(() => {
-    if (!lyrics.length) return [];
-    const anchor = Math.max(0, Math.min(lyrics.length - 1, initialActiveIndex >= 0 ? initialActiveIndex : 0));
-    const end = Math.min(lyrics.length, anchor + 3);
-    const start = Math.max(0, end - 3);
-    const init: number[] = [];
-    for (let i = start; i < end; i++) init.push(i);
-    return init;
-  });
+  const [clipSec, setClipSec] = useState<StoryClipDurationSec>(15);
+  const [selectedIndices, setSelectedIndices] = useState<number[]>(() =>
+    selectLyricIndicesForDuration(lyrics, initialActiveIndex >= 0 ? initialActiveIndex : 0, 15),
+  );
   const [theme, setTheme] = useState<StoryThemeId>("glass");
-  const [clipSec, setClipSec] = useState<15 | 20 | 30>(15);
   const [offsetAdjustMs, setOffsetAdjustMs] = useState(0);
   const [includeTranslation, setIncludeTranslation] = useState(true);
 
@@ -170,6 +172,23 @@ function LyricShareStudioModalContent({
     return getCachedLocalDeviceCoverDataUrl(track.id) || track.coverUrl || undefined;
   }, [track.coverUrl, track.id]);
 
+  const maxSelectableLines = getMaxSelectableLyricsForDuration(clipSec);
+
+  const handleClipDurationChange = useCallback(
+    (nextSec: StoryClipDurationSec) => {
+      void triggerHapticFeedback("selection");
+      setClipSec(nextSec);
+      setOffsetAdjustMs(0);
+      if (!lyrics.length) return;
+      const anchorIdx = selectedIndices.length ? Math.min(...selectedIndices) : Math.max(0, initialActiveIndex);
+      const nextIndices = selectLyricIndicesForDuration(lyrics, anchorIdx, nextSec);
+      if (nextIndices.length > 0) {
+        setSelectedIndices(nextIndices);
+      }
+    },
+    [initialActiveIndex, lyrics, selectedIndices],
+  );
+
   const toggleLineSelection = useCallback((index: number) => {
     void triggerHapticFeedback("selection");
     setSelectedIndices((prev) => {
@@ -178,12 +197,12 @@ function LyricShareStudioModalContent({
         return prev.filter((i) => i !== index);
       }
       const next = [...prev, index].sort((a, b) => a - b);
-      if (next.length > 4) {
-        return next.slice(next.length - 4);
+      if (next.length > maxSelectableLines) {
+        return next.slice(next.length - maxSelectableLines);
       }
       return next;
     });
-  }, []);
+  }, [maxSelectableLines]);
 
   const handlePreviewAudioClip = useCallback(() => {
     if (!player || player.currentTrack?.id !== track.id) return;
@@ -507,7 +526,13 @@ function LyricShareStudioModalContent({
               } to-transparent`}
             />
 
-            <div className="relative z-10 space-y-1.5 py-0.5 text-center">
+            <div
+              className={`relative z-10 py-0.5 text-center ${
+                selectedLines.length > 5
+                  ? "space-y-1 max-h-[195px] overflow-y-auto overscroll-contain pe-0.5"
+                  : "space-y-1.5"
+              }`}
+            >
               {selectedLines.length > 0 ? (
                 selectedLines.map((line, i) => (
                   <div
@@ -515,11 +540,23 @@ function LyricShareStudioModalContent({
                     dir={hasRtlCharacters(line.text) ? "rtl" : "ltr"}
                     className="space-y-0.5 text-center"
                   >
-                    <p className="text-[14px] font-extrabold leading-[1.45]">{line.text}</p>
+                    <p
+                      className={
+                        selectedLines.length > 5
+                          ? "text-[12px] font-extrabold leading-[1.38]"
+                          : "text-[14px] font-extrabold leading-[1.45]"
+                      }
+                    >
+                      {line.text}
+                    </p>
                     {includeTranslation && line.translation?.trim() && (
                       <p
                         dir={hasRtlCharacters(line.translation) ? "rtl" : "ltr"}
-                        className="text-[11px] opacity-70 leading-snug"
+                        className={
+                          selectedLines.length > 5
+                            ? "text-[10px] opacity-70 leading-snug"
+                            : "text-[11px] opacity-70 leading-snug"
+                        }
                       >
                         {line.translation}
                       </p>
@@ -605,7 +642,7 @@ function LyricShareStudioModalContent({
                 aria-label={isFa ? "مدت ویدیو" : "Clip duration"}
                 size="xs"
                 value={String(clipSec)}
-                onValueChange={(v) => setClipSec(Number(v) as 15 | 20 | 30)}
+                onValueChange={(v) => handleClipDurationChange(Number(v) as StoryClipDurationSec)}
                 items={[
                   { value: "15", label: "15s" },
                   { value: "20", label: "20s" },
@@ -650,8 +687,12 @@ function LyricShareStudioModalContent({
           {/* Subtle Frosted Lyric Picker Rows (No chunky solid white slabs) */}
           <div>
             <div className="flex items-center justify-between text-[11.5px] font-semibold text-[var(--sf-muted)] mb-1.5">
-              <span>{isFa ? "انتخاب خطوط (۱ تا ۴ خط)" : "Select lines (1–4)"}</span>
-              <span dir="ltr" className="font-mono tabular-nums">{selectedIndices.length}/4</span>
+              <span>
+                {isFa
+                  ? `انتخاب خطوط (۱ تا ${toPersianDigits(maxSelectableLines)} خط — ${toPersianDigits(clipSec)} ثانیه)`
+                  : `Select lines (1–${maxSelectableLines})`}
+              </span>
+              <span dir="ltr" className="font-mono tabular-nums">{selectedIndices.length}/{maxSelectableLines}</span>
             </div>
             <div className="max-h-[152px] overflow-y-auto overscroll-contain space-y-1 pe-0.5">
               {lyrics.map((line, idx) => {

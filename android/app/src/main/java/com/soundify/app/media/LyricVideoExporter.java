@@ -90,7 +90,7 @@ public final class LyricVideoExporter {
         if (params == null || params.outputFile == null) {
             throw new IllegalArgumentException("Missing output file");
         }
-        final long durationMs = Math.max(5_000L, Math.min(35_000L, params.durationMs > 0 ? params.durationMs : 15_000L));
+        final long durationMs = Math.max(5_000L, Math.min(45_000L, params.durationMs > 0 ? params.durationMs : 15_000L));
         final long startMs = Math.max(0L, params.startMs);
 
         if (params.callback != null) params.callback.onProgress(8, "preparing");
@@ -757,12 +757,12 @@ public final class LyricVideoExporter {
         final float transHeight;
         final float totalBlockHeight;
 
-        MeasuredLyricBlock(StaticLayout textLayout, StaticLayout transLayout) {
+        MeasuredLyricBlock(StaticLayout textLayout, StaticLayout transLayout, float transGap) {
             this.textLayout = textLayout;
             this.transLayout = transLayout;
             this.textHeight = textLayout.getHeight();
             this.transHeight = transLayout != null ? transLayout.getHeight() : 0f;
-            this.totalBlockHeight = this.textHeight + (this.transHeight > 0f ? (8f + this.transHeight) : 0f);
+            this.totalBlockHeight = this.textHeight + (this.transHeight > 0f ? (transGap + this.transHeight) : 0f);
         }
     }
 
@@ -806,7 +806,9 @@ public final class LyricVideoExporter {
         private final float cardWidth = VIDEO_WIDTH - 128f;
         private final float innerPadX = 56f;
         private final float lyricAreaWidth = cardWidth - (innerPadX * 2f);
-        private final float lyricLineGap = 32f;
+        private float lyricLineGap = 32f;
+        private float transTopGap = 10f;
+        private float totalMeasuredLyricsHeight = 0f;
         private final RectF cardRect;
         private final List<MeasuredLyricBlock> measuredBlocks = new ArrayList<>();
 
@@ -905,38 +907,58 @@ public final class LyricVideoExporter {
             brandPaint.setTypeface(baseBold);
             brandPaint.setTextAlign(Paint.Align.LEFT);
 
-            // Pre-measure every selected lyric block cleanly centered with orphan-word balancing
-            float totalLyricsHeight = 0f;
-            List<StoryLyricLine> lines = params.lines;
-            if (lines != null && !lines.isEmpty()) {
-                for (int i = 0; i < lines.size(); i++) {
-                    StoryLyricLine line = lines.get(i);
-                    String balancedMain = balanceOrphanLines(line.text, lyricPaint, lyricAreaWidth);
-                    StaticLayout tLayout = buildLayout(balancedMain, lyricPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
-
-                    StaticLayout trLayout = null;
-                    if (line.translation != null && !line.translation.trim().isEmpty()) {
-                        String balancedTrans = balanceOrphanLines(line.translation.trim(), transPaint, lyricAreaWidth);
-                        trLayout = buildLayout(balancedTrans, transPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
-                    }
-                    MeasuredLyricBlock blk = new MeasuredLyricBlock(tLayout, trLayout);
-                    measuredBlocks.add(blk);
-                    totalLyricsHeight += blk.totalBlockHeight;
-                    if (i < lines.size() - 1) totalLyricsHeight += lyricLineGap;
-                }
-            } else {
-                totalLyricsHeight = 84f;
-            }
-
+            // Pre-measure selected lyric blocks with an adaptive typographic ladder so 1-4 lines keep editorial
+            // hero proportions while 5-10 lines (20s/30s clips) fit cleanly without chopping off lines.
             float topGap = 56f;
             float coverSize = 144f;
             float postCoverGap = 36f;
             float postDividerGap = 44f;
             float footerGap = 44f;
             float footerHeight = 114f;
+            float maxCardH = VIDEO_HEIGHT - 200f;
+            float maxLyricsBudget = maxCardH - (topGap + coverSize + postCoverGap + postDividerGap + footerGap + footerHeight);
+
+            float[] mainSizes = new float[]{ 54f, 46f, 40f, 34f, 30f };
+            float[] transSizes = new float[]{ 32f, 28f, 24f, 22f, 20f };
+            float[] lineGaps = new float[]{ 32f, 24f, 18f, 14f, 12f };
+            float[] transGaps = new float[]{ 10f, 8f, 6f, 5f, 4f };
+
+            float totalLyricsHeight = 0f;
+            List<StoryLyricLine> lines = params.lines;
+            if (lines != null && !lines.isEmpty()) {
+                for (int t = 0; t < mainSizes.length; t++) {
+                    measuredBlocks.clear();
+                    lyricPaint.setTextSize(mainSizes[t]);
+                    transPaint.setTextSize(transSizes[t]);
+                    this.lyricLineGap = lineGaps[t];
+                    this.transTopGap = transGaps[t];
+                    float runningH = 0f;
+                    for (int i = 0; i < lines.size(); i++) {
+                        StoryLyricLine line = lines.get(i);
+                        String balancedMain = balanceOrphanLines(line.text, lyricPaint, lyricAreaWidth);
+                        StaticLayout tLayout = buildLayout(balancedMain, lyricPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
+
+                        StaticLayout trLayout = null;
+                        if (line.translation != null && !line.translation.trim().isEmpty()) {
+                            String balancedTrans = balanceOrphanLines(line.translation.trim(), transPaint, lyricAreaWidth);
+                            trLayout = buildLayout(balancedTrans, transPaint, (int) lyricAreaWidth, Layout.Alignment.ALIGN_CENTER);
+                        }
+                        MeasuredLyricBlock blk = new MeasuredLyricBlock(tLayout, trLayout, this.transTopGap);
+                        measuredBlocks.add(blk);
+                        runningH += blk.totalBlockHeight;
+                        if (i < lines.size() - 1) runningH += this.lyricLineGap;
+                    }
+                    totalLyricsHeight = runningH;
+                    if (runningH <= maxLyricsBudget) {
+                        break;
+                    }
+                }
+            } else {
+                totalLyricsHeight = 84f;
+            }
+            this.totalMeasuredLyricsHeight = totalLyricsHeight;
 
             float computedCardH = topGap + coverSize + postCoverGap + postDividerGap + totalLyricsHeight + footerGap + footerHeight;
-            float maxCardH = VIDEO_HEIGHT - 200f;
             float minCardH = 760f;
             float finalCardH = Math.max(minCardH, Math.min(maxCardH, computedCardH));
             float cardTop = (VIDEO_HEIGHT - finalCardH) / 2f;
@@ -1173,9 +1195,10 @@ public final class LyricVideoExporter {
             ));
             canvas.drawLine(contentLeft, dividerY, contentRight, dividerY, dividerPaint);
 
-            // 5. Center Karaoke-Focused Lyrics with Crisp 220ms Glow & Scale Lift
-            float yCursor = dividerY + 44f;
+            // 5. Center Karaoke-Focused Lyrics with Crisp 220ms Glow, Scale Lift & Safe Viewport Auto-Scroll
+            float lyricsTop = dividerY + 44f;
             float lyricsMaxY = cardRect.bottom - 148f;
+            float viewportH = Math.max(120f, lyricsMaxY - lyricsTop);
             List<StoryLyricLine> lines = params.lines;
             if (lines != null && !measuredBlocks.isEmpty()) {
                 int activeIdx = 0;
@@ -1184,9 +1207,31 @@ public final class LyricVideoExporter {
                         activeIdx = i;
                     }
                 }
+
+                float scrollY = 0f;
+                if (totalMeasuredLyricsHeight > viewportH) {
+                    float activeTopY = 0f;
+                    for (int i = 0; i < activeIdx && i < measuredBlocks.size(); i++) {
+                        activeTopY += measuredBlocks.get(i).totalBlockHeight + lyricLineGap;
+                    }
+                    float activeH = activeIdx < measuredBlocks.size() ? measuredBlocks.get(activeIdx).totalBlockHeight : 0f;
+                    float activeCenterY = activeTopY + activeH * 0.5f;
+                    scrollY = Math.max(0f, Math.min(totalMeasuredLyricsHeight - viewportH, activeCenterY - viewportH * 0.45f));
+                }
+
+                float yCursor = lyricsTop - scrollY;
+                canvas.save();
+                canvas.clipRect(contentLeft - 12f, lyricsTop - 8f, contentRight + 12f, lyricsMaxY + 8f);
                 for (int i = 0; i < measuredBlocks.size(); i++) {
-                    if (yCursor >= lyricsMaxY) break;
                     MeasuredLyricBlock blk = measuredBlocks.get(i);
+                    float blockBottom = yCursor + blk.totalBlockHeight;
+                    if (blockBottom < lyricsTop - 24f) {
+                        yCursor += blk.totalBlockHeight + lyricLineGap;
+                        continue;
+                    }
+                    if (yCursor > lyricsMaxY + 24f) {
+                        break;
+                    }
                     StoryLyricLine line = lines.get(i);
                     boolean isActive = (i == activeIdx);
                     boolean passed = currentSongMs >= line.timeMs;
@@ -1222,8 +1267,8 @@ public final class LyricVideoExporter {
                     canvas.restore();
                     yCursor += blk.textHeight;
 
-                    if (blk.transLayout != null && (yCursor + 10f + blk.transHeight) <= lyricsMaxY) {
-                        yCursor += 10f;
+                    if (blk.transLayout != null) {
+                        yCursor += transTopGap;
                         transPaint.setColor(secondaryTextColor);
                         transPaint.setAlpha(isActive ? 235 : 145);
                         canvas.save();
@@ -1234,6 +1279,7 @@ public final class LyricVideoExporter {
                     }
                     yCursor += lyricLineGap;
                 }
+                canvas.restore();
             }
 
             // 6. Editorial Footer Row: Full-Width Slim Progress Track + Playhead Dot + Logo Left / LYRICS Badge Right

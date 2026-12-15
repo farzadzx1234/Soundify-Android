@@ -1233,7 +1233,7 @@ export function NowPlayingOverlay() {
               className={
                 isDesktop
                   ? "shrink-0 z-20 px-6 xl:px-10 pt-[max(1.25rem,env(safe-area-inset-top))] pb-2"
-                  : "shrink-0 z-20 px-4 sm:px-6 pt-[max(2.5rem,calc(env(safe-area-inset-top)+0.85rem))] pb-1.5"
+                  : "shrink-0 z-20 px-4 sm:px-6 pt-[max(2.5rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.85rem))] pb-1.5"
               }
             >
               {isDesktop ? (
@@ -1409,7 +1409,7 @@ export function NowPlayingOverlay() {
             className={
               isDesktop
                 ? "shrink-0 z-20 px-6 xl:px-10 pt-[max(1.25rem,env(safe-area-inset-top))] pb-2"
-                : "shrink-0 z-20 px-4 sm:px-6 pt-[max(2.5rem,calc(env(safe-area-inset-top)+0.85rem))] pb-1.5"
+                : "shrink-0 z-20 px-4 sm:px-6 pt-[max(2.5rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.85rem))] pb-1.5"
             }
           >
             {isDesktop ? (
@@ -2257,7 +2257,7 @@ export function NowPlayingOverlay() {
           className={
             isDesktop
               ? "shrink-0 z-20 px-6 xl:px-10 pb-5 pt-1 overflow-visible"
-              : "shrink-0 z-20 px-3 sm:px-6 pb-[max(0.65rem,env(safe-area-inset-bottom))] pt-1 overflow-visible"
+              : "shrink-0 z-20 px-3 sm:px-6 pb-[max(0.65rem,var(--sab,env(safe-area-inset-bottom,0px)))] pt-1 overflow-visible"
           }
         >
           {isDesktop ? (

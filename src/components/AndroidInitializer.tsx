@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { navigatePrimaryOrFallback, normalizePrimaryTab, useInstantPathname } from "@/components/PrimaryTabsHost";
 import { useAuth } from "@/context/AuthContext";
 import { usePlayer } from "@/context/PlayerContext";
+import { syncAndroidSystemBarsStyle, useTheme } from "@/context/ThemeContext";
 import { useDeviceSync } from "@/context/DeviceSyncContext";
 import { dispatchAndroidBack, isAndroidNative, registerBackButtonHandler, setAppForegroundState } from "@/lib/androidBridge";
 import { installLogSanitizer } from "@/lib/secureLogger";
@@ -80,10 +81,22 @@ export function AndroidInitializer() {
 
     const handleVisibility = () => {
       const visible = !document.hidden;
-      if (visible) sanitizeDocumentSafeAreaInsets();
+      if (visible) {
+        sanitizeDocumentSafeAreaInsets();
+        const isDarkSurface =
+          document.documentElement.getAttribute("data-resolved-theme") === "dark" ||
+          document.documentElement.getAttribute("data-player-expanded") === "true";
+        syncAndroidSystemBarsStyle(isDarkSurface);
+      }
       setAppForegroundState(visible);
     };
-    const handleFocus = () => sanitizeDocumentSafeAreaInsets();
+    const handleFocus = () => {
+      sanitizeDocumentSafeAreaInsets();
+      const isDarkSurface =
+        document.documentElement.getAttribute("data-resolved-theme") === "dark" ||
+        document.documentElement.getAttribute("data-player-expanded") === "true";
+      syncAndroidSystemBarsStyle(isDarkSurface);
+    };
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("focus", handleFocus);
 
@@ -97,7 +110,13 @@ export function AndroidInitializer() {
 
     if (capAppAny?.addListener) {
       const handle = capAppAny.addListener("appStateChange", ({ isActive }) => {
-        if (isActive) sanitizeDocumentSafeAreaInsets();
+        if (isActive) {
+          sanitizeDocumentSafeAreaInsets();
+          const isDarkSurface =
+            document.documentElement.getAttribute("data-resolved-theme") === "dark" ||
+            document.documentElement.getAttribute("data-player-expanded") === "true";
+          syncAndroidSystemBarsStyle(isDarkSurface);
+        }
         setAppForegroundState(isActive);
       });
       stateHandleCleanup = () => {
@@ -120,7 +139,15 @@ export function AndroidInitializer() {
   const nextPathname = usePathname();
   const pathname = useInstantPathname(nextPathname);
   const { expanded, setExpanded } = usePlayer();
+  const { resolved } = useTheme();
   const { authDialogOpen, closeAuthDialog } = useAuth();
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-player-expanded", expanded ? "true" : "false");
+    }
+    syncAndroidSystemBarsStyle(resolved === "dark" || expanded);
+  }, [resolved, expanded]);
   const { devicePickerOpen, toggleDevicePicker } = useDeviceSync();
 
   // Register Back Button priority handlers:

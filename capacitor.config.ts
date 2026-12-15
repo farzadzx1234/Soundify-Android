@@ -15,6 +15,11 @@ const config: CapacitorConfig = {
       releaseType: "APK",
     },
   },
+  plugins: {
+    SystemBars: {
+      insetsHandling: "disable",
+    },
+  },
 };
 
 export default config;

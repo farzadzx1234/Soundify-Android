@@ -345,7 +345,7 @@ export function DevicePickerPopover() {
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className={`relative w-full max-w-md rounded-t-[30px] sm:rounded-[28px] bg-black/85 dark:bg-[#12141c]/92 border-t sm:border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-3xl backdrop-saturate-[1.8] overflow-hidden px-4 pt-3 pb-[max(1.35rem,calc(env(safe-area-inset-bottom)+0.6rem))] sm:p-5 space-y-4 text-white select-none touch-pan-y ${
+        className={`relative w-full max-w-md rounded-t-[30px] sm:rounded-[28px] bg-black/85 dark:bg-[#12141c]/92 border-t sm:border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-3xl backdrop-saturate-[1.8] overflow-hidden px-4 pt-3 pb-[max(1.35rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-5 space-y-4 text-white select-none touch-pan-y ${
           isClosing
             ? "sf-sheet-down pointer-events-none"
             : !hasEntered && !isDragging && dragY === 0

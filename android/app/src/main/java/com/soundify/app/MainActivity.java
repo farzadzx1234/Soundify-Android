@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
@@ -14,6 +15,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.Display;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebSettings;
@@ -21,6 +23,7 @@ import android.webkit.WebView;
 
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.getcapacitor.BridgeActivity;
@@ -254,6 +257,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppUpdaterPlugin.class);
 
         super.onCreate(savedInstanceState);
+        configureEdgeToEdgeWindow();
 
         // Request POST_NOTIFICATIONS runtime permission on Android 13+ (API 33+)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -326,12 +330,31 @@ public class MainActivity extends BridgeActivity {
                 Insets systemBars = insets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
                 );
+                Insets imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime());
+                boolean keyboardVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && imeInsets.bottom > 0;
+
+                int effectiveBottomPx = systemBars.bottom;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    v.setPadding(0, 0, 0, keyboardVisible ? imeInsets.bottom : 0);
+                    if (keyboardVisible) {
+                        effectiveBottomPx = Math.max(0, systemBars.bottom - imeInsets.bottom);
+                    }
+                }
+
                 float density = getResources().getDisplayMetrics().density;
-                int bottomDp = density > 0 ? Math.round(systemBars.bottom / density) : 0;
+                int bottomDp = density > 0 ? Math.round(effectiveBottomPx / density) : 0;
                 int topDp = density > 0 ? Math.round(systemBars.top / density) : 0;
                 mLastBottomInsetDp = Math.max(0, Math.min(MAX_SAFE_BOTTOM_INSET_DP, bottomDp));
                 mLastTopInsetDp = Math.max(0, Math.min(MAX_SAFE_TOP_INSET_DP, topDp));
                 updateWebViewInsets();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && keyboardVisible) {
+                    // Consume only IME insets after applying them as DecorView padding so Chromium WebView >= 139
+                    // does not double-shrink the visual viewport above the soft keyboard.
+                    return new WindowInsetsCompat.Builder(insets)
+                        .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                        .setVisible(WindowInsetsCompat.Type.ime(), false)
+                        .build();
+                }
                 return insets;
             });
             ViewCompat.requestApplyInsets(getWindow().getDecorView());
@@ -401,6 +424,31 @@ public class MainActivity extends BridgeActivity {
         }
 
         handleIncomingAudioIntent(getIntent());
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureEdgeToEdgeWindow() {
+        // Enable unified transparent Edge-to-Edge on Android 10+ (API 29+) so Android 10-14 matches Android 15/16
+        // while keeping legacy non-edge-to-edge system bar framing safe on Android 7-9 (API 24-28).
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Window window = getWindow();
+                WindowCompat.setDecorFitsSystemWindows(window, false);
+                if (Build.VERSION.SDK_INT < 35) {
+                    window.setStatusBarColor(Color.TRANSPARENT);
+                    window.setNavigationBarColor(Color.TRANSPARENT);
+                }
+                window.setStatusBarContrastEnforced(false);
+                window.setNavigationBarContrastEnforced(false);
+                WindowManager.LayoutParams cutoutLp = window.getAttributes();
+                cutoutLp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 35
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(cutoutLp);
+            }
+        } catch (Exception ignored) {
+            // Non-fatal
+        }
     }
 
     private final ExecutorService externalOpenExecutor = Executors.newSingleThreadExecutor();

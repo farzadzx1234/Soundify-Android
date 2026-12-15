@@ -12,6 +12,27 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+export function syncAndroidSystemBarsStyle(darkSurface: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    const capWindow = window as Window & {
+      Capacitor?: {
+        Plugins?: {
+          SystemBars?: {
+            setStyle?: (opts: { style: "DARK" | "LIGHT" }) => Promise<void> | void;
+          };
+        };
+      };
+    };
+    const systemBars = capWindow.Capacitor?.Plugins?.SystemBars;
+    if (systemBars?.setStyle) {
+      void Promise.resolve(systemBars.setStyle({ style: darkSurface ? "DARK" : "LIGHT" })).catch(() => {});
+    }
+  } catch {
+    // Best-effort native bar contrast sync
+  }
+}
+
 function applyThemeToDom(choice: ThemeChoice, systemDark: boolean) {
   const meta = document.querySelector('meta[name="color-scheme"]');
   const metaVal = choice === "system" ? "light dark" : choice;
@@ -26,6 +47,8 @@ function applyThemeToDom(choice: ThemeChoice, systemDark: boolean) {
   const resolved = choice === "system" ? (systemDark ? "dark" : "light") : choice;
   document.documentElement.setAttribute("data-resolved-theme", resolved);
   document.documentElement.classList.toggle("dark", resolved === "dark");
+  const playerExpanded = document.documentElement.getAttribute("data-player-expanded") === "true";
+  syncAndroidSystemBarsStyle(resolved === "dark" || playerExpanded);
 }
 
 const THEME_EVENT = "soundify-theme-change";

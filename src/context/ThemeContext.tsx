@@ -12,21 +12,23 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-export function syncAndroidSystemBarsStyle(darkSurface: boolean): void {
+export function syncAndroidSystemBarsStyle(darkSurface: boolean, bar?: "StatusBar" | "NavigationBar"): void {
   if (typeof window === "undefined") return;
   try {
     const capWindow = window as Window & {
       Capacitor?: {
         Plugins?: {
           SystemBars?: {
-            setStyle?: (opts: { style: "DARK" | "LIGHT" }) => Promise<void> | void;
+            setStyle?: (opts: { style: "DARK" | "LIGHT"; bar?: "StatusBar" | "NavigationBar" }) => Promise<void> | void;
           };
         };
       };
     };
     const systemBars = capWindow.Capacitor?.Plugins?.SystemBars;
     if (systemBars?.setStyle) {
-      void Promise.resolve(systemBars.setStyle({ style: darkSurface ? "DARK" : "LIGHT" })).catch(() => {});
+      const style: "DARK" | "LIGHT" = darkSurface ? "DARK" : "LIGHT";
+      const payload = bar ? { style, bar } : { style };
+      void Promise.resolve(systemBars.setStyle(payload)).catch(() => {});
     }
   } catch {
     // Best-effort native bar contrast sync

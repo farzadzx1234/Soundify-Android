@@ -4,7 +4,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api, getApiToken, normalizeTrack, resolveApiUrl } from "@/lib/api";
 import { isAndroidNative } from "@/lib/androidBridge";
 import { APP_VERSION } from "@/lib/appVersion";
+import { resolveLocalDeviceAudioUri, resolveLocalDeviceCoverUri } from "@/lib/downloadManager";
+import { getCachedLocalDeviceCoverDataUrl, uploadNativeLocalRelayTrack } from "@/lib/mediaExport";
 import { getOrCreateDeviceId } from "@/lib/mobileSync";
+import { isDeviceLocalOnlyTrack } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { localizeDeviceName } from "@/lib/deviceFormatter";
@@ -644,6 +647,81 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     async (targetDeviceId: string, payload?: { currentTime?: number; trackId?: string; track?: Partial<Track> | null; isPlaying?: boolean }) => {
       if (!deviceId || !isSyncEnabled) return;
       const claimingLocally = targetDeviceId === deviceId;
+      const prevActiveDeviceId = activeDeviceIdRef.current;
+
+      // If transferring a local phone track to a remote device, explicitly stage an authenticated
+      // HMAC-signed ephemeral relay upload (30 MB cap, owner-only, temporary TTL) instead of failing silently.
+      let effectivePayload = payload;
+      const rawCandidateTrack = (payload?.track as Track | null) ?? syncStateRef.current?.track ?? null;
+      const rawCandidateId = payload?.trackId ?? rawCandidateTrack?.id ?? syncStateRef.current?.trackId ?? null;
+      if (
+        claimingLocally &&
+        prevActiveDeviceId &&
+        prevActiveDeviceId !== deviceId &&
+        !rawCandidateId?.startsWith("relay-") &&
+        !rawCandidateId?.startsWith("web-local-") &&
+        (syncStateRef.current?.nonTransferableReason === "local_device_track" ||
+          isDeviceLocalOnlyTrack(rawCandidateTrack, rawCandidateId))
+      ) {
+        try {
+          await api.sendDeviceCommand({
+            command: "REQUEST_LOCAL_RELAY",
+            targetDeviceId: prevActiveDeviceId,
+            fromDeviceId: deviceId,
+            payload: { requesterDeviceId: deviceId },
+          });
+        } catch {
+          // ignore
+        }
+        return;
+      }
+
+      if (!claimingLocally && isDeviceLocalOnlyTrack(rawCandidateTrack, rawCandidateId)) {
+        if (!isAndroidNative()) {
+          return;
+        }
+        const token = getApiToken();
+        const candidateUri =
+          resolveLocalDeviceAudioUri(rawCandidateTrack) ||
+          (rawCandidateTrack?.audioUrl &&
+          (rawCandidateTrack.audioUrl.startsWith("content://") ||
+            rawCandidateTrack.audioUrl.startsWith("file://") ||
+            rawCandidateTrack.audioUrl.startsWith("/"))
+            ? rawCandidateTrack.audioUrl
+            : null);
+        if (!token || !candidateUri) {
+          return;
+        }
+        const coverUri = rawCandidateTrack ? resolveLocalDeviceCoverUri(rawCandidateTrack) || undefined : undefined;
+        const coverBase64 = rawCandidateTrack?.id
+          ? getCachedLocalDeviceCoverDataUrl(rawCandidateTrack.id) || undefined
+          : undefined;
+        try {
+          const relayed = await uploadNativeLocalRelayTrack({
+            uri: candidateUri,
+            coverUri,
+            coverBase64,
+            uploadUrl: resolveApiUrl("/api/devices/local-relay"),
+            authToken: token,
+            deviceId,
+            title: rawCandidateTrack?.title || rawCandidateTrack?.titleFa || "Local Track",
+            artistName: rawCandidateTrack?.artistName || rawCandidateTrack?.artistNameFa || "Local Device",
+            album: rawCandidateTrack?.album || "Local Music",
+            durationSec: rawCandidateTrack?.durationSec,
+          });
+          if (!relayed.ok || !relayed.track) {
+            return;
+          }
+          effectivePayload = {
+            ...payload,
+            trackId: relayed.track.id,
+            track: relayed.track,
+          };
+        } catch {
+          return;
+        }
+      }
+
       if (claimingLocally) {
         localOwnershipUntilRef.current = Date.now() + 20000;
         localOwnershipPinnedRef.current = true;
@@ -662,24 +740,24 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         serverState?: PlaybackStateSync | null,
         serverDevices?: DeviceInfo[],
       ) => {
-        const fallbackTrack = (payload?.track as Track | null) ?? syncState?.track ?? null;
+        const fallbackTrack = (effectivePayload?.track as Track | null) ?? syncState?.track ?? null;
         for (const handler of commandHandlersRef.current) {
           handler("TRANSFER", {
             targetDeviceId,
             fromDeviceId: deviceId,
             state: serverState ?? {
               activeDeviceId: targetDeviceId,
-              trackId: payload?.trackId ?? syncState?.trackId ?? null,
+              trackId: effectivePayload?.trackId ?? syncState?.trackId ?? null,
               track: fallbackTrack,
-              currentTime: payload?.currentTime ?? syncState?.currentTime ?? 0,
+              currentTime: effectivePayload?.currentTime ?? syncState?.currentTime ?? 0,
               duration: fallbackTrack?.durationSec ?? syncState?.duration ?? 0,
               volume: syncState?.volume ?? 1,
               repeat: syncState?.repeat ?? "off",
               shuffle: syncState?.shuffle ?? false,
-              isPlaying: payload?.isPlaying ?? syncState?.isPlaying ?? true,
+              isPlaying: effectivePayload?.isPlaying ?? syncState?.isPlaying ?? true,
               updatedAt: Date.now(),
             },
-            trackId: payload?.trackId ?? serverState?.trackId ?? syncState?.trackId ?? undefined,
+            trackId: effectivePayload?.trackId ?? serverState?.trackId ?? syncState?.trackId ?? undefined,
             track: serverState?.track ?? fallbackTrack ?? undefined,
             devices: Array.isArray(serverDevices) && serverDevices.length > 0 ? serverDevices : undefined,
           });
@@ -691,7 +769,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           command: "TRANSFER",
           targetDeviceId,
           fromDeviceId: deviceId,
-          payload,
+          payload: effectivePayload,
         });
         if (res.activeDeviceId) {
           activeDeviceIdRef.current = res.activeDeviceId;

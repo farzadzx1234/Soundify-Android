@@ -143,6 +143,7 @@ export type RemotePlaybackCommand =
   | { type: "SET_REPEAT"; repeat: "off" | "all" | "one" }
   | { type: "SET_SHUFFLE"; shuffle: boolean }
   | { type: "PLAY_TRACK"; track?: Track; trackId?: string; queue?: Track[] }
+  | { type: "REQUEST_LOCAL_RELAY"; requesterDeviceId?: string }
   | {
       type: "TRANSFER";
       targetDeviceId?: string;
@@ -270,6 +271,15 @@ export function parseRemoteCommand(
         ? rawPayload.queue.map(parseConnectTrack).filter((t): t is Track => Boolean(t))
         : undefined;
       return { type: "PLAY_TRACK", track, trackId, queue };
+    }
+    case "REQUEST_LOCAL_RELAY": {
+      const requesterDeviceId =
+        typeof rawPayload?.requesterDeviceId === "string"
+          ? rawPayload.requesterDeviceId
+          : typeof rawPayload?.fromDeviceId === "string"
+            ? rawPayload.fromDeviceId
+            : undefined;
+      return { type: "REQUEST_LOCAL_RELAY", requesterDeviceId };
     }
     case "TRANSFER":
     case "TRANSFER_PLAYBACK": {

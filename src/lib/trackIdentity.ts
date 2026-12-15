@@ -18,7 +18,7 @@ export function isDeviceLocalOnlyTrack(
   trackId?: string | null,
 ): boolean {
   const tid = ((trackId ?? track?.id) || "").trim().toLowerCase();
-  if (tid && (tid.startsWith("ext-") || tid.startsWith("track-"))) {
+  if (tid && (tid.startsWith("ext-") || tid.startsWith("track-") || tid.startsWith("relay-"))) {
     return false;
   }
   if (tid && DEVICE_LOCAL_PREFIXES.some((prefix) => tid.startsWith(prefix))) {

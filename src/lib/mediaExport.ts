@@ -142,6 +142,23 @@ function getMediaStorePluginNative(): {
     mimeType: string;
     title: string;
   }) => Promise<{ ok?: boolean }>;
+  uploadLocalRelayTrack?: (options: {
+    uri: string;
+    coverUri?: string;
+    coverBase64?: string;
+    uploadUrl: string;
+    authToken: string;
+    deviceId: string;
+    title?: string;
+    artistName?: string;
+    album?: string;
+    durationSec?: number;
+  }) => Promise<{
+    ok?: boolean;
+    relayId?: string;
+    expiresAt?: number;
+    track?: Track;
+  }>;
   addListener?: (
     eventName: string,
     listenerFunc: (data: {
@@ -901,6 +918,31 @@ export async function shareNativeMediaFile(
   } catch {
     return false;
   }
+}
+
+export async function uploadNativeLocalRelayTrack(options: {
+  uri: string;
+  coverUri?: string;
+  coverBase64?: string;
+  uploadUrl: string;
+  authToken: string;
+  deviceId: string;
+  title?: string;
+  artistName?: string;
+  album?: string;
+  durationSec?: number;
+}): Promise<{ ok: boolean; relayId?: string; expiresAt?: number; track?: Track }> {
+  const plugin = getMediaStorePluginNative();
+  if (!plugin?.uploadLocalRelayTrack) {
+    throw new Error("Native local relay uploader requires Android app");
+  }
+  const res = await plugin.uploadLocalRelayTrack(options);
+  return {
+    ok: Boolean(res?.ok && res?.track),
+    relayId: res?.relayId,
+    expiresAt: res?.expiresAt,
+    track: res?.track,
+  };
 }
 
 export function subscribeLyricVideoProgress(

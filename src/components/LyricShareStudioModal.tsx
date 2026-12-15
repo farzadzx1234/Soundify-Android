@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   CheckCircleIcon,
   DownloadSimpleIcon,
@@ -13,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
 import { useOptionalPlayer } from "@/context/PlayerContext";
+import { syncAndroidSystemBarsStyle, useTheme } from "@/context/ThemeContext";
 import { api, getApiToken } from "@/lib/api";
 import { isAndroidNative, registerBackButtonHandler } from "@/lib/androidBridge";
 import { resolveLocalDeviceAudioUri } from "@/lib/downloadManager";
@@ -75,9 +77,20 @@ function LyricShareStudioModalContent({
   initialActiveIndex = 0,
 }: LyricShareStudioModalProps) {
   const { lang, dir } = useI18n();
+  const { resolved } = useTheme();
   const player = useOptionalPlayer();
   const isFa = lang === "fa";
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    if (resolved === "light") {
+      syncAndroidSystemBarsStyle(false, "NavigationBar");
+      return () => {
+        const playerExpanded = document.documentElement.getAttribute("data-player-expanded") === "true";
+        syncAndroidSystemBarsStyle(playerExpanded, "NavigationBar");
+      };
+    }
+  }, [resolved]);
 
   const [clipSec, setClipSec] = useState<StoryClipDurationSec>(15);
   const [selectedIndices, setSelectedIndices] = useState<number[]>(() =>
@@ -402,7 +415,7 @@ function LyricShareStudioModalContent({
   const isMinimalTheme = theme === "minimal";
   const canPreviewClip = Boolean(player && player.currentTrack?.id === track.id);
 
-  return (
+  return createPortal(
     <dialog
       ref={dialogRef}
       dir={dir}
@@ -810,6 +823,7 @@ function LyricShareStudioModalContent({
           </div>
         </div>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

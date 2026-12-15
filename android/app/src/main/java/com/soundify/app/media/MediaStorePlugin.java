@@ -3238,4 +3238,313 @@ public class MediaStorePlugin extends Plugin {
         }
         return totalWritten;
     }
+
+    private static final int MAX_RELAY_AUDIO_BYTES = 30 * 1024 * 1024;
+    private static final int MAX_RELAY_COVER_BYTES = 1_572_864;
+
+    private static boolean isAllowedRelayUploadUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            URL parsed = new URL(rawUrl.trim());
+            String path = parsed.getPath();
+            if (!"/api/devices/local-relay".equals(path)) return false;
+            String scheme = parsed.getProtocol() != null ? parsed.getProtocol().toLowerCase(Locale.US) : "";
+            if ("https".equals(scheme)) return true;
+            if ("http".equals(scheme)) {
+                String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.US) : "";
+                return "localhost".equals(host)
+                    || "127.0.0.1".equals(host)
+                    || host.startsWith("10.")
+                    || host.startsWith("192.168.")
+                    || host.matches("^172\\.(1[6-9]|2\\d|3[0-1])\\..+");
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isAllowedLocalAudioFile(Context ctx, File candidate) {
+        if (ctx == null || candidate == null) return false;
+        try {
+            File canonical = candidate.getCanonicalFile();
+            if (!canonical.exists() || !canonical.isFile() || !canonical.canRead()) return false;
+            String canonPath = canonical.getPath();
+
+            String offlinePath = getPrivateOfflineDir(ctx).getCanonicalPath() + File.separator;
+            if (canonPath.startsWith(offlinePath)) return true;
+
+            File extOpenDir = new File(ctx.getCacheDir(), "external_open");
+            String extOpenPath = extOpenDir.getCanonicalPath() + File.separator;
+            if (canonPath.startsWith(extOpenPath)) return true;
+
+            File extStorage = Environment.getExternalStorageDirectory();
+            if (extStorage != null) {
+                String extStoragePath = extStorage.getCanonicalPath() + File.separator;
+                if (canonPath.startsWith(extStoragePath) && isSupportedAudioFileName(canonical.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void uploadLocalRelayTrack(PluginCall call) {
+        final String rawUri = call.getString("uri", "");
+        final String rawCoverUri = call.getString("coverUri", "");
+        final String rawCoverB64 = call.getString("coverBase64", "");
+        final String uploadUrl = call.getString("uploadUrl", "");
+        final String authToken = call.getString("authToken", "");
+        final String deviceId = call.getString("deviceId", "");
+        final String title = call.getString("title", "Local Track");
+        final String artistName = call.getString("artistName", "Local Device");
+        final String album = call.getString("album", "Local Music");
+        final double durationSec = call.getDouble("durationSec", 0.0);
+
+        if (rawUri == null || rawUri.trim().isEmpty()) {
+            call.reject("Missing audio URI");
+            return;
+        }
+        if (deviceId == null || deviceId.trim().isEmpty()) {
+            call.reject("Missing deviceId");
+            return;
+        }
+        if (authToken == null || authToken.trim().isEmpty()) {
+            call.reject("Authentication required for local relay upload");
+            return;
+        }
+        if (!isAllowedRelayUploadUrl(uploadUrl)) {
+            call.reject("Blocked invalid local relay upload URL");
+            return;
+        }
+
+        ioExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            InputStream audioStream = null;
+            try {
+                Context ctx = getContext();
+                ContentResolver resolver = ctx.getContentResolver();
+                String trimmedUri = rawUri.trim();
+                long knownSize = -1L;
+                String audioFileName = "track.mp3";
+                String audioMime = "application/octet-stream";
+
+                if (trimmedUri.startsWith("content://")) {
+                    if (!trimmedUri.startsWith("content://media/")) {
+                        call.reject("Only MediaStore audio URIs can be relayed");
+                        return;
+                    }
+                    Uri parsedUri = Uri.parse(trimmedUri);
+                    String resolvedMime = resolver.getType(parsedUri);
+                    if (resolvedMime != null && !resolvedMime.toLowerCase(Locale.US).startsWith("audio/")) {
+                        call.reject("Selected URI is not an audio file");
+                        return;
+                    }
+                    try (Cursor cursor = resolver.query(
+                        parsedUri,
+                        new String[]{ MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE },
+                        null,
+                        null,
+                        null
+                    )) {
+                        if (cursor != null && cursor.moveToFirst()) {
+                            int nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+                            int sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE);
+                            if (nameIdx >= 0 && cursor.getString(nameIdx) != null) {
+                                audioFileName = cursor.getString(nameIdx);
+                            }
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                                knownSize = cursor.getLong(sizeIdx);
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                    if (resolvedMime == null && !isSupportedAudioFileName(audioFileName)) {
+                        call.reject("Unsupported local audio file extension");
+                        return;
+                    }
+                    if (resolvedMime != null) audioMime = resolvedMime;
+                    if (knownSize > MAX_RELAY_AUDIO_BYTES) {
+                        call.reject("Local audio exceeds 30 MB relay limit");
+                        return;
+                    }
+                    audioStream = resolver.openInputStream(parsedUri);
+                } else {
+                    String pathPart = trimmedUri.startsWith("file://")
+                        ? Uri.parse(trimmedUri).getPath()
+                        : trimmedUri;
+                    File localFile = pathPart != null ? new File(pathPart) : null;
+                    if (localFile == null || !isAllowedLocalAudioFile(ctx, localFile)) {
+                        call.reject("Blocked unauthorized local file path");
+                        return;
+                    }
+                    File canonical = localFile.getCanonicalFile();
+                    knownSize = canonical.length();
+                    if (knownSize <= 0 || knownSize > MAX_RELAY_AUDIO_BYTES) {
+                        call.reject("Local audio exceeds 30 MB relay limit");
+                        return;
+                    }
+                    audioFileName = canonical.getName();
+                    audioStream = new FileInputStream(canonical);
+                }
+
+                if (audioStream == null) {
+                    call.reject("Unable to open local audio file");
+                    return;
+                }
+
+                // Resolve optional cover image bytes safely within 1.5 MB budget
+                byte[] coverBytes = null;
+                if (rawCoverB64 != null && !rawCoverB64.trim().isEmpty()) {
+                    try {
+                        String b64 = rawCoverB64.trim();
+                        int comma = b64.indexOf(',');
+                        if (b64.startsWith("data:") && comma > 0) {
+                            b64 = b64.substring(comma + 1);
+                        }
+                        byte[] decoded = Base64.decode(b64, Base64.DEFAULT);
+                        if (decoded.length > 0 && decoded.length <= MAX_RELAY_COVER_BYTES) {
+                            coverBytes = decoded;
+                        }
+                    } catch (Exception ignored) {}
+                } else if (rawCoverUri != null && !rawCoverUri.trim().isEmpty()) {
+                    String trimCover = rawCoverUri.trim();
+                    if (trimCover.startsWith("content://media/")) {
+                        try (InputStream cis = resolver.openInputStream(Uri.parse(trimCover))) {
+                            if (cis != null) {
+                                ByteArrayOutputStream cbos = new ByteArrayOutputStream();
+                                byte[] cbuf = new byte[8192];
+                                int cn;
+                                int ctot = 0;
+                                while ((cn = cis.read(cbuf)) > 0) {
+                                    ctot += cn;
+                                    if (ctot > MAX_RELAY_COVER_BYTES) {
+                                        cbos.reset();
+                                        break;
+                                    }
+                                    cbos.write(cbuf, 0, cn);
+                                }
+                                if (cbos.size() > 0) coverBytes = cbos.toByteArray();
+                            }
+                        } catch (Exception ignored) {}
+                    } else if (trimCover.startsWith("file://") || trimCover.startsWith("/")) {
+                        try {
+                            String cp = trimCover.startsWith("file://") ? Uri.parse(trimCover).getPath() : trimCover;
+                            if (cp != null) {
+                                File cf = new File(cp).getCanonicalFile();
+                                String offlinePath = getPrivateOfflineDir(ctx).getCanonicalPath() + File.separator;
+                                if (cf.getPath().startsWith(offlinePath)) {
+                                    coverBytes = readAllBytesLimited(cf, MAX_RELAY_COVER_BYTES);
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+
+                String boundary = "----SoundifyRelay" + System.currentTimeMillis();
+                conn = (HttpURLConnection) new URL(uploadUrl.trim()).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setDoInput(true);
+                conn.setUseCaches(false);
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(45_000);
+                conn.setChunkedStreamingMode(65_536);
+                conn.setRequestProperty("Authorization", "Bearer " + authToken.trim());
+                conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+
+                try (BufferedOutputStream out = new BufferedOutputStream(conn.getOutputStream(), 65_536)) {
+                    writeMultipartTextField(out, boundary, "deviceId", deviceId.trim());
+                    writeMultipartTextField(out, boundary, "title", title != null ? title : "Local Track");
+                    writeMultipartTextField(out, boundary, "artistName", artistName != null ? artistName : "Local Device");
+                    writeMultipartTextField(out, boundary, "album", album != null ? album : "Local Music");
+                    if (durationSec > 0) {
+                        writeMultipartTextField(out, boundary, "durationSec", String.valueOf(Math.round(durationSec)));
+                    }
+
+                    String safeAudioName = audioFileName.replaceAll("[^a-zA-Z0-9._-]", "_");
+                    String audioPartHeader = "--" + boundary + "\r\n"
+                        + "Content-Disposition: form-data; name=\"audio\"; filename=\"" + safeAudioName + "\"\r\n"
+                        + "Content-Type: " + audioMime + "\r\n\r\n";
+                    out.write(audioPartHeader.getBytes(StandardCharsets.UTF_8));
+
+                    byte[] buf = new byte[65_536];
+                    long totalSent = 0L;
+                    int n;
+                    while ((n = audioStream.read(buf)) > 0) {
+                        totalSent += n;
+                        if (totalSent > MAX_RELAY_AUDIO_BYTES) {
+                            throw new IOException("Audio exceeds 30 MB limit");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                    out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+
+                    if (coverBytes != null && coverBytes.length > 0) {
+                        String coverHeader = "--" + boundary + "\r\n"
+                            + "Content-Disposition: form-data; name=\"cover\"; filename=\"cover.jpg\"\r\n"
+                            + "Content-Type: image/jpeg\r\n\r\n";
+                        out.write(coverHeader.getBytes(StandardCharsets.UTF_8));
+                        out.write(coverBytes);
+                        out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+                    }
+
+                    String closing = "--" + boundary + "--\r\n";
+                    out.write(closing.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+
+                int code = conn.getResponseCode();
+                InputStream respStream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+                ByteArrayOutputStream respBuf = new ByteArrayOutputStream();
+                if (respStream != null) {
+                    byte[] rbuf = new byte[4096];
+                    int rn;
+                    while ((rn = respStream.read(rbuf)) > 0) {
+                        respBuf.write(rbuf, 0, rn);
+                    }
+                    respStream.close();
+                }
+                String bodyStr = respBuf.toString(StandardCharsets.UTF_8.name());
+                if (code < 200 || code >= 300) {
+                    call.reject("Relay upload rejected (" + code + "): " + bodyStr);
+                    return;
+                }
+
+                JSONObject json = new JSONObject(bodyStr);
+                JSObject ret = new JSObject();
+                ret.put("ok", json.optBoolean("ok", true));
+                ret.put("relayId", json.optString("relayId", ""));
+                ret.put("expiresAt", json.optLong("expiresAt", 0L));
+                JSONObject trackJson = json.optJSONObject("track");
+                if (trackJson != null) {
+                    ret.put("track", JSObject.fromJSONObject(trackJson));
+                }
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Failed to relay local track");
+            } finally {
+                if (audioStream != null) {
+                    try { audioStream.close(); } catch (Exception ignored) {}
+                }
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    private static void writeMultipartTextField(
+        BufferedOutputStream out,
+        String boundary,
+        String name,
+        String value
+    ) throws IOException {
+        String header = "--" + boundary + "\r\n"
+            + "Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n"
+            + (value != null ? value : "") + "\r\n";
+        out.write(header.getBytes(StandardCharsets.UTF_8));
+    }
 }

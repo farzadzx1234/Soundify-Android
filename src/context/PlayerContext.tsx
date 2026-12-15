@@ -36,7 +36,7 @@ import {
   isMatchingExternalFallback,
 } from "@/lib/externalFallbackMatcher";
 import { getVerifiedPlayableStream, rememberVerifiedPlayableStream } from "@/lib/verifiedStreamCache";
-import { areTracksSameIdentity } from "@/lib/trackIdentity";
+import { areTracksSameIdentity, isDeviceLocalOnlyTrack } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { useDeviceSync } from "@/context/DeviceSyncContext";
@@ -1745,6 +1745,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     isSyncEnabled,
     syncState,
     claimThisDevice,
+    transferToDevice,
     broadcastLocalState,
     sendRemoteCommand,
     registerCommandHandler,
@@ -1752,6 +1753,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   } = useDeviceSync();
 
   const isThisDeviceActiveRef = useRef<boolean>(isThisDeviceActive);
+  const transferToDeviceRef = useRef(transferToDevice);
+  useEffect(() => {
+    transferToDeviceRef.current = transferToDevice;
+  }, [transferToDevice]);
   const activeDeviceIdRef = useRef<string | null>(activeDeviceId);
   const syncStateRef = useRef<typeof syncState>(syncState);
   const isSyncEnabledRef = useRef<boolean>(isSyncEnabled);
@@ -6240,6 +6245,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           } else {
             resolveAndPlayRemoteTrack(parsedCmd.track, parsedCmd.trackId, parsedCmd.queue, 0, true);
+          }
+          break;
+        case "REQUEST_LOCAL_RELAY":
+          if (
+            parsedCmd.requesterDeviceId &&
+            parsedCmd.requesterDeviceId !== deviceId &&
+            currentTrackRef.current &&
+            isDeviceLocalOnlyTrack(currentTrackRef.current, currentTrackRef.current.id)
+          ) {
+            void transferToDeviceRef.current(parsedCmd.requesterDeviceId, {
+              track: currentTrackRef.current,
+              trackId: currentTrackRef.current.id,
+              currentTime: currentTimeRef.current || 0,
+              isPlaying: isPlayingRef.current,
+            });
           }
           break;
         default:

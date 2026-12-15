@@ -257,6 +257,8 @@ describe("Phase 10: Strict TypeScript Type-Guards & Discriminated Unions", () =>
             return `track:${cmd.track?.id ?? cmd.trackId}`;
           case "TRANSFER":
             return `transfer:${cmd.targetDeviceId ?? "any"}`;
+          case "REQUEST_LOCAL_RELAY":
+            return `relay:${cmd.requesterDeviceId ?? "any"}`;
           default:
             return assertNever(cmd);
         }

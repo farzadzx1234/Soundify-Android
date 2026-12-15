@@ -142,13 +142,16 @@ export function resolveMobileV1Url(subPath: string): string {
 export function resolveMediaUrl(url: string | null | undefined): string {
   if (!url || typeof url !== "string") return "";
 
-  // Helper to ensure external audio stream URLs include appVersion (HTTP 426 gate) and token (HTTP 403 cross-origin <audio> auth)
+  // Helper to ensure external audio stream URLs include appVersion (HTTP 426 gate) and token (HTTP 403 cross-origin <audio> auth),
+  // and ephemeral local-relay Connect streams include authenticated Bearer token query param for <audio> / ExoPlayer.
   const ensureAppVersion = (target: string): string => {
-    if (!target.includes("/api/stream/external")) {
+    const isRelay = target.includes("/api/devices/local-relay/");
+    const isExternal = target.includes("/api/stream/external");
+    if (!isExternal && !isRelay) {
       return target;
     }
     let next = target;
-    if (!next.includes("appVersion=")) {
+    if (isExternal && !next.includes("appVersion=")) {
       const sep = next.includes("?") ? "&" : "?";
       next = `${next}${sep}appVersion=${APP_VERSION}`;
     }

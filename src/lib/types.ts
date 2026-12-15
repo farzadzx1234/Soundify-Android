@@ -256,6 +256,9 @@ export interface PlaybackStateSync {
   repeat: "off" | "all" | "one";
   shuffle: boolean;
   updatedAt: number;
+  serverNow?: number;
+  isTransferable?: boolean;
+  nonTransferableReason?: string | null;
 }
 
 export interface UserSyncData {

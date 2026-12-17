@@ -210,7 +210,11 @@ export function ConnectedPlaylistDetailModal({
   const handleShuffle = () => {
     if (!tracks.length) return;
     void triggerHapticFeedback("selection");
-    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+    const shuffled = [...tracks];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
     playTrack(shuffled[0], shuffled, 0, true, contextId);
   };
 
@@ -326,7 +330,7 @@ export function ConnectedPlaylistDetailModal({
                   <PlayIcon size={16} weight="fill" aria-hidden="true" />
                 )
               }
-              className="flex-1 min-w-0 !min-h-[42px] !px-4 text-xs font-bold whitespace-nowrap"
+              className="flex-1 min-w-0 !h-11 !min-h-[44px] !px-4 text-xs font-bold whitespace-nowrap"
             >
               {isContextPlaying ? t("pause") : pickText("Play", "پخش کن")}
             </Button>
@@ -339,9 +343,9 @@ export function ConnectedPlaylistDetailModal({
               aria-label={t("shuffle")}
               title={t("shuffle")}
               icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
-              className="!min-h-[42px] !w-[42px] sm:!w-auto !p-0 sm:!px-3.5 text-xs font-bold shrink-0"
+              className="!h-11 !min-h-[44px] !w-11 sm:!w-auto !p-0 sm:!px-3.5 !gap-0 sm:!gap-2 [&>span:nth-child(2)]:hidden sm:[&>span:nth-child(2)]:inline text-xs font-bold shrink-0"
             >
-              <span className="hidden sm:inline">{t("shuffle")}</span>
+              {t("shuffle")}
             </Button>
 
             <Button
@@ -358,11 +362,9 @@ export function ConnectedPlaylistDetailModal({
                   <BookmarkSimpleIcon size={16} weight="bold" aria-hidden="true" />
                 )
               }
-              className="!min-h-[42px] !w-[42px] sm:!w-auto !p-0 sm:!px-3.5 text-xs font-bold shrink-0"
+              className="!h-11 !min-h-[44px] !w-11 sm:!w-auto !p-0 sm:!px-3.5 !gap-0 sm:!gap-2 [&>span:nth-child(2)]:hidden sm:[&>span:nth-child(2)]:inline text-xs font-bold shrink-0"
             >
-              <span className="hidden sm:inline">
-                {savedNotice ? pickText("Saved", "ذخیره شد") : pickText("Save", "ذخیره")}
-              </span>
+              {savedNotice ? pickText("Saved", "ذخیره شد") : pickText("Save", "ذخیره")}
             </Button>
 
             <Button
@@ -373,7 +375,7 @@ export function ConnectedPlaylistDetailModal({
               icon={<DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />}
               aria-label={pickText("Download playlist", "دانلود کل پلی‌لیست")}
               title={pickText("Download playlist", "دانلود کل پلی‌لیست")}
-              className="!min-h-[42px] !w-[42px] !p-0 shrink-0"
+              className="!h-11 !min-h-[44px] !w-11 !p-0 shrink-0"
             />
           </div>
         </div>
@@ -447,7 +449,7 @@ export function ConnectedPlaylistDetailModal({
                       if (isCurrent) {
                         togglePlay();
                       } else {
-                        playTrack(tr, tracks, idx, true, contextId);
+                        playTrack(tr, tracks, 0, true, contextId);
                       }
                     }}
                     className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"

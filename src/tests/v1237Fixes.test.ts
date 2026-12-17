@@ -140,5 +140,8 @@ describe("v1.2.37 WebView resume black-screen fix, Car Bluetooth zero-lag lyrics
 
     const modal = readRepoFile("src/components/ConnectedPlaylistDetailModal.tsx");
     expect(modal).not.toContain("flex-wrap items-center gap-2 mt-4");
+    expect(modal).not.toContain("playTrack(tr, tracks, idx,");
+    expect(modal).toContain("playTrack(tr, tracks, 0, true, contextId)");
+    expect(modal).toContain("[&>span:nth-child(2)]:hidden sm:[&>span:nth-child(2)]:inline");
   });
 });

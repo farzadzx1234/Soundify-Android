@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowClockwiseIcon,
   BookmarkSimpleIcon,
   CheckIcon,
+  CircleNotchIcon,
   DownloadSimpleIcon,
   ListPlusIcon,
   PauseIcon,
@@ -21,13 +22,14 @@ import {
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { syncAndroidSystemBarsStyle, useTheme } from "@/context/ThemeContext";
+import { registerBackButtonHandler } from "@/lib/androidBridge";
 import {
   fetchConnectedPlaylistTracksNative,
   getCachedConnectedPlaylistTracks,
   type ConnectedPlatformId,
   type ConnectedPlatformPlaylist,
 } from "@/lib/connectedAccounts";
-import { createCustomPlaylist } from "@/lib/customPlaylists";
+import { createCustomPlaylist, isTrackInCustomPlaylist, useCustomPlaylists } from "@/lib/customPlaylists";
 import {
   batchDownloadTracks,
   useActiveDownloads,
@@ -83,14 +85,37 @@ export function ConnectedPlaylistDetailModal({
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
   const activeDownloads = useActiveDownloads();
+  const customPlaylists = useCustomPlaylists();
 
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedForId, setSavedForId] = useState<string | null>(null);
   const [batchQueuedForId, setBatchQueuedForId] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ text: string; tone: "info" | "success" } | null>(null);
+  const sheetSwipeStartYRef = useRef<number | null>(null);
+  const statusTimerRef = useRef<number | null>(null);
   const savedNotice = Boolean(playlist && savedForId === playlist.id);
   const batchQueued = Boolean(playlist && batchQueuedForId === playlist.id);
+
+  const showTransientNotice = useCallback((text: string, tone: "info" | "success" = "info", durationMs = 3800) => {
+    setStatusNotice({ text, tone });
+    if (statusTimerRef.current !== null) {
+      window.clearTimeout(statusTimerRef.current);
+    }
+    statusTimerRef.current = window.setTimeout(() => {
+      setStatusNotice(null);
+      statusTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current !== null) {
+        window.clearTimeout(statusTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadTracks = useCallback(async (pl: ConnectedPlatformPlaylist, isCancelled?: () => boolean) => {
     const cached = getCachedConnectedPlaylistTracks(pl.id);
@@ -153,6 +178,26 @@ export function ConnectedPlaylistDetailModal({
     };
   }, [playlist, resolved]);
 
+  // Dismiss via Android hardware back button (LIFO ensures child PlaylistPickerSheet closes first) & Escape key
+  useEffect(() => {
+    if (!playlist) return;
+    const unregisterBack = registerBackButtonHandler(() => {
+      onClose();
+      return true;
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      unregisterBack();
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose, playlist]);
+
   const contextId = playlist ? `extpl:${playlist.id}` : "";
   const isContextActive = Boolean(
     playlist &&
@@ -175,13 +220,43 @@ export function ConnectedPlaylistDetailModal({
     return s;
   }, [downloadedTracks]);
 
-  const activeDownloadIdSet = useMemo(() => {
-    const s = new Set<string>();
+  const activeDownloadMap = useMemo(() => {
+    const map = new Map<string, number>();
     for (const d of activeDownloads) {
-      if (d?.trackId) s.add(d.trackId);
+      if (d?.trackId) map.set(d.trackId, Math.max(0, Math.min(100, Math.round(d.progress || 0))));
     }
-    return s;
+    return map;
   }, [activeDownloads]);
+
+  const { downloadedInPlaylistCount, activeInPlaylistCount } = useMemo(() => {
+    let dlCount = 0;
+    let actCount = 0;
+    for (const tr of tracks) {
+      if (downloadedIdSet.has(tr.id)) dlCount++;
+      if (activeDownloadMap.has(tr.id)) actCount++;
+    }
+    return { downloadedInPlaylistCount: dlCount, activeInPlaylistCount: actCount };
+  }, [activeDownloadMap, downloadedIdSet, tracks]);
+
+  const allPlaylistTracksDownloaded = tracks.length > 0 && downloadedInPlaylistCount >= tracks.length;
+  const playlistDownloadActive = activeInPlaylistCount > 0 || (batchQueued && !allPlaylistTracksDownloaded);
+
+  const trackSavedPlaylistMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (!customPlaylists.length || !tracks.length) return map;
+    for (const tr of tracks) {
+      const matchedTitles: string[] = [];
+      for (const pl of customPlaylists) {
+        if (isTrackInCustomPlaylist(pl, tr)) {
+          matchedTitles.push(pl.title);
+        }
+      }
+      if (matchedTitles.length > 0) {
+        map.set(tr.id, matchedTitles);
+      }
+    }
+    return map;
+  }, [customPlaylists, tracks]);
 
   const coverUrls = useMemo(() => {
     const set = new Set<string>();
@@ -229,14 +304,46 @@ export function ConnectedPlaylistDetailModal({
       initialTracks: tracks,
     });
     setSavedForId(playlist.id);
+    showTransientNotice(
+      pickText(
+        `Saved "${playlist.title}" to Soundify playlists`,
+        `پلی‌لیست «${playlist.title}» در پلی‌لیست‌های ساندیفای ذخیره شد`,
+      ),
+      "success",
+    );
     onSavedToLibrary?.(playlist.title);
     window.setTimeout(() => setSavedForId((prev) => (prev === playlist.id ? null : prev)), 3000);
   };
 
   const handleBatchDownload = () => {
-    if (!tracks.length || batchQueued) return;
+    if (!tracks.length) return;
+    if (allPlaylistTracksDownloaded) {
+      showTransientNotice(
+        pickText("All tracks in this playlist are already downloaded", "تمام آهنگ‌های این پلی‌لیست قبلاً دانلود شده‌اند"),
+        "success",
+      );
+      return;
+    }
+    if (batchQueued || activeInPlaylistCount > 0) {
+      showTransientNotice(
+        pickText(
+          `Downloading (${downloadedInPlaylistCount}/${tracks.length})…`,
+          `در حال دانلود (${formatNum(downloadedInPlaylistCount)} از ${formatNum(tracks.length)})…`,
+        ),
+        "info",
+      );
+      return;
+    }
     void triggerHapticFeedback("tap");
     setBatchQueuedForId(playlist.id);
+    const pendingCount = Math.max(1, tracks.length - downloadedInPlaylistCount);
+    showTransientNotice(
+      pickText(
+        `Queued ${pendingCount} tracks for offline download`,
+        `دانلود ${formatNum(pendingCount)} آهنگ شروع شد…`,
+      ),
+      "info",
+    );
     void batchDownloadTracks(tracks);
   };
 
@@ -247,14 +354,31 @@ export function ConnectedPlaylistDetailModal({
       aria-label={playlist.title}
       data-testid="connected-playlist-detail-modal"
       className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-4"
-      onClick={onClose}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="sf-sheet-up sm:sf-modal-pop relative w-full max-w-2xl max-h-[90dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1]"
+        className="sf-sheet-up sm:sf-modal-pop relative w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1]"
       >
         {/* Top Hero Banner with Blurred Artwork Backdrop + Scrim */}
-        <div className="relative overflow-hidden shrink-0 px-4 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
+        <div
+          onTouchStart={(e) => {
+            sheetSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchEnd={(e) => {
+            const startY = sheetSwipeStartYRef.current;
+            sheetSwipeStartYRef.current = null;
+            const endY = e.changedTouches[0]?.clientY ?? null;
+            if (startY !== null && endY !== null && endY - startY > 64) {
+              onClose();
+            }
+          }}
+          className="relative overflow-hidden shrink-0 px-4 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]"
+        >
           {playlist.coverUrl && (
             <>
               <img
@@ -370,14 +494,72 @@ export function ConnectedPlaylistDetailModal({
             <Button
               type="button"
               variant="glass"
-              disabled={tracks.length === 0 || batchQueued}
+              disabled={tracks.length === 0}
               onClick={handleBatchDownload}
-              icon={<DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />}
-              aria-label={pickText("Download playlist", "دانلود کل پلی‌لیست")}
-              title={pickText("Download playlist", "دانلود کل پلی‌لیست")}
-              className="!h-11 !min-h-[44px] !w-11 !p-0 shrink-0"
+              icon={
+                allPlaylistTracksDownloaded ? (
+                  <CheckIcon size={16} weight="bold" className="text-emerald-500" aria-hidden="true" />
+                ) : playlistDownloadActive ? (
+                  <CircleNotchIcon size={16} weight="bold" className="animate-spin text-indigo-400" aria-hidden="true" />
+                ) : (
+                  <DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />
+                )
+              }
+              aria-label={
+                allPlaylistTracksDownloaded
+                  ? pickText("Playlist downloaded", "پلی‌لیست دانلود شده")
+                  : playlistDownloadActive
+                    ? pickText("Downloading playlist", "در حال دانلود پلی‌لیست")
+                    : pickText("Download playlist", "دانلود کل پلی‌لیست")
+              }
+              title={
+                allPlaylistTracksDownloaded
+                  ? pickText("Playlist downloaded", "پلی‌لیست دانلود شده")
+                  : playlistDownloadActive
+                    ? pickText("Downloading playlist", "در حال دانلود پلی‌لیست")
+                    : pickText("Download playlist", "دانلود کل پلی‌لیست")
+              }
+              className={`!h-11 !min-h-[44px] !w-11 !p-0 shrink-0 ${
+                allPlaylistTracksDownloaded
+                  ? "!border-emerald-500/40"
+                  : playlistDownloadActive
+                    ? "!border-indigo-400/50"
+                    : ""
+              }`}
             />
           </div>
+
+          {(statusNotice || activeInPlaylistCount > 0) && (
+            <div
+              role="status"
+              data-testid="playlist-modal-status-banner"
+              className={`relative z-10 mt-2.5 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px] font-bold border ${
+                statusNotice?.tone === "success" || (allPlaylistTracksDownloaded && !statusNotice)
+                  ? "bg-emerald-500/12 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+                  : "bg-indigo-500/12 border-indigo-500/25 text-indigo-700 dark:text-indigo-300"
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                {activeInPlaylistCount > 0 && !statusNotice?.tone ? (
+                  <CircleNotchIcon size={13} weight="bold" className="animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <CheckIcon size={13} weight="bold" className="shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">
+                  {statusNotice?.text ||
+                    pickText(
+                      `Downloading playlist (${downloadedInPlaylistCount}/${tracks.length})…`,
+                      `در حال دانلود (${formatNum(downloadedInPlaylistCount)} از ${formatNum(tracks.length)} آهنگ)…`,
+                    )}
+                </span>
+              </span>
+              {activeInPlaylistCount > 0 && (
+                <span className="shrink-0 tabular-nums opacity-85" dir="ltr">
+                  {formatNum(downloadedInPlaylistCount)}/{formatNum(tracks.length)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Tracklist Content Layer (Clean Standard Rows — zero glass-on-glass) */}
@@ -432,7 +614,10 @@ export function ConnectedPlaylistDetailModal({
               const isCurrent = currentTrack?.id === tr.id;
               const isRowPlaying = isCurrent && isPlaying;
               const isDownloaded = downloadedIdSet.has(tr.id);
-              const dlActive = activeDownloadIdSet.has(tr.id);
+              const activePct = activeDownloadMap.get(tr.id);
+              const dlActive = activePct !== undefined;
+              const inPlaylistTitles = trackSavedPlaylistMap.get(tr.id) || [];
+              const inCustomPlaylist = inPlaylistTitles.length > 0;
               return (
                 <div
                   key={`${tr.id}-${idx}`}
@@ -493,32 +678,75 @@ export function ConnectedPlaylistDetailModal({
                   <button
                     type="button"
                     onClick={() => openPlaylistPicker(tr)}
-                    aria-label={pickText(`Add ${tr.title} to Soundify playlist`, `افزودن ${tr.title} به پلی‌لیست`)}
-                    className="sf-press h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer"
+                    aria-label={
+                      inCustomPlaylist
+                        ? pickText(
+                            `In Soundify playlist: ${inPlaylistTitles.join(", ")}`,
+                            `موجود در پلی‌لیست ساندیفای: ${inPlaylistTitles.join("، ")}`,
+                          )
+                        : pickText(`Add ${tr.title} to Soundify playlist`, `افزودن ${tr.title} به پلی‌لیست`)
+                    }
+                    title={
+                      inCustomPlaylist
+                        ? pickText(
+                            `Added to: ${inPlaylistTitles.join(", ")}`,
+                            `اضافه‌شده به: ${inPlaylistTitles.join("، ")}`,
+                          )
+                        : pickText("Add to Soundify playlist", "افزودن به پلی‌لیست ساندیفای")
+                    }
+                    className={`sf-press relative h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                      inCustomPlaylist
+                        ? "text-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30"
+                        : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+                    }`}
                   >
                     <ListPlusIcon size={16} weight="bold" aria-hidden="true" />
+                    {inCustomPlaylist && (
+                      <span className="absolute -top-0.5 -end-0.5 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white inline-flex items-center justify-center shadow-sm">
+                        <CheckIcon size={9} weight="bold" aria-hidden="true" />
+                      </span>
+                    )}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => {
-                      if (!isDownloaded && !dlActive) {
+                      if (isDownloaded) {
+                        showTransientNotice(
+                          pickText(`"${tr.title}" is already downloaded`, `آهنگ «${tr.title}» قبلاً دانلود شده است`),
+                          "success",
+                          2600,
+                        );
+                        return;
+                      }
+                      if (!dlActive) {
+                        showTransientNotice(
+                          pickText(`Downloading "${tr.title}"…`, `در حال دانلود «${tr.title}»…`),
+                          "info",
+                          3000,
+                        );
                         void batchDownloadTracks([tr]);
                       }
                     }}
                     aria-label={
                       isDownloaded
                         ? pickText("Downloaded", "دانلود شده")
-                        : pickText(`Download ${tr.title}`, `دانلود ${tr.title}`)
+                        : dlActive
+                          ? pickText(`Downloading ${activePct}%`, `در حال دانلود ${activePct}٪`)
+                          : pickText(`Download ${tr.title}`, `دانلود ${tr.title}`)
                     }
-                    className={`sf-press h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer ${
+                    className={`sf-press relative h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer ${
                       isDownloaded
                         ? "text-emerald-500"
-                        : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+                        : dlActive
+                          ? "text-indigo-500 bg-indigo-500/12"
+                          : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
                     }`}
                   >
                     {isDownloaded ? (
                       <CheckIcon size={15} weight="bold" aria-hidden="true" />
+                    ) : dlActive ? (
+                      <CircleNotchIcon size={15} weight="bold" className="animate-spin" aria-hidden="true" />
                     ) : (
                       <DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />
                     )}

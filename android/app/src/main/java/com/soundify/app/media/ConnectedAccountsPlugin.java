@@ -939,7 +939,9 @@ public class ConnectedAccountsPlugin extends Plugin {
             if (!name.isEmpty()) {
                 savePlatformProfile(ctx, "spotify", name, handle.isEmpty() ? "" : "@" + handle, avatar);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable err) {
+            android.util.Log.w(TAG, "sp /v1/me err=" + (err != null ? err.getMessage() : "unknown"));
+        }
     }
 
     // =========================================================================
@@ -956,6 +958,11 @@ public class ConnectedAccountsPlugin extends Plugin {
         headers.put("Accept", "application/json");
         headers.put("Origin", "https://open.spotify.com");
         headers.put("Referer", "https://open.spotify.com/");
+        SharedPreferences prefs = getPrefs(ctx);
+        String appPlatform = prefs.getString("sp_app_platform", "WebPlayer");
+        if (!appPlatform.isEmpty()) headers.put("app-platform", appPlatform);
+        String appVer = prefs.getString("sp_app_version", "");
+        if (!appVer.isEmpty()) headers.put("spotify-app-version", appVer);
         String ct = getProtectedSecret(ctx, "sp_client_token");
         if (!ct.isEmpty()) {
             headers.put("client-token", ct);
@@ -969,7 +976,9 @@ public class ConnectedAccountsPlugin extends Plugin {
             JSONObject obj = (JSONObject) node;
             String uri = obj.optString("uri", "").trim();
             if (uri.startsWith("spotify:playlist:") && obj.has("name")) {
-                String pid = uri.substring("spotify:playlist:".length()).trim();
+                String rawPid = uri.substring("spotify:playlist:".length()).trim();
+                int colon = rawPid.indexOf(':');
+                String pid = colon >= 0 ? rawPid.substring(0, colon).trim() : rawPid;
                 String title = obj.optString("name", "").trim();
                 if (!pid.isEmpty() && !title.isEmpty()) {
                     String creator = "Spotify";
@@ -990,9 +999,18 @@ public class ConnectedAccountsPlugin extends Plugin {
                         JSONArray sources = obj.optJSONObject("coverArt").optJSONArray("sources");
                         if (sources != null) cover = extractSpotifyImages(sources);
                     }
+                    if (cover.isEmpty() && obj.optJSONObject("imageV2") != null) {
+                        JSONArray sources = obj.optJSONObject("imageV2").optJSONArray("sources");
+                        if (sources != null) cover = extractSpotifyImages(sources);
+                    }
                     String lowerTitle = title.toLowerCase(Locale.ROOT);
                     String lowerCreator = creator.toLowerCase(Locale.ROOT);
                     boolean isPersonalized = lowerCreator.equals("spotify")
+                        || pid.startsWith("37i9dQZF1E3")
+                        || pid.startsWith("37i9dQZF1E4")
+                        || pid.startsWith("37i9dQZF1EI")
+                        || pid.startsWith("37i9dQZF1DZ06")
+                        || pid.startsWith("37i9dQZEVX")
                         || lowerTitle.contains("daily mix")
                         || lowerTitle.contains("discover weekly")
                         || lowerTitle.contains("release radar")
@@ -1002,17 +1020,28 @@ public class ConnectedAccountsPlugin extends Plugin {
                         || lowerTitle.contains("blend")
                         || lowerTitle.contains("made for");
 
-                    JSObject pl = new JSObject();
-                    pl.put("id", "conn-sp-" + pid);
-                    pl.put("externalId", pid);
-                    pl.put("source", "spotify");
-                    pl.put("title", title);
-                    pl.put("creator", creator);
-                    pl.put("coverUrl", sanitizeHttpsUrl(cover));
-                    pl.put("trackCount", 0);
-                    pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
-                    pl.put("category", isPersonalized ? "personalized" : "library");
-                    out.putIfAbsent(pid, pl);
+                    String cleanCover = sanitizeHttpsUrl(cover);
+                    JSObject existing = out.get(pid);
+                    if (existing != null) {
+                        if (existing.optString("coverUrl", "").isEmpty() && !cleanCover.isEmpty()) {
+                            existing.put("coverUrl", cleanCover);
+                        }
+                        if (isPersonalized && !"personalized".equals(existing.optString("category", ""))) {
+                            existing.put("category", "personalized");
+                        }
+                    } else {
+                        JSObject pl = new JSObject();
+                        pl.put("id", "conn-sp-" + pid);
+                        pl.put("externalId", pid);
+                        pl.put("source", "spotify");
+                        pl.put("title", title);
+                        pl.put("creator", creator);
+                        pl.put("coverUrl", cleanCover);
+                        pl.put("trackCount", 0);
+                        pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
+                        pl.put("category", isPersonalized ? "personalized" : "library");
+                        out.put(pid, pl);
+                    }
                 }
             }
             Iterator<String> keys = obj.keys();
@@ -1044,20 +1073,32 @@ public class ConnectedAccountsPlugin extends Plugin {
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<String> webBearer = new AtomicReference<>("");
         final AtomicReference<String> webClientToken = new AtomicReference<>("");
+        final AtomicReference<String> webAppVersion = new AtomicReference<>("");
         final AtomicReference<WebView> wvHolder = new AtomicReference<>();
+        final AtomicReference<ViewGroup> hostRootHolder = new AtomicReference<>();
         final AtomicBoolean graceScheduled = new AtomicBoolean(false);
 
         final Runnable maybeReleaseEarly = () -> {
-            if (!webBearer.get().isEmpty() && (!spotifyPathfinderCache.isEmpty() || !webClientToken.get().isEmpty())) {
+            if (!webBearer.get().isEmpty() && !spotifyPathfinderCache.isEmpty()) {
                 if (graceScheduled.compareAndSet(false, true)) {
-                    MAIN_HANDLER.postDelayed(latch::countDown, 1400L);
+                    MAIN_HANDLER.postDelayed(latch::countDown, 1600L);
                 }
             }
         };
 
         MAIN_HANDLER.post(() -> {
             try {
-                WebView wv = new WebView(ctx);
+                Activity act = getActivity();
+                Context wvCtx = act != null && !act.isFinishing() ? act : ctx;
+                WebView wv = new WebView(wvCtx);
+                if (act != null && !act.isFinishing() && act.getWindow() != null && act.getWindow().getDecorView() instanceof ViewGroup) {
+                    ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
+                    wv.setAlpha(0.01f);
+                    wv.setFocusable(false);
+                    wv.setClickable(false);
+                    decor.addView(wv, new ViewGroup.LayoutParams(2, 2));
+                    hostRootHolder.set(decor);
+                }
                 CookieManager cm = CookieManager.getInstance();
                 cm.setAcceptCookie(true);
                 cm.setAcceptThirdPartyCookies(wv, true);
@@ -1095,6 +1136,69 @@ public class ConnectedAccountsPlugin extends Plugin {
                             maybeReleaseEarly.run();
                         } catch (Throwable ignored) {}
                     }
+
+                    @JavascriptInterface
+                    public void onDomPlaylists(String jsonArrStr) {
+                        if (jsonArrStr == null || jsonArrStr.isEmpty()) return;
+                        try {
+                            JSONArray arr = new JSONArray(jsonArrStr);
+                            synchronized (spotifyPathfinderCache) {
+                                for (int i = 0; i < arr.length(); i++) {
+                                    JSONObject item = arr.optJSONObject(i);
+                                    if (item == null) continue;
+                                    String pid = item.optString("id", "").trim();
+                                    String title = item.optString("title", "").trim();
+                                    if (pid.isEmpty() || title.isEmpty()) continue;
+                                    String lower = title.toLowerCase(Locale.ROOT);
+                                    boolean isPers = pid.startsWith("37i9dQZF1E3")
+                                        || pid.startsWith("37i9dQZF1E4")
+                                        || pid.startsWith("37i9dQZF1EI")
+                                        || pid.startsWith("37i9dQZF1DZ06")
+                                        || pid.startsWith("37i9dQZEVX")
+                                        || lower.contains("daily mix") || lower.contains("discover weekly")
+                                        || lower.contains("release radar") || lower.contains("on repeat")
+                                        || lower.contains("daylist") || lower.contains("blend") || lower.contains("made for");
+                                    String domCover = sanitizeHttpsUrl(item.optString("coverUrl", ""));
+                                    JSObject existing = spotifyPathfinderCache.get(pid);
+                                    if (existing != null) {
+                                        if (existing.optString("coverUrl", "").isEmpty() && !domCover.isEmpty()) {
+                                            existing.put("coverUrl", domCover);
+                                        }
+                                        if (isPers) {
+                                            existing.put("category", "personalized");
+                                        }
+                                    } else if (spotifyPathfinderCache.size() < 90) {
+                                        JSObject pl = new JSObject();
+                                        pl.put("id", "conn-sp-" + pid);
+                                        pl.put("externalId", pid);
+                                        pl.put("source", "spotify");
+                                        pl.put("title", title);
+                                        pl.put("creator", item.optString("creator", "Spotify").trim());
+                                        pl.put("coverUrl", domCover);
+                                        pl.put("trackCount", 0);
+                                        pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
+                                        pl.put("category", isPers ? "personalized" : "library");
+                                        spotifyPathfinderCache.put(pid, pl);
+                                    }
+                                }
+                            }
+                            maybeReleaseEarly.run();
+                        } catch (Throwable ignored) {}
+                    }
+
+                    @JavascriptInterface
+                    public void onUser(String displayName, String avatarUrl) {
+                        if (displayName != null && !displayName.trim().isEmpty()) {
+                            savePlatformProfile(ctx, "spotify", displayName.trim(), "", avatarUrl != null ? avatarUrl.trim() : "");
+                        }
+                    }
+
+                    @JavascriptInterface
+                    public void onDiag(String msg) {
+                        if (msg != null && !msg.isEmpty()) {
+                            android.util.Log.d(TAG, "sp webview diag: " + msg);
+                        }
+                    }
                 }, "__sfSpTap");
 
                 wv.setWebChromeClient(new WebChromeClient() {
@@ -1112,6 +1216,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                                     }
                                 }
                                 if (!grant.isEmpty()) {
+                                    android.util.Log.d(TAG, "sp granting EME permission for " + host);
                                     request.grant(grant.toArray(new String[0]));
                                     return;
                                 }
@@ -1124,13 +1229,37 @@ public class ConnectedAccountsPlugin extends Plugin {
                 final String spotifyTapJs =
                     "(function(){if(window.__sfTapInstalled||location.hostname!=='open.spotify.com')return;" +
                     "window.__sfTapInstalled=true;var origFetch=window.fetch;" +
+                    "function inspectUrlAndText(u,t){try{if(!t)return;" +
+                    "if(u.indexOf('/api/token')!==-1||u.indexOf('get_access_token')!==-1){" +
+                    "var d=JSON.parse(t);if(window.__sfSpTap)window.__sfSpTap.onDiag('token isAnon='+(d&&d.isAnonymous)+' len='+(d&&d.accessToken?d.accessToken.length:0));" +
+                    "if(d&&d.accessToken&&!d.isAnonymous&&window.__sfSpTap)window.__sfSpTap.onToken(d.accessToken);" +
+                    "}else if(u.indexOf('pathfinder')!==-1){" +
+                    "if(window.__sfSpTap)window.__sfSpTap.onDiag('pf len='+t.length+' hasPl='+(t.indexOf('spotify:playlist:')!==-1));" +
+                    "if(t.indexOf('spotify:playlist:')!==-1&&window.__sfSpTap)window.__sfSpTap.onPathfinder(t);" +
+                    "}}catch(e){}}" +
                     "window.fetch=function(input,init){var u=typeof input==='string'?input:(input&&input.url)||'';" +
                     "return origFetch.apply(this,arguments).then(function(res){try{" +
-                    "if(u.indexOf('/api/token')!==-1||u.indexOf('get_access_token')!==-1){" +
-                    "res.clone().json().then(function(d){if(d&&d.accessToken&&!d.isAnonymous&&window.__sfSpTap)window.__sfSpTap.onToken(d.accessToken);}).catch(function(){});" +
-                    "}else if(u.indexOf('api-partner.spotify.com/pathfinder')!==-1){" +
-                    "res.clone().text().then(function(t){if(t&&t.indexOf('spotify:playlist:')!==-1&&window.__sfSpTap)window.__sfSpTap.onPathfinder(t);}).catch(function(){});" +
-                    "}}catch(e){}return res;});};})();";
+                    "if(u.indexOf('/api/token')!==-1||u.indexOf('get_access_token')!==-1||u.indexOf('pathfinder')!==-1){" +
+                    "res.clone().text().then(function(t){inspectUrlAndText(u,t);}).catch(function(){});" +
+                    "}}catch(e){}return res;});};" +
+                    "var origOpen=XMLHttpRequest.prototype.open,origSend=XMLHttpRequest.prototype.send;" +
+                    "XMLHttpRequest.prototype.open=function(m,u){this.__sfUrl=String(u||'');return origOpen.apply(this,arguments);};" +
+                    "XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){try{var u=this.__sfUrl||'';" +
+                    "if((u.indexOf('/api/token')!==-1||u.indexOf('get_access_token')!==-1||u.indexOf('pathfinder')!==-1)&&typeof this.responseText==='string'){inspectUrlAndText(u,this.responseText);}" +
+                    "}catch(e){}});return origSend.apply(this,arguments);};" +
+                    "function scanDom(){try{var out=[],seen={};document.querySelectorAll('a[href*=\"/playlist/\"]').forEach(function(a){" +
+                    "var h=a.getAttribute('href')||'';var m=h.match(/\\/playlist\\/([A-Za-z0-9]{10,})/);if(!m||seen[m[1]])return;" +
+                    "var title=(a.getAttribute('aria-label')||a.textContent||'').trim();if(!title)return;seen[m[1]]=true;" +
+                    "var img=(a.closest('div,[role]')?a.closest('div,[role]').querySelector('img'):null)||a.querySelector('img');" +
+                    "out.push({id:m[1],title:title.slice(0,120),coverUrl:img&&img.src?img.src:''});});" +
+                    "if(out.length&&window.__sfSpTap)window.__sfSpTap.onDomPlaylists(JSON.stringify(out));" +
+                    "var uBtn=document.querySelector('[data-testid=\"user-widget-link\"],[data-testid=\"user-widget-avatar\"]');" +
+                    "if(uBtn&&window.__sfSpTap){var uName=uBtn.getAttribute('aria-label')||uBtn.getAttribute('title')||'';" +
+                    "var uImg=uBtn.querySelector('img');if(uName)window.__sfSpTap.onUser(uName,uImg&&uImg.src?uImg.src:'');}" +
+                    "}catch(e){}}" +
+                    "setInterval(scanDom,1500);" +
+                    "setTimeout(function(){try{if(window.__sfSpTap){var txt=(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,160);window.__sfSpTap.onDiag('url='+location.pathname+' body='+txt);scanDom();}}catch(e){}},3500);" +
+                    "})();";
 
                 wv.setWebViewClient(new WebViewClient() {
                     @Override
@@ -1144,6 +1273,13 @@ public class ConnectedAccountsPlugin extends Plugin {
                     public void onLoadResource(WebView view, String resUrl) {
                         String pageUrl = view != null ? view.getUrl() : null;
                         if (pageUrl != null && pageUrl.startsWith("https://open.spotify.com/") && resUrl != null && (resUrl.contains("open.spotify.com") || resUrl.contains("scdn.co"))) {
+                            view.evaluateJavascript(spotifyTapJs, null);
+                        }
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (url != null && url.startsWith("https://open.spotify.com/")) {
                             view.evaluateJavascript(spotifyTapJs, null);
                         }
                     }
@@ -1166,6 +1302,8 @@ public class ConnectedAccountsPlugin extends Plugin {
                                             webBearer.set(e.getValue().substring(7).trim());
                                         } else if ("client-token".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
                                             webClientToken.set(e.getValue().trim());
+                                        } else if ("spotify-app-version".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
+                                            webAppVersion.set(e.getValue().trim());
                                         }
                                     }
                                     maybeReleaseEarly.run();
@@ -1189,14 +1327,16 @@ public class ConnectedAccountsPlugin extends Plugin {
         });
 
         try {
-            latch.await(10500L, TimeUnit.MILLISECONDS);
+            latch.await(13500L, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
             MAIN_HANDLER.post(() -> {
                 WebView wv = wvHolder.getAndSet(null);
+                ViewGroup hostRoot = hostRootHolder.getAndSet(null);
                 if (wv != null) {
                     try {
+                        if (hostRoot != null) hostRoot.removeView(wv);
                         wv.onPause();
                         wv.stopLoading();
                         wv.loadUrl("about:blank");
@@ -1210,6 +1350,9 @@ public class ConnectedAccountsPlugin extends Plugin {
             putProtectedSecret(ctx, "sp_bearer", webBearer.get());
             if (!webClientToken.get().isEmpty()) {
                 putProtectedSecret(ctx, "sp_client_token", webClientToken.get());
+            }
+            if (!webAppVersion.get().isEmpty()) {
+                prefs.edit().putString("sp_app_version", webAppVersion.get()).apply();
             }
             prefs.edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
             android.util.Log.d(TAG, "sp token refreshed bearerLen=" + webBearer.get().length() + " pfCached=" + spotifyPathfinderCache.size());
@@ -1916,6 +2059,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                         out.put("liked", liked);
                     }
                 } catch (Exception err) {
+                    android.util.Log.w(TAG, "sp /v1/me/tracks err=" + err.getMessage());
                     if (attempt == 0 && err.getMessage() != null && (err.getMessage().contains("HTTP_401") || err.getMessage().contains("HTTP_403"))) {
                         bearer = ensureSpotifyBearerToken(ctx, true);
                         continue;
@@ -1963,6 +2107,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                 }
                 break;
             } catch (Exception err) {
+                android.util.Log.w(TAG, "sp /v1/me/playlists err=" + err.getMessage());
                 if (attempt == 0 && err.getMessage() != null && (err.getMessage().contains("HTTP_401") || err.getMessage().contains("HTTP_403"))) {
                     bearer = ensureSpotifyBearerToken(ctx, true);
                     if (!bearer.isEmpty()) continue;

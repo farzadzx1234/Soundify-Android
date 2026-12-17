@@ -8,12 +8,17 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
@@ -43,6 +48,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -61,6 +68,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Native On-Device Connected Accounts & Cloud Playlist Bridge for YouTube / YouTube Music,
@@ -96,7 +108,140 @@ public class ConnectedAccountsPlugin extends Plugin {
         "open.spotify.com"
     );
 
+    private static final String KEYSTORE_ALIAS = "soundify_connected_vault_v1";
+    private static final String ENC_PREFIX = "enc:v1:";
     private static final long SPOTIFY_TOKEN_TTL_MS = 40 * 60 * 1000L;
+
+    private static SecretKey getOrCreateVaultKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(KEYSTORE_ALIAS)) {
+            KeyStore.Entry entry = ks.getEntry(KEYSTORE_ALIAS, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+        }
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(
+            new KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        );
+        return kg.generateKey();
+    }
+
+    private static String encryptSecret(String plain) {
+        if (plain == null || plain.isEmpty()) return "";
+        try {
+            SecretKey key = getOrCreateVaultKey();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            byte[] iv = cipher.getIV();
+            byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            return ENC_PREFIX
+                + Base64.encodeToString(iv, Base64.NO_WRAP)
+                + ":"
+                + Base64.encodeToString(ct, Base64.NO_WRAP);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String decryptSecret(String stored) {
+        if (stored == null || stored.isEmpty()) return "";
+        if (!stored.startsWith(ENC_PREFIX)) return stored;
+        try {
+            String rest = stored.substring(ENC_PREFIX.length());
+            int sep = rest.indexOf(':');
+            if (sep <= 0) return "";
+            byte[] iv = Base64.decode(rest.substring(0, sep), Base64.NO_WRAP);
+            byte[] ct = Base64.decode(rest.substring(sep + 1), Base64.NO_WRAP);
+            SecretKey key = getOrCreateVaultKey();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private void putProtectedSecret(Context ctx, String prefKey, String plain) {
+        if (plain == null || plain.isEmpty()) return;
+        String enc = encryptSecret(plain);
+        if (!enc.isEmpty()) {
+            getPrefs(ctx).edit().putString(prefKey, enc).apply();
+        }
+    }
+
+    private String getProtectedSecret(Context ctx, String prefKey) {
+        String raw = getPrefs(ctx).getString(prefKey, "");
+        if (raw == null || raw.isEmpty()) return "";
+        if (!raw.startsWith(ENC_PREFIX)) {
+            // Migrate legacy value cleanly into AndroidKeyStore AES-GCM
+            putProtectedSecret(ctx, prefKey, raw);
+            return raw;
+        }
+        return decryptSecret(raw);
+    }
+
+    private static String sanitizeSignInUserAgent(String baseUa) {
+        if (baseUa == null || baseUa.trim().isEmpty()) return CHROME_MOBILE_UA;
+        return baseUa.replace("; wv)", ")").replace("; wv;", ";").replace(" wv)", ")");
+    }
+
+    private static boolean isAllowedSignInUrl(String platform, String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(rawUrl.trim());
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+            if (!"https".equals(scheme)) return false;
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+            if (host.isEmpty()) return false;
+            if ("youtube".equals(platform)) {
+                return host.equals("accounts.google.com")
+                    || host.endsWith(".google.com")
+                    || host.equals("youtube.com")
+                    || host.endsWith(".youtube.com")
+                    || host.endsWith(".gstatic.com")
+                    || host.endsWith(".googleusercontent.com");
+            }
+            if ("soundcloud".equals(platform)) {
+                return host.equals("soundcloud.com")
+                    || host.endsWith(".soundcloud.com")
+                    || host.equals("accounts.google.com")
+                    || host.endsWith(".google.com")
+                    || host.equals("appleid.apple.com")
+                    || host.endsWith(".facebook.com");
+            }
+            if ("spotify".equals(platform)) {
+                return host.equals("spotify.com")
+                    || host.endsWith(".spotify.com")
+                    || host.equals("accounts.google.com")
+                    || host.endsWith(".google.com")
+                    || host.equals("appleid.apple.com")
+                    || host.endsWith(".facebook.com");
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static String upgradeArtworkUrl(String url) {
+        if (url == null || url.isEmpty()) return "";
+        if (url.contains("lh3.googleusercontent.com") || url.contains("yt3.ggpht.com") || url.contains("yt3.googleusercontent.com")) {
+            if (url.matches(".*=w\\d+-h\\d+.*")) {
+                return url.replaceAll("=w\\d+-h\\d+[^/?&]*", "=w544-h544-l90-rj");
+            }
+            if (url.matches(".*=s\\d+[^/?&]*")) {
+                return url.replaceAll("=s\\d+[^/?&]*", "=s512-c-k-c0x00ffffff-no-rj");
+            }
+        }
+        return url;
+    }
 
     private static String urlEncode(String raw) {
         if (raw == null || raw.isEmpty()) return "";
@@ -118,7 +263,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         }
         if (!trimmed.startsWith("https://")) return "";
         if (trimmed.contains("no_thumbnail.jpg")) return "";
-        return trimmed;
+        return upgradeArtworkUrl(trimmed);
     }
 
     private SharedPreferences getPrefs(Context ctx) {
@@ -153,22 +298,22 @@ public class ConnectedAccountsPlugin extends Plugin {
         for (String dom : new String[]{"https://soundcloud.com", "https://api-v2.soundcloud.com"}) {
             String val = extractCookieValue(getCookieSafely(dom), "oauth_token");
             if (!val.isEmpty()) {
-                getPrefs(ctx).edit().putString("sc_oauth_token", val).apply();
+                putProtectedSecret(ctx, "sc_oauth_token", val);
                 return val;
             }
         }
-        return getPrefs(ctx).getString("sc_oauth_token", "");
+        return getProtectedSecret(ctx, "sc_oauth_token");
     }
 
     private String getSpotifySpDc(Context ctx) {
         for (String dom : new String[]{"https://open.spotify.com", "https://accounts.spotify.com"}) {
             String val = extractCookieValue(getCookieSafely(dom), "sp_dc");
             if (!val.isEmpty()) {
-                getPrefs(ctx).edit().putString("sp_dc", val).apply();
+                putProtectedSecret(ctx, "sp_dc", val);
                 return val;
             }
         }
-        return getPrefs(ctx).getString("sp_dc", "");
+        return getProtectedSecret(ctx, "sp_dc");
     }
 
     private boolean isPlatformSignedIn(Context ctx, String platform) {
@@ -179,7 +324,7 @@ public class ConnectedAccountsPlugin extends Plugin {
             return !getSoundCloudOAuthToken(ctx).isEmpty();
         }
         if ("spotify".equals(platform)) {
-            String cachedBearer = getPrefs(ctx).getString("sp_bearer", "");
+            String cachedBearer = getProtectedSecret(ctx, "sp_bearer");
             return !getSpotifySpDc(ctx).isEmpty() || !cachedBearer.isEmpty();
         }
         return false;
@@ -359,6 +504,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                 LinearLayout root = new LinearLayout(act);
                 root.setOrientation(LinearLayout.VERTICAL);
                 root.setBackgroundColor(Color.parseColor("#0B0C10"));
+                root.setLayoutDirection("fa".equals(lang) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
 
                 LinearLayout header = new LinearLayout(act);
                 header.setOrientation(LinearLayout.HORIZONTAL);
@@ -366,8 +512,17 @@ public class ConnectedAccountsPlugin extends Plugin {
                 float density = act.getResources().getDisplayMetrics().density;
                 int padH = Math.round(16 * density);
                 int padV = Math.round(12 * density);
-                header.setPadding(padH, padV + Math.round(6 * density), padH, padV);
+                int fallbackTopPad = padV + Math.round(22 * density);
+                header.setPadding(padH, fallbackTopPad, padH, padV);
                 header.setBackgroundColor(Color.parseColor("#14161F"));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    root.setOnApplyWindowInsetsListener((v, insets) -> {
+                        int sysTop = insets != null ? insets.getSystemWindowInsetTop() : 0;
+                        int effTop = Math.max(padV, sysTop + Math.round(8 * density));
+                        header.setPadding(padH, effTop, padH, padV);
+                        return insets;
+                    });
+                }
 
                 String titleText;
                 int accentColor;
@@ -402,13 +557,41 @@ public class ConnectedAccountsPlugin extends Plugin {
                 titleView.setTextColor(Color.WHITE);
                 titleView.setTextSize(15f);
                 titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+                titleView.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
                 TextView subView = new TextView(act);
-                subView.setText("fa".equals(lang) ? "ورود امن مستقیم در گوشی شما" : "Secure on-device session");
+                subView.setText("fa".equals(lang) ? "ورود امن در گوشی شما" : "Encrypted on-device session");
                 subView.setTextColor(Color.parseColor("#9CA3AF"));
                 subView.setTextSize(11.5f);
+                subView.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+                subView.setSingleLine(true);
                 titleCol.addView(titleView);
                 titleCol.addView(subView);
-                header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                LinearLayout.LayoutParams titleColLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                titleColLp.setMarginEnd(Math.round(8 * density));
+                header.addView(titleCol, titleColLp);
+
+                final WebView wv = new WebView(act);
+
+                Button refreshBtn = new Button(act);
+                refreshBtn.setText("↻");
+                refreshBtn.setContentDescription("fa".equals(lang) ? "بارگذاری مجدد" : "Reload");
+                refreshBtn.setTextColor(Color.WHITE);
+                refreshBtn.setTextSize(15f);
+                refreshBtn.setAllCaps(false);
+                GradientDrawable refreshBg = new GradientDrawable();
+                refreshBg.setCornerRadius(999f);
+                refreshBg.setColor(Color.parseColor("#262936"));
+                refreshBtn.setBackground(refreshBg);
+                refreshBtn.setPadding(0, 0, 0, 0);
+                refreshBtn.setMinWidth(0);
+                refreshBtn.setMinimumWidth(0);
+                refreshBtn.setMinHeight(0);
+                refreshBtn.setMinimumHeight(0);
+                refreshBtn.setOnClickListener(v -> wv.reload());
+                int btnH = Math.round(36 * density);
+                LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(btnH, btnH);
+                refreshLp.setMarginEnd(Math.round(6 * density));
+                header.addView(refreshBtn, refreshLp);
 
                 Button closeBtn = new Button(act);
                 closeBtn.setText("fa".equals(lang) ? "بستن" : "Close");
@@ -419,20 +602,28 @@ public class ConnectedAccountsPlugin extends Plugin {
                 closeBg.setCornerRadius(999f);
                 closeBg.setColor(Color.parseColor("#262936"));
                 closeBtn.setBackground(closeBg);
-                closeBtn.setPadding(Math.round(16 * density), Math.round(6 * density), Math.round(16 * density), Math.round(6 * density));
-                closeBtn.setMinimumHeight(Math.round(36 * density));
+                closeBtn.setPadding(Math.round(16 * density), 0, Math.round(16 * density), 0);
+                closeBtn.setMinWidth(0);
+                closeBtn.setMinimumWidth(0);
+                closeBtn.setMinHeight(0);
+                closeBtn.setMinimumHeight(btnH);
                 closeBtn.setOnClickListener(v -> dialog.dismiss());
-                header.addView(closeBtn);
+                header.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH));
 
-                final WebView wv = new WebView(act);
                 CookieManager cm = CookieManager.getInstance();
                 cm.setAcceptCookie(true);
                 cm.setAcceptThirdPartyCookies(wv, true);
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
+                ws.setAllowFileAccess(false);
+                ws.setAllowContentAccess(false);
+                ws.setAllowFileAccessFromFileURLs(false);
+                ws.setAllowUniversalAccessFromFileURLs(false);
+                ws.setSaveFormData(false);
+                ws.setGeolocationEnabled(false);
                 ws.setMediaPlaybackRequiresUserGesture(true);
-                ws.setUserAgentString(CHROME_MOBILE_UA);
+                ws.setUserAgentString(sanitizeSignInUserAgent(ws.getUserAgentString()));
 
                 Runnable finalizeSuccess = () -> {
                     if (!resolvedOnce.compareAndSet(false, true)) return;
@@ -440,11 +631,9 @@ public class ConnectedAccountsPlugin extends Plugin {
                         CookieManager.getInstance().flush();
                     } catch (Throwable ignored) {}
                     if ("spotify".equals(platform) && !capturedBearer.get().isEmpty()) {
-                        getPrefs(appCtx).edit()
-                            .putString("sp_bearer", capturedBearer.get())
-                            .putString("sp_client_token", capturedClientToken.get())
-                            .putLong("sp_bearer_at", System.currentTimeMillis())
-                            .apply();
+                        putProtectedSecret(appCtx, "sp_bearer", capturedBearer.get());
+                        putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
+                        getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
                     }
                     IO_EXECUTOR.execute(() -> {
                         try {
@@ -520,7 +709,11 @@ public class ConnectedAccountsPlugin extends Plugin {
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                        checkSession(request != null && request.getUrl() != null ? request.getUrl().toString() : "");
+                        String nextUrl = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+                        if (!nextUrl.isEmpty() && !isAllowedSignInUrl(platform, nextUrl)) {
+                            return true;
+                        }
+                        checkSession(nextUrl);
                         return false;
                     }
 
@@ -563,11 +756,9 @@ public class ConnectedAccountsPlugin extends Plugin {
                             CookieManager.getInstance().flush();
                         } catch (Throwable ignored) {}
                         if ("spotify".equals(platform) && !capturedBearer.get().isEmpty()) {
-                            getPrefs(appCtx).edit()
-                                .putString("sp_bearer", capturedBearer.get())
-                                .putString("sp_client_token", capturedClientToken.get())
-                                .putLong("sp_bearer_at", System.currentTimeMillis())
-                                .apply();
+                            putProtectedSecret(appCtx, "sp_bearer", capturedBearer.get());
+                            putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
+                            getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
                         }
                         IO_EXECUTOR.execute(() -> {
                             boolean signed = isPlatformSignedIn(appCtx, platform);
@@ -730,7 +921,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         headers.put("Accept", "application/json");
         headers.put("Origin", "https://open.spotify.com");
         headers.put("Referer", "https://open.spotify.com/");
-        String ct = getPrefs(ctx).getString("sp_client_token", "");
+        String ct = getProtectedSecret(ctx, "sp_client_token");
         if (!ct.isEmpty()) {
             headers.put("client-token", ct);
         }
@@ -740,7 +931,7 @@ public class ConnectedAccountsPlugin extends Plugin {
     @SuppressLint("SetJavaScriptEnabled")
     private synchronized String ensureSpotifyBearerToken(Context ctx, boolean forceRefresh) {
         SharedPreferences prefs = getPrefs(ctx);
-        String cached = prefs.getString("sp_bearer", "");
+        String cached = getProtectedSecret(ctx, "sp_bearer");
         long fetchedAt = prefs.getLong("sp_bearer_at", 0L);
         if (!forceRefresh && !cached.isEmpty() && (System.currentTimeMillis() - fetchedAt) < SPOTIFY_TOKEN_TTL_MS) {
             return cached;
@@ -766,7 +957,8 @@ public class ConnectedAccountsPlugin extends Plugin {
                 String token = sess.optString("accessToken", "").trim();
                 boolean anon = sess.optBoolean("isAnonymous", true);
                 if (!token.isEmpty() && !anon) {
-                    prefs.edit().putString("sp_bearer", token).putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+                    putProtectedSecret(ctx, "sp_bearer", token);
+                    prefs.edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
                     return token;
                 }
             }
@@ -787,8 +979,13 @@ public class ConnectedAccountsPlugin extends Plugin {
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
+                ws.setAllowFileAccess(false);
+                ws.setAllowContentAccess(false);
+                ws.setAllowFileAccessFromFileURLs(false);
+                ws.setAllowUniversalAccessFromFileURLs(false);
+                ws.setSaveFormData(false);
                 ws.setMediaPlaybackRequiresUserGesture(true);
-                ws.setUserAgentString(CHROME_MOBILE_UA);
+                ws.setUserAgentString(sanitizeSignInUserAgent(ws.getUserAgentString()));
                 wv.setWebViewClient(new WebViewClient() {
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -845,11 +1042,9 @@ public class ConnectedAccountsPlugin extends Plugin {
         }
 
         if (!webBearer.get().isEmpty()) {
-            prefs.edit()
-                .putString("sp_bearer", webBearer.get())
-                .putString("sp_client_token", webClientToken.get())
-                .putLong("sp_bearer_at", System.currentTimeMillis())
-                .apply();
+            putProtectedSecret(ctx, "sp_bearer", webBearer.get());
+            putProtectedSecret(ctx, "sp_client_token", webClientToken.get());
+            prefs.edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
             return webBearer.get();
         }
         return cached;
@@ -897,6 +1092,37 @@ public class ConnectedAccountsPlugin extends Plugin {
     private List<JSObject> loadYouTubePlaylists(Context ctx) {
         refreshYouTubeProfile(ctx);
         Map<String, JSObject> byId = new LinkedHashMap<>();
+
+        // 1. Platform-generated Personalized Mixes from YouTube Music Home (Supermix, My Mix 1..7, Discover, Replay, New Release)
+        try {
+            JSONObject homeExtra = new JSONObject();
+            homeExtra.put("browseId", "FEmusic_home");
+            String homeRaw = postYouTubeInnerTube(
+                "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                "WEB_REMIX",
+                "1.20250101.01.00",
+                homeExtra
+            );
+            JSONObject homeRoot = new JSONObject(homeRaw);
+            extractYouTubePersonalizedHomeShelves(homeRoot, byId);
+            String ctoken = findFirstContinuationToken(homeRoot, 0);
+            if (!ctoken.isEmpty() && byId.size() < 12) {
+                try {
+                    String contRaw = postYouTubeInnerTube(
+                        "https://music.youtube.com/youtubei/v1/browse?ctoken=" + urlEncode(ctoken) + "&continuation=" + urlEncode(ctoken) + "&prettyPrint=false",
+                        "WEB_REMIX",
+                        "1.20250101.01.00",
+                        new JSONObject()
+                    );
+                    extractYouTubePersonalizedHomeShelves(new JSONObject(contRaw), byId);
+                } catch (Throwable ignored) {}
+            }
+            android.util.Log.d("ConnectedAccounts", "ytm FEmusic_home mixes found=" + byId.size());
+        } catch (Throwable err) {
+            android.util.Log.w("ConnectedAccounts", "ytm FEmusic_home failed: " + err.getMessage());
+        }
+
+        // 2. User's Library Playlists
         String[] musicBrowseIds = new String[]{"FEmusic_liked_playlists", "FEmusic_library_landing"};
         for (String bId : musicBrowseIds) {
             try {
@@ -935,7 +1161,7 @@ public class ConnectedAccountsPlugin extends Plugin {
             }
         }
 
-        // Also query Liked Music / Liked Videos directly so users who only liked tracks still see their music list
+        // 3. Liked Music playlist
         if (!byId.containsKey("LM")) {
             try {
                 JSONObject extra = new JSONObject();
@@ -961,6 +1187,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                     lm.put("coverUrl", sanitizeHttpsUrl(cover));
                     lm.put("trackCount", likedPreview.length());
                     lm.put("pageUrl", "https://music.youtube.com/playlist?list=LM");
+                    lm.put("category", "personalized");
                     byId.putIfAbsent("LM", lm);
                 }
             } catch (Throwable err) {
@@ -968,6 +1195,137 @@ public class ConnectedAccountsPlugin extends Plugin {
             }
         }
         return new ArrayList<>(byId.values());
+    }
+
+    private static String findFirstContinuationToken(Object node, int depth) {
+        if (node == null || depth > 14) return "";
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("nextContinuationData") && obj.optJSONObject("nextContinuationData") != null) {
+                String tok = obj.optJSONObject("nextContinuationData").optString("continuation", "").trim();
+                if (!tok.isEmpty()) return tok;
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String found = findFirstContinuationToken(obj.opt(keys.next()), depth + 1);
+                if (!found.isEmpty()) return found;
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                String found = findFirstContinuationToken(arr.opt(i), depth + 1);
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return "";
+    }
+
+    private static boolean isPersonalizedYouTubeShelfTitle(String headerTitle) {
+        if (headerTitle == null) return false;
+        String lower = headerTitle.toLowerCase(Locale.ROOT);
+        return lower.contains("mixed for you")
+            || lower.contains("your mix")
+            || lower.contains("made for you")
+            || lower.contains("replay")
+            || lower.contains("forgotten")
+            || lower.contains("listen again")
+            || lower.contains("favorites")
+            || lower.contains("discover")
+            || lower.contains("archive")
+            || lower.contains("میکس")
+            || lower.contains("اختصاصی")
+            || lower.contains("برای شما");
+    }
+
+    private static boolean isPersonalizedYouTubePlaylistId(String id) {
+        if (id == null) return false;
+        return id.startsWith("RDTMAK")
+            || id.startsWith("RDAT")
+            || id.startsWith("RDEM")
+            || id.startsWith("RDQM")
+            || id.startsWith("RDM")
+            || id.equals("LM")
+            || id.equals("FEmusic_liked_videos");
+    }
+
+    private void extractYouTubePersonalizedHomeShelves(Object node, Map<String, JSObject> out) {
+        if (node == null) return;
+        extractYouTubeHomeNode(node, out, 0);
+    }
+
+    private void extractYouTubeHomeNode(Object node, Map<String, JSObject> out, int depth) {
+        if (node == null || depth > 28 || out.size() >= 60) return;
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("musicCarouselShelfRenderer")) {
+                JSONObject shelf = obj.optJSONObject("musicCarouselShelfRenderer");
+                if (shelf != null) {
+                    JSONObject hdr = shelf.optJSONObject("header");
+                    JSONObject bh = hdr != null ? hdr.optJSONObject("musicCarouselShelfBasicHeaderRenderer") : null;
+                    String shelfTitle = bh != null ? readRunsText(bh.optJSONObject("title")) : "";
+                    boolean personalizedShelf = isPersonalizedYouTubeShelfTitle(shelfTitle);
+                    JSONArray contents = shelf.optJSONArray("contents");
+                    if (contents != null) {
+                        for (int i = 0; i < contents.length(); i++) {
+                            JSONObject item = contents.optJSONObject(i);
+                            if (item == null) continue;
+                            JSONObject mtr = item.optJSONObject("musicTwoRowItemRenderer");
+                            if (mtr != null) {
+                                parseYouTubeHomeItem(mtr, shelfTitle, personalizedShelf, out);
+                            }
+                        }
+                    }
+                }
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                extractYouTubeHomeNode(obj.opt(keys.next()), out, depth + 1);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                extractYouTubeHomeNode(arr.opt(i), out, depth + 1);
+            }
+        }
+    }
+
+    private void parseYouTubeHomeItem(JSONObject r, String shelfTitle, boolean personalizedShelf, Map<String, JSObject> out) {
+        if (r == null) return;
+        String playlistId = "";
+        JSONObject nav = r.optJSONObject("navigationEndpoint");
+        if (nav != null) {
+            JSONObject be = nav.optJSONObject("browseEndpoint");
+            if (be != null) {
+                String b = be.optString("browseId", "").trim();
+                if (b.startsWith("VL")) playlistId = b.substring(2);
+                else if (b.startsWith("PL") || b.startsWith("RD")) playlistId = b;
+            }
+            if (playlistId.isEmpty() && nav.optJSONObject("watchPlaylistEndpoint") != null) {
+                playlistId = nav.optJSONObject("watchPlaylistEndpoint").optString("playlistId", "").trim();
+            }
+        }
+        if (playlistId.isEmpty()) return;
+        if (!personalizedShelf && !isPersonalizedYouTubePlaylistId(playlistId)) return;
+        if (playlistId.startsWith("UC") || playlistId.startsWith("FE") || playlistId.startsWith("MPRE")) return;
+
+        String title = readRunsText(r.optJSONObject("title"));
+        if (title.isEmpty()) return;
+        String subtitle = readRunsText(r.optJSONObject("subtitle"));
+        int trackCount = parseLeadingOrInlineCount(subtitle);
+        String cover = extractBestThumbnail(r.optJSONObject("thumbnailRenderer"));
+        if (cover.isEmpty()) cover = extractBestThumbnail(r.optJSONObject("thumbnail"));
+
+        JSObject pl = new JSObject();
+        pl.put("id", "conn-yt-" + playlistId);
+        pl.put("externalId", playlistId);
+        pl.put("source", "youtube");
+        pl.put("title", title);
+        pl.put("creator", !shelfTitle.isEmpty() ? shelfTitle : (!subtitle.isEmpty() ? subtitle : "YouTube Music"));
+        pl.put("coverUrl", sanitizeHttpsUrl(cover));
+        pl.put("trackCount", Math.max(0, trackCount));
+        pl.put("pageUrl", "https://music.youtube.com/playlist?list=" + urlEncode(playlistId));
+        pl.put("category", "personalized");
+        out.putIfAbsent(playlistId, pl);
     }
 
     private void extractYouTubePlaylistsFromNode(Object node, Map<String, JSObject> out, int depth) {
@@ -1051,13 +1409,22 @@ public class ConnectedAccountsPlugin extends Plugin {
     private void parseYouTubePlaylistRenderer(JSONObject r, Map<String, JSObject> out) {
         if (r == null) return;
         String browseId = "";
+        String watchPlaylistId = "";
         JSONObject nav = r.optJSONObject("navigationEndpoint");
-        if (nav != null && nav.optJSONObject("browseEndpoint") != null) {
-            browseId = nav.optJSONObject("browseEndpoint").optString("browseId", "").trim();
+        if (nav != null) {
+            if (nav.optJSONObject("browseEndpoint") != null) {
+                browseId = nav.optJSONObject("browseEndpoint").optString("browseId", "").trim();
+            }
+            if (nav.optJSONObject("watchPlaylistEndpoint") != null) {
+                watchPlaylistId = nav.optJSONObject("watchPlaylistEndpoint").optString("playlistId", "").trim();
+            }
         }
         String playlistId = r.optString("playlistId", "").trim();
         if (playlistId.isEmpty() && browseId.startsWith("VL")) {
             playlistId = browseId.substring(2);
+        }
+        if (playlistId.isEmpty() && !watchPlaylistId.isEmpty()) {
+            playlistId = watchPlaylistId;
         }
         if (playlistId.isEmpty()) return;
         if (playlistId.startsWith("UC") || playlistId.startsWith("FE") || playlistId.startsWith("MPRE")) return;
@@ -1086,6 +1453,11 @@ public class ConnectedAccountsPlugin extends Plugin {
         pl.put("coverUrl", sanitizeHttpsUrl(cover));
         pl.put("trackCount", Math.max(0, trackCount));
         pl.put("pageUrl", "https://music.youtube.com/playlist?list=" + urlEncode(playlistId));
+        if (isPersonalizedYouTubePlaylistId(playlistId) || subtitle.contains("Auto playlist")) {
+            pl.put("category", "personalized");
+        } else {
+            pl.put("category", "library");
+        }
         out.putIfAbsent(playlistId, pl);
     }
 
@@ -1192,11 +1564,64 @@ public class ConnectedAccountsPlugin extends Plugin {
                 likedPl.put("coverUrl", sanitizeHttpsUrl(firstCover));
                 likedPl.put("trackCount", col.length());
                 likedPl.put("pageUrl", "https://soundcloud.com/you/likes");
+                likedPl.put("category", "personalized");
                 out.put("likes", likedPl);
             }
         } catch (Throwable ignored) {}
 
-        // 2. Created + Saved Playlists across /me/library/all & /me/playlists
+        // 2. Personalized Platform Mixes (/mixed-selections -> Daily Drop, Discover Mixes, Upload & Stations)
+        try {
+            String mixRaw = httpRequest(
+                "GET",
+                "https://api-v2.soundcloud.com/mixed-selections?limit=25&client_id=" + urlEncode(cid),
+                headers,
+                null,
+                6000,
+                9000
+            );
+            JSONObject mixRoot = new JSONObject(mixRaw);
+            JSONArray mixCol = mixRoot.optJSONArray("collection");
+            if (mixCol != null) {
+                for (int i = 0; i < mixCol.length(); i++) {
+                    JSONObject sel = mixCol.optJSONObject(i);
+                    if (sel == null) continue;
+                    String selTitle = sel.optString("title", "").trim();
+                    JSONObject playlistsHolder = sel.optJSONObject("items");
+                    JSONArray subPlaylists = playlistsHolder != null ? playlistsHolder.optJSONArray("collection") : sel.optJSONArray("playlists");
+                    if (subPlaylists == null) continue;
+                    for (int j = 0; j < subPlaylists.length(); j++) {
+                        JSONObject pObj = subPlaylists.optJSONObject(j);
+                        if (pObj == null) continue;
+                        String idRaw = pObj.has("id") ? String.valueOf(pObj.opt("id")) : pObj.optString("urn", "");
+                        String title = pObj.optString("title", "").trim();
+                        if (title.isEmpty()) title = selTitle;
+                        if (idRaw.isEmpty() || title.isEmpty()) continue;
+                        String pidClean = idRaw.contains(":") ? idRaw.substring(idRaw.lastIndexOf(':') + 1) : idRaw;
+                        String cover = pObj.optString("artwork_url", "").trim();
+                        if (cover.isEmpty() && pObj.optJSONArray("tracks") != null && pObj.optJSONArray("tracks").length() > 0) {
+                            JSONObject ft = pObj.optJSONArray("tracks").optJSONObject(0);
+                            if (ft != null) cover = ft.optString("artwork_url", "").trim();
+                        }
+                        if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
+                        int trackCount = pObj.optInt("track_count", pObj.optJSONArray("tracks") != null ? pObj.optJSONArray("tracks").length() : 0);
+                        JSObject pl = new JSObject();
+                        pl.put("id", "conn-sc-" + pidClean);
+                        pl.put("externalId", pidClean);
+                        pl.put("source", "soundcloud");
+                        pl.put("title", title);
+                        pl.put("creator", !selTitle.isEmpty() ? selTitle : "SoundCloud Mix");
+                        pl.put("coverUrl", sanitizeHttpsUrl(cover));
+                        pl.put("trackCount", Math.max(0, trackCount));
+                        pl.put("pageUrl", sanitizeHttpsUrl(pObj.optString("permalink_url", "")));
+                        pl.put("secretToken", pObj.optString("secret_token", ""));
+                        pl.put("category", "personalized");
+                        out.putIfAbsent(pidClean, pl);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 3. Created + Saved Playlists across /me/library/all & /me/playlists
         String[] scEndpoints = new String[]{
             "https://api-v2.soundcloud.com/me/playlists?limit=50&client_id=" + urlEncode(cid),
             "https://api-v2.soundcloud.com/me/library/all?limit=50&client_id=" + urlEncode(cid)
@@ -1238,6 +1663,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                     pl.put("trackCount", Math.max(0, trackCount));
                     pl.put("pageUrl", sanitizeHttpsUrl(plObj.optString("permalink_url", "")));
                     pl.put("secretToken", plObj.optString("secret_token", ""));
+                    pl.put("category", plObj.optBoolean("is_album", false) ? "library" : (creator.toLowerCase(Locale.ROOT).contains("soundcloud") ? "personalized" : "library"));
                     out.putIfAbsent(pidStr, pl);
                 }
             } catch (Throwable ignored) {}
@@ -1255,7 +1681,38 @@ public class ConnectedAccountsPlugin extends Plugin {
             try {
                 Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
 
-                // 1. Liked Songs virtual playlist
+                // 1. User's Personalized Top Affinity Mixes from listening history ("On Repeat · Top Mix" & "Your Favorites Mix")
+                String[][] topRanges = new String[][]{
+                    {"top-short", "short_term", "On Repeat · Top Mix"},
+                    {"top-medium", "medium_term", "Your Favorites Mix"}
+                };
+                for (String[] trSpec : topRanges) {
+                    try {
+                        String topRaw = httpRequest("GET", "https://api.spotify.com/v1/me/top/tracks?limit=30&time_range=" + trSpec[1], headers, null, 5500, 8000);
+                        JSONObject topObj = new JSONObject(topRaw);
+                        JSONArray tItems = topObj.optJSONArray("items");
+                        if (tItems != null && tItems.length() > 0) {
+                            String firstCover = "";
+                            JSONObject t0 = tItems.optJSONObject(0);
+                            if (t0 != null && t0.optJSONObject("album") != null) {
+                                firstCover = extractSpotifyImages(t0.optJSONObject("album").optJSONArray("images"));
+                            }
+                            JSObject mix = new JSObject();
+                            mix.put("id", "conn-sp-" + trSpec[0]);
+                            mix.put("externalId", trSpec[0]);
+                            mix.put("source", "spotify");
+                            mix.put("title", trSpec[2]);
+                            mix.put("creator", "Made for " + getPrefs(ctx).getString("spotify_display_name", "You"));
+                            mix.put("coverUrl", sanitizeHttpsUrl(firstCover));
+                            mix.put("trackCount", tItems.length());
+                            mix.put("pageUrl", "https://open.spotify.com/collection/tracks");
+                            mix.put("category", "personalized");
+                            out.put(trSpec[0], mix);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                // 2. Liked Songs virtual playlist
                 try {
                     String savedRaw = httpRequest("GET", "https://api.spotify.com/v1/me/tracks?limit=1", headers, null, 5500, 8000);
                     JSONObject savedObj = new JSONObject(savedRaw);
@@ -1278,6 +1735,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                         liked.put("coverUrl", sanitizeHttpsUrl(cover));
                         liked.put("trackCount", total);
                         liked.put("pageUrl", "https://open.spotify.com/collection/tracks");
+                        liked.put("category", "personalized");
                         out.put("liked", liked);
                     }
                 } catch (Exception err) {
@@ -1287,7 +1745,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                     }
                 }
 
-                // 2. User playlists
+                // 3. Saved & Followed User Playlists (tag Spotify-curated mixes like Daily Mix / Discover Weekly / Release Radar / Daylist / Blend)
                 String plsRaw = httpRequest("GET", "https://api.spotify.com/v1/me/playlists?limit=50", headers, null, 6000, 9000);
                 JSONObject plsObj = new JSONObject(plsRaw);
                 JSONArray items = plsObj.optJSONArray("items");
@@ -1299,7 +1757,17 @@ public class ConnectedAccountsPlugin extends Plugin {
                         String title = p.optString("name", "").trim();
                         if (pid.isEmpty() || title.isEmpty()) continue;
                         JSONObject owner = p.optJSONObject("owner");
+                        String ownerId = owner != null ? owner.optString("id", "").trim() : "";
                         String creator = owner != null ? owner.optString("display_name", "Spotify").trim() : "Spotify";
+                        String lowerTitle = title.toLowerCase(Locale.ROOT);
+                        boolean isPersonalized = "spotify".equalsIgnoreCase(ownerId)
+                            || lowerTitle.contains("daily mix")
+                            || lowerTitle.contains("discover weekly")
+                            || lowerTitle.contains("release radar")
+                            || lowerTitle.contains("on repeat")
+                            || lowerTitle.contains("daylist")
+                            || lowerTitle.contains("blend")
+                            || lowerTitle.contains("time capsule");
                         String cover = extractSpotifyImages(p.optJSONArray("images"));
                         JSONObject tracksMeta = p.optJSONObject("tracks");
                         int count = tracksMeta != null ? tracksMeta.optInt("total", 0) : 0;
@@ -1312,6 +1780,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                         pl.put("coverUrl", sanitizeHttpsUrl(cover));
                         pl.put("trackCount", Math.max(0, count));
                         pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
+                        pl.put("category", isPersonalized ? "personalized" : "library");
                         out.putIfAbsent(pid, pl);
                     }
                 }
@@ -1372,9 +1841,30 @@ public class ConnectedAccountsPlugin extends Plugin {
     }
 
     private JSArray fetchYouTubePlaylistTracksInternal(String playlistId) throws Exception {
+        String cleanId = playlistId.startsWith("VL") ? playlistId.substring(2) : playlistId;
         String browseId = (playlistId.startsWith("VL") || playlistId.startsWith("FE")) ? playlistId : ("VL" + playlistId);
         JSArray out = new JSArray();
         Set<String> seen = new HashSet<>();
+
+        // Personalized Radio/Mix playlists (RDTMAK*, RDAT*, RDQM*, RDM*) resolve best via youtubei/v1/next
+        if (cleanId.startsWith("RD")) {
+            try {
+                JSONObject extra = new JSONObject();
+                extra.put("playlistId", cleanId);
+                extra.put("isAudioOnly", true);
+                String raw = postYouTubeInnerTube(
+                    "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                    "WEB_REMIX",
+                    "1.20250101.01.00",
+                    extra
+                );
+                extractYouTubeTracksFromNode(new JSONObject(raw), out, seen, playlistId, 0);
+                android.util.Log.d("ConnectedAccounts", "ytm next " + cleanId + " bytes=" + raw.length() + " out=" + out.length());
+            } catch (Throwable err) {
+                android.util.Log.w("ConnectedAccounts", "ytm next " + cleanId + " err=" + err.getMessage());
+            }
+            if (out.length() > 0) return out;
+        }
 
         try {
             JSONObject extra = new JSONObject();
@@ -1406,6 +1896,21 @@ public class ConnectedAccountsPlugin extends Plugin {
             } catch (Throwable err) {
                 android.util.Log.w("ConnectedAccounts", "yt tracks " + browseId + " err=" + err.getMessage());
             }
+        }
+
+        if (out.length() == 0 && !cleanId.startsWith("FE")) {
+            try {
+                JSONObject extra = new JSONObject();
+                extra.put("playlistId", cleanId);
+                extra.put("isAudioOnly", true);
+                String raw = postYouTubeInnerTube(
+                    "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                    "WEB_REMIX",
+                    "1.20250101.01.00",
+                    extra
+                );
+                extractYouTubeTracksFromNode(new JSONObject(raw), out, seen, playlistId, 0);
+            } catch (Throwable ignored) {}
         }
         return out;
     }
@@ -1508,10 +2013,14 @@ public class ConnectedAccountsPlugin extends Plugin {
         if (title.isEmpty()) title = row.optString("title", "").trim();
         if (title.isEmpty() || "[Private video]".equals(title) || "[Deleted video]".equals(title)) return;
         String artist = readRunsText(row.optJSONObject("shortBylineText"));
+        if (artist.isEmpty()) artist = readRunsText(row.optJSONObject("longBylineText"));
         int dur = 0;
         try {
             dur = Integer.parseInt(row.optString("lengthSeconds", "0").trim());
         } catch (Throwable ignored) {}
+        if (dur <= 0) {
+            dur = parseDurationSeconds(readRunsText(row.optJSONObject("lengthText")));
+        }
         String cover = extractBestThumbnail(row.optJSONObject("thumbnail"));
         if (cover.isEmpty()) cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
 
@@ -1699,14 +2208,19 @@ public class ConnectedAccountsPlugin extends Plugin {
                     Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
                     String endpoint = "liked".equals(externalId)
                         ? "https://api.spotify.com/v1/me/tracks?limit=50"
-                        : "https://api.spotify.com/v1/playlists/" + URLEncoder.encode(externalId, "UTF-8") + "/tracks?limit=100";
+                        : "top-short".equals(externalId)
+                            ? "https://api.spotify.com/v1/me/top/tracks?limit=35&time_range=short_term"
+                            : "top-medium".equals(externalId)
+                                ? "https://api.spotify.com/v1/me/top/tracks?limit=35&time_range=medium_term"
+                                : "https://api.spotify.com/v1/playlists/" + urlEncode(externalId) + "/tracks?limit=100";
                     String raw = httpRequest("GET", endpoint, headers, null, 6000, 9500);
                     JSONObject obj = new JSONObject(raw);
                     JSONArray items = obj.optJSONArray("items");
                     if (items != null) {
                         for (int i = 0; i < items.length(); i++) {
                             JSONObject entry = items.optJSONObject(i);
-                            JSONObject trObj = entry != null ? entry.optJSONObject("track") : null;
+                            if (entry == null) continue;
+                            JSONObject trObj = entry.has("track") ? entry.optJSONObject("track") : entry;
                             if (trObj == null) continue;
                             String spId = trObj.optString("id", "").trim();
                             String title = trObj.optString("name", "").trim();
@@ -1822,6 +2336,17 @@ public class ConnectedAccountsPlugin extends Plugin {
         if (thumbs == null && obj.optJSONObject("musicThumbnailRenderer") != null) {
             JSONObject mt = obj.optJSONObject("musicThumbnailRenderer").optJSONObject("thumbnail");
             if (mt != null) thumbs = mt.optJSONArray("thumbnails");
+        }
+        if (thumbs == null && obj.optJSONObject("croppedSquareThumbnailRenderer") != null) {
+            JSONObject mt = obj.optJSONObject("croppedSquareThumbnailRenderer").optJSONObject("thumbnail");
+            if (mt != null) thumbs = mt.optJSONArray("thumbnails");
+        }
+        if (thumbs == null && obj.optJSONObject("musicAnimatedThumbnailRenderer") != null) {
+            JSONObject mt = obj.optJSONObject("musicAnimatedThumbnailRenderer");
+            thumbs = mt.optJSONArray("thumbnails");
+            if (thumbs == null && mt.optJSONObject("backupRenderer") != null) {
+                return extractBestThumbnail(mt.optJSONObject("backupRenderer"));
+            }
         }
         if (thumbs == null && obj.optJSONObject("thumbnail") != null) {
             thumbs = obj.optJSONObject("thumbnail").optJSONArray("thumbnails");

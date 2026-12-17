@@ -11,6 +11,7 @@ import {
   PlaylistIcon,
   SignOutIcon,
   SoundcloudLogoIcon,
+  SparkleIcon,
   SpotifyLogoIcon,
   WarningCircleIcon,
   YoutubeLogoIcon,
@@ -19,6 +20,7 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import {
   fetchConnectedPlaylistTracksNative,
+  getCachedConnectedPlaylistTracks,
   useConnectedAccounts,
   type ConnectedPlatformId,
   type ConnectedPlatformPlaylist,
@@ -85,14 +87,28 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
     disconnectPlatform,
   } = useConnectedAccounts(true);
 
-  const [platformFilter, setPlatformFilter] = useState<"all" | ConnectedPlatformId>("all");
+  const [platformFilter, setPlatformFilter] = useState<"all" | "personalized" | ConnectedPlatformId>("all");
   const [selectedPlaylist, setSelectedPlaylist] = useState<ConnectedPlatformPlaylist | null>(null);
   const [quickPlayingId, setQuickPlayingId] = useState<string | null>(null);
 
+  const personalizedCount = useMemo(
+    () => playlists.filter((pl) => accounts[pl.source]?.signedIn && pl.category === "personalized").length,
+    [accounts, playlists],
+  );
+
   const visiblePlaylists = useMemo(() => {
     const connectedOnly = playlists.filter((pl) => accounts[pl.source]?.signedIn);
-    if (platformFilter === "all") return connectedOnly;
-    return connectedOnly.filter((pl) => pl.source === platformFilter);
+    const filtered =
+      platformFilter === "all"
+        ? connectedOnly
+        : platformFilter === "personalized"
+          ? connectedOnly.filter((pl) => pl.category === "personalized")
+          : connectedOnly.filter((pl) => pl.source === platformFilter);
+    return [...filtered].sort((a, b) => {
+      const aPers = a.category === "personalized" ? 0 : 1;
+      const bPers = b.category === "personalized" ? 0 : 1;
+      return aPers - bPers;
+    });
   }, [accounts, platformFilter, playlists]);
 
   const connectedCount = useMemo(
@@ -293,11 +309,14 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
       {/* Synced Cloud Playlists Area (visible cleanly once at least one account is linked) */}
       {hasAnyConnected && (
         <div className="space-y-3.5">
-          {/* Platform Filter Chips (only shown when 2+ platforms are connected or playlists exist) */}
-          {connectedCount > 1 && (
+          {/* Platform + Personalized Mix Filter Chips */}
+          {(connectedCount > 1 || personalizedCount > 0) && (
             <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5">
               {[
-                { id: "all" as const, label: pickText("All Platforms", "همه حساب‌ها") },
+                { id: "all" as const, label: pickText("All", "همه") },
+                ...(personalizedCount > 0
+                  ? [{ id: "personalized" as const, label: pickText("Made for You", "ساخته‌شده برای شما") }]
+                  : []),
                 ...PLATFORM_CONFIG.filter((cfg) => accounts[cfg.id]?.signedIn).map((cfg) => ({
                   id: cfg.id,
                   label: lang === "fa" ? cfg.nameFa : cfg.nameEn,
@@ -384,6 +403,12 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                 const isCardPlaying = isCardActive && isPlaying;
                 const isCardLoading = quickPlayingId === pl.id;
 
+                const cachedPlTracks = getCachedConnectedPlaylistTracks(pl.id);
+                const fallbackCovers = [
+                  pl.coverUrl,
+                  ...(Array.isArray(pl.previewCovers) ? pl.previewCovers : []),
+                ].filter((u): u is string => Boolean(u && u.trim()));
+
                 return (
                   <div
                     key={pl.id}
@@ -403,7 +428,8 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                   >
                     <div className="relative aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
                       <PlaylistMosaic
-                        coverUrls={pl.coverUrl ? [pl.coverUrl] : []}
+                        coverUrls={fallbackCovers}
+                        tracks={cachedPlTracks.length > 0 ? cachedPlTracks : undefined}
                         coverText={pl.title}
                         accentColor={cfg.accentHex}
                         overlaySize="md"
@@ -411,9 +437,12 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                         lazy
                       />
 
-                      {/* Subtle top-start platform source indicator pill */}
+                      {/* Subtle top-start platform source / personalized pill */}
                       <span className="pointer-events-none absolute top-2 start-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 text-[10px] font-bold">
                         <span className={`h-1.5 w-1.5 rounded-full ${cfg.dotClass}`} />
+                        {pl.category === "personalized" ? (
+                          <SparkleIcon size={10} weight="fill" className="text-amber-300" aria-hidden="true" />
+                        ) : null}
                         <span>{lang === "fa" ? cfg.nameFa : cfg.nameEn}</span>
                       </span>
 

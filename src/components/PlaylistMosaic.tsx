@@ -151,7 +151,36 @@ function MosaicTile({
   }, [trackId, offlineId, offlineSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion]);
 
   const handleError = () => {
-    const ytId = extractYouTubeIdClient(imgSrc || pageUrl || trackId);
+    const ytId =
+      extractYouTubeIdClient(imgSrc) ||
+      extractYouTubeIdClient(pageUrl) ||
+      extractYouTubeIdClient(trackId);
+    if (
+      ytId &&
+      !imgSrc.includes("i.ytimg.com/vi/") &&
+      !imgSrc.includes("/api/stream/external-cover") &&
+      !imgSrc.includes("/api/external/cover")
+    ) {
+      setOverride({
+        forBase: baseSrc,
+        src: `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`,
+      });
+      return;
+    }
+    if (
+      cleanRaw &&
+      cleanRaw.startsWith("https://") &&
+      !imgSrc.includes("/api/stream/external-cover") &&
+      !imgSrc.includes("/api/external/cover")
+    ) {
+      setOverride({
+        forBase: baseSrc,
+        src: resolveMediaUrl(
+          `/api/stream/external-cover?url=${encodeURIComponent(cleanRaw)}${trackId ? `&id=${encodeURIComponent(trackId)}` : ""}`,
+        ),
+      });
+      return;
+    }
     if (
       ytId &&
       !imgSrc.includes("/api/stream/external-cover") &&
@@ -170,16 +199,21 @@ function MosaicTile({
     }
   };
 
+  const isLetterboxTile =
+    imgSrc.includes("i.ytimg.com/vi/") &&
+    (imgSrc.includes("/hqdefault.") || imgSrc.includes("/sddefault."));
+
   return (
     <img
       src={imgSrc || undefined}
       alt=""
       width={160}
       height={160}
+      referrerPolicy="no-referrer"
       loading={loadingAttr}
       decoding="async"
       onError={handleError}
-      className={className}
+      className={`${className} ${isLetterboxTile ? "scale-[1.35]" : ""}`}
     />
   );
 }

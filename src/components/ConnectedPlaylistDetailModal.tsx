@@ -258,6 +258,7 @@ export function ConnectedPlaylistDetailModal({
                 src={playlist.coverUrl}
                 alt=""
                 aria-hidden="true"
+                referrerPolicy="no-referrer"
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover scale-125 blur-2xl opacity-30 dark:opacity-35"
               />
               <div
@@ -311,8 +312,8 @@ export function ConnectedPlaylistDetailModal({
             </button>
           </div>
 
-          {/* Primary Action Bar (strict 1 filled CTA + glass secondary actions) */}
-          <div className="relative z-10 flex flex-wrap items-center gap-2 mt-4">
+          {/* Single-row Primary + Glass Action Bar */}
+          <div className="relative z-10 flex items-center gap-2 mt-3.5">
             <Button
               type="button"
               variant="filled"
@@ -325,9 +326,9 @@ export function ConnectedPlaylistDetailModal({
                   <PlayIcon size={16} weight="fill" aria-hidden="true" />
                 )
               }
-              className="!min-h-[42px] !px-5 text-xs font-bold"
+              className="flex-1 min-w-0 !min-h-[42px] !px-4 text-xs font-bold whitespace-nowrap"
             >
-              {isContextPlaying ? t("pause") : t("playNow")}
+              {isContextPlaying ? t("pause") : pickText("Play", "پخش کن")}
             </Button>
 
             <Button
@@ -335,10 +336,12 @@ export function ConnectedPlaylistDetailModal({
               variant="glass"
               disabled={tracks.length === 0}
               onClick={handleShuffle}
+              aria-label={t("shuffle")}
+              title={t("shuffle")}
               icon={<ShuffleIcon size={16} weight="bold" aria-hidden="true" />}
-              className="!min-h-[42px] !px-3.5 text-xs font-bold"
+              className="!min-h-[42px] !w-[42px] sm:!w-auto !p-0 sm:!px-3.5 text-xs font-bold shrink-0"
             >
-              {t("shuffle")}
+              <span className="hidden sm:inline">{t("shuffle")}</span>
             </Button>
 
             <Button
@@ -346,6 +349,8 @@ export function ConnectedPlaylistDetailModal({
               variant="glass"
               disabled={tracks.length === 0}
               onClick={handleSaveToSoundify}
+              aria-label={savedNotice ? pickText("Saved", "ذخیره شد") : pickText("Save to Library", "ذخیره در ساندیفای")}
+              title={savedNotice ? pickText("Saved", "ذخیره شد") : pickText("Save to Library", "ذخیره در ساندیفای")}
               icon={
                 savedNotice ? (
                   <CheckIcon size={16} weight="bold" className="text-emerald-500" aria-hidden="true" />
@@ -353,11 +358,11 @@ export function ConnectedPlaylistDetailModal({
                   <BookmarkSimpleIcon size={16} weight="bold" aria-hidden="true" />
                 )
               }
-              className="!min-h-[42px] !px-3.5 text-xs font-bold"
+              className="!min-h-[42px] !w-[42px] sm:!w-auto !p-0 sm:!px-3.5 text-xs font-bold shrink-0"
             >
-              {savedNotice
-                ? pickText("Saved", "ذخیره شد")
-                : pickText("Save to Library", "ذخیره در ساندیفای")}
+              <span className="hidden sm:inline">
+                {savedNotice ? pickText("Saved", "ذخیره شد") : pickText("Save", "ذخیره")}
+              </span>
             </Button>
 
             <Button
@@ -367,6 +372,7 @@ export function ConnectedPlaylistDetailModal({
               onClick={handleBatchDownload}
               icon={<DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />}
               aria-label={pickText("Download playlist", "دانلود کل پلی‌لیست")}
+              title={pickText("Download playlist", "دانلود کل پلی‌لیست")}
               className="!min-h-[42px] !w-[42px] !p-0 shrink-0"
             />
           </div>

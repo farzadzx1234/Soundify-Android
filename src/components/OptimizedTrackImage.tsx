@@ -95,7 +95,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   const [currentSrc, setCurrentSrc] = useState<string>(initialSrc);
   const [isLoaded, setIsLoaded] = useState<boolean>(() => Boolean(cachedOfflineSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(resolvedTarget))));
   const [hasError, setHasError] = useState(false);
-  const [coverShapeMode, setCoverShapeMode] = useState<"normal" | "small" | "wide">("normal");
+  const [coverShapeMode, setCoverShapeMode] = useState<"normal" | "small" | "wide" | "letterboxed">("normal");
   const imgRef = useRef<HTMLImageElement>(null);
   const coverBlobRecoveryAttemptedRef = useRef<string>("");
 
@@ -246,10 +246,14 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     const el = imgRef.current;
     if (el && el.naturalWidth > 0 && el.naturalHeight > 0) {
       const ratio = el.naturalWidth / el.naturalHeight;
-      if (el.naturalWidth < 260 || el.naturalHeight < 260) {
+      const isYtLetterbox43 =
+        (currentSrc.includes("i.ytimg.com/vi/") &&
+          (currentSrc.includes("/hqdefault.") || currentSrc.includes("/sddefault."))) &&
+        Math.abs(ratio - 4 / 3) < 0.08;
+      if (isYtLetterbox43) {
+        setCoverShapeMode("letterboxed");
+      } else if (el.naturalWidth < 64 || el.naturalHeight < 64) {
         setCoverShapeMode("small");
-      } else if (Math.abs(ratio - 1) > 0.14) {
-        setCoverShapeMode("wide");
       } else {
         setCoverShapeMode("normal");
       }
@@ -353,8 +357,8 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         />
       )}
 
-      {/* Ambient blurred color fill for small or non-square/letterboxed covers */}
-      {isLoaded && !showFallbackDisc && coverShapeMode !== "normal" && currentSrc && (
+      {/* Ambient blurred color fill only for tiny broken icons */}
+      {isLoaded && !showFallbackDisc && coverShapeMode === "small" && currentSrc && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
@@ -390,25 +394,26 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
 
       {/* Actual Responsive Lazy-Loaded Image */}
       {!showFallbackDisc && (
-        <img
-          ref={imgRef}
-          src={currentSrc || undefined}
-          alt={alt}
-          width={320}
-          height={320}
-          loading={priority ? "eager" : "lazy"}
-          decoding="async"
-          fetchPriority={priority ? "high" : "auto"}
-          onLoad={handleLoad}
-          onError={handleError}
-          className={`relative z-[1] h-full w-full transition-opacity duration-200 ${
-            coverShapeMode === "small"
-              ? "object-contain p-1.5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
-              : coverShapeMode === "wide"
-                ? "object-cover scale-[1.16]"
-                : "object-cover"
-          } ${isLoaded ? "opacity-100" : "opacity-0"} ${className}`}
-        />
+          <img
+            ref={imgRef}
+            src={currentSrc || undefined}
+            alt={alt}
+            width={320}
+            height={320}
+            referrerPolicy="no-referrer"
+            loading={priority ? "eager" : "lazy"}
+            decoding="async"
+            fetchPriority={priority ? "high" : "auto"}
+            onLoad={handleLoad}
+            onError={handleError}
+            className={`relative z-[1] h-full w-full transition-opacity duration-200 ${
+              coverShapeMode === "small"
+                ? "object-contain p-1.5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+                : coverShapeMode === "letterboxed"
+                  ? "object-cover scale-[1.35]"
+                  : "object-cover"
+            } ${isLoaded ? "opacity-100" : "opacity-0"} ${className}`}
+          />
       )}
     </div>
   );

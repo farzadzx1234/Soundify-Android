@@ -100,4 +100,37 @@ describe("v1.2.37 WebView resume black-screen fix, Car Bluetooth zero-lag lyrics
     expect(settings).toContain("اتصال حساب ساندکلود");
     expect(settings).toContain("اتصال حساب اسپاتیفای");
   });
+
+  it("discovers personalized platform mixes across YouTube, SoundCloud, and Spotify with Keystore-encrypted auth & hardened WebView", () => {
+    const plugin = readRepoFile("android/app/src/main/java/com/soundify/app/media/ConnectedAccountsPlugin.java");
+    expect(plugin).toContain("FEmusic_home");
+    expect(plugin).toContain("https://music.youtube.com/youtubei/v1/next");
+    expect(plugin).toContain("mixed-selections");
+    expect(plugin).toContain("/v1/me/top/tracks");
+    expect(plugin).toContain("AndroidKeyStore");
+    expect(plugin).toContain("AES/GCM/NoPadding");
+    expect(plugin).toContain("isAllowedSignInUrl");
+    expect(plugin).toContain("sanitizeSignInUserAgent");
+    expect(plugin).toContain("setAllowFileAccess(false)");
+    expect(plugin).toContain("LAYOUT_DIRECTION_RTL");
+
+    const ytPlugin = readRepoFile("android/app/src/main/java/com/soundify/app/media/YouTubeDirectPlugin.java");
+    expect(ytPlugin).toContain("setAllowFileAccess(false)");
+    expect(ytPlugin).toContain("accounts.google.com");
+  });
+
+  it("renders square edge-to-edge covers, multi-fallback PlaylistMosaic covers, and single-row modal actions", () => {
+    const optImg = readRepoFile("src/components/OptimizedTrackImage.tsx");
+    expect(optImg).toContain("isYtLetterbox43");
+    expect(optImg).toContain("naturalWidth < 64");
+    expect(optImg).toContain("referrerPolicy=\"no-referrer\"");
+
+    const mosaic = readRepoFile("src/components/PlaylistMosaic.tsx");
+    expect(mosaic).toContain("extractYouTubeIdClient(imgSrc) ||");
+    expect(mosaic).toContain("referrerPolicy=\"no-referrer\"");
+    expect(mosaic).toContain("mqdefault.jpg");
+
+    const modal = readRepoFile("src/components/ConnectedPlaylistDetailModal.tsx");
+    expect(modal).not.toContain("flex-wrap items-center gap-2 mt-4");
+  });
 });

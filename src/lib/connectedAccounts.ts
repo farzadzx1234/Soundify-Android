@@ -31,6 +31,8 @@ export interface ConnectedPlatformPlaylist {
   trackCount: number;
   pageUrl: string;
   secretToken?: string;
+  category?: "personalized" | "library";
+  previewCovers?: string[];
 }
 
 interface NativeConnectedAccountsPlugin {
@@ -179,6 +181,23 @@ function saveCachedConnectedPlaylistTracks(playlistId: string, tracks: Track[]):
   if (typeof window === "undefined" || !playlistId || tracks.length === 0) return;
   try {
     window.localStorage.setItem(TRACKS_CACHE_PREFIX + playlistId, JSON.stringify(tracks.slice(0, 100)));
+    const existingPls = readCachedPlaylists();
+    const idx = existingPls.findIndex((p) => p.id === playlistId);
+    if (idx >= 0) {
+      const covers = Array.from(
+        new Set(tracks.map((t) => t.coverUrl).filter((u): u is string => Boolean(u && u.startsWith("https://")))),
+      ).slice(0, 4);
+      if (covers.length > 0 && (!existingPls[idx].coverUrl || !existingPls[idx].previewCovers?.length)) {
+        const next = [...existingPls];
+        next[idx] = {
+          ...next[idx],
+          coverUrl: next[idx].coverUrl || covers[0],
+          previewCovers: covers,
+          trackCount: Math.max(next[idx].trackCount || 0, tracks.length),
+        };
+        writeCachedPlaylists(next);
+      }
+    }
   } catch {}
 }
 
@@ -300,7 +319,20 @@ export async function fetchConnectedPlaylistsNative(
   const res = await plugin.fetchConnectedPlaylists({ platform });
   const accounts = normalizeAccountsMap(res?.accounts);
   writeCachedAccounts(accounts);
-  const incoming = Array.isArray(res?.playlists) ? res.playlists : [];
+  const prevById = new Map(readCachedPlaylists().map((p) => [p.id, p]));
+  const incoming = (Array.isArray(res?.playlists) ? res.playlists : []).map((inc) => {
+    const prev = prevById.get(inc.id);
+    if (!inc.coverUrl && prev?.coverUrl) {
+      return {
+        ...inc,
+        coverUrl: prev.coverUrl,
+        previewCovers: inc.previewCovers?.length ? inc.previewCovers : prev.previewCovers,
+      };
+    }
+    return inc.previewCovers?.length || !prev?.previewCovers?.length
+      ? inc
+      : { ...inc, previewCovers: prev.previewCovers };
+  });
   if (platform === "all") {
     writeCachedPlaylists(incoming);
   } else {
@@ -361,7 +393,18 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
     try {
       const res = await fetchConnectedPlaylistsNative(platform);
       setAccounts(res.accounts);
-      setPlaylists(readCachedPlaylists());
+      const currentList = readCachedPlaylists();
+      setPlaylists(currentList);
+      const missingCovers = currentList
+        .filter((p) => (!p.coverUrl || !p.previewCovers?.length) && getCachedConnectedPlaylistTracks(p.id).length === 0)
+        .slice(0, 4);
+      if (missingCovers.length > 0) {
+        void Promise.allSettled(
+          missingCovers.map((pl) => fetchConnectedPlaylistTracksNative(pl)),
+        ).then(() => {
+          setPlaylists(readCachedPlaylists());
+        });
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to sync connected playlists");
     } finally {

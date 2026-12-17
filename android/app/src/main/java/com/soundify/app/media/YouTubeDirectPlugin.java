@@ -4578,25 +4578,45 @@ public class YouTubeDirectPlugin extends Plugin {
                 LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                 header.addView(titleView, titleLp);
 
+                int btnSz = Math.round(act.getResources().getDisplayMetrics().density * 38);
+                Button refreshBtn = new Button(act);
+                refreshBtn.setText("↻");
+                refreshBtn.setContentDescription("Reload");
+                refreshBtn.setTextColor(Color.WHITE);
+                refreshBtn.setBackgroundColor(Color.parseColor("#2A2A32"));
+                refreshBtn.setMinWidth(0);
+                refreshBtn.setMinimumWidth(0);
+                refreshBtn.setPadding(0, 0, 0, 0);
+                LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(btnSz, btnSz);
+                refreshLp.setMarginEnd(Math.round(act.getResources().getDisplayMetrics().density * 6));
+
                 Button closeBtn = new Button(act);
                 closeBtn.setText("Close");
                 closeBtn.setTextColor(Color.WHITE);
                 closeBtn.setBackgroundColor(Color.parseColor("#2A2A32"));
                 closeBtn.setOnClickListener(v -> dialog.dismiss());
-                header.addView(closeBtn);
 
                 final WebView wv = new WebView(act);
+                refreshBtn.setOnClickListener(v -> wv.reload());
+                header.addView(refreshBtn, refreshLp);
+                header.addView(closeBtn);
                 CookieManager cm = CookieManager.getInstance();
                 cm.setAcceptCookie(true);
                 cm.setAcceptThirdPartyCookies(wv, true);
                 WebSettings ws = wv.getSettings();
                 ws.setJavaScriptEnabled(true);
                 ws.setDomStorageEnabled(true);
+                ws.setAllowFileAccess(false);
+                ws.setAllowContentAccess(false);
+                ws.setAllowFileAccessFromFileURLs(false);
+                ws.setAllowUniversalAccessFromFileURLs(false);
+                ws.setSaveFormData(false);
+                ws.setGeolocationEnabled(false);
                 ws.setMediaPlaybackRequiresUserGesture(true);
-                // Use standard mobile Chrome UA (without WebView "; wv" token) so Google Sign-In permits OAuth cleanly
+                // Preserve real installed Chromium version (matching Sec-CH-UA) while stripping only "; wv"
                 String baseUa = ws.getUserAgentString();
-                if (baseUa != null && baseUa.contains("; wv)")) {
-                    ws.setUserAgentString(baseUa.replace("; wv)", ")"));
+                if (baseUa != null && !baseUa.trim().isEmpty()) {
+                    ws.setUserAgentString(baseUa.replace("; wv)", ")").replace("; wv;", ";").replace(" wv)", ")"));
                 } else {
                     ws.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
                 }
@@ -4622,6 +4642,15 @@ public class YouTubeDirectPlugin extends Plugin {
 
                     @Override
                     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        String u = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+                        if (!u.isEmpty()) {
+                            android.net.Uri parsed = android.net.Uri.parse(u);
+                            String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(Locale.ROOT) : "";
+                            String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
+                            if (!"https".equals(scheme) || !(host.equals("accounts.google.com") || host.endsWith(".google.com") || host.equals("youtube.com") || host.endsWith(".youtube.com") || host.endsWith(".gstatic.com"))) {
+                                return true;
+                            }
+                        }
                         checkSignedIn();
                         return false;
                     }

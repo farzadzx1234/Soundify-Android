@@ -117,6 +117,14 @@ describe("v1.2.37 WebView resume black-screen fix, Car Bluetooth zero-lag lyrics
     const ytPlugin = readRepoFile("android/app/src/main/java/com/soundify/app/media/YouTubeDirectPlugin.java");
     expect(ytPlugin).toContain("setAllowFileAccess(false)");
     expect(ytPlugin).toContain("accounts.google.com");
+
+    // v1.2.39 Spotify Web Player EME DRM + Desktop UA + Pathfinder + SoundCloud mobile cookie domains
+    expect(plugin).toContain("PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID");
+    expect(plugin).toContain("ws.setUserAgentString(WEB_DESKTOP_UA);");
+    expect(plugin).toContain("extractSpotifyPathfinderNode");
+    expect(plugin).toContain("spotifyPathfinderCache.clear()");
+    expect(plugin).toContain("https://m.soundcloud.com");
+    expect(plugin).toContain("h.put(\"Cookie\", \"sp_dc=\" + spDc);");
   });
 
   it("renders square edge-to-edge covers, multi-fallback PlaylistMosaic covers, and single-row modal actions", () => {

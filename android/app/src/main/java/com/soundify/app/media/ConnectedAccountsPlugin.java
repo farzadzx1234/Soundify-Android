@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -20,7 +21,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -295,7 +299,7 @@ public class ConnectedAccountsPlugin extends Plugin {
     }
 
     private String getSoundCloudOAuthToken(Context ctx) {
-        for (String dom : new String[]{"https://soundcloud.com", "https://api-v2.soundcloud.com"}) {
+        for (String dom : new String[]{"https://soundcloud.com", "https://m.soundcloud.com", "https://secure.soundcloud.com", "https://api-v2.soundcloud.com"}) {
             String val = extractCookieValue(getCookieSafely(dom), "oauth_token");
             if (!val.isEmpty()) {
                 putProtectedSecret(ctx, "sc_oauth_token", val);
@@ -388,6 +392,9 @@ public class ConnectedAccountsPlugin extends Plugin {
                 }
             } else if ("spotify".equals(platform)) {
                 ed.remove("sp_dc").remove("sp_bearer").remove("sp_client_token").remove("sp_bearer_at");
+                synchronized (spotifyPathfinderCache) {
+                    spotifyPathfinderCache.clear();
+                }
                 if (cm != null) {
                     String[] spDomains = new String[]{"https://open.spotify.com", "https://accounts.spotify.com", "https://.spotify.com"};
                     String[] spCookies = new String[]{"sp_dc", "sp_key", "sp_t", "__Host-sp_csrf_sid"};
@@ -630,10 +637,15 @@ public class ConnectedAccountsPlugin extends Plugin {
                     try {
                         CookieManager.getInstance().flush();
                     } catch (Throwable ignored) {}
-                    if ("spotify".equals(platform) && !capturedBearer.get().isEmpty()) {
-                        putProtectedSecret(appCtx, "sp_bearer", capturedBearer.get());
-                        putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
-                        getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+                    if ("spotify".equals(platform)) {
+                        synchronized (spotifyPathfinderCache) {
+                            spotifyPathfinderCache.clear();
+                        }
+                        if (!capturedBearer.get().isEmpty()) {
+                            putProtectedSecret(appCtx, "sp_bearer", capturedBearer.get());
+                            putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
+                            getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+                        }
                     }
                     IO_EXECUTOR.execute(() -> {
                         try {
@@ -655,6 +667,30 @@ public class ConnectedAccountsPlugin extends Plugin {
                     });
                 };
 
+                wv.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public void onPermissionRequest(PermissionRequest request) {
+                        if (request == null) return;
+                        try {
+                            Uri origin = request.getOrigin();
+                            String host = origin != null && origin.getHost() != null ? origin.getHost().toLowerCase(Locale.ROOT) : "";
+                            if ("spotify".equals(platform) && (host.equals("spotify.com") || host.endsWith(".spotify.com"))) {
+                                List<String> grant = new ArrayList<>();
+                                for (String res : request.getResources()) {
+                                    if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) {
+                                        grant.add(res);
+                                    }
+                                }
+                                if (!grant.isEmpty()) {
+                                    request.grant(grant.toArray(new String[0]));
+                                    return;
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        request.deny();
+                    }
+                });
+
                 wv.setWebViewClient(new WebViewClient() {
                     private void checkSession(String currentUrl) {
                         if (resolvedOnce.get()) return;
@@ -664,22 +700,13 @@ public class ConnectedAccountsPlugin extends Plugin {
                             }
                         } else if ("soundcloud".equals(platform)) {
                             String tok = getSoundCloudOAuthToken(appCtx);
-                            if (!tok.isEmpty() && currentUrl != null && !currentUrl.contains("/signin")) {
+                            if (!tok.isEmpty() && currentUrl != null && !currentUrl.contains("/signin") && !currentUrl.contains("/login")) {
                                 finalizeSuccess.run();
                             }
                         } else if ("spotify".equals(platform)) {
                             String spDc = getSpotifySpDc(appCtx);
-                            String bearer = capturedBearer.get();
-                            if (!spDc.isEmpty() && (!bearer.isEmpty() || (currentUrl != null && currentUrl.startsWith("https://open.spotify.com/")))) {
-                                if (!bearer.isEmpty()) {
-                                    finalizeSuccess.run();
-                                } else {
-                                    MAIN_HANDLER.postDelayed(() -> {
-                                        if (!resolvedOnce.get() && !getSpotifySpDc(appCtx).isEmpty()) {
-                                            finalizeSuccess.run();
-                                        }
-                                    }, 1600L);
-                                }
+                            if (!spDc.isEmpty() && currentUrl != null && currentUrl.startsWith("https://open.spotify.com/")) {
+                                finalizeSuccess.run();
                             }
                         }
                     }
@@ -755,10 +782,15 @@ public class ConnectedAccountsPlugin extends Plugin {
                         try {
                             CookieManager.getInstance().flush();
                         } catch (Throwable ignored) {}
-                        if ("spotify".equals(platform) && !capturedBearer.get().isEmpty()) {
-                            putProtectedSecret(appCtx, "sp_bearer", capturedBearer.get());
-                            putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
-                            getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+                        if ("spotify".equals(platform)) {
+                            synchronized (spotifyPathfinderCache) {
+                                spotifyPathfinderCache.clear();
+                            }
+                            if (!capturedBearer.get().isEmpty()) {
+                                putProtectedSecret(appCtx, "sp_bearer", capturedBearer.get());
+                                putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
+                                getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+                            }
                         }
                         IO_EXECUTOR.execute(() -> {
                             boolean signed = isPlatformSignedIn(appCtx, platform);
@@ -914,9 +946,12 @@ public class ConnectedAccountsPlugin extends Plugin {
     // SPOTIFY TOKEN REFRESH VIA SIGNED-IN SP_DC SESSION
     // =========================================================================
 
+    private static final String TAG = "ConnectedAccounts";
+    private final Map<String, JSObject> spotifyPathfinderCache = new LinkedHashMap<>();
+
     private Map<String, String> buildSpotifyHeaders(Context ctx, String bearer) {
         Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", CHROME_MOBILE_UA);
+        headers.put("User-Agent", WEB_DESKTOP_UA);
         headers.put("Authorization", "Bearer " + bearer);
         headers.put("Accept", "application/json");
         headers.put("Origin", "https://open.spotify.com");
@@ -928,12 +963,76 @@ public class ConnectedAccountsPlugin extends Plugin {
         return headers;
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private void extractSpotifyPathfinderNode(Object node, Map<String, JSObject> out, int depth) {
+        if (node == null || depth > 28 || out.size() >= 65) return;
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            String uri = obj.optString("uri", "").trim();
+            if (uri.startsWith("spotify:playlist:") && obj.has("name")) {
+                String pid = uri.substring("spotify:playlist:".length()).trim();
+                String title = obj.optString("name", "").trim();
+                if (!pid.isEmpty() && !title.isEmpty()) {
+                    String creator = "Spotify";
+                    JSONObject ownerV2 = obj.optJSONObject("ownerV2");
+                    if (ownerV2 != null && ownerV2.optJSONObject("data") != null) {
+                        String n = ownerV2.optJSONObject("data").optString("name", "").trim();
+                        if (!n.isEmpty()) creator = n;
+                    }
+                    String cover = "";
+                    JSONObject imgsObj = obj.optJSONObject("images");
+                    if (imgsObj != null && imgsObj.optJSONArray("items") != null && imgsObj.optJSONArray("items").length() > 0) {
+                        JSONObject img0 = imgsObj.optJSONArray("items").optJSONObject(0);
+                        if (img0 != null && img0.optJSONArray("sources") != null) {
+                            cover = extractSpotifyImages(img0.optJSONArray("sources"));
+                        }
+                    }
+                    if (cover.isEmpty() && obj.optJSONObject("coverArt") != null) {
+                        JSONArray sources = obj.optJSONObject("coverArt").optJSONArray("sources");
+                        if (sources != null) cover = extractSpotifyImages(sources);
+                    }
+                    String lowerTitle = title.toLowerCase(Locale.ROOT);
+                    String lowerCreator = creator.toLowerCase(Locale.ROOT);
+                    boolean isPersonalized = lowerCreator.equals("spotify")
+                        || lowerTitle.contains("daily mix")
+                        || lowerTitle.contains("discover weekly")
+                        || lowerTitle.contains("release radar")
+                        || lowerTitle.contains("on repeat")
+                        || lowerTitle.contains("repeat rewind")
+                        || lowerTitle.contains("daylist")
+                        || lowerTitle.contains("blend")
+                        || lowerTitle.contains("made for");
+
+                    JSObject pl = new JSObject();
+                    pl.put("id", "conn-sp-" + pid);
+                    pl.put("externalId", pid);
+                    pl.put("source", "spotify");
+                    pl.put("title", title);
+                    pl.put("creator", creator);
+                    pl.put("coverUrl", sanitizeHttpsUrl(cover));
+                    pl.put("trackCount", 0);
+                    pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
+                    pl.put("category", isPersonalized ? "personalized" : "library");
+                    out.putIfAbsent(pid, pl);
+                }
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                extractSpotifyPathfinderNode(obj.opt(keys.next()), out, depth + 1);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                extractSpotifyPathfinderNode(arr.opt(i), out, depth + 1);
+            }
+        }
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private synchronized String ensureSpotifyBearerToken(Context ctx, boolean forceRefresh) {
         SharedPreferences prefs = getPrefs(ctx);
         String cached = getProtectedSecret(ctx, "sp_bearer");
         long fetchedAt = prefs.getLong("sp_bearer_at", 0L);
-        if (!forceRefresh && !cached.isEmpty() && (System.currentTimeMillis() - fetchedAt) < SPOTIFY_TOKEN_TTL_MS) {
+        if (!forceRefresh && !cached.isEmpty() && (System.currentTimeMillis() - fetchedAt) < SPOTIFY_TOKEN_TTL_MS && !spotifyPathfinderCache.isEmpty()) {
             return cached;
         }
         String spDc = getSpotifySpDc(ctx);
@@ -941,34 +1040,20 @@ public class ConnectedAccountsPlugin extends Plugin {
             return cached;
         }
 
-        // Fast-path: extract inline session JSON from open.spotify.com HTML using sp_dc cookie
-        try {
-            Map<String, String> h = new HashMap<>();
-            h.put("User-Agent", WEB_DESKTOP_UA);
-            String fullCookie = getCookieSafely("https://open.spotify.com");
-            if (fullCookie.isEmpty() || !fullCookie.contains("sp_dc=")) {
-                fullCookie = "sp_dc=" + spDc;
-            }
-            h.put("Cookie", fullCookie);
-            String html = httpRequest("GET", "https://open.spotify.com/", h, null, 5000, 7500);
-            Matcher m = SP_SESSION_JSON_PATTERN.matcher(html);
-            if (m.find()) {
-                JSONObject sess = new JSONObject(m.group(1));
-                String token = sess.optString("accessToken", "").trim();
-                boolean anon = sess.optBoolean("isAnonymous", true);
-                if (!token.isEmpty() && !anon) {
-                    putProtectedSecret(ctx, "sp_bearer", token);
-                    prefs.edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
-                    return token;
-                }
-            }
-        } catch (Throwable ignored) {}
-
-        // Fallback: load open.spotify.com in a transient headless WebView to capture live Bearer + client-token
+        // Transient headless Desktop-UA WebView with EME permission so open.spotify.com boots cleanly
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<String> webBearer = new AtomicReference<>("");
         final AtomicReference<String> webClientToken = new AtomicReference<>("");
         final AtomicReference<WebView> wvHolder = new AtomicReference<>();
+        final AtomicBoolean graceScheduled = new AtomicBoolean(false);
+
+        final Runnable maybeReleaseEarly = () -> {
+            if (!webBearer.get().isEmpty() && (!spotifyPathfinderCache.isEmpty() || !webClientToken.get().isEmpty())) {
+                if (graceScheduled.compareAndSet(false, true)) {
+                    MAIN_HANDLER.postDelayed(latch::countDown, 1400L);
+                }
+            }
+        };
 
         MAIN_HANDLER.post(() -> {
             try {
@@ -984,14 +1069,96 @@ public class ConnectedAccountsPlugin extends Plugin {
                 ws.setAllowFileAccessFromFileURLs(false);
                 ws.setAllowUniversalAccessFromFileURLs(false);
                 ws.setSaveFormData(false);
+                ws.setGeolocationEnabled(false);
+                ws.setUseWideViewPort(true);
+                ws.setLoadWithOverviewMode(true);
                 ws.setMediaPlaybackRequiresUserGesture(true);
-                ws.setUserAgentString(sanitizeSignInUserAgent(ws.getUserAgentString()));
+                ws.setUserAgentString(WEB_DESKTOP_UA);
+
+                wv.addJavascriptInterface(new Object() {
+                    @JavascriptInterface
+                    public void onToken(String tok) {
+                        if (tok != null && tok.trim().length() > 20) {
+                            webBearer.set(tok.trim());
+                            maybeReleaseEarly.run();
+                        }
+                    }
+
+                    @JavascriptInterface
+                    public void onPathfinder(String jsonStr) {
+                        if (jsonStr == null || jsonStr.isEmpty()) return;
+                        try {
+                            JSONObject root = new JSONObject(jsonStr);
+                            synchronized (spotifyPathfinderCache) {
+                                extractSpotifyPathfinderNode(root, spotifyPathfinderCache, 0);
+                            }
+                            maybeReleaseEarly.run();
+                        } catch (Throwable ignored) {}
+                    }
+                }, "__sfSpTap");
+
+                wv.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public void onPermissionRequest(PermissionRequest request) {
+                        if (request == null) return;
+                        try {
+                            Uri origin = request.getOrigin();
+                            String host = origin != null && origin.getHost() != null ? origin.getHost().toLowerCase(Locale.ROOT) : "";
+                            if (host.equals("spotify.com") || host.endsWith(".spotify.com")) {
+                                List<String> grant = new ArrayList<>();
+                                for (String res : request.getResources()) {
+                                    if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(res)) {
+                                        grant.add(res);
+                                    }
+                                }
+                                if (!grant.isEmpty()) {
+                                    request.grant(grant.toArray(new String[0]));
+                                    return;
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        request.deny();
+                    }
+                });
+
+                final String spotifyTapJs =
+                    "(function(){if(window.__sfTapInstalled||location.hostname!=='open.spotify.com')return;" +
+                    "window.__sfTapInstalled=true;var origFetch=window.fetch;" +
+                    "window.fetch=function(input,init){var u=typeof input==='string'?input:(input&&input.url)||'';" +
+                    "return origFetch.apply(this,arguments).then(function(res){try{" +
+                    "if(u.indexOf('/api/token')!==-1||u.indexOf('get_access_token')!==-1){" +
+                    "res.clone().json().then(function(d){if(d&&d.accessToken&&!d.isAnonymous&&window.__sfSpTap)window.__sfSpTap.onToken(d.accessToken);}).catch(function(){});" +
+                    "}else if(u.indexOf('api-partner.spotify.com/pathfinder')!==-1){" +
+                    "res.clone().text().then(function(t){if(t&&t.indexOf('spotify:playlist:')!==-1&&window.__sfSpTap)window.__sfSpTap.onPathfinder(t);}).catch(function(){});" +
+                    "}}catch(e){}return res;});};})();";
+
                 wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                        if (url != null && url.startsWith("https://open.spotify.com/")) {
+                            view.evaluateJavascript(spotifyTapJs, null);
+                        }
+                    }
+
+                    @Override
+                    public void onLoadResource(WebView view, String resUrl) {
+                        String pageUrl = view != null ? view.getUrl() : null;
+                        if (pageUrl != null && pageUrl.startsWith("https://open.spotify.com/") && resUrl != null && (resUrl.contains("open.spotify.com") || resUrl.contains("scdn.co"))) {
+                            view.evaluateJavascript(spotifyTapJs, null);
+                        }
+                    }
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        String u = request != null && request.getUrl() != null ? request.getUrl().toString() : "";
+                        return !u.isEmpty() && !isAllowedSignInUrl("spotify", u);
+                    }
+
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                         if (request != null && request.getUrl() != null) {
                             String host = request.getUrl().getHost();
-                            if (host != null && (host.equals("api.spotify.com") || host.equals("api-partner.spotify.com"))) {
+                            if (host != null && (host.equals("api.spotify.com") || host.equals("api-partner.spotify.com") || host.equals("spclient.wg.spotify.com"))) {
                                 Map<String, String> rh = request.getRequestHeaders();
                                 if (rh != null) {
                                     for (Map.Entry<String, String> e : rh.entrySet()) {
@@ -1001,9 +1168,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                                             webClientToken.set(e.getValue().trim());
                                         }
                                     }
-                                    if (!webBearer.get().isEmpty()) {
-                                        latch.countDown();
-                                    }
+                                    maybeReleaseEarly.run();
                                 }
                             }
                         }
@@ -1024,7 +1189,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         });
 
         try {
-            latch.await(6500L, TimeUnit.MILLISECONDS);
+            latch.await(10500L, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
@@ -1043,10 +1208,14 @@ public class ConnectedAccountsPlugin extends Plugin {
 
         if (!webBearer.get().isEmpty()) {
             putProtectedSecret(ctx, "sp_bearer", webBearer.get());
-            putProtectedSecret(ctx, "sp_client_token", webClientToken.get());
+            if (!webClientToken.get().isEmpty()) {
+                putProtectedSecret(ctx, "sp_client_token", webClientToken.get());
+            }
             prefs.edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+            android.util.Log.d(TAG, "sp token refreshed bearerLen=" + webBearer.get().length() + " pfCached=" + spotifyPathfinderCache.size());
             return webBearer.get();
         }
+        android.util.Log.w(TAG, "sp token refresh returned cached len=" + cached.length() + " pfCached=" + spotifyPathfinderCache.size());
         return cached;
     }
 
@@ -1672,11 +1841,19 @@ public class ConnectedAccountsPlugin extends Plugin {
     }
 
     private List<JSObject> loadSpotifyPlaylists(Context ctx) {
-        String bearer = ensureSpotifyBearerToken(ctx, false);
-        if (bearer.isEmpty()) return new ArrayList<>();
+        String bearer = ensureSpotifyBearerToken(ctx, spotifyPathfinderCache.isEmpty());
         refreshSpotifyProfile(ctx);
 
         Map<String, JSObject> out = new LinkedHashMap<>();
+        synchronized (spotifyPathfinderCache) {
+            for (Map.Entry<String, JSObject> entry : spotifyPathfinderCache.entrySet()) {
+                out.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+        if (bearer.isEmpty()) {
+            return new ArrayList<>(out.values());
+        }
+
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
@@ -1739,7 +1916,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                         out.put("liked", liked);
                     }
                 } catch (Exception err) {
-                    if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                    if (attempt == 0 && err.getMessage() != null && (err.getMessage().contains("HTTP_401") || err.getMessage().contains("HTTP_403"))) {
                         bearer = ensureSpotifyBearerToken(ctx, true);
                         continue;
                     }
@@ -1781,18 +1958,24 @@ public class ConnectedAccountsPlugin extends Plugin {
                         pl.put("trackCount", Math.max(0, count));
                         pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
                         pl.put("category", isPersonalized ? "personalized" : "library");
-                        out.putIfAbsent(pid, pl);
+                        out.put(pid, pl);
                     }
                 }
                 break;
             } catch (Exception err) {
-                if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                if (attempt == 0 && err.getMessage() != null && (err.getMessage().contains("HTTP_401") || err.getMessage().contains("HTTP_403"))) {
                     bearer = ensureSpotifyBearerToken(ctx, true);
                     if (!bearer.isEmpty()) continue;
                 }
                 break;
             }
         }
+        synchronized (spotifyPathfinderCache) {
+            for (Map.Entry<String, JSObject> entry : spotifyPathfinderCache.entrySet()) {
+                out.putIfAbsent(entry.getKey(), entry.getValue());
+            }
+        }
+        android.util.Log.d(TAG, "sp playlists total=" + out.size());
         return new ArrayList<>(out.values());
     }
 
@@ -2267,12 +2450,16 @@ public class ConnectedAccountsPlugin extends Plugin {
             }
         }
 
-        // Embed fallback for public playlists if API token lacked scope
-        if (out.length() == 0 && !"liked".equals(externalId)) {
+        // Embed fallback for playlists if API token lacked scope (supports personalized mixes with sp_dc)
+        if (out.length() == 0 && !"liked".equals(externalId) && !"top-short".equals(externalId) && !"top-medium".equals(externalId)) {
             try {
                 Map<String, String> h = new HashMap<>();
                 h.put("User-Agent", WEB_DESKTOP_UA);
-                String html = httpRequest("GET", "https://open.spotify.com/embed/playlist/" + URLEncoder.encode(externalId, "UTF-8"), h, null, 5500, 8500);
+                String spDc = getSpotifySpDc(ctx);
+                if (!spDc.isEmpty()) {
+                    h.put("Cookie", "sp_dc=" + spDc);
+                }
+                String html = httpRequest("GET", "https://open.spotify.com/embed/playlist/" + urlEncode(externalId), h, null, 5500, 8500);
                 Matcher nd = SP_EMBED_NEXT_DATA_PATTERN.matcher(html);
                 if (nd.find()) {
                     JSONObject root = new JSONObject(nd.group(1));
@@ -2283,6 +2470,12 @@ public class ConnectedAccountsPlugin extends Plugin {
                     if (ent != null) ent = ent.optJSONObject("entity");
                     if (ent != null) {
                         String plTitle = ent.optString("name", "Spotify Playlist").trim();
+                        String embedCover = "";
+                        if (ent.optJSONObject("coverArt") != null && ent.optJSONObject("coverArt").optJSONArray("sources") != null) {
+                            embedCover = extractSpotifyImages(ent.optJSONObject("coverArt").optJSONArray("sources"));
+                        } else if (ent.optJSONObject("visualIdentity") != null && ent.optJSONObject("visualIdentity").optJSONArray("image") != null) {
+                            embedCover = extractSpotifyImages(ent.optJSONObject("visualIdentity").optJSONArray("image"));
+                        }
                         JSONArray tList = ent.optJSONArray("trackList");
                         if (tList != null) {
                             for (int i = 0; i < tList.length() && out.length() < 100; i++) {
@@ -2299,7 +2492,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                                 tr.put("artistName", tArtist.isEmpty() ? "Spotify" : tArtist);
                                 tr.put("album", plTitle);
                                 tr.put("durationSec", Math.max(1, (int) Math.round(ti.optLong("duration", 0L) / 1000.0)));
-                                tr.put("coverUrl", "");
+                                tr.put("coverUrl", sanitizeHttpsUrl(embedCover));
                                 tr.put("pageUrl", "https://open.spotify.com/track/" + tid);
                                 tr.put("source", "spotify");
                                 out.put(tr);

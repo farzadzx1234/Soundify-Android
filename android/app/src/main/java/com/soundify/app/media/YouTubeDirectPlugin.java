@@ -1380,8 +1380,50 @@ public class YouTubeDirectPlugin extends Plugin {
         return "";
     }
 
+    public static String getYouTubeAuthCookieStringPublic() {
+        return getYouTubeAuthCookieString();
+    }
+
     private static boolean hasSignedInYouTubeCookie() {
         return !extractSapisidFromCookie(getYouTubeAuthCookieString()).isEmpty();
+    }
+
+    public static boolean hasSignedInYouTubeCookiePublic() {
+        return hasSignedInYouTubeCookie();
+    }
+
+    public static void attachYouTubeCookieAuthPublic(Map<String, String> headers, String apiHost) {
+        attachYouTubeCookieAuth(headers, apiHost);
+    }
+
+    public static void clearYouTubeSignInStatic() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (cm != null) {
+                String[] domains = new String[] {
+                    "https://www.youtube.com",
+                    "https://music.youtube.com",
+                    "https://accounts.google.com",
+                    "https://.youtube.com",
+                    "https://.google.com"
+                };
+                String[] authNames = new String[] {
+                    "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID",
+                    "SID", "__Secure-3PSID", "__Secure-1PSID",
+                    "HSID", "SSID", "APISID", "LOGIN_INFO", "__Secure-3PSIDTS", "__Secure-1PSIDTS"
+                };
+                for (String domain : domains) {
+                    for (String name : authNames) {
+                        cm.setCookie(domain, name + "=; Max-Age=0; Path=/; Secure");
+                    }
+                }
+                cm.flush();
+            }
+        } catch (Throwable ignored) {}
+        STREAM_CACHE.clear();
+        PROGRESSIVE_CACHE.clear();
+        ytAnonBotBlockedUntilMs = 0L;
+        stealthAttemptedSinceBlock = false;
     }
 
     private static void attachYouTubeCookieAuth(Map<String, String> headers, String apiHost) {
@@ -2282,6 +2324,10 @@ public class YouTubeDirectPlugin extends Plugin {
             mine.complete(resolved);
             INFLIGHT_YT_RESOLVES.remove(inflightKey, mine);
         }
+    }
+
+    public static String getSoundCloudClientIdPublic(Context ctx, boolean forceRefresh) {
+        return getSoundCloudClientId(ctx, forceRefresh);
     }
 
     private static synchronized String getSoundCloudClientId(Context ctx, boolean forceRefresh) {
@@ -4496,33 +4542,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
     @PluginMethod
     public void clearYouTubeSignIn(PluginCall call) {
-        try {
-            CookieManager cm = CookieManager.getInstance();
-            if (cm != null) {
-                String[] domains = new String[] {
-                    "https://www.youtube.com",
-                    "https://music.youtube.com",
-                    "https://accounts.google.com",
-                    "https://.youtube.com",
-                    "https://.google.com"
-                };
-                String[] authNames = new String[] {
-                    "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID",
-                    "SID", "__Secure-3PSID", "__Secure-1PSID",
-                    "HSID", "SSID", "APISID", "LOGIN_INFO", "__Secure-3PSIDTS", "__Secure-1PSIDTS"
-                };
-                for (String domain : domains) {
-                    for (String name : authNames) {
-                        cm.setCookie(domain, name + "=; Max-Age=0; Path=/; Secure");
-                    }
-                }
-                cm.flush();
-            }
-        } catch (Throwable ignored) {}
-        STREAM_CACHE.clear();
-        PROGRESSIVE_CACHE.clear();
-        ytAnonBotBlockedUntilMs = 0L;
-        stealthAttemptedSinceBlock = false;
+        clearYouTubeSignInStatic();
         JSObject ret = new JSObject();
         ret.put("ok", true);
         ret.put("signedIn", false);

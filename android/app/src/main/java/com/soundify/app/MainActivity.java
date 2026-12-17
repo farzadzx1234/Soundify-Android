@@ -17,6 +17,7 @@ import android.util.Base64;
 import android.view.Display;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -29,6 +30,8 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.WebViewListener;
+import com.soundify.app.media.ConnectedAccountsPlugin;
 import com.soundify.app.media.LyricsDirectPlugin;
 import com.soundify.app.media.MediaSessionPlugin;
 import com.soundify.app.media.MediaStorePlugin;
@@ -57,6 +60,34 @@ public class MainActivity extends BridgeActivity {
 
     private int mLastBottomInsetDp = 48;
     private int mLastTopInsetDp = 28;
+    private volatile boolean mPageEverLoaded = false;
+    private volatile boolean mRenderProcessLost = false;
+    private volatile boolean mIsActivityForeground = true;
+    private long mLastRecoveryAtMs = 0L;
+
+    private void enforceRendererPriorityImportant(WebView wv) {
+        if (wv == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void recoverDeadWebView() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - mLastRecoveryAtMs < 4000L) {
+            return;
+        }
+        mLastRecoveryAtMs = now;
+        mRenderProcessLost = false;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            try {
+                recreate();
+            } catch (Throwable ignored) {}
+        });
+    }
 
     private void updateWebViewInsets() {
         try {
@@ -82,6 +113,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        mIsActivityForeground = false;
         super.onPause();
         try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
@@ -101,18 +133,57 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onResume() {
+        mIsActivityForeground = true;
         super.onResume();
+        if (mRenderProcessLost) {
+            recoverDeadWebView();
+            return;
+        }
         try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
                 try {
+                    wv.onResume();
+                    wv.resumeTimers();
                     wv.getSettings().setOffscreenPreRaster(true);
+                    enforceRendererPriorityImportant(wv);
+                    if (wv.getVisibility() != android.view.View.VISIBLE) {
+                        wv.setVisibility(android.view.View.VISIBLE);
+                    }
+                    wv.invalidate();
+                    wv.requestLayout();
                 } catch (Exception ignored) {}
                 wv.post(() -> {
                     try {
-                        wv.evaluateJavascript("if (typeof window !== 'undefined' && window.__soundifySetBackground) { window.__soundifySetBackground(false); }", null);
+                        wv.evaluateJavascript(
+                            "if (typeof window !== 'undefined') {" +
+                            "  if (window.__soundifySetBackground) { window.__soundifySetBackground(false); }" +
+                            "  if (window.__soundifyForceRepaint) { window.__soundifyForceRepaint(); }" +
+                            "}",
+                            null
+                        );
                     } catch (Exception ignored) {}
                 });
+                // Liveness watchdog after surface re-attach: recover if renderer silently died or DOM wiped out
+                wv.postDelayed(() -> {
+                    if (!mIsActivityForeground || isFinishing() || isDestroyed()) return;
+                    if (mRenderProcessLost) {
+                        recoverDeadWebView();
+                        return;
+                    }
+                    if (!mPageEverLoaded) return;
+                    try {
+                        wv.invalidate();
+                        wv.evaluateJavascript(
+                            "(function(){return (document&&document.body&&document.body.childElementCount>0)?'ok':'empty';})()",
+                            res -> {
+                                if (res == null || "null".equals(res) || "\"empty\"".equals(res)) {
+                                    recoverDeadWebView();
+                                }
+                            }
+                        );
+                    } catch (Throwable ignored) {}
+                }, 420L);
             }
         } catch (Exception ignored) {}
         try {
@@ -126,6 +197,18 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             try {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv != null) {
+                    wv.invalidate();
+                    wv.post(() -> {
+                        try {
+                            wv.evaluateJavascript(
+                                "if (typeof window !== 'undefined' && window.__soundifyForceRepaint) { window.__soundifyForceRepaint(); }",
+                                null
+                            );
+                        } catch (Exception ignored) {}
+                    });
+                }
                 ViewCompat.requestApplyInsets(getWindow().getDecorView());
             } catch (Exception ignored) {}
             updateWebViewInsets();
@@ -252,6 +335,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(NativeAudioPlugin.class);
         registerPlugin(YouTubeDirectPlugin.class);
+        registerPlugin(ConnectedAccountsPlugin.class);
         registerPlugin(MotionArtworkPlugin.class);
         registerPlugin(LyricsDirectPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
@@ -387,6 +471,25 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 webView.setLayerType(android.view.View.LAYER_TYPE_NONE, null);
+                enforceRendererPriorityImportant(webView);
+                if (getBridge() != null) {
+                    getBridge().addWebViewListener(new WebViewListener() {
+                        @Override
+                        public void onPageLoaded(WebView view) {
+                            mPageEverLoaded = true;
+                            mRenderProcessLost = false;
+                        }
+
+                        @Override
+                        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                            mRenderProcessLost = true;
+                            if (mIsActivityForeground) {
+                                recoverDeadWebView();
+                            }
+                            return true;
+                        }
+                    });
+                }
                 try {
                     final Bitmap transparentVideoPoster = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
                     webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {

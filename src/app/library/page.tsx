@@ -56,6 +56,7 @@ import { formatDuration, formatPlaylistTotalDuration } from "@/lib/lrc";
 import { Button, Glass, Input } from "@/components/GlassControls";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
+import { ConnectedPlatformsHub } from "@/components/ConnectedPlatformsHub";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { VirtualizedRowList } from "@/components/VirtualizedRowList";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
@@ -1674,6 +1675,13 @@ export default function LibraryPage() {
               ))}
             </div>
           )}
+
+          <ConnectedPlatformsHub
+            onToast={(message, type) => {
+              setExportToast({ message, type: type === "error" ? "error" : "success" });
+              setTimeout(() => setExportToast(null), 3200);
+            }}
+          />
 
           {personalizedMixes.length > 0 && (
             <section className="space-y-3 pt-2">

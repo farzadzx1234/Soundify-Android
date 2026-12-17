@@ -1,0 +1,461 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { externalTracksCache, normalizeTrack } from "./api";
+import { isAndroidNative } from "./androidBridge";
+import type { Track } from "./types";
+
+export type ConnectedPlatformId = "youtube" | "soundcloud" | "spotify";
+
+export interface ConnectedAccountStatus {
+  platform: ConnectedPlatformId;
+  signedIn: boolean;
+  displayName?: string;
+  handle?: string;
+  avatarUrl?: string;
+}
+
+export interface ConnectedAccountsMap {
+  youtube: ConnectedAccountStatus;
+  soundcloud: ConnectedAccountStatus;
+  spotify: ConnectedAccountStatus;
+}
+
+export interface ConnectedPlatformPlaylist {
+  id: string;
+  externalId: string;
+  source: ConnectedPlatformId;
+  title: string;
+  creator: string;
+  coverUrl: string;
+  trackCount: number;
+  pageUrl: string;
+  secretToken?: string;
+}
+
+interface NativeConnectedAccountsPlugin {
+  getConnectedAccountsStatus?: () => Promise<{
+    ok?: boolean;
+    accounts?: Partial<ConnectedAccountsMap>;
+  }>;
+  connectAccount?: (options: {
+    platform: ConnectedPlatformId;
+    lang?: string;
+  }) => Promise<{
+    ok?: boolean;
+    platform?: ConnectedPlatformId;
+    signedIn?: boolean;
+    accounts?: Partial<ConnectedAccountsMap>;
+  }>;
+  disconnectAccount?: (options: { platform: ConnectedPlatformId }) => Promise<{
+    ok?: boolean;
+    platform?: ConnectedPlatformId;
+    accounts?: Partial<ConnectedAccountsMap>;
+  }>;
+  fetchConnectedPlaylists?: (options?: {
+    platform?: ConnectedPlatformId | "all";
+  }) => Promise<{
+    ok?: boolean;
+    playlists?: ConnectedPlatformPlaylist[];
+    accounts?: Partial<ConnectedAccountsMap>;
+  }>;
+  fetchConnectedPlaylistTracks?: (options: {
+    platform: ConnectedPlatformId;
+    externalId: string;
+    pageUrl?: string;
+    secretToken?: string;
+  }) => Promise<{
+    ok?: boolean;
+    error?: string;
+    tracks?: Array<Record<string, unknown>>;
+  }>;
+}
+
+const ACCOUNTS_CACHE_KEY = "soundify_connected_accounts_v1";
+const PLAYLISTS_CACHE_KEY = "soundify_connected_playlists_v1";
+const TRACKS_CACHE_PREFIX = "soundify_conn_pl_tracks_v1:";
+const CONNECTED_ACCOUNTS_CHANGED_EVENT = "soundify-connected-accounts-changed";
+
+const DEFAULT_ACCOUNTS: ConnectedAccountsMap = {
+  youtube: { platform: "youtube", signedIn: false, displayName: "", handle: "", avatarUrl: "" },
+  soundcloud: { platform: "soundcloud", signedIn: false, displayName: "", handle: "", avatarUrl: "" },
+  spotify: { platform: "spotify", signedIn: false, displayName: "", handle: "", avatarUrl: "" },
+};
+
+function getConnectedPlugin(): NativeConnectedAccountsPlugin | null {
+  if (typeof window === "undefined") return null;
+  const cap = (window as unknown as {
+    Capacitor?: { Plugins?: { ConnectedAccounts?: NativeConnectedAccountsPlugin } };
+  }).Capacitor;
+  return cap?.Plugins?.ConnectedAccounts ?? null;
+}
+
+export function isConnectedAccountsNativeAvailable(): boolean {
+  return isAndroidNative() && Boolean(getConnectedPlugin()?.getConnectedAccountsStatus);
+}
+
+function normalizeAccountsMap(raw?: Partial<ConnectedAccountsMap> | null): ConnectedAccountsMap {
+  return {
+    youtube: {
+      platform: "youtube",
+      signedIn: Boolean(raw?.youtube?.signedIn),
+      displayName: raw?.youtube?.displayName || "",
+      handle: raw?.youtube?.handle || "",
+      avatarUrl: raw?.youtube?.avatarUrl || "",
+    },
+    soundcloud: {
+      platform: "soundcloud",
+      signedIn: Boolean(raw?.soundcloud?.signedIn),
+      displayName: raw?.soundcloud?.displayName || "",
+      handle: raw?.soundcloud?.handle || "",
+      avatarUrl: raw?.soundcloud?.avatarUrl || "",
+    },
+    spotify: {
+      platform: "spotify",
+      signedIn: Boolean(raw?.spotify?.signedIn),
+      displayName: raw?.spotify?.displayName || "",
+      handle: raw?.spotify?.handle || "",
+      avatarUrl: raw?.spotify?.avatarUrl || "",
+    },
+  };
+}
+
+function readCachedAccounts(): ConnectedAccountsMap {
+  if (typeof window === "undefined") return DEFAULT_ACCOUNTS;
+  try {
+    const raw = window.localStorage.getItem(ACCOUNTS_CACHE_KEY);
+    if (!raw) return DEFAULT_ACCOUNTS;
+    return normalizeAccountsMap(JSON.parse(raw) as Partial<ConnectedAccountsMap>);
+  } catch {
+    return DEFAULT_ACCOUNTS;
+  }
+}
+
+function writeCachedAccounts(map: ConnectedAccountsMap): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(ACCOUNTS_CACHE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function readCachedPlaylists(): ConnectedPlatformPlaylist[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(PLAYLISTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as ConnectedPlatformPlaylist[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeCachedPlaylists(playlists: ConnectedPlatformPlaylist[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PLAYLISTS_CACHE_KEY, JSON.stringify(playlists));
+  } catch {}
+}
+
+export function notifyConnectedAccountsChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(CONNECTED_ACCOUNTS_CHANGED_EVENT));
+  }
+}
+
+export function getCachedConnectedPlaylistTracks(playlistId: string): Track[] {
+  if (typeof window === "undefined" || !playlistId) return [];
+  try {
+    const raw = window.localStorage.getItem(TRACKS_CACHE_PREFIX + playlistId);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as Track[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedConnectedPlaylistTracks(playlistId: string, tracks: Track[]): void {
+  if (typeof window === "undefined" || !playlistId || tracks.length === 0) return;
+  try {
+    window.localStorage.setItem(TRACKS_CACHE_PREFIX + playlistId, JSON.stringify(tracks.slice(0, 100)));
+  } catch {}
+}
+
+export function normalizeConnectedTrackItem(raw: Record<string, unknown>): Track | null {
+  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  if (!title || !id) return null;
+  const source =
+    typeof raw.source === "string" && (raw.source === "youtube" || raw.source === "soundcloud" || raw.source === "spotify")
+      ? raw.source
+      : "youtube";
+  const accentMap: Record<ConnectedPlatformId, string> = {
+    youtube: "#ef4444",
+    soundcloud: "#f97316",
+    spotify: "#22c55e",
+  };
+  const artistName = typeof raw.artistName === "string" && raw.artistName.trim() ? raw.artistName.trim() : source;
+  const pageUrl = typeof raw.pageUrl === "string" ? raw.pageUrl.trim() : "";
+  const coverUrl = typeof raw.coverUrl === "string" ? raw.coverUrl.trim() : "";
+  const durationSec = typeof raw.durationSec === "number" && Number.isFinite(raw.durationSec) && raw.durationSec > 0 ? Math.round(raw.durationSec) : 180;
+  const explicit = Boolean(raw.explicit);
+
+  const normalized = normalizeTrack({
+    id,
+    title,
+    titleFa: title,
+    artistId: `ext-artist-${source}`,
+    artistName,
+    artistNameFa: artistName,
+    artistAvatarColor: accentMap[source],
+    album: typeof raw.album === "string" && raw.album.trim() ? raw.album.trim() : source.toUpperCase(),
+    albumFa: typeof raw.album === "string" && raw.album.trim() ? raw.album.trim() : source.toUpperCase(),
+    genre: source === "youtube" ? "YouTube" : source === "soundcloud" ? "SoundCloud" : "Spotify",
+    mood: "Connected",
+    durationSec,
+    audioUrl: pageUrl,
+    coverUrl,
+    accentColor: accentMap[source],
+    waveform: [],
+    hasLyrics: false,
+    lyricsSource: "none",
+    playsCount: 0,
+    likesCount: 0,
+    repostsCount: 0,
+    likedByMe: false,
+    repostedByMe: false,
+    source,
+    pageUrl,
+    isExplicit: explicit,
+    explicit,
+  });
+  externalTracksCache.set(normalized.id, normalized);
+  return normalized;
+}
+
+export async function fetchConnectedAccountsStatusNative(): Promise<ConnectedAccountsMap> {
+  const plugin = getConnectedPlugin();
+  if (!plugin?.getConnectedAccountsStatus) {
+    return readCachedAccounts();
+  }
+  try {
+    const res = await plugin.getConnectedAccountsStatus();
+    const map = normalizeAccountsMap(res?.accounts);
+    writeCachedAccounts(map);
+    return map;
+  } catch {
+    return readCachedAccounts();
+  }
+}
+
+export async function connectPlatformAccountNative(
+  platform: ConnectedPlatformId,
+  lang: "fa" | "en" = "fa",
+): Promise<{ signedIn: boolean; accounts: ConnectedAccountsMap }> {
+  const plugin = getConnectedPlugin();
+  if (!plugin?.connectAccount) {
+    return { signedIn: false, accounts: readCachedAccounts() };
+  }
+  const res = await plugin.connectAccount({ platform, lang });
+  const accounts = normalizeAccountsMap(res?.accounts);
+  writeCachedAccounts(accounts);
+  notifyConnectedAccountsChanged();
+  return {
+    signedIn: Boolean(res?.signedIn ?? accounts[platform].signedIn),
+    accounts,
+  };
+}
+
+export async function disconnectPlatformAccountNative(
+  platform: ConnectedPlatformId,
+): Promise<ConnectedAccountsMap> {
+  const plugin = getConnectedPlugin();
+  if (!plugin?.disconnectAccount) {
+    const next = { ...readCachedAccounts(), [platform]: { platform, signedIn: false } };
+    writeCachedAccounts(next);
+    notifyConnectedAccountsChanged();
+    return next;
+  }
+  const res = await plugin.disconnectAccount({ platform });
+  const accounts = normalizeAccountsMap(res?.accounts);
+  writeCachedAccounts(accounts);
+  const filteredPlaylists = readCachedPlaylists().filter((pl) => pl.source !== platform);
+  writeCachedPlaylists(filteredPlaylists);
+  notifyConnectedAccountsChanged();
+  return accounts;
+}
+
+export async function fetchConnectedPlaylistsNative(
+  platform: ConnectedPlatformId | "all" = "all",
+): Promise<{ playlists: ConnectedPlatformPlaylist[]; accounts: ConnectedAccountsMap }> {
+  const plugin = getConnectedPlugin();
+  if (!plugin?.fetchConnectedPlaylists) {
+    const cached = readCachedPlaylists();
+    return {
+      playlists: platform === "all" ? cached : cached.filter((p) => p.source === platform),
+      accounts: readCachedAccounts(),
+    };
+  }
+  const res = await plugin.fetchConnectedPlaylists({ platform });
+  const accounts = normalizeAccountsMap(res?.accounts);
+  writeCachedAccounts(accounts);
+  const incoming = Array.isArray(res?.playlists) ? res.playlists : [];
+  if (platform === "all") {
+    writeCachedPlaylists(incoming);
+  } else {
+    const merged = [
+      ...readCachedPlaylists().filter((p) => p.source !== platform),
+      ...incoming,
+    ];
+    writeCachedPlaylists(merged);
+  }
+  return { playlists: incoming, accounts };
+}
+
+export async function fetchConnectedPlaylistTracksNative(
+  playlist: Pick<ConnectedPlatformPlaylist, "id" | "externalId" | "source" | "pageUrl" | "secretToken">,
+): Promise<{ ok: boolean; tracks: Track[]; error?: string }> {
+  const plugin = getConnectedPlugin();
+  if (!plugin?.fetchConnectedPlaylistTracks) {
+    const cached = getCachedConnectedPlaylistTracks(playlist.id);
+    return { ok: cached.length > 0, tracks: cached };
+  }
+  const res = await plugin.fetchConnectedPlaylistTracks({
+    platform: playlist.source,
+    externalId: playlist.externalId,
+    pageUrl: playlist.pageUrl,
+    secretToken: playlist.secretToken,
+  });
+  const tracks = Array.isArray(res?.tracks)
+    ? res.tracks.map(normalizeConnectedTrackItem).filter((t): t is Track => Boolean(t))
+    : [];
+  if (tracks.length > 0) {
+    saveCachedConnectedPlaylistTracks(playlist.id, tracks);
+    return { ok: true, tracks };
+  }
+  const cached = getCachedConnectedPlaylistTracks(playlist.id);
+  if (cached.length > 0) {
+    return { ok: true, tracks: cached };
+  }
+  return {
+    ok: Boolean(res?.ok),
+    tracks: [],
+    error: res?.error,
+  };
+}
+
+export function useConnectedAccounts(autoSyncPlaylists = false) {
+  const [accounts, setAccounts] = useState<ConnectedAccountsMap>(() => readCachedAccounts());
+  const [playlists, setPlaylists] = useState<ConnectedPlatformPlaylist[]>(() => readCachedPlaylists());
+  const [playlistsLoading, setPlaylistsLoading] = useState(false);
+  const [syncBusyPlatform, setSyncBusyPlatform] = useState<ConnectedPlatformId | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const hasAnyConnected = accounts.youtube.signedIn || accounts.soundcloud.signedIn || accounts.spotify.signedIn;
+
+  const syncPlaylists = useCallback(async (platform: ConnectedPlatformId | "all" = "all") => {
+    if (!isConnectedAccountsNativeAvailable()) return;
+    setPlaylistsLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetchConnectedPlaylistsNative(platform);
+      setAccounts(res.accounts);
+      setPlaylists(readCachedPlaylists());
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to sync connected playlists");
+    } finally {
+      setPlaylistsLoading(false);
+    }
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    const next = await fetchConnectedAccountsStatusNative();
+    setAccounts(next);
+    const anySigned = next.youtube.signedIn || next.soundcloud.signedIn || next.spotify.signedIn;
+    if (!anySigned) {
+      setPlaylists([]);
+      writeCachedPlaylists([]);
+    } else {
+      setPlaylists(readCachedPlaylists().filter((p) => next[p.source]?.signedIn));
+    }
+    return next;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const initialTimer =
+      typeof window !== "undefined"
+        ? window.setTimeout(() => {
+            if (cancelled) return;
+            void refreshStatus().then((st) => {
+              if (!cancelled && autoSyncPlaylists && (st.youtube.signedIn || st.soundcloud.signedIn || st.spotify.signedIn)) {
+                void syncPlaylists("all");
+              }
+            });
+          }, 0)
+        : null;
+    if (typeof window === "undefined") {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const onChanged = () => {
+      void refreshStatus().then((st) => {
+        if (!cancelled && autoSyncPlaylists && (st.youtube.signedIn || st.soundcloud.signedIn || st.spotify.signedIn)) {
+          void syncPlaylists("all");
+        }
+      });
+    };
+    window.addEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onChanged);
+    return () => {
+      cancelled = true;
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
+      window.removeEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onChanged);
+    };
+  }, [autoSyncPlaylists, refreshStatus, syncPlaylists]);
+
+  const connectPlatform = useCallback(
+    async (platform: ConnectedPlatformId, lang: "fa" | "en" = "fa") => {
+      setSyncBusyPlatform(platform);
+      setErrorMsg(null);
+      try {
+        const res = await connectPlatformAccountNative(platform, lang);
+        setAccounts(res.accounts);
+        if (res.signedIn) {
+          await syncPlaylists(platform);
+        }
+        return res;
+      } finally {
+        setSyncBusyPlatform(null);
+      }
+    },
+    [syncPlaylists],
+  );
+
+  const disconnectPlatform = useCallback(async (platform: ConnectedPlatformId) => {
+    setSyncBusyPlatform(platform);
+    try {
+      const next = await disconnectPlatformAccountNative(platform);
+      setAccounts(next);
+      setPlaylists((prev) => prev.filter((p) => p.source !== platform));
+      return next;
+    } finally {
+      setSyncBusyPlatform(null);
+    }
+  }, []);
+
+  return {
+    accounts,
+    playlists,
+    playlistsLoading,
+    syncBusyPlatform,
+    errorMsg,
+    hasAnyConnected,
+    isNativeSupported: isConnectedAccountsNativeAvailable(),
+    refreshStatus,
+    syncPlaylists,
+    connectPlatform,
+    disconnectPlatform,
+  };
+}

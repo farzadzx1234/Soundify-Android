@@ -847,13 +847,23 @@ export function LiquidGlassNowPlaying() {
             { duration: 290, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
           );
           sheetWaapiRef.current = anim;
-          anim.onfinish = () => {
+          const finishClose = () => {
             if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
             isClosingRef.current = false;
             setIsLyricsFullscreen(false);
             setExpanded(false);
             setIsClosing(false);
             lastDragYRef.current = 0;
+          };
+          const fallbackTimer = window.setTimeout(() => {
+            if (isClosingRef.current) {
+              try { anim.cancel(); } catch {}
+              finishClose();
+            }
+          }, 380);
+          anim.onfinish = () => {
+            window.clearTimeout(fallbackTimer);
+            finishClose();
           };
           return;
         } catch {}

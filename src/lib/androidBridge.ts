@@ -179,9 +179,26 @@ export function subscribeToAppState(callback: (isActive: boolean) => void): () =
   return () => appStateListeners.delete(callback);
 }
 
-// Global hook for Android MainActivity to communicate backgrounding immediately
+// Global hook for Android MainActivity to communicate backgrounding & compositor recovery immediately
 if (typeof window !== "undefined") {
-  (window as unknown as { __soundifySetBackground?: (isBg: boolean) => void }).__soundifySetBackground = (isBg: boolean) => {
+  const winAny = window as unknown as {
+    __soundifySetBackground?: (isBg: boolean) => void;
+    __soundifyForceRepaint?: () => void;
+  };
+  winAny.__soundifySetBackground = (isBg: boolean) => {
     setAppForegroundState(!isBg);
+  };
+  winAny.__soundifyForceRepaint = () => {
+    setAppForegroundState(true);
+    if (typeof document === "undefined") return;
+    const rootEl = document.documentElement;
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        rootEl.style.setProperty("--sf-resume-pulse", String(Date.now()));
+        window.requestAnimationFrame(() => {
+          rootEl.style.removeProperty("--sf-resume-pulse");
+        });
+      });
+    }
   };
 }

@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.2.36";
-    private static final String APP_VERSION_HEADER = "1.2.36";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.2.37";
+    private static final String APP_VERSION_HEADER = "1.2.37";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -149,9 +149,10 @@ public class SoundifyMediaService extends Service {
         }
     }
 
-    private static final long MIN_CAR_LYRIC_INTERVAL_MS = 3800L;
+    private static final long MIN_CAR_LYRIC_INTERVAL_MS = 750L;
+    private static final long AVRCP_LYRIC_LEAD_MS = 320L;
     private static final long PLAYBACK_STATE_HEARTBEAT_MS = 5000L;
-    private static final long BLUETOOTH_STATE_CACHE_TTL_MS = 4000L;
+    private static final long BLUETOOTH_STATE_CACHE_TTL_MS = 2000L;
     private static final int MAX_CAR_LYRIC_LENGTH = 64;
     private static final int MAX_AVRCP_META_LENGTH = 96;
 
@@ -162,6 +163,8 @@ public class SoundifyMediaService extends Service {
     private volatile String nativeLyricsFetchingTrackId = "";
     private long lastCarLyricPushElapsedMs = 0L;
     private long lastBluetoothCheckElapsedMs = 0L;
+    private long lastPlaybackPosAnchorMs = 0L;
+    private long lastPlaybackAnchorElapsedMs = 0L;
     private long lastLiveSnapshotCommitElapsedMs = 0L;
 
     public static void saveClientSnapshotJson(Context ctx, String stateJson) {
@@ -633,6 +636,8 @@ public class SoundifyMediaService extends Service {
                         currentDurationSec = durSecCand;
                     }
                 }
+                lastPlaybackPosAnchorMs = posMs;
+                lastPlaybackAnchorElapsedMs = nowMs;
                 syncNativeCarLyricForPosition(posMs);
                 // Autonomous screen-off queue pre-buffer so AutoMix & Loop never stall when Chromium JS sleeps
                 double quickRemSec = currentDurationSec > 0 ? Math.max(0.0, currentDurationSec - currentPositionSec) : 999.0;
@@ -1647,6 +1652,7 @@ public class SoundifyMediaService extends Service {
         persistLiveSnapshotIfDue(true);
         instance = null;
         mainHandler.removeCallbacks(nativeProgressTicker);
+        mainHandler.removeCallbacks(carLyricSchedulerRunnable);
         mainHandler.removeCallbacks(crossfadeTicker);
         mainHandler.removeCallbacks(pendingCrossfadeWaitTicker);
         mainHandler.removeCallbacks(nativeFadeOutTicker);
@@ -2103,6 +2109,33 @@ public class SoundifyMediaService extends Service {
 
     private void initAudioManager() {
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                audioManager.registerAudioDeviceCallback(new android.media.AudioDeviceCallback() {
+                    @Override
+                    public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                        lastBluetoothCheckElapsedMs = 0L;
+                        if (isPlaying) {
+                            mainHandler.post(() -> {
+                                isBluetoothAudioOutputConnectedCached(true);
+                                long posMs = resolveEffectiveCarPositionMs();
+                                lastPlaybackPosAnchorMs = posMs;
+                                lastPlaybackAnchorElapsedMs = SystemClock.elapsedRealtime();
+                                syncNativeCarLyricForPosition(posMs);
+                                if (carLiveLyricsEnabled && nativeSyncedLyrics.isEmpty() && !currentTitle.isEmpty()) {
+                                    triggerNativeBackgroundLyricsFetch(currentTrackId, currentTitle, currentArtist, (int) Math.round(currentDurationSec));
+                                }
+                            });
+                        }
+                    }
+
+                    @Override
+                    public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                        lastBluetoothCheckElapsedMs = 0L;
+                    }
+                }, mainHandler);
+            } catch (Throwable ignored) {}
+        }
     }
 
     private boolean isScreenInteractive() {
@@ -2418,16 +2451,31 @@ public class SoundifyMediaService extends Service {
             }
         }
         if (safeId.isEmpty() || safeId.equals(this.currentTrackId)) {
-            this.nativeSyncedLyricsTrackId = safeId;
-            this.nativeSyncedLyrics = parsed;
+            boolean alreadyHasNativeForTrack =
+                !this.nativeSyncedLyrics.isEmpty() && safeId.equals(this.nativeSyncedLyricsTrackId);
+            if (!parsed.isEmpty() || !alreadyHasNativeForTrack) {
+                this.nativeSyncedLyricsTrackId = safeId;
+                this.nativeSyncedLyrics = parsed;
+            }
         }
         if (!enabled) {
+            mainHandler.removeCallbacks(carLyricSchedulerRunnable);
             this.lastCarLyricPushElapsedMs = 0L;
             setCarLyricLine("");
             return;
         }
+        if ((safeId.isEmpty() || safeId.equals(this.currentTrackId))
+            && this.nativeSyncedLyrics.isEmpty()
+            && !this.currentTitle.isEmpty()) {
+            triggerNativeBackgroundLyricsFetch(
+                !safeId.isEmpty() ? safeId : this.currentTrackId,
+                this.currentTitle,
+                this.currentArtist,
+                (int) Math.round(this.currentDurationSec)
+            );
+        }
         if (safeId.isEmpty() || safeId.equals(this.currentTrackId)) {
-            syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
+            syncNativeCarLyricForPosition(resolveEffectiveCarPositionMs());
         }
     }
 
@@ -2476,6 +2524,9 @@ public class SoundifyMediaService extends Service {
     }
 
     private boolean isBluetoothAudioOutputConnected() {
+        if (!autoStateListeners.isEmpty()) {
+            return true;
+        }
         try {
             AudioManager am = audioManager != null
                 ? audioManager
@@ -2487,6 +2538,7 @@ public class SoundifyMediaService extends Service {
                 if (
                     type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                     type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
                     (Build.VERSION.SDK_INT >= 31 && (
                         type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                         type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
@@ -2593,7 +2645,62 @@ public class SoundifyMediaService extends Service {
         return cleaned.substring(0, cut).trim() + "...";
     }
 
+    private long resolveEffectiveCarPositionMs() {
+        if (nativeAudioActive && nativePlayer != null) {
+            try {
+                long nativePos = Math.max(0L, nativePlayer.getCurrentPosition());
+                currentPositionSec = nativePos / 1000.0;
+                lastPlaybackPosAnchorMs = nativePos;
+                lastPlaybackAnchorElapsedMs = SystemClock.elapsedRealtime();
+                return nativePos;
+            } catch (Throwable ignored) {}
+        }
+        long baseMs = Math.max(0L, lastPlaybackPosAnchorMs > 0L ? lastPlaybackPosAnchorMs : Math.round(currentPositionSec * 1000.0));
+        if (isPlaying && lastPlaybackAnchorElapsedMs > 0L) {
+            long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - lastPlaybackAnchorElapsedMs);
+            double rate = currentPlaybackRate > 0.1 ? currentPlaybackRate : 1.0;
+            baseMs += Math.round(elapsed * rate);
+        }
+        if (currentDurationSec > 0.0) {
+            long maxMs = Math.round(currentDurationSec * 1000.0);
+            if (maxMs > 0L && baseMs > maxMs) {
+                baseMs = maxMs;
+            }
+        }
+        return baseMs;
+    }
+
+    private final Runnable carLyricSchedulerRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isPlaying || !carLiveLyricsEnabled) return;
+            syncNativeCarLyricForPosition(resolveEffectiveCarPositionMs());
+        }
+    };
+
+    private void scheduleNextCarLyricLocked(long posMs, List<NativeLyricLine> lines, int nextIdx) {
+        mainHandler.removeCallbacks(carLyricSchedulerRunnable);
+        if (!isPlaying || !carLiveLyricsEnabled || lines == null || nextIdx < 0 || nextIdx >= lines.size()) {
+            return;
+        }
+        long targetPosMs = lines.get(nextIdx).timeMs + this.nativeLyricsOffsetMs - AVRCP_LYRIC_LEAD_MS;
+        double rate = currentPlaybackRate > 0.1 ? currentPlaybackRate : 1.0;
+        long deltaAudioMs = Math.max(0L, targetPosMs - posMs);
+        long delayRealMs = Math.round(deltaAudioMs / rate);
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (this.lastCarLyricPushElapsedMs > 0L) {
+            long cooldownRem = (this.lastCarLyricPushElapsedMs + MIN_CAR_LYRIC_INTERVAL_MS) - nowElapsed;
+            if (cooldownRem > delayRealMs) {
+                delayRealMs = cooldownRem;
+            }
+        }
+        // Clamp wakeups (50ms min, 1200ms max) so CPU wakeups align tightly even when screen is off
+        long boundedDelay = Math.max(50L, Math.min(1200L, delayRealMs));
+        mainHandler.postDelayed(carLyricSchedulerRunnable, boundedDelay);
+    }
+
     private void syncNativeCarLyricForPosition(long posMs) {
+        mainHandler.removeCallbacks(carLyricSchedulerRunnable);
         if (!carLiveLyricsEnabled || !isBluetoothAudioOutputConnectedCached(false)) {
             if (!this.currentCarLyricLine.isEmpty()) {
                 this.lastCarLyricPushElapsedMs = 0L;
@@ -2605,12 +2712,14 @@ public class SoundifyMediaService extends Service {
         if (lines == null || lines.isEmpty() || !this.isPlaying) {
             return;
         }
-        long targetMs = posMs - this.nativeLyricsOffsetMs;
+        // Apply predictive Bluetooth AVRCP lead so head-unit text lands on the vocal beat
+        long targetMs = posMs - this.nativeLyricsOffsetMs + AVRCP_LYRIC_LEAD_MS;
         if (targetMs < lines.get(0).timeMs) {
             if (!this.currentCarLyricLine.isEmpty()) {
                 this.lastCarLyricPushElapsedMs = 0L;
                 setCarLyricLine("");
             }
+            scheduleNextCarLyricLocked(posMs, lines, 0);
             return;
         }
         int lo = 0;
@@ -2627,14 +2736,17 @@ public class SoundifyMediaService extends Service {
         }
         String sanitized = sanitizeAvrcpText(lines.get(bestIdx).text, MAX_CAR_LYRIC_LENGTH);
         if (sanitized.isEmpty() || sanitized.equals(this.currentCarLyricLine)) {
+            scheduleNextCarLyricLocked(posMs, lines, bestIdx + 1);
             return;
         }
         long nowElapsed = SystemClock.elapsedRealtime();
         if (this.lastCarLyricPushElapsedMs > 0L
             && (nowElapsed - this.lastCarLyricPushElapsedMs) < MIN_CAR_LYRIC_INTERVAL_MS) {
+            scheduleNextCarLyricLocked(posMs, lines, bestIdx);
             return;
         }
         setCarLyricLine(sanitized);
+        scheduleNextCarLyricLocked(posMs, lines, bestIdx + 1);
     }
 
     public void setCarLyricLine(final String lyricLine) {
@@ -2726,6 +2838,8 @@ public class SoundifyMediaService extends Service {
         }
         this.isPlaying = playing;
         this.currentPositionSec = Math.max(0.0, positionSec);
+        this.lastPlaybackPosAnchorMs = Math.round(this.currentPositionSec * 1000.0);
+        this.lastPlaybackAnchorElapsedMs = SystemClock.elapsedRealtime();
         if (durationSec > 0) {
             this.currentDurationSec = durationSec;
         }
@@ -2743,11 +2857,12 @@ public class SoundifyMediaService extends Service {
         if (playing) {
             acquireWakeLock();
         } else {
+            mainHandler.removeCallbacks(carLyricSchedulerRunnable);
             releaseWakeLock();
         }
 
         applyPlaybackState();
-        syncNativeCarLyricForPosition((long) (this.currentPositionSec * 1000.0));
+        syncNativeCarLyricForPosition(this.lastPlaybackPosAnchorMs);
         updateNotification();
         notifyAutoStateListeners();
     }

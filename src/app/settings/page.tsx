@@ -19,7 +19,9 @@ import {
   PaintBrushIcon,
   PencilSimpleIcon,
   SignOutIcon,
+  SoundcloudLogoIcon,
   SparkleIcon,
+  SpotifyLogoIcon,
   TrashIcon,
   TrophyIcon,
   UserCircleIcon,
@@ -59,6 +61,7 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { clearYouTubeSignIn, getYouTubeAuthStatus, openYouTubeSignIn } from "@/lib/youtubeDirect";
+import { notifyConnectedAccountsChanged, useConnectedAccounts } from "@/lib/connectedAccounts";
 import { setMotionArtworkEnabled, useMotionArtworkEnabled } from "@/lib/motionArtwork";
 import { LiquidGlassSettingsCard } from "@/liquidglass/LiquidGlassSettingsCard";
 
@@ -139,6 +142,12 @@ export default function SettingsPage() {
   const [ytSignedIn, setYtSignedIn] = useState(false);
   const [ytBotBlocked, setYtBotBlocked] = useState(false);
   const [ytAuthBusy, setYtAuthBusy] = useState(false);
+  const {
+    accounts: connectedAccounts,
+    syncBusyPlatform,
+    connectPlatform,
+    disconnectPlatform,
+  } = useConnectedAccounts(false);
 
   useEffect(() => {
     if (!isAndroidMounted) return;
@@ -151,7 +160,7 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
-  }, [isAndroidMounted]);
+  }, [isAndroidMounted, connectedAccounts.youtube.signedIn]);
 
   const handleYouTubeSignInToggle = async () => {
     if (ytAuthBusy) return;
@@ -161,10 +170,12 @@ export default function SettingsPage() {
       if (ytSignedIn) {
         await clearYouTubeSignIn();
         setYtSignedIn(false);
+        notifyConnectedAccountsChanged();
       } else {
         const res = await openYouTubeSignIn();
         setYtSignedIn(res.signedIn);
         if (res.signedIn) setYtBotBlocked(false);
+        notifyConnectedAccountsChanged();
       }
     } finally {
       setYtAuthBusy(false);
@@ -440,6 +451,12 @@ export default function SettingsPage() {
     "پخش",
     "خودرو",
     "car",
+    "youtube",
+    "soundcloud",
+    "spotify",
+    "یوتیوب",
+    "ساندکلود",
+    "اسپاتیفای",
   );
   const showStorage = matchesSettingsSearch(
     t("storageMeter"),
@@ -974,6 +991,99 @@ export default function SettingsPage() {
                       : "Sign in"}
               </Button>
             </div>
+          )}
+          {isAndroidMounted && (
+            <>
+              <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-orange-500 text-white shadow-sm shrink-0">
+                    <SoundcloudLogoIcon size={17} weight="fill" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block font-semibold text-sm text-[var(--sf-text)] truncate">
+                      {lang === "fa" ? "اتصال حساب ساندکلود" : "SoundCloud Account"}
+                    </span>
+                    <span className="block text-xs text-[var(--sf-muted)] truncate">
+                      {connectedAccounts.soundcloud.signedIn
+                        ? lang === "fa"
+                          ? `متصل ✓ ${connectedAccounts.soundcloud.displayName || ""} — همگام‌سازی پلی‌لیست‌ها در کتابخانه`
+                          : `Connected ✓ ${connectedAccounts.soundcloud.displayName || ""}`
+                        : lang === "fa"
+                          ? "برای دریافت پلی‌لیست‌ها و لایک‌های ساندکلود متصل شوید"
+                          : "Connect to sync your SoundCloud playlists"}
+                    </span>
+                  </div>
+                </div>
+                <Button
+                  variant={connectedAccounts.soundcloud.signedIn ? "glass" : "filled"}
+                  className="px-3.5 py-1.5 text-xs shrink-0"
+                  disabled={syncBusyPlatform === "soundcloud"}
+                  onClick={() => {
+                    void triggerHapticFeedback("selection");
+                    if (connectedAccounts.soundcloud.signedIn) {
+                      void disconnectPlatform("soundcloud");
+                    } else {
+                      void connectPlatform("soundcloud", lang);
+                    }
+                  }}
+                >
+                  {syncBusyPlatform === "soundcloud"
+                    ? "..."
+                    : connectedAccounts.soundcloud.signedIn
+                      ? lang === "fa"
+                        ? "خروج"
+                        : "Sign out"
+                      : lang === "fa"
+                        ? "اتصال"
+                        : "Sign in"}
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-500 text-white shadow-sm shrink-0">
+                    <SpotifyLogoIcon size={17} weight="fill" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <span className="block font-semibold text-sm text-[var(--sf-text)] truncate">
+                      {lang === "fa" ? "اتصال حساب اسپاتیفای" : "Spotify Account"}
+                    </span>
+                    <span className="block text-xs text-[var(--sf-muted)] truncate">
+                      {connectedAccounts.spotify.signedIn
+                        ? lang === "fa"
+                          ? `متصل ✓ ${connectedAccounts.spotify.displayName || ""} — همگام‌سازی پلی‌لیست‌ها در کتابخانه`
+                          : `Connected ✓ ${connectedAccounts.spotify.displayName || ""}`
+                        : lang === "fa"
+                          ? "برای دریافت پلی‌لیست‌ها و Liked Songs اسپاتیفای متصل شوید"
+                          : "Connect to sync your Spotify playlists"}
+                    </span>
+                  </div>
+                </div>
+                <Button
+                  variant={connectedAccounts.spotify.signedIn ? "glass" : "filled"}
+                  className="px-3.5 py-1.5 text-xs shrink-0"
+                  disabled={syncBusyPlatform === "spotify"}
+                  onClick={() => {
+                    void triggerHapticFeedback("selection");
+                    if (connectedAccounts.spotify.signedIn) {
+                      void disconnectPlatform("spotify");
+                    } else {
+                      void connectPlatform("spotify", lang);
+                    }
+                  }}
+                >
+                  {syncBusyPlatform === "spotify"
+                    ? "..."
+                    : connectedAccounts.spotify.signedIn
+                      ? lang === "fa"
+                        ? "خروج"
+                        : "Sign out"
+                      : lang === "fa"
+                        ? "اتصال"
+                        : "Sign in"}
+                </Button>
+              </div>
+            </>
           )}
           <button
             type="button"

@@ -1,0 +1,1900 @@
+package com.soundify.app.media;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Native On-Device Connected Accounts & Cloud Playlist Bridge for YouTube / YouTube Music,
+ * SoundCloud, and Spotify. Runs 100% locally on the user's phone via official session cookies/tokens.
+ */
+@CapacitorPlugin(name = "ConnectedAccounts")
+public class ConnectedAccountsPlugin extends Plugin {
+
+    private static final String PREFS_NAME = "soundify_connected_accounts_v1";
+    private static final String CHROME_MOBILE_UA =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    private static final String WEB_DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
+
+    private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{11}$");
+    private static final Pattern DURATION_COLON_PATTERN = Pattern.compile("(\\d+):(\\d{2})(?::(\\d{2}))?");
+    private static final Pattern SP_SESSION_JSON_PATTERN =
+        Pattern.compile("<script[^>]*id=[\"']session[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SP_EMBED_NEXT_DATA_PATTERN =
+        Pattern.compile("<script[^>]*id=[\"']__NEXT_DATA__[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE);
+
+    private static final Set<String> ALLOWED_API_HOSTS = Set.of(
+        "music.youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "api-v2.soundcloud.com",
+        "soundcloud.com",
+        "api.spotify.com",
+        "api-partner.spotify.com",
+        "open.spotify.com"
+    );
+
+    private static final long SPOTIFY_TOKEN_TTL_MS = 40 * 60 * 1000L;
+
+    private static String urlEncode(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        try {
+            return URLEncoder.encode(raw, "UTF-8");
+        } catch (Throwable ignored) {
+            return raw;
+        }
+    }
+
+    private static String sanitizeHttpsUrl(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("//")) {
+            trimmed = "https:" + trimmed;
+        }
+        if (trimmed.startsWith("http://")) {
+            trimmed = "https://" + trimmed.substring(7);
+        }
+        if (!trimmed.startsWith("https://")) return "";
+        if (trimmed.contains("no_thumbnail.jpg")) return "";
+        return trimmed;
+    }
+
+    private SharedPreferences getPrefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private static String extractCookieValue(String cookieHeader, String key) {
+        if (cookieHeader == null || cookieHeader.isEmpty() || key == null) return "";
+        String target = key + "=";
+        for (String part : cookieHeader.split(";")) {
+            String t = part.trim();
+            if (t.startsWith(target)) {
+                String v = t.substring(target.length()).trim();
+                if (!v.isEmpty() && !"null".equalsIgnoreCase(v) && !"undefined".equalsIgnoreCase(v)) {
+                    return v;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String getCookieSafely(String url) {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            return cm != null ? (cm.getCookie(url) != null ? cm.getCookie(url) : "") : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private String getSoundCloudOAuthToken(Context ctx) {
+        for (String dom : new String[]{"https://soundcloud.com", "https://api-v2.soundcloud.com"}) {
+            String val = extractCookieValue(getCookieSafely(dom), "oauth_token");
+            if (!val.isEmpty()) {
+                getPrefs(ctx).edit().putString("sc_oauth_token", val).apply();
+                return val;
+            }
+        }
+        return getPrefs(ctx).getString("sc_oauth_token", "");
+    }
+
+    private String getSpotifySpDc(Context ctx) {
+        for (String dom : new String[]{"https://open.spotify.com", "https://accounts.spotify.com"}) {
+            String val = extractCookieValue(getCookieSafely(dom), "sp_dc");
+            if (!val.isEmpty()) {
+                getPrefs(ctx).edit().putString("sp_dc", val).apply();
+                return val;
+            }
+        }
+        return getPrefs(ctx).getString("sp_dc", "");
+    }
+
+    private boolean isPlatformSignedIn(Context ctx, String platform) {
+        if ("youtube".equals(platform)) {
+            return YouTubeDirectPlugin.hasSignedInYouTubeCookiePublic();
+        }
+        if ("soundcloud".equals(platform)) {
+            return !getSoundCloudOAuthToken(ctx).isEmpty();
+        }
+        if ("spotify".equals(platform)) {
+            String cachedBearer = getPrefs(ctx).getString("sp_bearer", "");
+            return !getSpotifySpDc(ctx).isEmpty() || !cachedBearer.isEmpty();
+        }
+        return false;
+    }
+
+    private JSObject buildPlatformStatusObject(Context ctx, String platform) {
+        SharedPreferences prefs = getPrefs(ctx);
+        boolean signedIn = isPlatformSignedIn(ctx, platform);
+        JSObject obj = new JSObject();
+        obj.put("platform", platform);
+        obj.put("signedIn", signedIn);
+        if (signedIn) {
+            obj.put("displayName", prefs.getString(platform + "_display_name", ""));
+            obj.put("handle", prefs.getString(platform + "_handle", ""));
+            obj.put("avatarUrl", prefs.getString(platform + "_avatar_url", ""));
+        } else {
+            obj.put("displayName", "");
+            obj.put("handle", "");
+            obj.put("avatarUrl", "");
+        }
+        return obj;
+    }
+
+    private JSObject buildAllStatuses(Context ctx) {
+        JSObject accounts = new JSObject();
+        accounts.put("youtube", buildPlatformStatusObject(ctx, "youtube"));
+        accounts.put("soundcloud", buildPlatformStatusObject(ctx, "soundcloud"));
+        accounts.put("spotify", buildPlatformStatusObject(ctx, "spotify"));
+        return accounts;
+    }
+
+    private void savePlatformProfile(Context ctx, String platform, String displayName, String handle, String avatarUrl) {
+        getPrefs(ctx).edit()
+            .putString(platform + "_display_name", displayName != null ? displayName.trim() : "")
+            .putString(platform + "_handle", handle != null ? handle.trim() : "")
+            .putString(platform + "_avatar_url", sanitizeHttpsUrl(avatarUrl))
+            .apply();
+    }
+
+    private void clearPlatformSession(Context ctx, String platform) {
+        SharedPreferences.Editor ed = getPrefs(ctx).edit()
+            .remove(platform + "_display_name")
+            .remove(platform + "_handle")
+            .remove(platform + "_avatar_url");
+
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if ("youtube".equals(platform)) {
+                YouTubeDirectPlugin.clearYouTubeSignInStatic();
+            } else if ("soundcloud".equals(platform)) {
+                ed.remove("sc_oauth_token");
+                if (cm != null) {
+                    String[] scDomains = new String[]{"https://soundcloud.com", "https://.soundcloud.com", "https://m.soundcloud.com"};
+                    String[] scCookies = new String[]{"oauth_token", "sc_anonymous_id", "_soundcloud_session"};
+                    for (String d : scDomains) {
+                        for (String c : scCookies) {
+                            cm.setCookie(d, c + "=; Max-Age=0; Path=/; Secure");
+                        }
+                    }
+                    cm.flush();
+                }
+            } else if ("spotify".equals(platform)) {
+                ed.remove("sp_dc").remove("sp_bearer").remove("sp_client_token").remove("sp_bearer_at");
+                if (cm != null) {
+                    String[] spDomains = new String[]{"https://open.spotify.com", "https://accounts.spotify.com", "https://.spotify.com"};
+                    String[] spCookies = new String[]{"sp_dc", "sp_key", "sp_t", "__Host-sp_csrf_sid"};
+                    for (String d : spDomains) {
+                        for (String c : spCookies) {
+                            cm.setCookie(d, c + "=; Max-Age=0; Path=/; Secure");
+                        }
+                    }
+                    cm.flush();
+                }
+            }
+        } catch (Throwable ignored) {}
+        ed.apply();
+    }
+
+    private static String httpRequest(
+        String method,
+        String urlStr,
+        Map<String, String> headers,
+        String bodyStr,
+        int connectTimeoutMs,
+        int readTimeoutMs
+    ) throws Exception {
+        URL parsed = new URL(urlStr);
+        String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
+        if (!"https".equalsIgnoreCase(parsed.getProtocol()) || !ALLOWED_API_HOSTS.contains(host)) {
+            throw new SecurityException("Disallowed target host: " + host);
+        }
+        HttpURLConnection conn = (HttpURLConnection) parsed.openConnection();
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(connectTimeoutMs);
+        conn.setReadTimeout(readTimeoutMs);
+        conn.setInstanceFollowRedirects(true);
+        if (headers != null) {
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                conn.setRequestProperty(e.getKey(), e.getValue());
+            }
+        }
+        if (bodyStr != null) {
+            conn.setDoOutput(true);
+            byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+        }
+        int code = conn.getResponseCode();
+        InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (stream != null) {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+            }
+        }
+        conn.disconnect();
+        if (code < 200 || code >= 300) {
+            throw new RuntimeException("HTTP_" + code + ": " + sb.toString());
+        }
+        return sb.toString();
+    }
+
+    @PluginMethod
+    public void getConnectedAccountsStatus(PluginCall call) {
+        Context ctx = getContext().getApplicationContext();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("accounts", buildAllStatuses(ctx));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void disconnectAccount(PluginCall call) {
+        String platform = call.getString("platform", "").trim().toLowerCase(Locale.ROOT);
+        if (!"youtube".equals(platform) && !"soundcloud".equals(platform) && !"spotify".equals(platform)) {
+            call.reject("Unsupported platform");
+            return;
+        }
+        Context ctx = getContext().getApplicationContext();
+        clearPlatformSession(ctx, platform);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("platform", platform);
+        ret.put("accounts", buildAllStatuses(ctx));
+        call.resolve(ret);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @PluginMethod
+    public void connectAccount(final PluginCall call) {
+        final String platform = call.getString("platform", "").trim().toLowerCase(Locale.ROOT);
+        final String lang = call.getString("lang", "fa").trim().toLowerCase(Locale.ROOT);
+        if (!"youtube".equals(platform) && !"soundcloud".equals(platform) && !"spotify".equals(platform)) {
+            call.reject("Unsupported platform");
+            return;
+        }
+
+        final Activity act = getActivity();
+        if (act == null || act.isFinishing()) {
+            call.reject("Activity unavailable");
+            return;
+        }
+
+        act.runOnUiThread(() -> {
+            final AtomicBoolean resolvedOnce = new AtomicBoolean(false);
+            final AtomicReference<String> capturedBearer = new AtomicReference<>("");
+            final AtomicReference<String> capturedClientToken = new AtomicReference<>("");
+            final Context appCtx = act.getApplicationContext();
+
+            try {
+                final Dialog dialog = new Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+                LinearLayout root = new LinearLayout(act);
+                root.setOrientation(LinearLayout.VERTICAL);
+                root.setBackgroundColor(Color.parseColor("#0B0C10"));
+
+                LinearLayout header = new LinearLayout(act);
+                header.setOrientation(LinearLayout.HORIZONTAL);
+                header.setGravity(Gravity.CENTER_VERTICAL);
+                float density = act.getResources().getDisplayMetrics().density;
+                int padH = Math.round(16 * density);
+                int padV = Math.round(12 * density);
+                header.setPadding(padH, padV + Math.round(6 * density), padH, padV);
+                header.setBackgroundColor(Color.parseColor("#14161F"));
+
+                String titleText;
+                int accentColor;
+                String startUrl;
+                if ("youtube".equals(platform)) {
+                    titleText = "fa".equals(lang) ? "اتصال حساب یوتیوب" : "Connect YouTube";
+                    accentColor = Color.parseColor("#FF0033");
+                    startUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
+                } else if ("soundcloud".equals(platform)) {
+                    titleText = "fa".equals(lang) ? "اتصال حساب ساندکلود" : "Connect SoundCloud";
+                    accentColor = Color.parseColor("#FF5500");
+                    startUrl = "https://soundcloud.com/signin";
+                } else {
+                    titleText = "fa".equals(lang) ? "اتصال حساب اسپاتیفای" : "Connect Spotify";
+                    accentColor = Color.parseColor("#1DB954");
+                    startUrl = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+                }
+
+                View dot = new View(act);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(accentColor);
+                dot.setBackground(dotBg);
+                LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(Math.round(10 * density), Math.round(10 * density));
+                dotLp.setMarginEnd(Math.round(10 * density));
+                header.addView(dot, dotLp);
+
+                LinearLayout titleCol = new LinearLayout(act);
+                titleCol.setOrientation(LinearLayout.VERTICAL);
+                TextView titleView = new TextView(act);
+                titleView.setText(titleText);
+                titleView.setTextColor(Color.WHITE);
+                titleView.setTextSize(15f);
+                titleView.setTypeface(null, android.graphics.Typeface.BOLD);
+                TextView subView = new TextView(act);
+                subView.setText("fa".equals(lang) ? "ورود امن مستقیم در گوشی شما" : "Secure on-device session");
+                subView.setTextColor(Color.parseColor("#9CA3AF"));
+                subView.setTextSize(11.5f);
+                titleCol.addView(titleView);
+                titleCol.addView(subView);
+                header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button closeBtn = new Button(act);
+                closeBtn.setText("fa".equals(lang) ? "بستن" : "Close");
+                closeBtn.setTextColor(Color.WHITE);
+                closeBtn.setTextSize(12.5f);
+                closeBtn.setAllCaps(false);
+                GradientDrawable closeBg = new GradientDrawable();
+                closeBg.setCornerRadius(999f);
+                closeBg.setColor(Color.parseColor("#262936"));
+                closeBtn.setBackground(closeBg);
+                closeBtn.setPadding(Math.round(16 * density), Math.round(6 * density), Math.round(16 * density), Math.round(6 * density));
+                closeBtn.setMinimumHeight(Math.round(36 * density));
+                closeBtn.setOnClickListener(v -> dialog.dismiss());
+                header.addView(closeBtn);
+
+                final WebView wv = new WebView(act);
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.setAcceptThirdPartyCookies(wv, true);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(true);
+                ws.setUserAgentString(CHROME_MOBILE_UA);
+
+                Runnable finalizeSuccess = () -> {
+                    if (!resolvedOnce.compareAndSet(false, true)) return;
+                    try {
+                        CookieManager.getInstance().flush();
+                    } catch (Throwable ignored) {}
+                    if ("spotify".equals(platform) && !capturedBearer.get().isEmpty()) {
+                        getPrefs(appCtx).edit()
+                            .putString("sp_bearer", capturedBearer.get())
+                            .putString("sp_client_token", capturedClientToken.get())
+                            .putLong("sp_bearer_at", System.currentTimeMillis())
+                            .apply();
+                    }
+                    IO_EXECUTOR.execute(() -> {
+                        try {
+                            if ("youtube".equals(platform)) refreshYouTubeProfile(appCtx);
+                            else if ("soundcloud".equals(platform)) refreshSoundCloudProfile(appCtx);
+                            else if ("spotify".equals(platform)) refreshSpotifyProfile(appCtx);
+                        } catch (Throwable ignored) {}
+                        JSObject ret = new JSObject();
+                        ret.put("ok", true);
+                        ret.put("platform", platform);
+                        ret.put("signedIn", isPlatformSignedIn(appCtx, platform));
+                        ret.put("accounts", buildAllStatuses(appCtx));
+                        MAIN_HANDLER.post(() -> {
+                            call.resolve(ret);
+                            try {
+                                dialog.dismiss();
+                            } catch (Throwable ignored) {}
+                        });
+                    });
+                };
+
+                wv.setWebViewClient(new WebViewClient() {
+                    private void checkSession(String currentUrl) {
+                        if (resolvedOnce.get()) return;
+                        if ("youtube".equals(platform)) {
+                            if (YouTubeDirectPlugin.hasSignedInYouTubeCookiePublic()) {
+                                finalizeSuccess.run();
+                            }
+                        } else if ("soundcloud".equals(platform)) {
+                            String tok = getSoundCloudOAuthToken(appCtx);
+                            if (!tok.isEmpty() && currentUrl != null && !currentUrl.contains("/signin")) {
+                                finalizeSuccess.run();
+                            }
+                        } else if ("spotify".equals(platform)) {
+                            String spDc = getSpotifySpDc(appCtx);
+                            String bearer = capturedBearer.get();
+                            if (!spDc.isEmpty() && (!bearer.isEmpty() || (currentUrl != null && currentUrl.startsWith("https://open.spotify.com/")))) {
+                                if (!bearer.isEmpty()) {
+                                    finalizeSuccess.run();
+                                } else {
+                                    MAIN_HANDLER.postDelayed(() -> {
+                                        if (!resolvedOnce.get() && !getSpotifySpDc(appCtx).isEmpty()) {
+                                            finalizeSuccess.run();
+                                        }
+                                    }, 1600L);
+                                }
+                            }
+                        }
+                    }
+
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        if ("spotify".equals(platform) && request != null && request.getUrl() != null) {
+                            String host = request.getUrl().getHost();
+                            if (host != null && (host.equals("api.spotify.com") || host.equals("api-partner.spotify.com"))) {
+                                Map<String, String> reqHeaders = request.getRequestHeaders();
+                                if (reqHeaders != null) {
+                                    for (Map.Entry<String, String> e : reqHeaders.entrySet()) {
+                                        if ("authorization".equalsIgnoreCase(e.getKey()) && e.getValue() != null && e.getValue().startsWith("Bearer ")) {
+                                            capturedBearer.set(e.getValue().substring(7).trim());
+                                        } else if ("client-token".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
+                                            capturedClientToken.set(e.getValue().trim());
+                                        }
+                                    }
+                                    if (!capturedBearer.get().isEmpty() && !getSpotifySpDc(appCtx).isEmpty()) {
+                                        MAIN_HANDLER.post(finalizeSuccess);
+                                    }
+                                }
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                        checkSession(request != null && request.getUrl() != null ? request.getUrl().toString() : "");
+                        return false;
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if ("soundcloud".equals(platform) && getSoundCloudOAuthToken(appCtx).isEmpty()) {
+                            // Capture session cookie string on SoundCloud domain if set asynchronously via JS
+                            checkSession(url);
+                        } else {
+                            checkSession(url);
+                        }
+                    }
+
+                    @Override
+                    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        return true;
+                    }
+                });
+
+                dialog.setOnKeyListener((d, keyCode, event) -> {
+                    if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP && wv.canGoBack()) {
+                        wv.goBack();
+                        return true;
+                    }
+                    return false;
+                });
+
+                root.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                root.addView(wv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                dialog.setContentView(root);
+                dialog.setOnDismissListener(d -> {
+                    try {
+                        wv.onPause();
+                        wv.stopLoading();
+                        wv.loadUrl("about:blank");
+                        wv.destroy();
+                    } catch (Throwable ignored) {}
+                    if (resolvedOnce.compareAndSet(false, true)) {
+                        try {
+                            CookieManager.getInstance().flush();
+                        } catch (Throwable ignored) {}
+                        if ("spotify".equals(platform) && !capturedBearer.get().isEmpty()) {
+                            getPrefs(appCtx).edit()
+                                .putString("sp_bearer", capturedBearer.get())
+                                .putString("sp_client_token", capturedClientToken.get())
+                                .putLong("sp_bearer_at", System.currentTimeMillis())
+                                .apply();
+                        }
+                        IO_EXECUTOR.execute(() -> {
+                            boolean signed = isPlatformSignedIn(appCtx, platform);
+                            if (signed) {
+                                try {
+                                    if ("youtube".equals(platform)) refreshYouTubeProfile(appCtx);
+                                    else if ("soundcloud".equals(platform)) refreshSoundCloudProfile(appCtx);
+                                    else if ("spotify".equals(platform)) refreshSpotifyProfile(appCtx);
+                                } catch (Throwable ignored) {}
+                            }
+                            JSObject ret = new JSObject();
+                            ret.put("ok", true);
+                            ret.put("platform", platform);
+                            ret.put("signedIn", signed);
+                            ret.put("accounts", buildAllStatuses(appCtx));
+                            MAIN_HANDLER.post(() -> call.resolve(ret));
+                        });
+                    }
+                });
+                dialog.show();
+                wv.loadUrl(startUrl);
+            } catch (Throwable ex) {
+                if (resolvedOnce.compareAndSet(false, true)) {
+                    call.reject("Unable to open sign-in: " + ex.getMessage());
+                }
+            }
+        });
+    }
+
+    // =========================================================================
+    // PROFILE FETCHERS
+    // =========================================================================
+
+    private Map<String, String> buildYouTubeRemixHeaders(String apiHost) {
+        Map<String, String> headers = new HashMap<>();
+        String origin = (apiHost != null && apiHost.contains("music.youtube.com"))
+            ? "https://music.youtube.com"
+            : "https://www.youtube.com";
+        headers.put("User-Agent", WEB_DESKTOP_UA);
+        headers.put("Content-Type", "application/json");
+        headers.put("Accept", "application/json");
+        headers.put("Origin", origin);
+        headers.put("Referer", origin + "/");
+        headers.put("X-Goog-AuthUser", "0");
+        headers.put("X-Youtube-Client-Name", "67");
+        headers.put("X-Youtube-Client-Version", "1.20250101.01.00");
+        YouTubeDirectPlugin.attachYouTubeCookieAuthPublic(headers, apiHost);
+        return headers;
+    }
+
+    private String postYouTubeInnerTube(String apiUrl, String clientName, String clientVersion, JSONObject extraBody) throws Exception {
+        Map<String, String> headers = buildYouTubeRemixHeaders(apiUrl);
+        if ("WEB".equals(clientName)) {
+            headers.put("X-Youtube-Client-Name", "1");
+            headers.put("X-Youtube-Client-Version", clientVersion);
+        }
+        JSONObject client = new JSONObject();
+        client.put("clientName", clientName);
+        client.put("clientVersion", clientVersion);
+        client.put("hl", "en");
+        client.put("gl", "US");
+        JSONObject context = new JSONObject();
+        context.put("client", client);
+        JSONObject body = extraBody != null ? new JSONObject(extraBody.toString()) : new JSONObject();
+        body.put("context", context);
+        return httpRequest("POST", apiUrl, headers, body.toString(), 6000, 9500);
+    }
+
+    private void refreshYouTubeProfile(Context ctx) {
+        if (!YouTubeDirectPlugin.hasSignedInYouTubeCookiePublic()) return;
+        try {
+            String raw = postYouTubeInnerTube(
+                "https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false",
+                "WEB_REMIX",
+                "1.20250101.01.00",
+                null
+            );
+            JSONObject root = new JSONObject(raw);
+            JSONObject header = findFirstObjectByKey(root, "activeAccountHeaderRenderer", 0);
+            if (header != null) {
+                String name = readRunsText(header.optJSONObject("accountName"));
+                String handle = readRunsText(header.optJSONObject("channelHandle"));
+                String avatar = extractBestThumbnail(header.optJSONObject("accountPhoto"));
+                if (!name.isEmpty()) {
+                    savePlatformProfile(ctx, "youtube", name, handle, avatar);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void refreshSoundCloudProfile(Context ctx) {
+        String token = getSoundCloudOAuthToken(ctx);
+        if (token.isEmpty()) return;
+        String cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                Map<String, String> headers = new HashMap<>();
+                headers.put("User-Agent", WEB_DESKTOP_UA);
+                headers.put("Authorization", "OAuth " + token);
+                headers.put("Accept", "application/json");
+                String raw = httpRequest(
+                    "GET",
+                    "https://api-v2.soundcloud.com/me?client_id=" + URLEncoder.encode(cid, "UTF-8"),
+                    headers,
+                    null,
+                    5500,
+                    8000
+                );
+                JSONObject me = new JSONObject(raw);
+                String name = me.optString("full_name", "").trim();
+                if (name.isEmpty()) name = me.optString("username", "").trim();
+                String permalink = me.optString("permalink", "").trim();
+                String avatar = me.optString("avatar_url", "").trim().replace("-large.", "-t300x300.");
+                if (me.optLong("id", 0L) > 0L) {
+                    getPrefs(ctx).edit().putLong("sc_user_id", me.optLong("id", 0L)).apply();
+                }
+                if (!name.isEmpty()) {
+                    savePlatformProfile(ctx, "soundcloud", name, permalink.isEmpty() ? "" : "@" + permalink, avatar);
+                }
+                return;
+            } catch (Exception err) {
+                if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                    cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, true);
+                    continue;
+                }
+                return;
+            }
+        }
+    }
+
+    private void refreshSpotifyProfile(Context ctx) {
+        String bearer = ensureSpotifyBearerToken(ctx, false);
+        if (bearer.isEmpty()) return;
+        try {
+            Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
+            String raw = httpRequest("GET", "https://api.spotify.com/v1/me", headers, null, 5500, 8000);
+            JSONObject me = new JSONObject(raw);
+            String name = me.optString("display_name", "").trim();
+            if (name.isEmpty()) name = me.optString("id", "").trim();
+            String handle = me.optString("id", "").trim();
+            String avatar = "";
+            JSONArray imgs = me.optJSONArray("images");
+            if (imgs != null && imgs.length() > 0 && imgs.optJSONObject(0) != null) {
+                avatar = imgs.optJSONObject(0).optString("url", "");
+            }
+            if (!name.isEmpty()) {
+                savePlatformProfile(ctx, "spotify", name, handle.isEmpty() ? "" : "@" + handle, avatar);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    // =========================================================================
+    // SPOTIFY TOKEN REFRESH VIA SIGNED-IN SP_DC SESSION
+    // =========================================================================
+
+    private Map<String, String> buildSpotifyHeaders(Context ctx, String bearer) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", CHROME_MOBILE_UA);
+        headers.put("Authorization", "Bearer " + bearer);
+        headers.put("Accept", "application/json");
+        headers.put("Origin", "https://open.spotify.com");
+        headers.put("Referer", "https://open.spotify.com/");
+        String ct = getPrefs(ctx).getString("sp_client_token", "");
+        if (!ct.isEmpty()) {
+            headers.put("client-token", ct);
+        }
+        return headers;
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private synchronized String ensureSpotifyBearerToken(Context ctx, boolean forceRefresh) {
+        SharedPreferences prefs = getPrefs(ctx);
+        String cached = prefs.getString("sp_bearer", "");
+        long fetchedAt = prefs.getLong("sp_bearer_at", 0L);
+        if (!forceRefresh && !cached.isEmpty() && (System.currentTimeMillis() - fetchedAt) < SPOTIFY_TOKEN_TTL_MS) {
+            return cached;
+        }
+        String spDc = getSpotifySpDc(ctx);
+        if (spDc.isEmpty()) {
+            return cached;
+        }
+
+        // Fast-path: extract inline session JSON from open.spotify.com HTML using sp_dc cookie
+        try {
+            Map<String, String> h = new HashMap<>();
+            h.put("User-Agent", WEB_DESKTOP_UA);
+            String fullCookie = getCookieSafely("https://open.spotify.com");
+            if (fullCookie.isEmpty() || !fullCookie.contains("sp_dc=")) {
+                fullCookie = "sp_dc=" + spDc;
+            }
+            h.put("Cookie", fullCookie);
+            String html = httpRequest("GET", "https://open.spotify.com/", h, null, 5000, 7500);
+            Matcher m = SP_SESSION_JSON_PATTERN.matcher(html);
+            if (m.find()) {
+                JSONObject sess = new JSONObject(m.group(1));
+                String token = sess.optString("accessToken", "").trim();
+                boolean anon = sess.optBoolean("isAnonymous", true);
+                if (!token.isEmpty() && !anon) {
+                    prefs.edit().putString("sp_bearer", token).putLong("sp_bearer_at", System.currentTimeMillis()).apply();
+                    return token;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // Fallback: load open.spotify.com in a transient headless WebView to capture live Bearer + client-token
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<String> webBearer = new AtomicReference<>("");
+        final AtomicReference<String> webClientToken = new AtomicReference<>("");
+        final AtomicReference<WebView> wvHolder = new AtomicReference<>();
+
+        MAIN_HANDLER.post(() -> {
+            try {
+                WebView wv = new WebView(ctx);
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.setAcceptThirdPartyCookies(wv, true);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(true);
+                ws.setUserAgentString(CHROME_MOBILE_UA);
+                wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        if (request != null && request.getUrl() != null) {
+                            String host = request.getUrl().getHost();
+                            if (host != null && (host.equals("api.spotify.com") || host.equals("api-partner.spotify.com"))) {
+                                Map<String, String> rh = request.getRequestHeaders();
+                                if (rh != null) {
+                                    for (Map.Entry<String, String> e : rh.entrySet()) {
+                                        if ("authorization".equalsIgnoreCase(e.getKey()) && e.getValue() != null && e.getValue().startsWith("Bearer ")) {
+                                            webBearer.set(e.getValue().substring(7).trim());
+                                        } else if ("client-token".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
+                                            webClientToken.set(e.getValue().trim());
+                                        }
+                                    }
+                                    if (!webBearer.get().isEmpty()) {
+                                        latch.countDown();
+                                    }
+                                }
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+
+                    @Override
+                    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        latch.countDown();
+                        return true;
+                    }
+                });
+                wvHolder.set(wv);
+                wv.loadUrl("https://open.spotify.com/");
+            } catch (Throwable ignored) {
+                latch.countDown();
+            }
+        });
+
+        try {
+            latch.await(6500L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } finally {
+            MAIN_HANDLER.post(() -> {
+                WebView wv = wvHolder.getAndSet(null);
+                if (wv != null) {
+                    try {
+                        wv.onPause();
+                        wv.stopLoading();
+                        wv.loadUrl("about:blank");
+                        wv.destroy();
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
+
+        if (!webBearer.get().isEmpty()) {
+            prefs.edit()
+                .putString("sp_bearer", webBearer.get())
+                .putString("sp_client_token", webClientToken.get())
+                .putLong("sp_bearer_at", System.currentTimeMillis())
+                .apply();
+            return webBearer.get();
+        }
+        return cached;
+    }
+
+    // =========================================================================
+    // PLAYLIST COLLECTION FETCHERS
+    // =========================================================================
+
+    @PluginMethod
+    public void fetchConnectedPlaylists(PluginCall call) {
+        final String filterPlatform = call.getString("platform", "all").trim().toLowerCase(Locale.ROOT);
+        final Context ctx = getContext().getApplicationContext();
+
+        IO_EXECUTOR.execute(() -> {
+            List<Future<List<JSObject>>> futures = new ArrayList<>();
+            boolean wantYt = ("all".equals(filterPlatform) || "youtube".equals(filterPlatform)) && isPlatformSignedIn(ctx, "youtube");
+            boolean wantSc = ("all".equals(filterPlatform) || "soundcloud".equals(filterPlatform)) && isPlatformSignedIn(ctx, "soundcloud");
+            boolean wantSp = ("all".equals(filterPlatform) || "spotify".equals(filterPlatform)) && isPlatformSignedIn(ctx, "spotify");
+
+            if (wantYt) futures.add(IO_EXECUTOR.submit(() -> loadYouTubePlaylists(ctx)));
+            if (wantSc) futures.add(IO_EXECUTOR.submit(() -> loadSoundCloudPlaylists(ctx)));
+            if (wantSp) futures.add(IO_EXECUTOR.submit(() -> loadSpotifyPlaylists(ctx)));
+
+            JSArray playlistsArr = new JSArray();
+            for (Future<List<JSObject>> f : futures) {
+                try {
+                    List<JSObject> items = f.get(14, TimeUnit.SECONDS);
+                    if (items != null) {
+                        for (JSObject item : items) {
+                            playlistsArr.put(item);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("playlists", playlistsArr);
+            ret.put("accounts", buildAllStatuses(ctx));
+            call.resolve(ret);
+        });
+    }
+
+    private List<JSObject> loadYouTubePlaylists(Context ctx) {
+        refreshYouTubeProfile(ctx);
+        Map<String, JSObject> byId = new LinkedHashMap<>();
+        String[] musicBrowseIds = new String[]{"FEmusic_liked_playlists", "FEmusic_library_landing"};
+        for (String bId : musicBrowseIds) {
+            try {
+                JSONObject extra = new JSONObject();
+                extra.put("browseId", bId);
+                String raw = postYouTubeInnerTube(
+                    "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    "WEB_REMIX",
+                    "1.20250101.01.00",
+                    extra
+                );
+                extractYouTubePlaylistsFromNode(new JSONObject(raw), byId, 0);
+                android.util.Log.d("ConnectedAccounts", "ytm " + bId + " bytes=" + raw.length() + " found=" + byId.size());
+            } catch (Throwable err) {
+                android.util.Log.w("ConnectedAccounts", "ytm " + bId + " failed: " + err.getMessage());
+            }
+        }
+
+        if (byId.size() <= 2) {
+            String[] webBrowseIds = new String[]{"FEplaylist_aggregation", "FElibrary"};
+            for (String bId : webBrowseIds) {
+                try {
+                    JSONObject extra = new JSONObject();
+                    extra.put("browseId", bId);
+                    String raw = postYouTubeInnerTube(
+                        "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                        "WEB",
+                        "2.20250101.01.00",
+                        extra
+                    );
+                    extractYouTubePlaylistsFromNode(new JSONObject(raw), byId, 0);
+                    android.util.Log.d("ConnectedAccounts", "yt " + bId + " bytes=" + raw.length() + " found=" + byId.size());
+                } catch (Throwable err) {
+                    android.util.Log.w("ConnectedAccounts", "yt " + bId + " failed: " + err.getMessage());
+                }
+            }
+        }
+
+        // Also query Liked Music / Liked Videos directly so users who only liked tracks still see their music list
+        if (!byId.containsKey("LM")) {
+            try {
+                JSONObject extra = new JSONObject();
+                extra.put("browseId", "FEmusic_liked_videos");
+                String raw = postYouTubeInnerTube(
+                    "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    "WEB_REMIX",
+                    "1.20250101.01.00",
+                    extra
+                );
+                JSONObject root = new JSONObject(raw);
+                JSArray likedPreview = new JSArray();
+                extractYouTubeTracksFromNode(root, likedPreview, new HashSet<>(), "Liked Music", 0);
+                if (likedPreview.length() > 0) {
+                    JSONObject first = likedPreview.optJSONObject(0);
+                    String cover = first != null ? first.optString("coverUrl", "") : "";
+                    JSObject lm = new JSObject();
+                    lm.put("id", "conn-yt-FEmusic_liked_videos");
+                    lm.put("externalId", "FEmusic_liked_videos");
+                    lm.put("source", "youtube");
+                    lm.put("title", "Liked Music");
+                    lm.put("creator", getPrefs(ctx).getString("youtube_display_name", "YouTube Music"));
+                    lm.put("coverUrl", sanitizeHttpsUrl(cover));
+                    lm.put("trackCount", likedPreview.length());
+                    lm.put("pageUrl", "https://music.youtube.com/playlist?list=LM");
+                    byId.putIfAbsent("LM", lm);
+                }
+            } catch (Throwable err) {
+                android.util.Log.w("ConnectedAccounts", "ytm liked_videos check failed: " + err.getMessage());
+            }
+        }
+        return new ArrayList<>(byId.values());
+    }
+
+    private void extractYouTubePlaylistsFromNode(Object node, Map<String, JSObject> out, int depth) {
+        if (node == null || depth > 40 || out.size() >= 60) return;
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("musicTwoRowItemRenderer")) {
+                parseYouTubePlaylistRenderer(obj.optJSONObject("musicTwoRowItemRenderer"), out);
+            }
+            if (obj.has("gridPlaylistRenderer")) {
+                parseYouTubePlaylistRenderer(obj.optJSONObject("gridPlaylistRenderer"), out);
+            }
+            if (obj.has("playlistRenderer")) {
+                parseYouTubePlaylistRenderer(obj.optJSONObject("playlistRenderer"), out);
+            }
+            if (obj.has("compactPlaylistRenderer")) {
+                parseYouTubePlaylistRenderer(obj.optJSONObject("compactPlaylistRenderer"), out);
+            }
+            if (obj.has("musicResponsiveListItemRenderer")) {
+                parseYouTubeLibraryListItemPlaylist(obj.optJSONObject("musicResponsiveListItemRenderer"), out);
+            }
+            if (obj.has("lockupViewModel")) {
+                parseYouTubeLockupPlaylist(obj.optJSONObject("lockupViewModel"), out);
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                extractYouTubePlaylistsFromNode(obj.opt(k), out, depth + 1);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                extractYouTubePlaylistsFromNode(arr.opt(i), out, depth + 1);
+            }
+        }
+    }
+
+    private void parseYouTubeLibraryListItemPlaylist(JSONObject r, Map<String, JSObject> out) {
+        if (r == null) return;
+        String browseId = "";
+        JSONObject nav = r.optJSONObject("navigationEndpoint");
+        if (nav != null && nav.optJSONObject("browseEndpoint") != null) {
+            browseId = nav.optJSONObject("browseEndpoint").optString("browseId", "").trim();
+        }
+        String playlistId = browseId.startsWith("VL") ? browseId.substring(2) : "";
+        if (playlistId.isEmpty() && "FEmusic_liked_videos".equals(browseId)) {
+            playlistId = "FEmusic_liked_videos";
+        }
+        if (playlistId.isEmpty()) return;
+        if (playlistId.startsWith("UC") || playlistId.startsWith("MPRE") || playlistId.startsWith("FE") && !"FEmusic_liked_videos".equals(playlistId)) {
+            return;
+        }
+        JSONArray cols = r.optJSONArray("flexColumns");
+        String title = "";
+        String subtitle = "";
+        if (cols != null) {
+            if (cols.length() > 0 && cols.optJSONObject(0) != null) {
+                JSONObject fc0 = cols.optJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                if (fc0 != null) title = readRunsText(fc0.optJSONObject("text"));
+            }
+            if (cols.length() > 1 && cols.optJSONObject(1) != null) {
+                JSONObject fc1 = cols.optJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                if (fc1 != null) subtitle = readRunsText(fc1.optJSONObject("text"));
+            }
+        }
+        if (title.isEmpty()) return;
+        String cover = extractBestThumbnail(r.optJSONObject("thumbnail"));
+        int trackCount = parseLeadingOrInlineCount(subtitle);
+        JSObject pl = new JSObject();
+        pl.put("id", "conn-yt-" + playlistId);
+        pl.put("externalId", playlistId);
+        pl.put("source", "youtube");
+        pl.put("title", title);
+        pl.put("creator", !subtitle.isEmpty() ? subtitle : "YouTube Music");
+        pl.put("coverUrl", sanitizeHttpsUrl(cover));
+        pl.put("trackCount", Math.max(0, trackCount));
+        pl.put("pageUrl", "https://music.youtube.com/playlist?list=" + urlEncode("FEmusic_liked_videos".equals(playlistId) ? "LM" : playlistId));
+        out.putIfAbsent("FEmusic_liked_videos".equals(playlistId) ? "LM" : playlistId, pl);
+    }
+
+    private void parseYouTubePlaylistRenderer(JSONObject r, Map<String, JSObject> out) {
+        if (r == null) return;
+        String browseId = "";
+        JSONObject nav = r.optJSONObject("navigationEndpoint");
+        if (nav != null && nav.optJSONObject("browseEndpoint") != null) {
+            browseId = nav.optJSONObject("browseEndpoint").optString("browseId", "").trim();
+        }
+        String playlistId = r.optString("playlistId", "").trim();
+        if (playlistId.isEmpty() && browseId.startsWith("VL")) {
+            playlistId = browseId.substring(2);
+        }
+        if (playlistId.isEmpty()) return;
+        if (playlistId.startsWith("UC") || playlistId.startsWith("FE") || playlistId.startsWith("MPRE")) return;
+
+        String title = readRunsText(r.optJSONObject("title"));
+        if (title.isEmpty()) title = r.optString("title", "").trim();
+        if (title.isEmpty()) return;
+
+        String subtitle = readRunsText(r.optJSONObject("subtitle"));
+        int trackCount = parseLeadingOrInlineCount(subtitle);
+        if (trackCount <= 0) {
+            trackCount = parseLeadingOrInlineCount(readRunsText(r.optJSONObject("videoCountText")));
+        }
+
+        String cover = extractBestThumbnail(r.optJSONObject("thumbnailRenderer"));
+        if (cover.isEmpty()) {
+            cover = extractBestThumbnail(r.optJSONObject("thumbnail"));
+        }
+
+        JSObject pl = new JSObject();
+        pl.put("id", "conn-yt-" + playlistId);
+        pl.put("externalId", playlistId);
+        pl.put("source", "youtube");
+        pl.put("title", title);
+        pl.put("creator", !subtitle.isEmpty() ? subtitle : "YouTube");
+        pl.put("coverUrl", sanitizeHttpsUrl(cover));
+        pl.put("trackCount", Math.max(0, trackCount));
+        pl.put("pageUrl", "https://music.youtube.com/playlist?list=" + urlEncode(playlistId));
+        out.putIfAbsent(playlistId, pl);
+    }
+
+    private void parseYouTubeLockupPlaylist(JSONObject r, Map<String, JSObject> out) {
+        if (r == null) return;
+        String rawId = r.optString("contentId", "").trim();
+        String contentId = rawId.startsWith("VL") ? rawId.substring(2) : rawId;
+        String contentType = r.optString("contentType", "").trim();
+        boolean isPlaylistType = contentType.contains("PLAYLIST")
+            || contentId.startsWith("PL")
+            || contentId.startsWith("OLAK")
+            || contentId.startsWith("RDCLAK")
+            || "LM".equals(contentId)
+            || "LL".equals(contentId)
+            || "WL".equals(contentId);
+        if (contentId.isEmpty() || !isPlaylistType) return;
+        JSONObject meta = r.optJSONObject("metadata");
+        JSONObject lockupMeta = meta != null ? meta.optJSONObject("lockupMetadataViewModel") : null;
+        if (lockupMeta == null) return;
+        String title = lockupMeta.optJSONObject("title") != null ? lockupMeta.optJSONObject("title").optString("content", "").trim() : "";
+        if (title.isEmpty()) return;
+        String cover = extractBestThumbnail(r.optJSONObject("contentImage"));
+        String creator = "YouTube";
+        int trackCount = 0;
+        JSONObject contentMeta = lockupMeta.optJSONObject("metadata") != null
+            ? lockupMeta.optJSONObject("metadata").optJSONObject("contentMetadataViewModel")
+            : null;
+        if (contentMeta != null) {
+            JSONArray rows = contentMeta.optJSONArray("metadataRows");
+            if (rows != null) {
+                for (int i = 0; i < rows.length(); i++) {
+                    JSONObject rowObj = rows.optJSONObject(i);
+                    JSONArray parts = rowObj != null ? rowObj.optJSONArray("metadataParts") : null;
+                    if (parts == null) continue;
+                    for (int p = 0; p < parts.length(); p++) {
+                        JSONObject partObj = parts.optJSONObject(p);
+                        String txt = partObj != null && partObj.optJSONObject("text") != null
+                            ? partObj.optJSONObject("text").optString("content", "").trim()
+                            : "";
+                        if (txt.isEmpty()) continue;
+                        int cnt = parseLeadingOrInlineCount(txt);
+                        if (cnt > 0 && trackCount == 0) trackCount = cnt;
+                        else if ("YouTube".equals(creator) && !txt.contains("Playlist") && !txt.contains("View full")
+                            && !txt.startsWith("Updated ") && !"Private".equalsIgnoreCase(txt)
+                            && !"Public".equalsIgnoreCase(txt) && !"Unlisted".equalsIgnoreCase(txt)) {
+                            creator = txt;
+                        }
+                    }
+                }
+            }
+        }
+        JSObject pl = new JSObject();
+        pl.put("id", "conn-yt-" + contentId);
+        pl.put("externalId", contentId);
+        pl.put("source", "youtube");
+        pl.put("title", title);
+        pl.put("creator", creator);
+        pl.put("coverUrl", sanitizeHttpsUrl(cover));
+        pl.put("trackCount", Math.max(0, trackCount));
+        pl.put("pageUrl", "https://www.youtube.com/playlist?list=" + urlEncode(contentId));
+        out.putIfAbsent(contentId, pl);
+    }
+
+    private List<JSObject> loadSoundCloudPlaylists(Context ctx) {
+        String token = getSoundCloudOAuthToken(ctx);
+        if (token.isEmpty()) return new ArrayList<>();
+        refreshSoundCloudProfile(ctx);
+
+        String cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", WEB_DESKTOP_UA);
+        headers.put("Authorization", "OAuth " + token);
+        headers.put("Accept", "application/json");
+
+        Map<String, JSObject> out = new LinkedHashMap<>();
+
+        // 1. User's Liked Tracks as a playable SoundCloud virtual playlist
+        try {
+            String likesRaw = httpRequest(
+                "GET",
+                "https://api-v2.soundcloud.com/me/track_likes?limit=5&client_id=" + URLEncoder.encode(cid, "UTF-8"),
+                headers,
+                null,
+                5500,
+                8000
+            );
+            JSONObject likesObj = new JSONObject(likesRaw);
+            JSONArray col = likesObj.optJSONArray("collection");
+            if (col != null && col.length() > 0) {
+                String firstCover = "";
+                for (int i = 0; i < col.length(); i++) {
+                    JSONObject tr = col.optJSONObject(i) != null ? col.optJSONObject(i).optJSONObject("track") : null;
+                    if (tr != null) {
+                        firstCover = tr.optString("artwork_url", "").trim().replace("-large.", "-t500x500.");
+                        if (!firstCover.isEmpty()) break;
+                    }
+                }
+                JSObject likedPl = new JSObject();
+                likedPl.put("id", "conn-sc-likes");
+                likedPl.put("externalId", "likes");
+                likedPl.put("source", "soundcloud");
+                likedPl.put("title", "Liked Tracks");
+                likedPl.put("creator", getPrefs(ctx).getString("soundcloud_display_name", "SoundCloud"));
+                likedPl.put("coverUrl", sanitizeHttpsUrl(firstCover));
+                likedPl.put("trackCount", col.length());
+                likedPl.put("pageUrl", "https://soundcloud.com/you/likes");
+                out.put("likes", likedPl);
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. Created + Saved Playlists across /me/library/all & /me/playlists
+        String[] scEndpoints = new String[]{
+            "https://api-v2.soundcloud.com/me/playlists?limit=50&client_id=" + urlEncode(cid),
+            "https://api-v2.soundcloud.com/me/library/all?limit=50&client_id=" + urlEncode(cid)
+        };
+        for (String ep : scEndpoints) {
+            try {
+                String raw = httpRequest("GET", ep, headers, null, 6000, 9000);
+                JSONObject root = new JSONObject(raw);
+                JSONArray col = root.optJSONArray("collection");
+                if (col == null) continue;
+                for (int i = 0; i < col.length(); i++) {
+                    JSONObject entry = col.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject plObj = entry.has("playlist") ? entry.optJSONObject("playlist") : entry;
+                    if (plObj == null) continue;
+                    String kind = plObj.optString("kind", "").toLowerCase(Locale.ROOT);
+                    if (!"playlist".equals(kind) && !plObj.has("track_count") && !plObj.has("tracks")) continue;
+                    long pid = plObj.optLong("id", 0L);
+                    String title = plObj.optString("title", "").trim();
+                    if (pid <= 0L || title.isEmpty()) continue;
+                    String pidStr = String.valueOf(pid);
+                    JSONObject u = plObj.optJSONObject("user");
+                    String creator = u != null ? u.optString("username", "SoundCloud").trim() : "SoundCloud";
+                    String cover = plObj.optString("artwork_url", "").trim();
+                    if (cover.isEmpty() && plObj.optJSONArray("tracks") != null && plObj.optJSONArray("tracks").length() > 0) {
+                        JSONObject ft = plObj.optJSONArray("tracks").optJSONObject(0);
+                        if (ft != null) cover = ft.optString("artwork_url", "").trim();
+                    }
+                    if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
+                    int trackCount = plObj.optInt("track_count", plObj.optJSONArray("tracks") != null ? plObj.optJSONArray("tracks").length() : 0);
+
+                    JSObject pl = new JSObject();
+                    pl.put("id", "conn-sc-" + pidStr);
+                    pl.put("externalId", pidStr);
+                    pl.put("source", "soundcloud");
+                    pl.put("title", title);
+                    pl.put("creator", creator);
+                    pl.put("coverUrl", sanitizeHttpsUrl(cover));
+                    pl.put("trackCount", Math.max(0, trackCount));
+                    pl.put("pageUrl", sanitizeHttpsUrl(plObj.optString("permalink_url", "")));
+                    pl.put("secretToken", plObj.optString("secret_token", ""));
+                    out.putIfAbsent(pidStr, pl);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private List<JSObject> loadSpotifyPlaylists(Context ctx) {
+        String bearer = ensureSpotifyBearerToken(ctx, false);
+        if (bearer.isEmpty()) return new ArrayList<>();
+        refreshSpotifyProfile(ctx);
+
+        Map<String, JSObject> out = new LinkedHashMap<>();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
+
+                // 1. Liked Songs virtual playlist
+                try {
+                    String savedRaw = httpRequest("GET", "https://api.spotify.com/v1/me/tracks?limit=1", headers, null, 5500, 8000);
+                    JSONObject savedObj = new JSONObject(savedRaw);
+                    int total = savedObj.optInt("total", 0);
+                    if (total > 0) {
+                        String cover = "";
+                        JSONArray items = savedObj.optJSONArray("items");
+                        if (items != null && items.length() > 0 && items.optJSONObject(0) != null) {
+                            JSONObject tr = items.optJSONObject(0).optJSONObject("track");
+                            if (tr != null && tr.optJSONObject("album") != null) {
+                                cover = extractSpotifyImages(tr.optJSONObject("album").optJSONArray("images"));
+                            }
+                        }
+                        JSObject liked = new JSObject();
+                        liked.put("id", "conn-sp-liked");
+                        liked.put("externalId", "liked");
+                        liked.put("source", "spotify");
+                        liked.put("title", "Liked Songs");
+                        liked.put("creator", getPrefs(ctx).getString("spotify_display_name", "Spotify"));
+                        liked.put("coverUrl", sanitizeHttpsUrl(cover));
+                        liked.put("trackCount", total);
+                        liked.put("pageUrl", "https://open.spotify.com/collection/tracks");
+                        out.put("liked", liked);
+                    }
+                } catch (Exception err) {
+                    if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                        bearer = ensureSpotifyBearerToken(ctx, true);
+                        continue;
+                    }
+                }
+
+                // 2. User playlists
+                String plsRaw = httpRequest("GET", "https://api.spotify.com/v1/me/playlists?limit=50", headers, null, 6000, 9000);
+                JSONObject plsObj = new JSONObject(plsRaw);
+                JSONArray items = plsObj.optJSONArray("items");
+                if (items != null) {
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject p = items.optJSONObject(i);
+                        if (p == null) continue;
+                        String pid = p.optString("id", "").trim();
+                        String title = p.optString("name", "").trim();
+                        if (pid.isEmpty() || title.isEmpty()) continue;
+                        JSONObject owner = p.optJSONObject("owner");
+                        String creator = owner != null ? owner.optString("display_name", "Spotify").trim() : "Spotify";
+                        String cover = extractSpotifyImages(p.optJSONArray("images"));
+                        JSONObject tracksMeta = p.optJSONObject("tracks");
+                        int count = tracksMeta != null ? tracksMeta.optInt("total", 0) : 0;
+                        JSObject pl = new JSObject();
+                        pl.put("id", "conn-sp-" + pid);
+                        pl.put("externalId", pid);
+                        pl.put("source", "spotify");
+                        pl.put("title", title);
+                        pl.put("creator", creator.isEmpty() ? "Spotify" : creator);
+                        pl.put("coverUrl", sanitizeHttpsUrl(cover));
+                        pl.put("trackCount", Math.max(0, count));
+                        pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
+                        out.putIfAbsent(pid, pl);
+                    }
+                }
+                break;
+            } catch (Exception err) {
+                if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                    bearer = ensureSpotifyBearerToken(ctx, true);
+                    if (!bearer.isEmpty()) continue;
+                }
+                break;
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    // =========================================================================
+    // TRACKS INSIDE CONNECTED PLAYLIST
+    // =========================================================================
+
+    @PluginMethod
+    public void fetchConnectedPlaylistTracks(PluginCall call) {
+        final String platform = call.getString("platform", "").trim().toLowerCase(Locale.ROOT);
+        final String externalId = call.getString("externalId", "").trim();
+        final String pageUrl = call.getString("pageUrl", "").trim();
+        final String secretToken = call.getString("secretToken", "").trim();
+        final Context ctx = getContext().getApplicationContext();
+
+        if (externalId.isEmpty() || (!"youtube".equals(platform) && !"soundcloud".equals(platform) && !"spotify".equals(platform))) {
+            call.reject("Invalid playlist specifier");
+            return;
+        }
+
+        IO_EXECUTOR.execute(() -> {
+            try {
+                JSArray tracks = new JSArray();
+                if ("youtube".equals(platform)) {
+                    tracks = fetchYouTubePlaylistTracksInternal(externalId);
+                } else if ("soundcloud".equals(platform)) {
+                    tracks = fetchSoundCloudPlaylistTracksInternal(ctx, externalId, secretToken);
+                } else if ("spotify".equals(platform)) {
+                    tracks = fetchSpotifyPlaylistTracksInternal(ctx, externalId, pageUrl);
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("platform", platform);
+                ret.put("externalId", externalId);
+                ret.put("tracks", tracks);
+                call.resolve(ret);
+            } catch (Throwable ex) {
+                JSObject fail = new JSObject();
+                fail.put("ok", false);
+                fail.put("error", ex.getMessage() != null ? ex.getMessage() : "Unable to load tracks");
+                fail.put("tracks", new JSArray());
+                call.resolve(fail);
+            }
+        });
+    }
+
+    private JSArray fetchYouTubePlaylistTracksInternal(String playlistId) throws Exception {
+        String browseId = (playlistId.startsWith("VL") || playlistId.startsWith("FE")) ? playlistId : ("VL" + playlistId);
+        JSArray out = new JSArray();
+        Set<String> seen = new HashSet<>();
+
+        try {
+            JSONObject extra = new JSONObject();
+            extra.put("browseId", browseId);
+            String raw = postYouTubeInnerTube(
+                "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                "WEB_REMIX",
+                "1.20250101.01.00",
+                extra
+            );
+            extractYouTubeTracksFromNode(new JSONObject(raw), out, seen, playlistId, 0);
+            android.util.Log.d("ConnectedAccounts", "ytm tracks " + browseId + " bytes=" + raw.length() + " out=" + out.length());
+        } catch (Throwable err) {
+            android.util.Log.w("ConnectedAccounts", "ytm tracks " + browseId + " err=" + err.getMessage());
+        }
+
+        if (out.length() == 0) {
+            try {
+                JSONObject extra = new JSONObject();
+                extra.put("browseId", browseId);
+                String raw = postYouTubeInnerTube(
+                    "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                    "WEB",
+                    "2.20250101.01.00",
+                    extra
+                );
+                extractYouTubeTracksFromNode(new JSONObject(raw), out, seen, playlistId, 0);
+                android.util.Log.d("ConnectedAccounts", "yt tracks " + browseId + " bytes=" + raw.length() + " out=" + out.length());
+            } catch (Throwable err) {
+                android.util.Log.w("ConnectedAccounts", "yt tracks " + browseId + " err=" + err.getMessage());
+            }
+        }
+        return out;
+    }
+
+    private void extractYouTubeTracksFromNode(Object node, JSArray out, Set<String> seen, String playlistTitleFallback, int depth) {
+        if (node == null || depth > 42 || out.length() >= 100) return;
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("musicResponsiveListItemRenderer")) {
+                parseYouTubeMusicRow(obj.optJSONObject("musicResponsiveListItemRenderer"), out, seen);
+            }
+            if (obj.has("playlistVideoRenderer")) {
+                parseYouTubeWebVideoRow(obj.optJSONObject("playlistVideoRenderer"), out, seen);
+            }
+            if (obj.has("playlistPanelVideoRenderer")) {
+                parseYouTubeWebVideoRow(obj.optJSONObject("playlistPanelVideoRenderer"), out, seen);
+            }
+            if (obj.has("videoRenderer")) {
+                parseYouTubeWebVideoRow(obj.optJSONObject("videoRenderer"), out, seen);
+            }
+            if (obj.has("lockupViewModel")) {
+                parseYouTubeLockupVideoRow(obj.optJSONObject("lockupViewModel"), out, seen);
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                extractYouTubeTracksFromNode(obj.opt(keys.next()), out, seen, playlistTitleFallback, depth + 1);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                extractYouTubeTracksFromNode(arr.opt(i), out, seen, playlistTitleFallback, depth + 1);
+            }
+        }
+    }
+
+    private void parseYouTubeMusicRow(JSONObject row, JSArray out, Set<String> seen) {
+        if (row == null) return;
+        String videoId = "";
+        JSONObject pData = row.optJSONObject("playlistItemData");
+        if (pData != null) videoId = pData.optString("videoId", "").trim();
+        if (videoId.isEmpty() && row.optJSONObject("overlay") != null) {
+            JSONObject ov = row.optJSONObject("overlay").optJSONObject("musicItemThumbnailOverlayRenderer");
+            if (ov != null && ov.optJSONObject("content") != null) {
+                JSONObject pb = ov.optJSONObject("content").optJSONObject("musicPlayButtonRenderer");
+                if (pb != null && pb.optJSONObject("playNavigationEndpoint") != null) {
+                    JSONObject we = pb.optJSONObject("playNavigationEndpoint").optJSONObject("watchEndpoint");
+                    if (we != null) videoId = we.optString("videoId", "").trim();
+                }
+            }
+        }
+        if (!YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
+
+        String title = "";
+        String artist = "";
+        int durationSec = 0;
+        JSONArray cols = row.optJSONArray("flexColumns");
+        if (cols != null) {
+            if (cols.length() > 0 && cols.optJSONObject(0) != null) {
+                JSONObject col0 = cols.optJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                if (col0 != null) title = readRunsText(col0.optJSONObject("text"));
+            }
+            if (cols.length() > 1 && cols.optJSONObject(1) != null) {
+                JSONObject col1 = cols.optJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                if (col1 != null) {
+                    String sub = readRunsText(col1.optJSONObject("text"));
+                    String[] parts = sub.split(" • ");
+                    artist = parts.length > 0 ? parts[0].trim() : sub.trim();
+                    durationSec = parseDurationSeconds(sub);
+                }
+            }
+        }
+        if (durationSec <= 0) {
+            JSONArray fixedCols = row.optJSONArray("fixedColumns");
+            if (fixedCols != null && fixedCols.length() > 0 && fixedCols.optJSONObject(0) != null) {
+                JSONObject fc0 = fixedCols.optJSONObject(0).optJSONObject("musicResponsiveListItemFixedColumnRenderer");
+                if (fc0 != null) durationSec = parseDurationSeconds(readRunsText(fc0.optJSONObject("text")));
+            }
+        }
+        if (title.isEmpty()) return;
+        String cover = extractBestThumbnail(row.optJSONObject("thumbnail"));
+        if (cover.isEmpty()) {
+            cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+        }
+        JSObject tr = new JSObject();
+        tr.put("id", "ext-youtube-" + videoId);
+        tr.put("title", title);
+        tr.put("artistName", artist.isEmpty() ? "YouTube Music" : artist);
+        tr.put("durationSec", durationSec > 0 ? durationSec : 180);
+        tr.put("coverUrl", sanitizeHttpsUrl(cover));
+        tr.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+        tr.put("source", "youtube");
+        out.put(tr);
+    }
+
+    private void parseYouTubeWebVideoRow(JSONObject row, JSArray out, Set<String> seen) {
+        if (row == null) return;
+        String videoId = row.optString("videoId", "").trim();
+        if (!YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
+        String title = readRunsText(row.optJSONObject("title"));
+        if (title.isEmpty()) title = row.optString("title", "").trim();
+        if (title.isEmpty() || "[Private video]".equals(title) || "[Deleted video]".equals(title)) return;
+        String artist = readRunsText(row.optJSONObject("shortBylineText"));
+        int dur = 0;
+        try {
+            dur = Integer.parseInt(row.optString("lengthSeconds", "0").trim());
+        } catch (Throwable ignored) {}
+        String cover = extractBestThumbnail(row.optJSONObject("thumbnail"));
+        if (cover.isEmpty()) cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+
+        JSObject tr = new JSObject();
+        tr.put("id", "ext-youtube-" + videoId);
+        tr.put("title", title);
+        tr.put("artistName", artist.isEmpty() ? "YouTube" : artist);
+        tr.put("durationSec", dur > 0 ? dur : 180);
+        tr.put("coverUrl", sanitizeHttpsUrl(cover));
+        tr.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+        tr.put("source", "youtube");
+        out.put(tr);
+    }
+
+    private void parseYouTubeLockupVideoRow(JSONObject row, JSArray out, Set<String> seen) {
+        if (row == null) return;
+        String videoId = row.optString("contentId", "").trim();
+        String ctype = row.optString("contentType", "").trim();
+        if (!"LOCKUP_CONTENT_TYPE_VIDEO".equals(ctype) && !ctype.isEmpty() && !YT_VIDEO_ID_PATTERN.matcher(videoId).matches()) {
+            return;
+        }
+        if (!YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
+
+        JSONObject meta = row.optJSONObject("metadata");
+        JSONObject lvm = meta != null ? meta.optJSONObject("lockupMetadataViewModel") : null;
+        if (lvm == null) return;
+        String title = lvm.optJSONObject("title") != null ? lvm.optJSONObject("title").optString("content", "").trim() : "";
+        if (title.isEmpty()) return;
+
+        String artist = "";
+        JSONObject contentMeta = lvm.optJSONObject("metadata") != null
+            ? lvm.optJSONObject("metadata").optJSONObject("contentMetadataViewModel")
+            : null;
+        if (contentMeta != null) {
+            JSONArray rows = contentMeta.optJSONArray("metadataRows");
+            if (rows != null && rows.length() > 0 && rows.optJSONObject(0) != null) {
+                JSONArray parts = rows.optJSONObject(0).optJSONArray("metadataParts");
+                if (parts != null && parts.length() > 0 && parts.optJSONObject(0) != null) {
+                    JSONObject tObj = parts.optJSONObject(0).optJSONObject("text");
+                    if (tObj != null) artist = tObj.optString("content", "").trim();
+                }
+            }
+        }
+
+        int durationSec = 0;
+        JSONObject ci = row.optJSONObject("contentImage");
+        JSONObject tvm = ci != null ? ci.optJSONObject("thumbnailViewModel") : null;
+        if (tvm != null) {
+            JSONArray overlays = tvm.optJSONArray("overlays");
+            if (overlays != null) {
+                for (int i = 0; i < overlays.length() && durationSec <= 0; i++) {
+                    JSONObject ov = overlays.optJSONObject(i);
+                    JSONObject bottom = ov != null ? ov.optJSONObject("thumbnailBottomOverlayViewModel") : null;
+                    JSONArray badges = bottom != null ? bottom.optJSONArray("badges") : null;
+                    if (badges != null) {
+                        for (int b = 0; b < badges.length() && durationSec <= 0; b++) {
+                            JSONObject bObj = badges.optJSONObject(b);
+                            JSONObject badge = bObj != null ? bObj.optJSONObject("thumbnailBadgeViewModel") : null;
+                            if (badge != null) {
+                                int d = parseDurationSeconds(badge.optString("text", ""));
+                                if (d > 0) durationSec = d;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        String cover = extractBestThumbnail(ci);
+        if (cover.isEmpty()) cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+
+        JSObject tr = new JSObject();
+        tr.put("id", "ext-youtube-" + videoId);
+        tr.put("title", title);
+        tr.put("artistName", artist.isEmpty() ? "YouTube" : artist);
+        tr.put("durationSec", durationSec > 0 ? durationSec : 180);
+        tr.put("coverUrl", sanitizeHttpsUrl(cover));
+        tr.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+        tr.put("source", "youtube");
+        out.put(tr);
+    }
+
+    private JSArray fetchSoundCloudPlaylistTracksInternal(Context ctx, String externalId, String secretToken) throws Exception {
+        String token = getSoundCloudOAuthToken(ctx);
+        String cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent", WEB_DESKTOP_UA);
+        if (!token.isEmpty()) headers.put("Authorization", "OAuth " + token);
+        headers.put("Accept", "application/json");
+
+        JSArray out = new JSArray();
+        if ("likes".equals(externalId)) {
+            String url = "https://api-v2.soundcloud.com/me/track_likes?limit=80&client_id=" + URLEncoder.encode(cid, "UTF-8");
+            String raw = httpRequest("GET", url, headers, null, 6000, 9500);
+            JSONObject obj = new JSONObject(raw);
+            JSONArray col = obj.optJSONArray("collection");
+            if (col != null) {
+                for (int i = 0; i < col.length(); i++) {
+                    JSONObject item = col.optJSONObject(i);
+                    JSONObject t = item != null ? item.optJSONObject("track") : null;
+                    if (t != null) appendSoundCloudTrack(t, "SoundCloud", out);
+                }
+            }
+            return out;
+        }
+
+        StringBuilder urlSb = new StringBuilder("https://api-v2.soundcloud.com/playlists/")
+            .append(URLEncoder.encode(externalId, "UTF-8"))
+            .append("?representation=full&client_id=")
+            .append(URLEncoder.encode(cid, "UTF-8"));
+        if (secretToken != null && !secretToken.isEmpty()) {
+            urlSb.append("&secret_token=").append(URLEncoder.encode(secretToken, "UTF-8"));
+        }
+
+        String raw = httpRequest("GET", urlSb.toString(), headers, null, 6000, 9500);
+        JSONObject plObj = new JSONObject(raw);
+        JSONObject plUser = plObj.optJSONObject("user");
+        String plCreator = plUser != null ? plUser.optString("username", "SoundCloud").trim() : "SoundCloud";
+        JSONArray rawTracks = plObj.optJSONArray("tracks");
+        if (rawTracks == null) return out;
+
+        List<JSONObject> hydrated = new ArrayList<>();
+        List<Long> missingIds = new ArrayList<>();
+        for (int i = 0; i < rawTracks.length() && hydrated.size() + missingIds.size() < 90; i++) {
+            JSONObject t = rawTracks.optJSONObject(i);
+            if (t == null) continue;
+            if (!t.optString("title", "").trim().isEmpty() && !t.optString("permalink_url", "").trim().isEmpty()) {
+                hydrated.add(t);
+            } else if (t.optLong("id", 0L) > 0L) {
+                missingIds.add(t.optLong("id", 0L));
+            }
+        }
+        if (!missingIds.isEmpty()) {
+            for (int off = 0; off < missingIds.size(); off += 45) {
+                int end = Math.min(missingIds.size(), off + 45);
+                StringBuilder csv = new StringBuilder();
+                for (int j = off; j < end; j++) {
+                    if (j > off) csv.append(",");
+                    csv.append(missingIds.get(j));
+                }
+                try {
+                    String tUrl = "https://api-v2.soundcloud.com/tracks?ids=" + csv + "&client_id=" + URLEncoder.encode(cid, "UTF-8");
+                    JSONArray extra = new JSONArray(httpRequest("GET", tUrl, headers, null, 5000, 8000));
+                    for (int k = 0; k < extra.length(); k++) {
+                        if (extra.optJSONObject(k) != null) hydrated.add(extra.optJSONObject(k));
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        for (JSONObject t : hydrated) {
+            appendSoundCloudTrack(t, plCreator, out);
+        }
+        return out;
+    }
+
+    private void appendSoundCloudTrack(JSONObject trObj, String fallbackArtist, JSArray out) {
+        long tid = trObj.optLong("id", 0L);
+        String title = trObj.optString("title", "").trim();
+        String pageUrl = sanitizeHttpsUrl(trObj.optString("permalink_url", ""));
+        if (tid <= 0L || title.isEmpty() || pageUrl.isEmpty()) return;
+        JSONObject tu = trObj.optJSONObject("user");
+        String artist = tu != null ? tu.optString("username", fallbackArtist).trim() : fallbackArtist;
+        String cover = trObj.optString("artwork_url", "").trim();
+        if (cover.isEmpty() && tu != null) cover = tu.optString("avatar_url", "").trim();
+        if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
+        int durSec = Math.max(1, (int) Math.round(trObj.optLong("duration", 0L) / 1000.0));
+        JSObject tr = new JSObject();
+        tr.put("id", "ext-sc-" + tid);
+        tr.put("title", title);
+        tr.put("artistName", artist.isEmpty() ? "SoundCloud" : artist);
+        tr.put("durationSec", durSec);
+        tr.put("coverUrl", sanitizeHttpsUrl(cover));
+        tr.put("pageUrl", pageUrl);
+        tr.put("source", "soundcloud");
+        out.put(tr);
+    }
+
+    private JSArray fetchSpotifyPlaylistTracksInternal(Context ctx, String externalId, String pageUrl) throws Exception {
+        String bearer = ensureSpotifyBearerToken(ctx, false);
+        JSArray out = new JSArray();
+
+        if (!bearer.isEmpty()) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
+                    String endpoint = "liked".equals(externalId)
+                        ? "https://api.spotify.com/v1/me/tracks?limit=50"
+                        : "https://api.spotify.com/v1/playlists/" + URLEncoder.encode(externalId, "UTF-8") + "/tracks?limit=100";
+                    String raw = httpRequest("GET", endpoint, headers, null, 6000, 9500);
+                    JSONObject obj = new JSONObject(raw);
+                    JSONArray items = obj.optJSONArray("items");
+                    if (items != null) {
+                        for (int i = 0; i < items.length(); i++) {
+                            JSONObject entry = items.optJSONObject(i);
+                            JSONObject trObj = entry != null ? entry.optJSONObject("track") : null;
+                            if (trObj == null) continue;
+                            String spId = trObj.optString("id", "").trim();
+                            String title = trObj.optString("name", "").trim();
+                            if (spId.isEmpty() || title.isEmpty()) continue;
+
+                            StringBuilder artistSb = new StringBuilder();
+                            JSONArray arts = trObj.optJSONArray("artists");
+                            if (arts != null) {
+                                for (int j = 0; j < arts.length(); j++) {
+                                    String an = arts.optJSONObject(j) != null ? arts.optJSONObject(j).optString("name", "").trim() : "";
+                                    if (!an.isEmpty()) {
+                                        if (artistSb.length() > 0) artistSb.append(", ");
+                                        artistSb.append(an);
+                                    }
+                                }
+                            }
+                            JSONObject albumObj = trObj.optJSONObject("album");
+                            String albumName = albumObj != null ? albumObj.optString("name", "Spotify").trim() : "Spotify";
+                            String cover = albumObj != null ? extractSpotifyImages(albumObj.optJSONArray("images")) : "";
+                            int durSec = Math.max(1, (int) Math.round(trObj.optLong("duration_ms", 0L) / 1000.0));
+
+                            JSObject tr = new JSObject();
+                            tr.put("id", "ext-spotify-" + spId);
+                            tr.put("title", title);
+                            tr.put("artistName", artistSb.length() > 0 ? artistSb.toString() : "Spotify");
+                            tr.put("album", albumName);
+                            tr.put("durationSec", durSec);
+                            tr.put("coverUrl", sanitizeHttpsUrl(cover));
+                            tr.put("explicit", trObj.optBoolean("explicit", false));
+                            tr.put("pageUrl", "https://open.spotify.com/track/" + spId);
+                            tr.put("source", "spotify");
+                            out.put(tr);
+                        }
+                    }
+                    if (out.length() > 0) return out;
+                    break;
+                } catch (Exception err) {
+                    if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                        bearer = ensureSpotifyBearerToken(ctx, true);
+                        if (!bearer.isEmpty()) continue;
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Embed fallback for public playlists if API token lacked scope
+        if (out.length() == 0 && !"liked".equals(externalId)) {
+            try {
+                Map<String, String> h = new HashMap<>();
+                h.put("User-Agent", WEB_DESKTOP_UA);
+                String html = httpRequest("GET", "https://open.spotify.com/embed/playlist/" + URLEncoder.encode(externalId, "UTF-8"), h, null, 5500, 8500);
+                Matcher nd = SP_EMBED_NEXT_DATA_PATTERN.matcher(html);
+                if (nd.find()) {
+                    JSONObject root = new JSONObject(nd.group(1));
+                    JSONObject ent = root.optJSONObject("props");
+                    if (ent != null) ent = ent.optJSONObject("pageProps");
+                    if (ent != null) ent = ent.optJSONObject("state");
+                    if (ent != null) ent = ent.optJSONObject("data");
+                    if (ent != null) ent = ent.optJSONObject("entity");
+                    if (ent != null) {
+                        String plTitle = ent.optString("name", "Spotify Playlist").trim();
+                        JSONArray tList = ent.optJSONArray("trackList");
+                        if (tList != null) {
+                            for (int i = 0; i < tList.length() && out.length() < 100; i++) {
+                                JSONObject ti = tList.optJSONObject(i);
+                                if (ti == null) continue;
+                                String tTitle = ti.optString("title", "").trim();
+                                String tArtist = ti.optString("subtitle", "").trim();
+                                String uri = ti.optString("uri", "").trim();
+                                if (tTitle.isEmpty()) continue;
+                                String tid = uri.startsWith("spotify:track:") ? uri.substring("spotify:track:".length()) : (externalId + "-" + i);
+                                JSObject tr = new JSObject();
+                                tr.put("id", "ext-spotify-" + tid);
+                                tr.put("title", tTitle);
+                                tr.put("artistName", tArtist.isEmpty() ? "Spotify" : tArtist);
+                                tr.put("album", plTitle);
+                                tr.put("durationSec", Math.max(1, (int) Math.round(ti.optLong("duration", 0L) / 1000.0)));
+                                tr.put("coverUrl", "");
+                                tr.put("pageUrl", "https://open.spotify.com/track/" + tid);
+                                tr.put("source", "spotify");
+                                out.put(tr);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    // =========================================================================
+    // JSON PARSE HELPERS
+    // =========================================================================
+
+    private static String readRunsText(JSONObject obj) {
+        if (obj == null) return "";
+        String simple = obj.optString("simpleText", "").trim();
+        if (!simple.isEmpty()) return simple;
+        JSONArray runs = obj.optJSONArray("runs");
+        if (runs == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < runs.length(); i++) {
+            JSONObject r = runs.optJSONObject(i);
+            if (r != null) sb.append(r.optString("text", ""));
+        }
+        return sb.toString().trim();
+    }
+
+    private static String extractBestThumbnail(JSONObject obj) {
+        if (obj == null) return "";
+        JSONArray thumbs = obj.optJSONArray("thumbnails");
+        if (thumbs == null && obj.optJSONObject("musicThumbnailRenderer") != null) {
+            JSONObject mt = obj.optJSONObject("musicThumbnailRenderer").optJSONObject("thumbnail");
+            if (mt != null) thumbs = mt.optJSONArray("thumbnails");
+        }
+        if (thumbs == null && obj.optJSONObject("thumbnail") != null) {
+            thumbs = obj.optJSONObject("thumbnail").optJSONArray("thumbnails");
+        }
+        if (thumbs == null && obj.optJSONObject("collectionThumbnailViewModel") != null) {
+            JSONObject primary = obj.optJSONObject("collectionThumbnailViewModel").optJSONObject("primaryThumbnail");
+            if (primary != null && primary.optJSONObject("thumbnailViewModel") != null) {
+                JSONObject img = primary.optJSONObject("thumbnailViewModel").optJSONObject("image");
+                if (img != null) thumbs = img.optJSONArray("sources");
+            }
+        }
+        if (thumbs == null && obj.optJSONObject("thumbnailViewModel") != null) {
+            JSONObject img = obj.optJSONObject("thumbnailViewModel").optJSONObject("image");
+            if (img != null) thumbs = img.optJSONArray("sources");
+        }
+        if (thumbs == null || thumbs.length() == 0) return "";
+        JSONObject last = thumbs.optJSONObject(thumbs.length() - 1);
+        return last != null ? sanitizeHttpsUrl(last.optString("url", "")) : "";
+    }
+
+    private static String extractSpotifyImages(JSONArray imgs) {
+        if (imgs == null || imgs.length() == 0) return "";
+        JSONObject best = imgs.optJSONObject(0);
+        return best != null ? sanitizeHttpsUrl(best.optString("url", "")) : "";
+    }
+
+    private static int parseLeadingOrInlineCount(String text) {
+        if (text == null || text.isEmpty()) return 0;
+        Matcher m = Pattern.compile("(\\d+)\\s*(?:song|track|video|tracks|songs|videos|آهنگ|ویدیو)", Pattern.CASE_INSENSITIVE).matcher(text);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (Throwable ignored) {}
+        }
+        return 0;
+    }
+
+    private static int parseDurationSeconds(String raw) {
+        if (raw == null || raw.isEmpty()) return 0;
+        Matcher m = DURATION_COLON_PATTERN.matcher(raw);
+        if (m.find()) {
+            try {
+                int a = Integer.parseInt(m.group(1));
+                int b = Integer.parseInt(m.group(2));
+                String g3 = m.group(3);
+                if (g3 != null && !g3.isEmpty()) {
+                    return a * 3600 + b * 60 + Integer.parseInt(g3);
+                }
+                return a * 60 + b;
+            } catch (Throwable ignored) {}
+        }
+        return 0;
+    }
+
+    private static JSONObject findFirstObjectByKey(Object node, String targetKey, int depth) {
+        if (node == null || depth > 14) return null;
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has(targetKey) && obj.optJSONObject(targetKey) != null) {
+                return obj.optJSONObject(targetKey);
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                JSONObject res = findFirstObjectByKey(obj.opt(keys.next()), targetKey, depth + 1);
+                if (res != null) return res;
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject res = findFirstObjectByKey(arr.opt(i), targetKey, depth + 1);
+                if (res != null) return res;
+            }
+        }
+        return null;
+    }
+}

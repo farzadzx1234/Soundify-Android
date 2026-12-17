@@ -10,7 +10,8 @@ describe("v1.1.29 regression fixes: car Bluetooth AVRCP live lyrics stability & 
     );
     const src = fs.readFileSync(servicePath, "utf8").replace(/\r\n/g, "\n");
 
-    expect(src).toContain("MIN_CAR_LYRIC_INTERVAL_MS = 3800L");
+    // Updated in v1.2.37: 750ms AVRCP floor (was 3800ms) eliminates 2+ sec car display lag while keeping stability
+    expect(src).toContain("MIN_CAR_LYRIC_INTERVAL_MS = 750L");
     expect(src).toContain("PLAYBACK_STATE_HEARTBEAT_MS = 5000L");
     expect(src).toContain("MAX_CAR_LYRIC_LENGTH = 64");
     expect(src).toContain("isBluetoothAudioOutputConnectedCached(");

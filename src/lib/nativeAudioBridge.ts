@@ -46,6 +46,8 @@ export interface NativeAudioStateEvent {
 export interface NativeQueueTrackItem {
   id: string;
   url: string;
+  pageUrl?: string;
+  source?: string;
   title?: string;
   artist?: string;
   album?: string;

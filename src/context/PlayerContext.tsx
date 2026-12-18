@@ -5221,6 +5221,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           return {
             id: tr.id,
             url: resolvedUrl,
+            pageUrl: tr.pageUrl || "",
+            source: tr.source || "",
             title: tr.title || "Soundify",
             artist: tr.artistName || "",
             album: tr.album || "",
@@ -8264,6 +8266,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
         if (promoted) {
           nativeLoadedTrackIdRef.current = promoted.id;
+        } else if (state.trackId) {
+          hydrateFromNativeAudioState(state);
+          return;
         }
         if (promoted && currentTrackRef.current?.id !== promoted.id) {
           resetLyricsForTrackSwitch();
@@ -8295,26 +8300,43 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             Boolean(state.isBuffering) &&
             !getVerifiedPlayableStream(promoted.id)
           ) {
-            void triggerExternalFallback(promoted, 0).then((recovered) => {
+            const promotedId = promoted.id;
+            setTimeout(() => {
               if (
-                !recovered &&
-                !userPausedIntentRef.current &&
-                currentTrackRef.current?.id === promoted.id
+                userPausedIntentRef.current ||
+                currentTrackRef.current?.id !== promotedId ||
+                !isBufferingRef.current ||
+                currentTimeRef.current > 0.8 ||
+                getVerifiedPlayableStream(promotedId)
               ) {
-                void nativeAudioPause().catch(() => {});
-                setIsBuffering(false);
-                isBufferingRef.current = false;
-                setIsPlaying(false);
-                isPlayingRef.current = false;
-                noticeTypeRef.current = "stream";
-                setOfflineNotice(
-                  lang === "fa"
-                    ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
-                    : "Stream unavailable right now — try another result or retry",
-                );
+                return;
               }
-            });
+              void triggerExternalFallback(promoted, 0).then((recovered) => {
+                if (
+                  !recovered &&
+                  !userPausedIntentRef.current &&
+                  currentTrackRef.current?.id === promotedId
+                ) {
+                  void nativeAudioPause().catch(() => {});
+                  setIsBuffering(false);
+                  isBufferingRef.current = false;
+                  setIsPlaying(false);
+                  isPlayingRef.current = false;
+                  noticeTypeRef.current = "stream";
+                  setOfflineNotice(
+                    lang === "fa"
+                      ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
+                      : "Stream unavailable right now — try another result or retry",
+                  );
+                }
+              });
+            }, 6_500);
           }
+        } else if (promoted && currentTrackRef.current?.id === promoted.id) {
+          setIsPlaying(typeof state.isPlaying === "boolean" ? state.isPlaying : true);
+          isPlayingRef.current = typeof state.isPlaying === "boolean" ? state.isPlaying : true;
+          setIsBuffering(Boolean(state.isBuffering));
+          isBufferingRef.current = Boolean(state.isBuffering);
         }
         return;
       }
@@ -8530,17 +8552,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } else if (state.event === "ended") {
-        if (autoMixStartedRef.current) return;
+        const sameAsCurrent = !state.trackId || !curr || state.trackId === curr.id;
         if (
-          inFlightPlayTrackIdRef.current ||
-          isSettingSourceRef.current ||
+          !sameAsCurrent ||
           userPausedIntentRef.current ||
-          Date.now() - lastUserTrackSwitchAtRef.current < 3_500 ||
-          Date.now() - nativeStopIssuedAtRef.current < 3_500 ||
-          (state.trackId && curr && state.trackId !== curr.id)
+          Date.now() - nativeStopIssuedAtRef.current < 1_500 ||
+          (inFlightPlayTrackIdRef.current && inFlightPlayTrackIdRef.current === curr?.id && isSettingSourceRef.current) ||
+          Date.now() - lastUserTrackSwitchAtRef.current < 800
         ) {
           return;
         }
+        autoMixStartedRef.current = false;
+        autoMixPreparedKeyRef.current = null;
+        autoMixPreparingKeyRef.current = null;
+        autoMixTargetTrackRef.current = null;
         setIsBuffering(false);
         isBufferingRef.current = false;
         handlersRef.current.next(true);

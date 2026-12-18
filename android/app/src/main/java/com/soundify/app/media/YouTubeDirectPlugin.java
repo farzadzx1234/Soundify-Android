@@ -4695,4 +4695,148 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         });
     }
+
+    public static final class ServiceAudioResolution {
+        public final String url;
+        public final double durationSec;
+
+        public ServiceAudioResolution(String url, double durationSec) {
+            this.url = url != null ? url : "";
+            this.durationSec = durationSec > 0.0 ? durationSec : 0.0;
+        }
+    }
+
+    private static String extractYouTubeVideoIdSafe(String trackId, String pageUrl) {
+        String[] candidates = new String[] { pageUrl, trackId };
+        Pattern p = Pattern.compile("(?:youtube\\.com/watch\\?(?:.*&)?v=|youtu\\.be/|youtube\\.com/shorts/|music\\.youtube\\.com/watch\\?(?:.*&)?v=|ext-yt-)([a-zA-Z0-9_-]{11})");
+        for (String raw : candidates) {
+            if (raw == null || raw.trim().isEmpty()) continue;
+            String trimmed = raw.trim();
+            if (trimmed.matches("^[a-zA-Z0-9_-]{11}$")) {
+                return trimmed;
+            }
+            Matcher m = p.matcher(trimmed);
+            if (m.find()) {
+                return m.group(1);
+            }
+        }
+        return "";
+    }
+
+    public static ServiceAudioResolution resolveQueueAudioForService(
+        Context ctx,
+        String trackId,
+        String pageUrl,
+        String source,
+        String title,
+        String artist,
+        boolean forceRefresh
+    ) {
+        try {
+            String safeId = trackId != null ? trackId.trim() : "";
+            String safePage = pageUrl != null ? pageUrl.trim() : "";
+            String safeSrc = source != null ? source.trim().toLowerCase(Locale.ROOT) : "";
+
+            // 1. Direct YouTube tracks
+            String ytVid = extractYouTubeVideoIdSafe(safeId, safePage);
+            if (!ytVid.isEmpty()) {
+                CachedStream yt = resolveYouTubeInternal(ctx, ytVid, forceRefresh, false, true);
+                if (yt != null && yt.url != null && (yt.url.startsWith("https://") || yt.url.startsWith("http://"))) {
+                    return new ServiceAudioResolution(yt.url, yt.durationSec);
+                }
+            }
+
+            // 2. Direct SoundCloud tracks
+            if (
+                safeSrc.equals("soundcloud")
+                || safeId.startsWith("ext-sc-")
+                || safePage.contains("soundcloud.com/")
+                || safePage.contains("api.soundcloud.com/tracks/")
+            ) {
+                if (safePage.startsWith("http://") || safePage.startsWith("https://")) {
+                    CachedSoundCloudStream sc = resolveSoundCloudInternal(ctx, safePage, forceRefresh);
+                    if (sc != null && sc.url != null && (sc.url.startsWith("https://") || sc.url.startsWith("http://"))) {
+                        return new ServiceAudioResolution(sc.url, sc.durationSec);
+                    }
+                }
+            }
+
+            // 3. Monochrome lossless tracks
+            if (safeId.startsWith("ext-mono-") || safePage.contains("tracks.monochrome.st/track/")) {
+                if (safePage.startsWith("https://tracks.monochrome.st/track/") || safePage.startsWith("http://tracks.monochrome.st/track/")) {
+                    return new ServiceAudioResolution(safePage, 0.0);
+                }
+                if (safeId.startsWith("ext-mono-") && safeId.length() > "ext-mono-".length()) {
+                    String tid = safeId.substring("ext-mono-".length());
+                    return new ServiceAudioResolution("https://tracks.monochrome.st/track/" + URLEncoder.encode(tid, "UTF-8"), 0.0);
+                }
+            }
+
+            // 4. Mirror lookup for Spotify / Apple Music / Deezer / expired metadata entries
+            String cleanTitle = title != null ? title.replaceAll("\\([^)]*\\)|\\[[^\\]]*\\]", " ").replaceAll("\\s+", " ").trim() : "";
+            String cleanArtist = artist != null ? artist.trim() : "";
+            if (cleanArtist.matches("(?i)^(?:spotify|spotify\\s*artist|artist|youtube|soundcloud|apple\\s*music|deezer)$")) {
+                cleanArtist = "";
+            }
+            String query = (!cleanTitle.isEmpty() && !cleanArtist.isEmpty())
+                ? (cleanArtist + " " + cleanTitle)
+                : (!cleanTitle.isEmpty() ? cleanTitle : cleanArtist);
+            if (query.length() >= 2) {
+                // Fast lossless Monochrome search first
+                try {
+                    String monoSearchUrl = "https://tracks.monochrome.st/search/tracks?q="
+                        + URLEncoder.encode(query, "UTF-8")
+                        + "&limit=5";
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("Accept", "application/json");
+                    String rawMono = getText(monoSearchUrl, WEB_USER_AGENT, headers, 2500, 3200);
+                    JSONObject monoJson = new JSONObject(rawMono);
+                    JSONArray monoItems = monoJson.optJSONArray("tracks");
+                    if (monoItems != null) {
+                        String normTitle = cleanTitle.toLowerCase(Locale.ROOT);
+                        for (int i = 0; i < monoItems.length(); i++) {
+                            JSONObject r = monoItems.optJSONObject(i);
+                            if (r == null || (r.has("playable") && !r.optBoolean("playable", true))) continue;
+                            String mId = r.optString("id", "").trim();
+                            if (mId.isEmpty()) mId = r.optString("trackId", "").trim();
+                            String mTitle = r.optString("title", "").trim().toLowerCase(Locale.ROOT);
+                            if (mId.isEmpty() || mTitle.isEmpty()) continue;
+                            if (normTitle.isEmpty() || mTitle.contains(normTitle) || normTitle.contains(mTitle)) {
+                                long durMs = r.optLong("duration", 0L);
+                                String streamUrl = "https://tracks.monochrome.st/track/" + URLEncoder.encode(mId, "UTF-8");
+                                return new ServiceAudioResolution(streamUrl, durMs > 0 ? durMs / 1000.0 : 0.0);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+
+                // YouTube mirror resolution fallback
+                List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20260708.00.00", WEB_USER_AGENT, query, 5);
+                if (renderers != null) {
+                    for (JSONObject vr : renderers) {
+                        String vid = vr != null ? vr.optString("videoId", "").trim() : "";
+                        if (!vid.matches("^[a-zA-Z0-9_-]{11}$")) continue;
+                        CachedStream yt = resolveYouTubeInternal(ctx, vid, forceRefresh, false, true);
+                        if (yt != null && yt.url != null && (yt.url.startsWith("https://") || yt.url.startsWith("http://"))) {
+                            return new ServiceAudioResolution(yt.url, yt.durationSec);
+                        }
+                    }
+                }
+
+                // Invidious search mirror fallback
+                List<JSObject> invList = searchWithInvidiousBridge(query, 4);
+                if (invList != null) {
+                    for (JSObject it : invList) {
+                        String vid = it != null ? it.optString("videoId", "").trim() : "";
+                        if (!vid.matches("^[a-zA-Z0-9_-]{11}$")) continue;
+                        CachedStream yt = resolveYouTubeInternal(ctx, vid, forceRefresh, false, true);
+                        if (yt != null && yt.url != null && (yt.url.startsWith("https://") || yt.url.startsWith("http://"))) {
+                            return new ServiceAudioResolution(yt.url, yt.durationSec);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
 }

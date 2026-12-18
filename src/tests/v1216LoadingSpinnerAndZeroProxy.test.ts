@@ -22,14 +22,15 @@ describe("v1.2.16 Loading Spinner Cleanup, Zero-Proxy Native Queue, ChunkedDataS
     expect(closeBody).not.toContain("if (chunkOpen)");
   });
 
-  it("2. SoundifyMediaService enforces isPlayableDirectQueueUrl, strips /api/stream/external in syncNativeQueue, and delegates unresolved transitions to JS", () => {
+  it("2. SoundifyMediaService enforces isPlayableDirectQueueUrl, strips /api/stream/external in syncNativeQueue, and resolves/delegates unresolved transitions safely", () => {
     const svc = readRel("android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java");
     expect(svc).toContain("private static boolean isPlayableDirectQueueUrl(final String url)");
     expect(svc).toContain('!url.contains("/api/stream/external")');
     expect(svc).toContain('if (url.contains("/api/stream/external")) {\n                    url = "";');
     expect(svc).toContain("if (entry == null || !isPlayableDirectQueueUrl(entry.url)) return;");
-    expect(svc).toContain("if (nextEntry != null && isPlayableDirectQueueUrl(nextEntry.url))");
-    expect(svc).toContain("if (prevEntry != null && isPlayableDirectQueueUrl(prevEntry.url))");
+    expect(svc).toContain("if (isPlayableDirectQueueUrl(target.url))");
+    expect(svc).toContain("advanceOrResolveQueueEntryOnMainThread(nextIdx, true, \"next\")");
+    expect(svc).toContain("advanceOrResolveQueueEntryOnMainThread(prevIdx, true, \"prev\")");
   });
 
   it("3. PlayerContext clears isBuffering across fallback finally, native error, 12s watchdog, and avoids dead proxy URLs in native queue snapshot", () => {

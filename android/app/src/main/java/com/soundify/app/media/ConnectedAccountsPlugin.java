@@ -1384,7 +1384,7 @@ public class ConnectedAccountsPlugin extends Plugin {
             JSArray playlistsArr = new JSArray();
             for (Future<List<JSObject>> f : futures) {
                 try {
-                    List<JSObject> items = f.get(14, TimeUnit.SECONDS);
+                    List<JSObject> items = f.get(18, TimeUnit.SECONDS);
                     if (items != null) {
                         for (JSObject item : items) {
                             playlistsArr.put(item);

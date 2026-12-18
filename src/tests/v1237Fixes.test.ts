@@ -89,6 +89,8 @@ describe("v1.2.37 WebView resume black-screen fix, Car Bluetooth zero-lag lyrics
     expect(hub).toContain("connected-platforms-hub");
     expect(hub).toContain("ConnectedPlaylistDetailModal");
     expect(hub).toContain("fetchConnectedPlaylistTracksNative");
+    expect(hub).toContain("getPlaylistDisplayRank");
+    expect(hub).toContain("\\bdaily\\s*mix\\s*(\\d+)?\\b");
 
     const modal = readRepoFile("src/components/ConnectedPlaylistDetailModal.tsx");
     expect(modal).toContain("createPortal(modalNode, document.body)");

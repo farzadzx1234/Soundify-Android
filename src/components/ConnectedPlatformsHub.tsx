@@ -72,6 +72,40 @@ const PLATFORM_CONFIG: Array<{
   },
 ];
 
+function getPlaylistDisplayRank(pl: ConnectedPlatformPlaylist): { tier: number; sub: number } {
+  const title = (pl.title || "").toLowerCase();
+  const dailyMatch = title.match(/\bdaily\s*mix\s*(\d+)?\b/);
+  if (dailyMatch) {
+    const num = dailyMatch[1] ? Number.parseInt(dailyMatch[1], 10) : 99;
+    return { tier: 0, sub: Number.isFinite(num) ? num : 99 };
+  }
+  if (
+    title.includes("discover weekly") ||
+    title.includes("release radar") ||
+    title.includes("daylist") ||
+    title.includes("on repeat") ||
+    title.includes("liked songs") ||
+    title.includes("supermix") ||
+    /^my\s+mix\b/.test(title)
+  ) {
+    const sub = title.includes("discover weekly")
+      ? 1
+      : title.includes("release radar")
+        ? 2
+        : title.includes("daylist")
+          ? 3
+          : title.includes("on repeat")
+            ? 4
+            : 5;
+    return { tier: 1, sub };
+  }
+  if (pl.category === "personalized") {
+    const isGenericRadioOrThisIs = title.endsWith(" radio") || title.startsWith("this is ");
+    return { tier: 2, sub: isGenericRadioOrThisIs ? 2 : 1 };
+  }
+  return { tier: 3, sub: 0 };
+}
+
 export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
   const { lang, pickText, formatNum, t } = useI18n();
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
@@ -105,9 +139,10 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
           ? connectedOnly.filter((pl) => pl.category === "personalized")
           : connectedOnly.filter((pl) => pl.source === platformFilter);
     return [...filtered].sort((a, b) => {
-      const aPers = a.category === "personalized" ? 0 : 1;
-      const bPers = b.category === "personalized" ? 0 : 1;
-      return aPers - bPers;
+      const ra = getPlaylistDisplayRank(a);
+      const rb = getPlaylistDisplayRank(b);
+      if (ra.tier !== rb.tier) return ra.tier - rb.tier;
+      return ra.sub - rb.sub;
     });
   }, [accounts, platformFilter, playlists]);
 

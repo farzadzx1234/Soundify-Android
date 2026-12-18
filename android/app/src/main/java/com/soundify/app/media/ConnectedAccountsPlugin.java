@@ -2623,7 +2623,9 @@ public class ConnectedAccountsPlugin extends Plugin {
                         }
                         JSONArray tList = ent.optJSONArray("trackList");
                         if (tList != null) {
-                            for (int i = 0; i < tList.length() && out.length() < 100; i++) {
+                            List<JSObject> pendingTracks = new ArrayList<>();
+                            List<String> pendingTids = new ArrayList<>();
+                            for (int i = 0; i < tList.length() && pendingTracks.size() < 100; i++) {
                                 JSONObject ti = tList.optJSONObject(i);
                                 if (ti == null) continue;
                                 String tTitle = ti.optString("title", "").trim();
@@ -2637,9 +2639,14 @@ public class ConnectedAccountsPlugin extends Plugin {
                                 tr.put("artistName", tArtist.isEmpty() ? "Spotify" : tArtist);
                                 tr.put("album", plTitle);
                                 tr.put("durationSec", Math.max(1, (int) Math.round(ti.optLong("duration", 0L) / 1000.0)));
-                                tr.put("coverUrl", sanitizeHttpsUrl(embedCover));
+                                tr.put("coverUrl", "");
                                 tr.put("pageUrl", "https://open.spotify.com/track/" + tid);
                                 tr.put("source", "spotify");
+                                pendingTracks.add(tr);
+                                pendingTids.add(tid);
+                            }
+                            enrichSpotifyEmbedTracksWithAlbumCovers(ctx, bearer, embedCover, pendingTracks, pendingTids);
+                            for (JSObject tr : pendingTracks) {
                                 out.put(tr);
                             }
                         }
@@ -2648,6 +2655,139 @@ public class ConnectedAccountsPlugin extends Plugin {
             } catch (Throwable ignored) {}
         }
         return out;
+    }
+
+    private void enrichSpotifyEmbedTracksWithAlbumCovers(
+        Context ctx,
+        String bearer,
+        String fallbackPlaylistCover,
+        List<JSObject> tracks,
+        List<String> trackIds
+    ) {
+        if (tracks.isEmpty() || tracks.size() != trackIds.size()) return;
+        final Map<String, String> trackCovers = new java.util.concurrent.ConcurrentHashMap<>();
+        final Map<String, String> trackAlbums = new java.util.concurrent.ConcurrentHashMap<>();
+        final Map<String, Boolean> trackExplicit = new java.util.concurrent.ConcurrentHashMap<>();
+
+        List<String> validSpotifyIds = new ArrayList<>();
+        for (String tid : trackIds) {
+            if (tid != null && tid.matches("^[A-Za-z0-9]{22}$")) {
+                validSpotifyIds.add(tid);
+            }
+        }
+
+        // Fast batch lookup via /v1/tracks?ids= (50 per request) when a bearer token is present
+        if (bearer != null && !bearer.isEmpty() && !validSpotifyIds.isEmpty()) {
+            String activeBearer = bearer;
+            for (int start = 0; start < validSpotifyIds.size(); start += 50) {
+                int end = Math.min(validSpotifyIds.size(), start + 50);
+                StringBuilder idsParam = new StringBuilder();
+                for (int k = start; k < end; k++) {
+                    if (idsParam.length() > 0) idsParam.append(",");
+                    idsParam.append(validSpotifyIds.get(k));
+                }
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        Map<String, String> headers = buildSpotifyHeaders(ctx, activeBearer);
+                        String raw = httpRequest(
+                            "GET",
+                            "https://api.spotify.com/v1/tracks?ids=" + urlEncode(idsParam.toString()),
+                            headers,
+                            null,
+                            5000,
+                            7500
+                        );
+                        JSONArray arr = new JSONObject(raw).optJSONArray("tracks");
+                        if (arr != null) {
+                            for (int i = 0; i < arr.length(); i++) {
+                                JSONObject trObj = arr.optJSONObject(i);
+                                if (trObj == null) continue;
+                                String tid = trObj.optString("id", "").trim();
+                                if (tid.isEmpty()) continue;
+                                JSONObject albumObj = trObj.optJSONObject("album");
+                                if (albumObj != null) {
+                                    String cov = extractSpotifyImages(albumObj.optJSONArray("images"));
+                                    if (!cov.isEmpty()) trackCovers.put(tid, cov);
+                                    String alb = albumObj.optString("name", "").trim();
+                                    if (!alb.isEmpty()) trackAlbums.put(tid, alb);
+                                }
+                                trackExplicit.put(tid, trObj.optBoolean("explicit", false));
+                            }
+                        }
+                        break;
+                    } catch (Exception err) {
+                        if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                            activeBearer = ensureSpotifyBearerToken(ctx, true);
+                            if (!activeBearer.isEmpty()) continue;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Public concurrent Spotify oEmbed enrichment for every track missing individual album artwork
+        List<String> missingIds = new ArrayList<>();
+        for (String tid : validSpotifyIds) {
+            if (!trackCovers.containsKey(tid)) {
+                missingIds.add(tid);
+            }
+        }
+        if (!missingIds.isEmpty()) {
+            ExecutorService pool = Executors.newFixedThreadPool(Math.min(8, missingIds.size()));
+            List<Future<?>> futures = new ArrayList<>(missingIds.size());
+            for (final String tid : missingIds) {
+                futures.add(pool.submit(() -> {
+                    try {
+                        Map<String, String> headers = new HashMap<>();
+                        headers.put("User-Agent", WEB_DESKTOP_UA);
+                        headers.put("Accept", "application/json");
+                        String raw = httpRequest(
+                            "GET",
+                            "https://open.spotify.com/oembed?url=" + urlEncode("https://open.spotify.com/track/" + tid),
+                            headers,
+                            null,
+                            3500,
+                            4500
+                        );
+                        String thumb = sanitizeHttpsUrl(new JSONObject(raw).optString("thumbnail_url", ""));
+                        if (!thumb.isEmpty()) {
+                            trackCovers.put(tid, thumb);
+                        }
+                    } catch (Throwable ignored) {}
+                }));
+            }
+            long deadline = System.currentTimeMillis() + 6500L;
+            for (Future<?> f : futures) {
+                long rem = Math.max(40L, deadline - System.currentTimeMillis());
+                try {
+                    f.get(rem, TimeUnit.MILLISECONDS);
+                } catch (Throwable ignored) {
+                    f.cancel(true);
+                }
+            }
+            pool.shutdownNow();
+        }
+
+        String safeFallback = sanitizeHttpsUrl(fallbackPlaylistCover);
+        for (int i = 0; i < tracks.size(); i++) {
+            JSObject tr = tracks.get(i);
+            String tid = trackIds.get(i);
+            String cov = tid != null ? trackCovers.get(tid) : null;
+            if (cov != null && !cov.isEmpty()) {
+                tr.put("coverUrl", sanitizeHttpsUrl(cov));
+            } else if (!safeFallback.isEmpty()) {
+                tr.put("coverUrl", safeFallback);
+            }
+            String alb = tid != null ? trackAlbums.get(tid) : null;
+            if (alb != null && !alb.isEmpty()) {
+                tr.put("album", alb);
+            }
+            Boolean exp = tid != null ? trackExplicit.get(tid) : null;
+            if (exp != null) {
+                tr.put("explicit", exp);
+            }
+        }
     }
 
     // =========================================================================

@@ -69,6 +69,16 @@ export function sanitizeStoredCoverUrl(track: Track): string {
   return "";
 }
 
+function isLeftoverAutomatedTestTrack(tr: Track | null | undefined): boolean {
+  if (!tr || typeof tr !== "object") return false;
+  if (typeof tr.id === "string" && /^ext-youtube-test\d+-/i.test(tr.id)) {
+    return true;
+  }
+  const t = typeof tr.title === "string" ? tr.title.trim() : "";
+  const a = typeof tr.artistName === "string" ? tr.artistName.trim() : "";
+  return /^Track \d+ Title$/i.test(t) && /^Test Artist \d+$/i.test(a);
+}
+
 function readCustomPlaylists(): CustomPlaylistRecord[] {
   if (typeof window === "undefined") return EMPTY_LIST;
   try {
@@ -99,8 +109,15 @@ function readCustomPlaylists(): CustomPlaylistRecord[] {
       ) {
         continue;
       }
-      let recordHealed = false;
-      const healedTracks = p.tracks.map((tr: Track) => {
+      const cleanedRawTracks = p.tracks.filter((tr: Track) => !isLeftoverAutomatedTestTrack(tr));
+      if (cleanedRawTracks.length !== p.tracks.length) {
+        healedAny = true;
+        if (cleanedRawTracks.length === 0) {
+          continue;
+        }
+      }
+      let recordHealed = cleanedRawTracks.length !== p.tracks.length;
+      const healedTracks = cleanedRawTracks.map((tr: Track) => {
         if (tr && typeof tr === "object" && isCorruptedOrBlobCover(tr.id, tr.coverUrl)) {
           const fixedCover = sanitizeStoredCoverUrl(tr);
           if (fixedCover !== tr.coverUrl) {
@@ -119,6 +136,9 @@ function readCustomPlaylists(): CustomPlaylistRecord[] {
         window.localStorage.setItem(CUSTOM_PLAYLISTS_KEY, reserialized);
         cachedRawJson = reserialized;
         cachedParsedList = validRecords;
+        try {
+          void saveNativePlaylistsBackupJson(reserialized);
+        } catch {}
         return cachedParsedList;
       } catch {}
     }
@@ -147,7 +167,11 @@ export function sanitizeCustomPlaylistArray(raw: unknown): CustomPlaylistRecord[
       continue;
     }
     const rec = p as CustomPlaylistRecord;
-    const healedTracks = rec.tracks.map((tr: Track) => {
+    const cleanedTracks = rec.tracks.filter((tr: Track) => !isLeftoverAutomatedTestTrack(tr));
+    if (rec.tracks.length > 0 && cleanedTracks.length === 0) {
+      continue;
+    }
+    const healedTracks = cleanedTracks.map((tr: Track) => {
       if (tr && typeof tr === "object" && isCorruptedOrBlobCover(tr.id, tr.coverUrl)) {
         const fixedCover = sanitizeStoredCoverUrl(tr);
         return fixedCover !== tr.coverUrl ? { ...tr, coverUrl: fixedCover } : tr;
@@ -287,6 +311,7 @@ export async function syncAndRestoreCustomPlaylists(isAuthenticated = false): Pr
       const remote = await api.getCustomPlaylistsBackup().catch(() => null);
       if (remote?.ok && Array.isArray(remote.playlists)) {
         const remoteParsed = sanitizeCustomPlaylistArray(remote.playlists);
+        const remoteHadFilteredFixture = remoteParsed.length < remote.playlists.length;
         if (remoteParsed.length > 0) {
           const next = mergeCustomPlaylistLists(merged, remoteParsed);
           if (JSON.stringify(next) !== JSON.stringify(merged)) {
@@ -294,8 +319,8 @@ export async function syncAndRestoreCustomPlaylists(isAuthenticated = false): Pr
             changed = true;
           }
         }
-        // Push local/device-restored playlists up to server if server didn't have them yet
-        if (merged.length > remoteParsed.length || changed) {
+        // Push cleaned/local playlists up to server if server was missing items or still held test fixtures
+        if (merged.length > remoteParsed.length || remoteHadFilteredFixture || changed) {
           void api.saveCustomPlaylistsBackup(merged).catch(() => {});
         }
       }

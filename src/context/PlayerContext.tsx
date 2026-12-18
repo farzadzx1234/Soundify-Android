@@ -461,6 +461,28 @@ function scoreMirrorCandidate(
 
   const candArtist = (cand.artistName || "").trim();
   const candMeta = `${candArtist} ${cand.title}`.toLowerCase();
+  const normLead = (s: string) =>
+    (s || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const cleanTargetLead = normLead(extractPrimaryArtist(targetArtist) || targetArtist);
+  const targetIsGeneric =
+    !cleanTargetLead ||
+    /^(?:spotify|spotify artist|artist|youtube|soundcloud|apple music|deezer|music)$/.test(cleanTargetLead);
+  if (!targetIsGeneric) {
+    const cleanCandLead = normLead(extractPrimaryArtist(candArtist) || candArtist);
+    if (cleanCandLead && (cleanCandLead === cleanTargetLead || cleanCandLead.includes(cleanTargetLead))) {
+      score += 25;
+    } else if (
+      cleanCandLead &&
+      !normLead(targetArtist).includes(cleanCandLead) &&
+      !cleanTargetLead.includes(cleanCandLead)
+    ) {
+      score -= 20;
+    }
+  }
   if (source === "youtube") {
     score += 20;
     if (/-\s*topic$/i.test(candArtist) || /\bofficial\s*audio\b/i.test(cand.title)) {
@@ -578,6 +600,31 @@ function pickSafeCutsceneOrRelaxedFallback<
   targetDurationSec?: number,
 ): T[] {
   const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
+  const cleanTargetA = (cleanArtist || "").trim();
+  const hasRealArtist =
+    cleanTargetA.length >= 2 &&
+    !/^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer|music)$/i.test(cleanTargetA);
+  const foldQuick = (s: string) =>
+    (s || "")
+      .replace(/\u0131/g, "i")
+      .replace(/\u0130/g, "i")
+      .replace(/[\u015F\u015E]/g, "s")
+      .replace(/[\u011F\u011E]/g, "g")
+      .replace(/[\u00FC\u00DC]/g, "u")
+      .replace(/[\u00F6\u00D6]/g, "o")
+      .replace(/[\u00E7\u00C7]/g, "c")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const artistRequiredToks = hasRealArtist
+    ? foldQuick(cleanTargetA)
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !MIRROR_TITLE_NOISE_TOKENS.has(w))
+    : [];
+
   return candidates
     .filter((cand) => {
       if (!cand?.title) return false;
@@ -602,22 +649,17 @@ function pickSafeCutsceneOrRelaxedFallback<
       ) {
         return true;
       }
-      // Tier 3 safe fallback: allows third-party channel uploads or accented titles when version/duration & title tokens match strongly
-      const foldQuick = (s: string) =>
-        (s || "")
-          .replace(/\u0131/g, "i")
-          .replace(/\u0130/g, "i")
-          .replace(/[\u015F\u015E]/g, "s")
-          .replace(/[\u011F\u011E]/g, "g")
-          .replace(/[\u00FC\u00DC]/g, "u")
-          .replace(/[\u00F6\u00D6]/g, "o")
-          .replace(/[\u00E7\u00C7]/g, "c")
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N}\s]/gu, " ")
-          .replace(/\s+/g, " ")
-          .trim();
+      // Tier 3 safe fallback: still enforces artist alignment when a real artist name exists so homonyms never hijack playback
+      const candMeta = `${cand.artistName || ""} ${cand.title}`.trim();
+      const foldedCandMeta = foldQuick(candMeta);
+      const compactCandMeta = foldedCandMeta.replace(/\s+/g, "");
+      const candMetaWords = new Set(foldedCandMeta.split(/\s+/).filter(Boolean));
+      const artistAligned =
+        !hasRealArtist ||
+        artistRequiredToks.some((at) => candMetaWords.has(at) || (at.length >= 4 && compactCandMeta.includes(at))) ||
+        hasCrossScriptSkeletonMatch(cleanTargetA, candMeta);
+      if (!artistAligned) return false;
+
       const tToks = foldQuick(targetTitle)
         .split(/\s+/)
         .filter((w) => w.length >= 2 && !MIRROR_TITLE_NOISE_TOKENS.has(w));
@@ -1053,19 +1095,20 @@ async function resolveDirectMirrorOnDevice(
           if (!bestFastCandidate || match.score > bestFastCandidate.score) {
             bestFastCandidate = match;
           }
-          // Immediate finish for high-confidence fast-start YouTube/fast mirror match
-          if (match.source === "youtube" && match.score >= 125) {
+          // Immediate finish only for verified strict match with exact artist/title
+          if (match.source === "youtube" && match.score >= 145) {
             finish(bestFastCandidate);
             return;
           }
-          if (!graceTimer && bestFastCandidate.score >= 100) {
+          if (bestFastCandidate.score >= 120) {
+            if (graceTimer) clearTimeout(graceTimer);
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
             }, 450);
           } else if (!graceTimer && fastRemaining > 1) {
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
-            }, 650);
+            }, 2200);
           }
         }
         fastRemaining -= 1;

@@ -165,13 +165,34 @@ export function notifyConnectedAccountsChanged(): void {
   }
 }
 
+export function hasStaleUniformSpotifyCovers(playlistId: string, tracks: Track[]): boolean {
+  if (!playlistId.startsWith("conn-sp-") || tracks.length < 3) return false;
+  const nonEmptyCovers = tracks
+    .map((t) => (typeof t.coverUrl === "string" ? t.coverUrl.trim() : ""))
+    .filter(Boolean);
+  if (nonEmptyCovers.length < 3) return false;
+  const uniqueCovers = new Set(nonEmptyCovers);
+  if (uniqueCovers.size !== 1) return false;
+  const single = nonEmptyCovers[0];
+  if (single.includes("pickasso.spotifycdn.com") || single.includes("mosaic.scdn.co")) {
+    return true;
+  }
+  const uniqueAlbums = new Set(tracks.map((t) => (t.album || "").trim().toLowerCase()).filter(Boolean));
+  return uniqueAlbums.size <= 1 && tracks.length >= 4;
+}
+
 export function getCachedConnectedPlaylistTracks(playlistId: string): Track[] {
   if (typeof window === "undefined" || !playlistId) return [];
   try {
     const raw = window.localStorage.getItem(TRACKS_CACHE_PREFIX + playlistId);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as Track[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    const list = parsed as Track[];
+    if (hasStaleUniformSpotifyCovers(playlistId, list)) {
+      return [];
+    }
+    return list;
   } catch {
     return [];
   }

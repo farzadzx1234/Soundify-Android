@@ -113,11 +113,11 @@ describe("v1.3.0 BitChord parity & morphing player polish", () => {
     expect(npSrc).toContain("sf-lg-sleeve-morph");
     expect(npSrc).toContain("sf-lg-panel-stage");
 
-    // Persistent bottom tabs + queue corner micro-badges
+    // Persistent bottom tabs without distracting floating colored dots on the Queue icon
     expect(npSrc).toContain('data-testid="mobile-tab-lyrics"');
     expect(npSrc).toContain('data-testid="mobile-tab-queue"');
-    expect(npSrc).toContain('data-testid="queue-mode-badge"');
-    expect(npSrc).toContain('data-testid="queue-automix-badge"');
+    expect(npSrc).not.toContain('data-testid="queue-mode-badge"');
+    expect(npSrc).not.toContain('data-testid="queue-automix-badge"');
 
     // KeepScreenOn + Player Theme (Glassy / Simple)
     expect(npSrc).toContain('data-testid="lyrics-keep-screen-on-toggle"');
@@ -130,7 +130,7 @@ describe("v1.3.0 BitChord parity & morphing player polish", () => {
     expect(cssSrc).toContain(".sf-lg-sleeve-morph");
     expect(cssSrc).toContain("cubic-bezier(0.4, 0, 0.2, 1)");
     expect(cssSrc).toContain('dialog[data-player-theme="simple"]');
-    expect(cssSrc).toContain(".sf-lg-queue-microbadge");
+    expect(cssSrc).not.toContain(".sf-lg-queue-microbadge");
     expect(cssSrc).toContain("@media (prefers-reduced-motion: reduce)");
 
     // RTL-safe <bdi> and [bg:] rendering in LyricsPanel

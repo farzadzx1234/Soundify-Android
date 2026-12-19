@@ -1255,19 +1255,6 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
   transform: scale3d(0.94, 0.94, 1);
 }
 
-.sf-lg-queue-microbadge {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  border-radius: 9999px;
-  font-size: 7.5px;
-  font-weight: 900;
-  line-height: 1;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-
 /* Lightweight "Simple" Full-Screen Player Theme (high fps on budget devices) */
 dialog[data-player-theme="simple"] .sf-lg-ambient-cover {
   display: none !important;

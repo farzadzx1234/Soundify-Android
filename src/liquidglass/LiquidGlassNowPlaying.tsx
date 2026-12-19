@@ -2383,7 +2383,7 @@ export function LiquidGlassNowPlaying() {
                 />
               )}
 
-              {/* Persistent Anchored Bottom Utility Row (Lyrics | Output or QueueMode | Queue + corner micro-badges) */}
+              {/* Persistent Anchored Bottom Utility Row (Lyrics | Output or QueueMode | Queue) */}
               <div className="space-y-0.5">
                 <div className="flex items-center justify-between gap-2 px-1">
                   <button
@@ -2526,22 +2526,6 @@ export function LiquidGlassNowPlaying() {
                     }`}
                   >
                     <QueueIcon size={21} weight="bold" aria-hidden="true" />
-                    {(repeat !== "off" || shuffle) && mobileTab !== "queue" && (
-                      <span
-                        data-testid="queue-mode-badge"
-                        aria-hidden="true"
-                        className="sf-lg-queue-microbadge top-1 end-1 h-3 min-w-[12px] px-0.5 bg-emerald-400 text-slate-950"
-                      >
-                        {repeat === "one" ? "1" : ""}
-                      </span>
-                    )}
-                    {autoMixEnabled && mobileTab !== "queue" && (
-                      <span
-                        data-testid="queue-automix-badge"
-                        aria-hidden="true"
-                        className="sf-lg-queue-microbadge bottom-1 end-1 h-2.5 w-2.5 bg-sky-400 text-slate-950"
-                      />
-                    )}
                   </button>
                 </div>
 

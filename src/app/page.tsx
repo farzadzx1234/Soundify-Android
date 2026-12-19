@@ -359,9 +359,10 @@ export default function HomePage() {
                         )}
                       </div>
 
-                      <div className="min-w-0 flex-1 pe-1">
+                      <div className="min-w-0 flex-1 pe-1 flex flex-col items-start">
                         <span
-                          className={`block text-[13px] font-bold leading-snug truncate ${
+                          dir={/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(pickText(tr.title, tr.titleFa)) ? "rtl" : "ltr"}
+                          className={`block max-w-full text-[13px] font-bold leading-snug truncate ${
                             isActiveTrack
                               ? "text-emerald-700 dark:text-emerald-300"
                               : "text-slate-950 dark:text-white/95"
@@ -369,7 +370,10 @@ export default function HomePage() {
                         >
                           {pickText(tr.title, tr.titleFa)}
                         </span>
-                        <span className="block text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate">
+                        <span
+                          dir={/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(pickText(tr.artistName, tr.artistNameFa)) ? "rtl" : "ltr"}
+                          className="block max-w-full text-[11px] font-medium text-slate-500 dark:text-zinc-400 truncate"
+                        >
                           {pickText(tr.artistName, tr.artistNameFa)}
                         </span>
                       </div>

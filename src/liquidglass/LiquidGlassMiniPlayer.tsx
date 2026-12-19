@@ -433,9 +433,12 @@ export function LiquidGlassMiniPlayer() {
                 )}
               </div>
 
-              <div className="min-w-0 flex-1 text-start">
-                <p className="truncate text-start font-bold text-[13px] text-slate-900 dark:text-white leading-snug tracking-[0.01em]">
-                  <bdi>{title}</bdi>
+              <div className="min-w-0 flex-1 flex flex-col items-start">
+                <p
+                  dir={/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(title) ? "rtl" : "ltr"}
+                  className="max-w-full truncate font-bold text-[13px] text-slate-900 dark:text-white leading-snug tracking-[0.01em]"
+                >
+                  {title}
                 </p>
                 <MiniPlayerLyricOrArtist fallback={artist} />
               </div>

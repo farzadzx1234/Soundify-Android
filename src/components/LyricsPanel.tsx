@@ -1453,8 +1453,10 @@ export function LyricsPanel({
       {/* Floating Jump to Playing Line pill when user has scrolled away */}
       {userHasScrolled && activeLyricIndex >= 0 && (
         <>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[var(--sf-bg)]/80 to-transparent z-20 rounded-b-3xl" />
-          <div className="absolute bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-2 duration-200">
+          {!borderless && !darkSurface && !isEffectiveFullScreen && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[var(--sf-bg)]/75 to-transparent z-20 rounded-b-3xl" />
+          )}
+          <div className="absolute bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-in fade-in slide-in-from-bottom-2 duration-200">
             <button
               type="button"
               onClick={() => {
@@ -1463,7 +1465,11 @@ export function LyricsPanel({
                 setUserHasScrolled(false);
                 scrollToActiveLyric();
               }}
-              className="group inline-flex items-center gap-2 rounded-full px-4 sm:px-5 py-2.5 min-h-[44px] text-xs font-semibold select-none cursor-pointer touch-manipulation transition-all duration-200 active:scale-[0.96] shadow-[0_8px_28px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.22)] backdrop-blur-2xl bg-white/90 text-zinc-900 border border-black/10 hover:bg-white dark:bg-zinc-950/85 dark:text-white dark:border-white/20 dark:hover:bg-zinc-900/95"
+              className={`group inline-flex items-center gap-2 rounded-full px-4 sm:px-5 py-2.5 min-h-[42px] text-xs font-semibold select-none cursor-pointer touch-manipulation transition-all duration-200 active:scale-[0.96] backdrop-blur-2xl ${
+                borderless || darkSurface || isEffectiveFullScreen
+                  ? "bg-[#151822]/94 text-white border border-white/22 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#1c202d]"
+                  : "bg-white/94 text-zinc-900 border border-black/10 hover:bg-white shadow-[0_8px_24px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.8)] dark:bg-[#151822]/94 dark:text-white dark:border-white/20"
+              }`}
             >
               <span className="relative flex h-2 w-2 shrink-0">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
@@ -1472,7 +1478,7 @@ export function LyricsPanel({
               <ArrowsDownUpIcon
                 size={15}
                 weight="bold"
-                className="text-zinc-600 dark:text-white/90 group-hover:text-zinc-900 dark:group-hover:text-white transition-colors shrink-0"
+                className="shrink-0 opacity-90"
                 aria-hidden="true"
               />
               <span className="tracking-tight whitespace-nowrap">{t("resumeAutoScroll")}</span>

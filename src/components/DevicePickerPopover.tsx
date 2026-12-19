@@ -357,7 +357,7 @@ export function DevicePickerPopover() {
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/92 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.85] overflow-hidden px-5 pt-2.5 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-4 text-white select-none touch-pan-y ${
+        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/92 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.85] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-pan-y ${
           isClosing
             ? "sf-sheet-down pointer-events-none"
             : !hasEntered && !isDragging && dragY === 0
@@ -644,16 +644,16 @@ export function DevicePickerPopover() {
           </div>
         )}
 
-        {/* Compact Integrated Real-Time Sync Row */}
-        <div className="relative pt-1 border-t border-white/[0.07] flex items-center justify-between gap-3">
-          <div className="min-w-0 flex-1 pe-2">
-            <p className="text-[13px] font-bold text-white">
-              {lang === "fa" ? "همگام‌سازی بلادرنگ دستگاه‌ها" : "Real-Time Device Sync"}
+        {/* Unified Sync Toggle Card */}
+        <div className="relative rounded-[20px] bg-white/[0.05] border border-white/[0.09] px-4 py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 pe-1">
+            <p className="text-[13px] font-bold text-white leading-snug">
+              {lang === "fa" ? "همگام‌سازی دستگاه‌ها" : "Device Sync"}
             </p>
             <p className="text-[11px] text-white/50 mt-0.5 leading-snug">
               {lang === "fa"
-                ? "خاموش کنید تا روی هر دستگاه مستقل پخش شود"
-                : "Turn off to play independently on each device"}
+                ? "پخش هم‌زمان یا مستقل در هر دستگاه"
+                : "Play together or independently per device"}
             </p>
           </div>
           <button
@@ -664,7 +664,7 @@ export function DevicePickerPopover() {
               void triggerHapticFeedback("selection");
               toggleSyncEnabled();
             }}
-            aria-label={lang === "fa" ? "همگام‌سازی بلادرنگ دستگاه‌ها" : "Real-Time Device Sync"}
+            aria-label={lang === "fa" ? "همگام‌سازی دستگاه‌ها" : "Device Sync"}
             className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 ease-in-out outline-none before:absolute before:-inset-2 before:content-[''] ${
               isSyncEnabled ? "bg-emerald-500" : "bg-white/20"
             }`}

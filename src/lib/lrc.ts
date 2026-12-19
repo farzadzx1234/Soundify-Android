@@ -78,8 +78,31 @@ export function parseLrc(lrcContent: string): LyricLine[] {
   return lines;
 }
 
+export function isCollapsedLyricTiming(lines: LyricLine[], durationSec?: number): boolean {
+  if (lines.length < 3) return false;
+  let min = Infinity;
+  let max = -Infinity;
+  let nearZero = 0;
+  const uniqueBuckets = new Set<number>();
+  for (const line of lines) {
+    const t = line.timeMs;
+    if (!Number.isFinite(t) || t < 0) continue;
+    if (t < min) min = t;
+    if (t > max) max = t;
+    if (t <= 1500) nearZero += 1;
+    uniqueBuckets.add(Math.floor(t / 100));
+  }
+  if (uniqueBuckets.size < 3) return true;
+  if (nearZero * 2 >= lines.length) return true;
+  if (lines.length >= 6 && max - min < 10_000) return true;
+  if (typeof durationSec === "number" && durationSec >= 35 && max < 10_000) return true;
+  if (typeof durationSec === "number" && durationSec >= 45 && max < durationSec * 1000 * 0.25) return true;
+  return false;
+}
+
 export function findActiveLyricIndex(lines: LyricLine[], currentTimeMs: number): number {
   if (lines.length === 0) return -1;
+  if (isCollapsedLyricTiming(lines)) return -1;
   if (currentTimeMs < lines[0].timeMs) return -1;
 
   let lo = 0;

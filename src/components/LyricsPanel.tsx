@@ -1160,11 +1160,15 @@ export function LyricsPanel({
             {[
               { id: "all", label: lang === "fa" ? "همه منابع" : "All Sources" },
               { id: "lrclib", label: "LRCLIB" },
-              { id: "lyricsplus", label: "LyricsPlus" },
+              { id: "lrc-red", label: "LRC.RED" },
+              { id: "unison", label: "Unison" },
               { id: "betterlyrics", label: "BetterLyrics" },
-              { id: "kugou", label: "KuGou" },
+              { id: "lyricsplus", label: "LyricsPlus" },
+              { id: "qq-music", label: "QQ Music" },
               { id: "netease", label: "NetEase 163" },
+              { id: "kugou", label: "KuGou" },
               { id: "youtube", label: "YouTube" },
+              { id: "lyrics-ovh", label: "Lyrics.ovh" },
             ].map((src) => {
               const active = preferredLyricsSource === src.id;
               return (

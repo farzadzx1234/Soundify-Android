@@ -40,13 +40,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Native 8-source parallel lyrics engine inspired by BitChord:
- * LRCLIB, LyricsPlus (binimum.org + mirror), BetterLyrics (boidu.dev),
- * KuGou, NetEase 163, YouTube Music, YouTube Captions, and Lyrics.ovh.
+ * Native 11-source parallel lyrics engine:
+ * LRCLIB, LRC.RED (Apple-grade TTML), Unison (word-synced TTML),
+ * BetterLyrics (boidu.dev), QQ Music (QRC karaoke), LyricsPlus (binimum.org + mirror),
+ * NetEase 163, KuGou, YouTube Captions, YouTube Music, and Lyrics.ovh.
  *
- * Races public synced/plain lyrics endpoints in parallel using CompletionService
- * (early-exit on top-ranked synced hits, up to 7.5s for slower international sources)
- * with strict title-similarity verification and TTL-bounded miss caching.
+ * Races live-verified public synced/plain lyrics endpoints in parallel using CompletionService
+ * (early-exit on top-ranked synced hits, up to 8s for slower international sources)
+ * with strict title/duration verification, anti-collapse timestamp validation, and TTL-bounded miss caching.
  */
 @CapacitorPlugin(name = "LyricsDirect")
 public class LyricsDirectPlugin extends Plugin {
@@ -59,7 +60,7 @@ public class LyricsDirectPlugin extends Plugin {
     private static final int CACHE_CAPACITY = 96;
     private static final int TRANSLATE_CACHE_CAPACITY = 96;
     private static final long MISS_CACHE_TTL_MS = 90_000L; // Never trap a track on "none" forever
-    private static final long FAST_SYNCED_BUDGET_MS = 7_500L;
+    private static final long FAST_SYNCED_BUDGET_MS = 8_000L;
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
     private static final Map<String, Long> MISS_CACHE_TIMESTAMPS = new ConcurrentHashMap<>();
 
@@ -68,14 +69,37 @@ public class LyricsDirectPlugin extends Plugin {
         Pattern.CASE_INSENSITIVE
     );
     private static final Pattern TTML_P_PATTERN = Pattern.compile(
-        "<p[^>]*begin=\"([^\"]+)\"[^>]*>(.*?)</p>",
+        "<p[^>]*\\bbegin=\"([^\"]+)\"[^>]*>(.*?)</p>",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern TTML_NON_VOCAL_SPAN_PATTERN = Pattern.compile(
+        "<span[^>]*ttm:role=\"(?:x-translation|x-roman)\"[^>]*>.*?</span>",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern QRC_CONTENT_ATTR_PATTERN = Pattern.compile(
+        "LyricContent=\"([^\"]+)\"",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern QRC_LINE_PATTERN = Pattern.compile(
+        "^\\[(\\d+),(\\d+)\\](.*)$"
+    );
+    private static final Pattern QRC_SYLLABLE_PATTERN = Pattern.compile(
+        "\\(\\d+,\\d+\\)"
     );
     private static final Pattern YT_XML_TEXT_PATTERN = Pattern.compile(
         "<text[^>]*start=\"([0-9.]+)\"[^>]*>(.*?)</text>",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
-    private static final Pattern LRC_LINE_PATTERN = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:\\.(\\d{1,3}))?\\]");
+    private static final Pattern LRC_LINE_PATTERN = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
+
+    private static final class TimedLine {
+        final long timeMs;
+        final String text;
+        TimedLine(long timeMs, String text) {
+            this.timeMs = timeMs;
+            this.text = text;
+        }
+    }
 
     private static final class LyricsCandidate {
         final String source;
@@ -207,13 +231,21 @@ public class LyricsDirectPlugin extends Plugin {
     }
 
     private static long parseTimeExpressionToMs(String expr) {
-        if (expr == null) return 0L;
+        if (expr == null) return -1L;
         String t = expr.trim();
+        if (t.isEmpty()) return -1L;
+        if (t.endsWith("ms")) {
+            try {
+                return Math.round(Double.parseDouble(t.substring(0, t.length() - 2)));
+            } catch (NumberFormatException ignored) {
+                return -1L;
+            }
+        }
         if (t.endsWith("s")) {
             try {
                 return Math.round(Double.parseDouble(t.substring(0, t.length() - 1)) * 1000.0);
             } catch (NumberFormatException ignored) {
-                return 0L;
+                return -1L;
             }
         }
         String[] parts = t.split(":");
@@ -231,7 +263,100 @@ public class LyricsDirectPlugin extends Plugin {
                 return Math.round(Double.parseDouble(parts[0]) * 1000.0);
             }
         } catch (NumberFormatException ignored) {}
-        return 0L;
+        return -1L;
+    }
+
+    /**
+     * Rejects broken/collapsed timestamps (such as LyricsPlus entries where every line is 0ms,
+     * timestamps are in seconds instead of ms, or the final line ends at 10s of a 3-minute track),
+     * which otherwise cause the player to lock onto the last lyric line right after playback starts.
+     */
+    private static boolean isValidSyncedTiming(List<Long> timesMs, int durationSec) {
+        if (timesMs == null || timesMs.size() < 3) return false;
+        long min = Long.MAX_VALUE;
+        long max = Long.MIN_VALUE;
+        int nearZeroCount = 0;
+        Set<Long> unique = new HashSet<>();
+        for (Long raw : timesMs) {
+            if (raw == null || raw < 0L) continue;
+            long v = raw;
+            if (v < min) min = v;
+            if (v > max) max = v;
+            if (v <= 1500L) nearZeroCount++;
+            unique.add(v / 100L);
+        }
+        if (unique.size() < 3) return false;
+        if (nearZeroCount * 2 >= timesMs.size()) return false;
+        if (timesMs.size() >= 6 && (max - min) < 10_000L) return false;
+        if (durationSec >= 35 && max < 10_000L) return false;
+        if (durationSec >= 45 && max < (long) (durationSec * 1000.0 * 0.25)) return false;
+        if (durationSec >= 30 && max > (long) ((durationSec + 90) * 1000.0)) return false;
+        return true;
+    }
+
+    private static boolean isValidSyncedLrc(String lrc, int durationSec) {
+        if (lrc == null || lrc.trim().isEmpty()) return false;
+        List<Long> times = new ArrayList<>();
+        for (String raw : lrc.split("\\r?\\n")) {
+            Matcher m = LRC_LINE_PATTERN.matcher(raw);
+            if (m.find()) {
+                try {
+                    long min = Long.parseLong(m.group(1));
+                    long sec = Long.parseLong(m.group(2));
+                    String frac = m.group(3);
+                    long ms = 0L;
+                    if (frac != null) {
+                        if (frac.length() == 1) ms = Long.parseLong(frac) * 100L;
+                        else if (frac.length() == 2) ms = Long.parseLong(frac) * 10L;
+                        else ms = Long.parseLong(frac.substring(0, 3));
+                    }
+                    times.add(min * 60_000L + sec * 1000L + ms);
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return isValidSyncedTiming(times, durationSec);
+    }
+
+    private static String extractPlainTextFromLrc(String lrc) {
+        if (lrc == null || lrc.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String raw : lrc.split("\\r?\\n")) {
+            String text = raw.replaceAll("\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?\\]", "").trim();
+            if (!text.isEmpty() && !text.matches("^\\[[a-zA-Z]+:.*\\]$")) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(text);
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private static String buildSortedLrcFromTimedLines(List<TimedLine> lines, int durationSec) {
+        if (lines == null || lines.size() < 3) return null;
+        Collections.sort(lines, (a, b) -> Long.compare(a.timeMs, b.timeMs));
+        List<Long> times = new ArrayList<>(lines.size());
+        StringBuilder sb = new StringBuilder();
+        for (TimedLine tl : lines) {
+            times.add(tl.timeMs);
+            sb.append(formatLrcTimeMs(tl.timeMs)).append(' ').append(tl.text).append('\n');
+        }
+        if (!isValidSyncedTiming(times, durationSec)) return null;
+        return sb.toString().trim();
+    }
+
+    private static String parseTtmlToLrc(String ttml, int durationSec) {
+        if (ttml == null || ttml.isEmpty()) return null;
+        Matcher pm = TTML_P_PATTERN.matcher(ttml);
+        List<TimedLine> timed = new ArrayList<>();
+        while (pm.find()) {
+            long ms = parseTimeExpressionToMs(pm.group(1));
+            if (ms < 0L) continue;
+            String inner = TTML_NON_VOCAL_SPAN_PATTERN.matcher(pm.group(2)).replaceAll("");
+            String text = decodeHtmlEntities(inner);
+            if (!text.isEmpty()) {
+                timed.add(new TimedLine(ms, text));
+            }
+        }
+        return buildSortedLrcFromTimedLines(timed, durationSec);
     }
 
     private static String decodeHtmlEntities(String s) {
@@ -373,7 +498,7 @@ public class LyricsDirectPlugin extends Plugin {
         return null;
     }
 
-    // 2. LyricsPlus (binimum.org primary + vercel mirror — replaces dead prjktla 404)
+    // 2. LyricsPlus (binimum.org primary + vercel mirror) with strict metadata & timing guards
     private static LyricsCandidate fetchFromLyricsPlus(String title, String artist, int durationSec, boolean[] responded) {
         String[] endpoints = new String[] {
             "https://lyricsplus.binimum.org/v2/lyrics/get",
@@ -392,9 +517,37 @@ public class LyricsDirectPlugin extends Plugin {
                 responded[0] = true;
 
                 JSONObject root = new JSONObject(body);
+                String type = root.optString("type", "").trim().toLowerCase(Locale.ROOT);
+                JSONObject meta = root.optJSONObject("metadata");
+                String metaTitle = title;
+                String metaArtist = artist;
+                if (meta != null) {
+                    JSONObject sel = null;
+                    JSONObject proc = root.optJSONObject("processingTime");
+                    if (proc != null) sel = proc.optJSONObject("selectedSongMetadata");
+                    if (sel != null) {
+                        metaTitle = sel.optString("title", title);
+                        metaArtist = sel.optString("artist", artist);
+                        double selDur = sel.optDouble("duration", 0.0);
+                        if (!metaTitle.isEmpty() && computeSimilarity(title, metaTitle) < 0.45) {
+                            continue;
+                        }
+                        if (durationSec > 20 && selDur > 20.0 && Math.abs(durationSec - selDur) > 22.0) {
+                            continue;
+                        }
+                    }
+                }
+
                 String lrc = root.optString("lrc", root.optString("syncedLyrics", "")).trim();
-                if (countSyncedLines(lrc) >= 3) {
-                    return new LyricsCandidate("lyricsplus", true, lrc, "", title, artist, countSyncedLines(lrc), 2);
+                boolean staticType = "static".equals(type) || "plain".equals(type) || "none".equals(type);
+                if (!lrc.isEmpty() && countSyncedLines(lrc) >= 3) {
+                    if (!staticType && isValidSyncedLrc(lrc, durationSec)) {
+                        return new LyricsCandidate("lyricsplus", true, lrc, "", metaTitle, metaArtist, countSyncedLines(lrc), 4);
+                    }
+                    String plainFallback = extractPlainTextFromLrc(lrc);
+                    if (!plainFallback.isEmpty() && plainFallback.split("\\r?\\n").length >= 3) {
+                        return new LyricsCandidate("lyricsplus", false, "", plainFallback, metaTitle, metaArtist, plainFallback.split("\\r?\\n").length, 10);
+                    }
                 }
                 JSONArray arr = root.optJSONArray("lyrics");
                 if (arr == null) {
@@ -402,22 +555,30 @@ public class LyricsDirectPlugin extends Plugin {
                     if (data != null) arr = data.optJSONArray("lyrics");
                 }
                 if (arr != null && arr.length() >= 3) {
-                    StringBuilder sb = new StringBuilder();
-                    int count = 0;
+                    List<TimedLine> timed = new ArrayList<>();
+                    StringBuilder plainSb = new StringBuilder();
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject line = arr.optJSONObject(i);
                         if (line == null) continue;
                         String text = line.optString("text", "").trim();
                         if (text.isEmpty()) continue;
+                        if (plainSb.length() > 0) plainSb.append('\n');
+                        plainSb.append(text);
                         long timeMs = line.optLong("time", -1L);
                         if (timeMs < 0L) timeMs = line.optLong("startTimeMs", -1L);
                         if (timeMs >= 0L) {
-                            sb.append(formatLrcTimeMs(timeMs)).append(' ').append(text).append('\n');
-                            count++;
+                            timed.add(new TimedLine(timeMs, text));
                         }
                     }
-                    if (count >= 3) {
-                        return new LyricsCandidate("lyricsplus", true, sb.toString().trim(), "", title, artist, count, 2);
+                    if (!staticType) {
+                        String validatedLrc = buildSortedLrcFromTimedLines(timed, durationSec);
+                        if (validatedLrc != null) {
+                            return new LyricsCandidate("lyricsplus", true, validatedLrc, "", metaTitle, metaArtist, timed.size(), 4);
+                        }
+                    }
+                    String plainOut = plainSb.toString().trim();
+                    if (!plainOut.isEmpty() && plainOut.split("\\r?\\n").length >= 3) {
+                        return new LyricsCandidate("lyricsplus", false, "", plainOut, metaTitle, metaArtist, plainOut.split("\\r?\\n").length, 10);
                     }
                 }
             } catch (Throwable ignored) {}
@@ -425,7 +586,7 @@ public class LyricsDirectPlugin extends Plugin {
         return null;
     }
 
-    // 3. BetterLyrics
+    // 3. BetterLyrics (Apple-grade TTML / LRC)
     private static LyricsCandidate fetchFromBetterLyrics(String title, String artist, int durationSec, boolean[] responded) {
         try {
             String url = "https://lyrics-api.boidu.dev/getLyrics?s="
@@ -440,25 +601,186 @@ public class LyricsDirectPlugin extends Plugin {
 
             JSONObject root = new JSONObject(body);
             String lrc = root.optString("lrc", root.optString("lyrics", "")).trim();
-            if (countSyncedLines(lrc) >= 3) {
+            if (lrc.startsWith("<tt") || lrc.contains("<p ")) {
+                String fromTtml = parseTtmlToLrc(lrc, durationSec);
+                if (fromTtml != null) {
+                    return new LyricsCandidate("betterlyrics", true, fromTtml, "", title, artist, countSyncedLines(fromTtml), 3);
+                }
+            }
+            if (countSyncedLines(lrc) >= 3 && isValidSyncedLrc(lrc, durationSec)) {
                 return new LyricsCandidate("betterlyrics", true, lrc, "", title, artist, countSyncedLines(lrc), 3);
             }
             String ttml = root.optString("ttml", "").trim();
             if (!ttml.isEmpty()) {
-                Matcher pm = TTML_P_PATTERN.matcher(ttml);
-                StringBuilder sb = new StringBuilder();
-                int count = 0;
-                while (pm.find()) {
-                    long ms = parseTimeExpressionToMs(pm.group(1));
-                    String text = decodeHtmlEntities(pm.group(2));
-                    if (!text.isEmpty()) {
-                        sb.append(formatLrcTimeMs(ms)).append(' ').append(text).append('\n');
-                        count++;
-                    }
+                String fromTtml = parseTtmlToLrc(ttml, durationSec);
+                if (fromTtml != null) {
+                    return new LyricsCandidate("betterlyrics", true, fromTtml, "", title, artist, countSyncedLines(fromTtml), 3);
                 }
-                if (count >= 3) {
-                    return new LyricsCandidate("betterlyrics", true, sb.toString().trim(), "", title, artist, count, 3);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    // 3b. LRC.RED (Apple-grade Word/Line TTML — strong Persian + Global catalog)
+    private static LyricsCandidate fetchFromLrcRed(String title, String artist, int durationSec, boolean[] responded) {
+        try {
+            String q = (artist.isEmpty() ? title : title + " " + artist).trim();
+            String url = "https://lrc.red/api/v1?q=" + URLEncoder.encode(q, "UTF-8")
+                + (durationSec > 0 ? "&duration=" + durationSec : "");
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", UA);
+            String body = httpRequest("GET", url, headers, null);
+            if (body == null || body.isEmpty()) return null;
+            responded[0] = true;
+
+            JSONObject root = new JSONObject(body);
+            JSONArray results = root.optJSONArray("results");
+            if (results == null) results = root.optJSONArray("hits");
+            if (results == null || results.length() == 0) return null;
+
+            JSONObject best = null;
+            double bestScore = -1.0;
+            for (int i = 0; i < Math.min(results.length(), 15); i++) {
+                JSONObject item = results.optJSONObject(i);
+                if (item == null) continue;
+                String timing = item.optString("timing_type", "").toLowerCase(Locale.ROOT);
+                String tn = item.optString("track_name", item.optString("title", ""));
+                String an = item.optString("artist_name", item.optString("artist", ""));
+                double titleSim = computeSimilarity(title, tn);
+                if (titleSim < 0.5) continue;
+                double artistSim = artist.isEmpty() ? 1.0 : computeSimilarity(artist, an);
+                if (!artist.isEmpty() && artistSim < 0.35 && !an.toLowerCase(Locale.ROOT).contains(artist.toLowerCase(Locale.ROOT))) {
+                    continue;
                 }
+                int itemDur = item.optInt("duration", 0);
+                double durDelta = (durationSec > 0 && itemDur > 0) ? Math.abs(durationSec - itemDur) : 5.0;
+                if (durationSec > 20 && itemDur > 20 && durDelta > 20.0) continue;
+                double timingBonus = "word".equals(timing) ? 28.0 : ("line".equals(timing) ? 20.0 : 0.0);
+                double score = titleSim * 40.0 + artistSim * 25.0 + timingBonus - durDelta;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = item;
+                }
+            }
+            if (best == null) return null;
+
+            String lyricsUrl = best.optString("lyricsUrl", "").trim();
+            if (lyricsUrl.isEmpty()) {
+                String isrc = best.optString("isrc", "").trim().toUpperCase(Locale.ROOT);
+                if (!isrc.isEmpty()) {
+                    lyricsUrl = "https://lrc.red/s/" + isrc + ".ttml";
+                }
+            }
+            if (lyricsUrl.isEmpty() || !lyricsUrl.startsWith("https://")) return null;
+
+            String ttml = httpRequest("GET", lyricsUrl, headers, null);
+            if (ttml == null || ttml.isEmpty()) return null;
+            String tn = best.optString("track_name", best.optString("title", title));
+            String an = best.optString("artist_name", best.optString("artist", artist));
+            String lrc = parseTtmlToLrc(ttml, durationSec);
+            if (lrc != null) {
+                return new LyricsCandidate("lrc-red", true, lrc, "", tn, an, countSyncedLines(lrc), 1);
+            }
+            // Fall back to clean plain text lines for lrc:timing="None" entries
+            Matcher pm = Pattern.compile("<p[^>]*>(.*?)</p>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(ttml);
+            StringBuilder plainSb = new StringBuilder();
+            int plainCount = 0;
+            while (pm.find()) {
+                String inner = TTML_NON_VOCAL_SPAN_PATTERN.matcher(pm.group(1)).replaceAll("");
+                String lineText = decodeHtmlEntities(inner);
+                if (!lineText.isEmpty()) {
+                    if (plainSb.length() > 0) plainSb.append('\n');
+                    plainSb.append(lineText);
+                    plainCount++;
+                }
+            }
+            if (plainCount >= 3) {
+                return new LyricsCandidate("lrc-red", false, "", plainSb.toString().trim(), tn, an, plainCount, 9);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    // 3c. Unison (unison.boidu.dev — Word-synced TTML community catalog)
+    private static LyricsCandidate fetchFromUnison(String title, String artist, int durationSec, boolean[] responded) {
+        if (artist == null || artist.trim().isEmpty()) return null;
+        try {
+            String url = "https://unison.boidu.dev/lyrics?song="
+                + URLEncoder.encode(title, "UTF-8")
+                + "&artist=" + URLEncoder.encode(artist, "UTF-8")
+                + (durationSec > 0 ? "&duration=" + durationSec : "");
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", UA);
+            String body = httpRequest("GET", url, headers, null);
+            if (body == null || body.isEmpty()) return null;
+            responded[0] = true;
+
+            JSONObject root = new JSONObject(body);
+            if (!root.optBoolean("success", false)) return null;
+            JSONObject data = root.optJSONObject("data");
+            if (data == null) return null;
+            String tn = data.optString("song", title);
+            String an = data.optString("artist", artist);
+            if (computeSimilarity(title, tn) < 0.45) return null;
+            String raw = data.optString("lyrics", "").trim();
+            if (raw.isEmpty()) return null;
+            String lrc = (raw.contains("<p ") || raw.startsWith("<tt"))
+                ? parseTtmlToLrc(raw, durationSec)
+                : (isValidSyncedLrc(raw, durationSec) ? raw : null);
+            if (lrc != null && countSyncedLines(lrc) >= 3) {
+                return new LyricsCandidate("unison", true, lrc, "", tn, an, countSyncedLines(lrc), 2);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    // 3d. QQ Music / Portato (QRC karaoke timings through boidu.dev)
+    private static LyricsCandidate fetchFromQQMusic(String title, String artist, int durationSec, boolean[] responded) {
+        try {
+            String url = "https://lyrics-api.boidu.dev/qq/getLyrics?s="
+                + URLEncoder.encode(title, "UTF-8")
+                + "&a=" + URLEncoder.encode(artist, "UTF-8")
+                + (durationSec > 0 ? "&d=" + durationSec : "");
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", UA);
+            String body = httpRequest("GET", url, headers, null);
+            if (body == null || body.isEmpty()) return null;
+            responded[0] = true;
+
+            JSONObject root = new JSONObject(body);
+            String qrcXml = root.optString("lyrics", "").trim();
+            if (qrcXml.isEmpty()) return null;
+            Matcher cm = QRC_CONTENT_ATTR_PATTERN.matcher(qrcXml);
+            String content = cm.find() ? cm.group(1) : qrcXml;
+            content = content
+                .replace("&amp;", "&")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">");
+
+            List<TimedLine> timed = new ArrayList<>();
+            for (String rawLine : content.split("\\r?\\n")) {
+                String trimmed = rawLine.trim();
+                Matcher lm = QRC_LINE_PATTERN.matcher(trimmed);
+                if (!lm.matches()) continue;
+                long startMs = Long.parseLong(lm.group(1));
+                String text = QRC_SYLLABLE_PATTERN.matcher(lm.group(3)).replaceAll("").replaceAll("\\s+", " ").trim();
+                if (!text.isEmpty() && !text.matches("^\\[[a-zA-Z]+:.*\\]$")) {
+                    timed.add(new TimedLine(startMs, text));
+                }
+            }
+            // Drop QQ's opening credit header line ("Title - Artist") when it starts at 0ms
+            if (timed.size() >= 4 && timed.get(0).timeMs <= 500L) {
+                String firstLower = timed.get(0).text.toLowerCase(Locale.ROOT);
+                if (firstLower.contains(" - ") && firstLower.contains(title.toLowerCase(Locale.ROOT).split(" ")[0])) {
+                    timed.remove(0);
+                }
+            }
+            String lrc = buildSortedLrcFromTimedLines(timed, durationSec);
+            if (lrc != null) {
+                return new LyricsCandidate("qq-music", true, lrc, "", title, artist, timed.size(), 5);
             }
         } catch (Throwable ignored) {}
         return null;
@@ -510,8 +832,8 @@ public class LyricsDirectPlugin extends Plugin {
             if (contentB64.isEmpty()) return null;
             String decoded = new String(Base64.decode(contentB64, Base64.DEFAULT), StandardCharsets.UTF_8).trim();
             int count = countSyncedLines(decoded);
-            if (count >= 3) {
-                return new LyricsCandidate("kugou", true, decoded, "", best.optString("song", title), best.optString("singer", artist), count, 5);
+            if (count >= 3 && isValidSyncedLrc(decoded, durationSec)) {
+                return new LyricsCandidate("kugou", true, decoded, "", best.optString("song", title), best.optString("singer", artist), count, 6);
             }
         } catch (Throwable ignored) {}
         return null;
@@ -561,8 +883,8 @@ public class LyricsDirectPlugin extends Plugin {
             JSONObject lrcObj = lyrRoot.optJSONObject("lrc");
             String lrc = lrcObj != null ? lrcObj.optString("lyric", "").trim() : "";
             int count = countSyncedLines(lrc);
-            if (count >= 3) {
-                return new LyricsCandidate("netease", true, lrc, "", matchedTitle, matchedArtist, count, 4);
+            if (count >= 3 && isValidSyncedLrc(lrc, 0)) {
+                return new LyricsCandidate("netease", true, lrc, "", matchedTitle, matchedArtist, count, 5);
             }
         } catch (Throwable ignored) {}
         return null;
@@ -809,8 +1131,11 @@ public class LyricsDirectPlugin extends Plugin {
             final boolean[] anyResponded = new boolean[] { false };
             List<Callable<LyricsCandidate>> tasks = new ArrayList<>();
             tasks.add(() -> fetchFromLrclib(title, artist, durationSec, anyResponded));
-            tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+            tasks.add(() -> fetchFromLrcRed(title, artist, durationSec, anyResponded));
+            tasks.add(() -> fetchFromUnison(title, artist, durationSec, anyResponded));
             tasks.add(() -> fetchFromBetterLyrics(title, artist, durationSec, anyResponded));
+            tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+            tasks.add(() -> fetchFromQQMusic(title, artist, durationSec, anyResponded));
             tasks.add(() -> fetchFromKuGou(title, artist, durationSec, anyResponded));
             tasks.add(() -> fetchFromNetEase(title, artist, anyResponded));
             tasks.add(() -> fetchFromLyricsOvh(title, artist, anyResponded));
@@ -889,15 +1214,22 @@ public class LyricsDirectPlugin extends Plugin {
         switch (source) {
             case "lrclib":
                 return "LRCLIB";
-            case "lyricsplus":
-                return "LyricsPlus";
+            case "lrc-red":
+                return "LRC.RED";
+            case "unison":
+                return "Unison";
             case "betterlyrics":
                 return "BetterLyrics";
+            case "lyricsplus":
+                return "LyricsPlus";
+            case "qq-music":
+                return "QQ Music";
             case "kugou":
                 return "KuGou";
             case "netease":
                 return "NetEase 163";
             case "ytmusic":
+            case "youtube-music":
                 return "YouTube Music";
             case "youtube-captions":
                 return "YouTube Captions";
@@ -909,9 +1241,7 @@ public class LyricsDirectPlugin extends Plugin {
     }
 
     /**
-     * Multi-source interactive lyrics search across all 7 native providers
-     * so users can search and choose among LRCLIB, LyricsPlus, BetterLyrics,
-     * KuGou, NetEase 163, YouTube Music, and YouTube Captions.
+     * Multi-source interactive lyrics search across all 11 live-verified native providers.
      */
     @PluginMethod
     public void searchAllSources(PluginCall call) {
@@ -939,11 +1269,20 @@ public class LyricsDirectPlugin extends Plugin {
             if (searchAll || "lrclib".equals(preferredSource)) {
                 tasks.add(() -> fetchFromLrclib(title, artist, durationSec, anyResponded));
             }
-            if (searchAll || "lyricsplus".equals(preferredSource)) {
-                tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+            if (searchAll || "lrc-red".equals(preferredSource) || "lrc.red".equals(preferredSource)) {
+                tasks.add(() -> fetchFromLrcRed(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "unison".equals(preferredSource)) {
+                tasks.add(() -> fetchFromUnison(title, artist, durationSec, anyResponded));
             }
             if (searchAll || "betterlyrics".equals(preferredSource)) {
                 tasks.add(() -> fetchFromBetterLyrics(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "lyricsplus".equals(preferredSource)) {
+                tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+            }
+            if (searchAll || "qq-music".equals(preferredSource) || "qq".equals(preferredSource)) {
+                tasks.add(() -> fetchFromQQMusic(title, artist, durationSec, anyResponded));
             }
             if (searchAll || "kugou".equals(preferredSource)) {
                 tasks.add(() -> fetchFromKuGou(title, artist, durationSec, anyResponded));
@@ -963,7 +1302,7 @@ public class LyricsDirectPlugin extends Plugin {
 
             List<LyricsCandidate> collected = new ArrayList<>();
             try {
-                List<Future<LyricsCandidate>> futures = IO_EXECUTOR.invokeAll(tasks, 7500, TimeUnit.MILLISECONDS);
+                List<Future<LyricsCandidate>> futures = IO_EXECUTOR.invokeAll(tasks, 9000, TimeUnit.MILLISECONDS);
                 for (Future<LyricsCandidate> f : futures) {
                     if (!f.isDone() || f.isCancelled()) continue;
                     try {
@@ -1029,8 +1368,11 @@ public class LyricsDirectPlugin extends Plugin {
         final boolean[] anyResponded = new boolean[] { false };
         List<Callable<LyricsCandidate>> tasks = new ArrayList<>();
         tasks.add(() -> fetchFromLrclib(title, artist, durationSec, anyResponded));
-        tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromLrcRed(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromUnison(title, artist, durationSec, anyResponded));
         tasks.add(() -> fetchFromBetterLyrics(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromLyricsPlus(title, artist, durationSec, anyResponded));
+        tasks.add(() -> fetchFromQQMusic(title, artist, durationSec, anyResponded));
         tasks.add(() -> fetchFromKuGou(title, artist, durationSec, anyResponded));
         tasks.add(() -> fetchFromNetEase(title, artist, anyResponded));
         if (!safeVid.isEmpty()) {

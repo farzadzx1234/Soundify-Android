@@ -31,11 +31,12 @@ import { pullLift } from "./motion";
 
 function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
   const { lyrics, isCrossfading } = usePlayer();
-  const { lang } = useI18n();
+  const { lang, dir } = useI18n();
   const { activeLyricIndex } = usePlayerProgress();
+  const uiAlign = dir === "rtl" ? "text-right" : "text-left";
   if (isCrossfading) {
     return (
-      <p className="sf-lg-automix-label-pulse max-w-full w-full truncate text-start text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 leading-tight">
+      <p className={`sf-lg-automix-label-pulse max-w-full truncate ${uiAlign} text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 leading-tight`}>
         <bdi>{lang === "fa" ? "در حال میکس..." : "Soundify Mix mixing..."}</bdi>
       </p>
     );
@@ -46,7 +47,7 @@ function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
   return (
     <p
       dir={isRtlText ? "rtl" : "ltr"}
-      className="max-w-full w-full truncate text-start text-[11.5px] font-medium text-slate-600 dark:text-white/65 leading-tight"
+      className={`max-w-full truncate ${uiAlign} text-[11.5px] font-medium text-slate-600 dark:text-white/65 leading-tight`}
     >
       {displayText}
     </p>

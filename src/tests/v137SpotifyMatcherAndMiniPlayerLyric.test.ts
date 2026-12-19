@@ -97,14 +97,18 @@ describe("v1.3.7 Spotify wrong-version matcher guards & MiniPlayer lyric overflo
     ).toBe(true);
   });
 
-  it("constrains MiniPlayerLyricOrArtist width with max-w-full w-full and script-aware dir so lyrics never overlap buttons", () => {
+  it("constrains MiniPlayerLyricOrArtist width with max-w-full (without w-full/text-start flipping RTL alignment) and script-aware dir", () => {
     const miniSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/liquidglass/LiquidGlassMiniPlayer.tsx"),
       "utf8",
     );
     expect(miniSrc).toContain(
-      'className="max-w-full w-full truncate text-start text-[11.5px] font-medium text-slate-600 dark:text-white/65 leading-tight"',
+      'const uiAlign = dir === "rtl" ? "text-right" : "text-left";',
     );
+    expect(miniSrc).toContain(
+      "max-w-full truncate ${uiAlign} text-[11.5px] font-medium text-slate-600 dark:text-white/65 leading-tight",
+    );
+    expect(miniSrc).not.toContain("max-w-full w-full truncate text-start");
     expect(miniSrc).toContain('dir={isRtlText ? "rtl" : "ltr"}');
   });
 

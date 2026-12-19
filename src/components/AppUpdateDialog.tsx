@@ -233,16 +233,17 @@ export function AppUpdateDialog() {
       dir={isFa ? "rtl" : "ltr"}
       className="fixed inset-0 z-[1200] flex items-end justify-center sm:items-center sm:p-5"
     >
-      {/* Dimming scrim beneath functional sheet (no expensive fullscreen backdrop-blur during downloads) */}
+      {/* Dimming scrim beneath functional sheet */}
       <div
-        className="absolute inset-0 bg-black/65 transition-opacity motion-reduce:transition-none"
+        className="absolute inset-0 bg-black/65 backdrop-blur-md transition-opacity motion-reduce:transition-none"
+        style={{ animation: "sf-backdrop-in 0.24s cubic-bezier(0.23, 1, 0.32, 1) both" }}
         onClick={!isForced && !isDownloading ? handleDismiss : undefined}
         aria-hidden="true"
       />
 
       {/* Functional Layer: Adaptive Liquid Glass Sheet */}
       <div
-        className="relative z-10 w-full sm:max-w-[420px] rounded-t-[30px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.15] bg-white dark:bg-[#14161f] shadow-[0_-12px_40px_rgba(0,0,0,0.32)] sm:shadow-[0_24px_60px_rgba(0,0,0,0.55)] px-5 pt-3 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] sm:py-6 text-slate-900 dark:text-white"
+        className="sf-sheet-up relative z-10 w-full sm:max-w-[420px] rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-white/90 dark:bg-[#11131a]/92 backdrop-blur-2xl shadow-[0_-12px_40px_rgba(0,0,0,0.32)] sm:shadow-[0_24px_60px_rgba(0,0,0,0.55)] px-5 pt-3 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
       >
         {/* Top specular hairline */}
         <div

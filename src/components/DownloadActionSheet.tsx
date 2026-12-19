@@ -44,6 +44,7 @@ export function DownloadActionSheet({
   const [dragY, setDragY] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [hasEntered, setHasEntered] = useState(false);
   const [exportStatusMsg, setExportStatusMsg] = useState<string | null>(null);
   const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
 
@@ -52,6 +53,7 @@ export function DownloadActionSheet({
     setPrevOpenKey(openKey);
     if (openKey !== null) {
       setIsClosing(false);
+      setHasEntered(false);
       setDragY(0);
       setExportStatusMsg(null);
     }
@@ -74,6 +76,7 @@ export function DownloadActionSheet({
       closeTimerRef.current = null;
       isClosingRef.current = false;
       setIsClosing(false);
+      setHasEntered(false);
       setDragY(0);
       onClose();
     }, 220);
@@ -222,17 +225,25 @@ export function DownloadActionSheet({
       role="dialog"
       aria-modal="true"
       aria-labelledby="download-sheet-title"
-      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-md transition-opacity duration-200 ${
-        isClosing ? "opacity-0 pointer-events-none" : "opacity-100"
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/68 backdrop-blur-md transition-opacity duration-200 ${
+        isClosing ? "opacity-0 pointer-events-none" : "sf-backdrop-in opacity-100"
       }`}
+      style={!isClosing ? { animation: "sf-backdrop-in 0.24s cubic-bezier(0.23, 1, 0.32, 1) both" } : undefined}
       onClick={handleDismissWithPhysics}
     >
       <div
-        className={`w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#12131a]/98 text-[var(--sf-text)] rounded-t-[32px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.85)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 backdrop-blur-xl space-y-4 ${
+        onAnimationEnd={(e) => {
+          if (e.currentTarget === e.target && e.animationName === "sf-sheet-up") {
+            setHasEntered(true);
+          }
+        }}
+        className={`w-full max-w-sm sm:max-w-md bg-white/90 dark:bg-[#11131a]/92 text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.85)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] backdrop-blur-3xl space-y-4 ${
           isClosing
             ? "transition-transform duration-220 ease-in translate-y-full"
             : isDragging
             ? "transition-none"
+            : !hasEntered && dragY === 0
+            ? "sf-sheet-up"
             : "transition-transform duration-300 ease-out"
         }`}
         style={

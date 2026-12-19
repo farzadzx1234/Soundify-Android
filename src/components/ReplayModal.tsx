@@ -123,7 +123,7 @@ export function ReplayModal() {
     >
       {open && (
         <div
-          className="sf-picker-sheet w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
+          className="sf-picker-sheet w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-white/88 dark:bg-[#11131a]/90 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Fixed Header */}
@@ -153,7 +153,7 @@ export function ReplayModal() {
           </div>
 
           {/* Scrollable Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-[calc(1.25rem+var(--safe-area-bottom,0px))] space-y-3.5">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] space-y-3.5">
             {/* Period Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <GlassSegmented

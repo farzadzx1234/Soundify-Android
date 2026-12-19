@@ -2154,22 +2154,6 @@ export function LiquidGlassNowPlaying() {
                           </span>
                         </button>
                       )}
-                      <button
-                        type="button"
-                        data-testid="lyrics-keep-screen-on-toggle"
-                        aria-pressed={keepLyricsScreenOn}
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          setKeepLyricsScreenOn((prev) => !prev);
-                        }}
-                        aria-label={lang === "fa" ? "روشن نگه داشتن صفحه" : "Keep screen on"}
-                        title={lang === "fa" ? "روشن نگه داشتن صفحه" : "Keep screen on"}
-                        className={`sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${
-                          keepLyricsScreenOn ? "bg-amber-300/25 text-amber-200" : "bg-white/14 text-white/65"
-                        }`}
-                      >
-                        <SunIcon size={15} weight={keepLyricsScreenOn ? "fill" : "regular"} aria-hidden="true" />
-                      </button>
                       {lyrics.length > 0 && (
                         <button
                           type="button"
@@ -3044,6 +3028,30 @@ export function LiquidGlassNowPlaying() {
                         : lang === "fa"
                           ? "شیشه‌ای"
                           : "Glassy"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="lyrics-keep-screen-on-toggle"
+                    aria-pressed={keepLyricsScreenOn}
+                    onClick={() => {
+                      void triggerHapticFeedback("selection");
+                      setKeepLyricsScreenOn((prev) => !prev);
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
+                  >
+                    <span className="flex items-center gap-3">
+                      <SunIcon
+                        size={19}
+                        weight={keepLyricsScreenOn ? "fill" : "regular"}
+                        className={keepLyricsScreenOn ? "text-amber-300" : undefined}
+                        aria-hidden="true"
+                      />
+                      <span>{lang === "fa" ? "روشن نگه داشتن صفحه (لایریک)" : "Keep Screen On (Lyrics)"}</span>
+                    </span>
+                    <span className={`text-xs font-bold ${keepLyricsScreenOn ? "text-amber-300" : "text-white/55"}`}>
+                      {keepLyricsScreenOn ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
                     </span>
                   </button>
 

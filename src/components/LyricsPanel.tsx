@@ -28,6 +28,33 @@ import { formatDuration } from "@/lib/lrc";
 import { api } from "@/lib/api";
 import type { LyricsSourceCandidate } from "@/lib/types";
 
+export const BITCHORD_LYRIC_SETTLE_MS = 400;
+
+/**
+ * Evaluates BitChord's exact lyric easing curve `cubic-bezier(0.41, 0.0, 0.12, 0.99)`
+ * (from `PlayerLyrics.kt` `LYRIC_EASING` / `LYRIC_SETTLE_MS = 400`).
+ */
+export function evaluateBitChordLyricEase(progress: number): number {
+  const x = Math.max(0, Math.min(1, progress));
+  if (x === 0 || x === 1) return x;
+  const x1 = 0.41;
+  const y1 = 0.0;
+  const x2 = 0.12;
+  const y2 = 0.99;
+
+  // Solve B_x(t) = x via Newton-Raphson with bounded fallback
+  let t = x;
+  for (let i = 0; i < 6; i++) {
+    const inv = 1 - t;
+    const bx = 3 * inv * inv * t * x1 + 3 * inv * t * t * x2 + t * t * t;
+    const dx = 3 * inv * inv * x1 + 6 * inv * t * (x2 - x1) + 3 * t * t * (1 - x2);
+    if (Math.abs(dx) < 1e-5) break;
+    t = Math.max(0, Math.min(1, t - (bx - x) / dx));
+  }
+  const inv = 1 - t;
+  return 3 * inv * inv * t * y1 + 3 * inv * t * t * y2 + t * t * t;
+}
+
 export function shouldRunAutoScroll(autoScroll: boolean, userHasScrolled: boolean): boolean {
   return autoScroll && !userHasScrolled;
 }
@@ -213,8 +240,16 @@ export function LyricsPanel({
 
   const activeLineRef = useRef<HTMLElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollAnimRafRef = useRef<number | null>(null);
   const programmaticScrollUntilRef = useRef(0);
   const hasInitialScrolledRef = useRef(false);
+
+  const cancelScrollAnim = useCallback(() => {
+    if (scrollAnimRafRef.current !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(scrollAnimRafRef.current);
+      scrollAnimRafRef.current = null;
+    }
+  }, []);
 
   const [internalFullScreen, setInternalFullScreen] = useState(false);
   const isEffectiveFullScreen = fullScreen !== undefined ? fullScreen : internalFullScreen;
@@ -388,11 +423,13 @@ export function LyricsPanel({
   useEffect(() => {
     hasInitialScrolledRef.current = false;
     programmaticScrollUntilRef.current = 0;
+    cancelScrollAnim();
     const container = scrollContainerRef.current;
     if (container) {
-      container.scrollTo({ top: 0, behavior: "auto" });
+      container.scrollTop = 0;
     }
-  }, [currentTrack?.id]);
+    return cancelScrollAnim;
+  }, [currentTrack?.id, cancelScrollAnim]);
 
   useEffect(() => {
     if (lyrics.length === 0) {
@@ -448,11 +485,39 @@ export function LyricsPanel({
           deltaPx,
           containerHeight: container.clientHeight,
         });
-      programmaticScrollUntilRef.current = Date.now() + (behavior === "auto" ? 80 : 1100);
 
-      container.scrollTo({ top: targetTop, behavior });
+      cancelScrollAnim();
+      if (behavior === "auto" || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+        programmaticScrollUntilRef.current = Date.now() + 80;
+        container.scrollTop = targetTop;
+        return;
+      }
+
+      // BitChord-grade interruptible cubic-bezier(0.41, 0, 0.12, 0.99) scroll over 400ms
+      const startTop = container.scrollTop;
+      const distance = targetTop - startTop;
+      const durationMs = Math.abs(distance) < 36 ? 260 : BITCHORD_LYRIC_SETTLE_MS;
+      const startedAt = performance.now();
+      programmaticScrollUntilRef.current = Date.now() + durationMs + 90;
+
+      const step = (now: number) => {
+        const el = scrollContainerRef.current;
+        if (!el) {
+          scrollAnimRafRef.current = null;
+          return;
+        }
+        const t = Math.min(1, (now - startedAt) / durationMs);
+        const eased = evaluateBitChordLyricEase(t);
+        el.scrollTop = startTop + distance * eased;
+        if (t < 1) {
+          scrollAnimRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          scrollAnimRafRef.current = null;
+        }
+      };
+      scrollAnimRafRef.current = window.requestAnimationFrame(step);
     },
-    [activeLyricIndex],
+    [activeLyricIndex, cancelScrollAnim],
   );
 
   // Auto-centering scroll (instant snap on initial sync / large seek jumps, smooth for nearby ticks)
@@ -1171,9 +1236,11 @@ export function LyricsPanel({
           ref={scrollContainerRef}
           onScroll={handleScroll}
           onWheel={() => {
+            cancelScrollAnim();
             programmaticScrollUntilRef.current = 0;
           }}
           onTouchMove={() => {
+            cancelScrollAnim();
             programmaticScrollUntilRef.current = 0;
           }}
           className={`${borderless ? "sf-lyrics-mask-apple" : "sf-lyrics-mask"} relative flex-1 overflow-y-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden px-2 sm:px-6 ${
@@ -1195,17 +1262,18 @@ export function LyricsPanel({
             const anchorIdx = activeLyricIndex >= 0 ? activeLyricIndex : firstNonEmptyIdx >= 0 ? firstNonEmptyIdx : 0;
             const dist = Math.abs(index - anchorIdx);
 
-            // Strict GPU compositor states (zero font-size/padding layout thrash across lyric lines)
+            // Strict GPU compositor states matching BitChord UNSUNG_ALPHA (0.45) & LYRIC_EASING
             const appleStageTransform =
               isActive || isLeadCue
-                ? "opacity-100 scale-[1.06] text-white sf-lyrics-stage-glow"
+                ? "opacity-100 scale-[1.05] text-white sf-lyrics-stage-glow"
                 : dist === 1
-                  ? "opacity-45 scale-[0.93] text-white"
+                  ? "opacity-45 scale-[0.94] text-white"
                   : dist === 2
-                    ? "opacity-24 scale-[0.88] text-white"
+                    ? "opacity-26 scale-[0.90] text-white"
                     : dist === 3
-                      ? "opacity-14 scale-[0.84] text-white"
-                      : "opacity-10 scale-[0.82] text-white";
+                      ? "opacity-16 scale-[0.87] text-white"
+                      : "opacity-10 scale-[0.85] text-white";
+            const waveDelayMs = isActive || isLeadCue ? 0 : dist === 1 ? 22 : dist === 2 ? 42 : 56;
 
             if (isInstrumental) {
               return (
@@ -1213,7 +1281,7 @@ export function LyricsPanel({
                   key={`${line.timeMs}-${index}`}
                   ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
                   data-active={isActive ? "true" : undefined}
-                  className={`py-2 flex items-center justify-center select-none tracking-widest origin-center transition-[transform,opacity] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`py-2 flex items-center justify-center select-none tracking-widest origin-center transition-[transform,opacity] duration-[400ms] ease-[cubic-bezier(0.41,0,0.12,0.99)] ${
                     isActive ? "opacity-90 text-white scale-110 text-sm sf-lyrics-active-glow" : "opacity-30 scale-95 text-xs"
                   }`}
                 >
@@ -1320,8 +1388,12 @@ export function LyricsPanel({
                   setUserHasScrolled(false);
                 }}
                 dir="auto"
-                style={{ textAlign: "center", justifyContent: "center" }}
-                className={`group relative w-full rounded-2xl px-2 sm:px-3 origin-center text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 flex flex-col items-center justify-center select-none font-bold tracking-tight transition-[transform,opacity] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] ${baseLineSize} ${
+                style={{
+                  textAlign: "center",
+                  justifyContent: "center",
+                  transitionDelay: borderless ? `${waveDelayMs}ms` : undefined,
+                }}
+                className={`group relative w-full rounded-2xl px-2 sm:px-3 origin-center text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 flex flex-col items-center justify-center select-none font-bold tracking-tight transition-[transform,opacity] duration-[400ms] ease-[cubic-bezier(0.41,0,0.12,0.99)] active:scale-[0.97] ${baseLineSize} ${
                   borderless
                     ? `${appleStageTransform} hover:opacity-90`
                     : isActive

@@ -35,6 +35,13 @@ export interface ConnectedPlatformPlaylist {
   previewCovers?: string[];
 }
 
+export interface PlatformSyncStatus {
+  ok: boolean;
+  authoritative?: boolean;
+  count?: number;
+  error?: string;
+}
+
 interface NativeConnectedAccountsPlugin {
   getConnectedAccountsStatus?: () => Promise<{
     ok?: boolean;
@@ -59,6 +66,7 @@ interface NativeConnectedAccountsPlugin {
   }) => Promise<{
     ok?: boolean;
     playlists?: ConnectedPlatformPlaylist[];
+    platformStatus?: Partial<Record<ConnectedPlatformId, PlatformSyncStatus>>;
     accounts?: Partial<ConnectedAccountsMap>;
   }>;
   fetchConnectedPlaylistTracks?: (options: {
@@ -77,6 +85,17 @@ const ACCOUNTS_CACHE_KEY = "soundify_connected_accounts_v1";
 const PLAYLISTS_CACHE_KEY = "soundify_connected_playlists_v1";
 const TRACKS_CACHE_PREFIX = "soundify_conn_pl_tracks_v1:";
 const CONNECTED_ACCOUNTS_CHANGED_EVENT = "soundify-connected-accounts-changed";
+const AUTO_SYNC_COOLDOWN_MS = 90_000;
+
+const inFlightPlaylistSyncs = new Map<
+  string,
+  Promise<{
+    playlists: ConnectedPlatformPlaylist[];
+    accounts: ConnectedAccountsMap;
+    platformStatus?: Partial<Record<ConnectedPlatformId, PlatformSyncStatus>>;
+  }>
+>();
+const lastAutoSyncAtByKey = new Map<string, number>();
 
 const DEFAULT_ACCOUNTS: ConnectedAccountsMap = {
   youtube: { platform: "youtube", signedIn: false, displayName: "", handle: "", avatarUrl: "" },
@@ -326,9 +345,70 @@ export async function disconnectPlatformAccountNative(
   return accounts;
 }
 
+export function mergeConnectedPlaylistsSafely(
+  prev: ConnectedPlatformPlaylist[],
+  incoming: ConnectedPlatformPlaylist[],
+  accounts: ConnectedAccountsMap,
+  requestedScope: ConnectedPlatformId | "all",
+  platformStatus?: Partial<Record<ConnectedPlatformId, PlatformSyncStatus>>,
+): ConnectedPlatformPlaylist[] {
+  const prevById = new Map(prev.map((p) => [p.id, p]));
+  const preserveCovers = (inc: ConnectedPlatformPlaylist): ConnectedPlatformPlaylist => {
+    const old = prevById.get(inc.id);
+    if (!old) return inc;
+    return {
+      ...inc,
+      coverUrl: inc.coverUrl || old.coverUrl || "",
+      previewCovers: inc.previewCovers?.length ? inc.previewCovers : old.previewCovers,
+      trackCount: inc.trackCount > 0 ? inc.trackCount : old.trackCount,
+    };
+  };
+
+  const platforms: ConnectedPlatformId[] = ["youtube", "soundcloud", "spotify"];
+  const merged: ConnectedPlatformPlaylist[] = [];
+
+  for (const p of platforms) {
+    if (!accounts[p]?.signedIn) {
+      continue;
+    }
+    const prevP = prev.filter((item) => item.source === p);
+    if (requestedScope !== "all" && requestedScope !== p) {
+      merged.push(...prevP);
+      continue;
+    }
+
+    const incP = incoming.filter((item) => item.source === p).map(preserveCovers);
+    const st = platformStatus?.[p];
+
+    if (incP.length > 0) {
+      if (st?.authoritative === false) {
+        // Non-authoritative / fallback / partial response: union with previously known playlists so none vanish
+        const seen = new Set(incP.map((item) => item.id));
+        merged.push(...incP, ...prevP.filter((old) => !seen.has(old.id)));
+      } else {
+        merged.push(...incP);
+      }
+      continue;
+    }
+
+    // Empty incoming list for a signed-in platform: only wipe if native confirmed an authoritative empty state
+    if (st?.ok === true && st?.authoritative === true) {
+      continue;
+    }
+    merged.push(...prevP);
+  }
+
+  return merged;
+}
+
 export async function fetchConnectedPlaylistsNative(
   platform: ConnectedPlatformId | "all" = "all",
-): Promise<{ playlists: ConnectedPlatformPlaylist[]; accounts: ConnectedAccountsMap }> {
+  options?: { force?: boolean },
+): Promise<{
+  playlists: ConnectedPlatformPlaylist[];
+  accounts: ConnectedAccountsMap;
+  platformStatus?: Partial<Record<ConnectedPlatformId, PlatformSyncStatus>>;
+}> {
   const plugin = getConnectedPlugin();
   if (!plugin?.fetchConnectedPlaylists) {
     const cached = readCachedPlaylists();
@@ -337,33 +417,36 @@ export async function fetchConnectedPlaylistsNative(
       accounts: readCachedAccounts(),
     };
   }
-  const res = await plugin.fetchConnectedPlaylists({ platform });
-  const accounts = normalizeAccountsMap(res?.accounts);
-  writeCachedAccounts(accounts);
-  const prevById = new Map(readCachedPlaylists().map((p) => [p.id, p]));
-  const incoming = (Array.isArray(res?.playlists) ? res.playlists : []).map((inc) => {
-    const prev = prevById.get(inc.id);
-    if (!inc.coverUrl && prev?.coverUrl) {
-      return {
-        ...inc,
-        coverUrl: prev.coverUrl,
-        previewCovers: inc.previewCovers?.length ? inc.previewCovers : prev.previewCovers,
-      };
-    }
-    return inc.previewCovers?.length || !prev?.previewCovers?.length
-      ? inc
-      : { ...inc, previewCovers: prev.previewCovers };
-  });
-  if (platform === "all") {
-    writeCachedPlaylists(incoming);
-  } else {
-    const merged = [
-      ...readCachedPlaylists().filter((p) => p.source !== platform),
-      ...incoming,
-    ];
-    writeCachedPlaylists(merged);
+
+  const key = platform;
+  if (!options?.force) {
+    const existing = inFlightPlaylistSyncs.get(key);
+    if (existing) return existing;
   }
-  return { playlists: incoming, accounts };
+
+  const run = (async () => {
+    const res = await plugin.fetchConnectedPlaylists!({ platform });
+    const accounts = normalizeAccountsMap(res?.accounts);
+    writeCachedAccounts(accounts);
+    const rawIncoming = Array.isArray(res?.playlists) ? res.playlists : [];
+    const platformStatus = res?.platformStatus;
+    const prev = readCachedPlaylists();
+    const merged = mergeConnectedPlaylistsSafely(prev, rawIncoming, accounts, platform, platformStatus);
+    writeCachedPlaylists(merged);
+    if (merged.length > 0) {
+      lastAutoSyncAtByKey.set(key, Date.now());
+    }
+    return {
+      playlists: platform === "all" ? merged : merged.filter((p) => p.source === platform),
+      accounts,
+      platformStatus,
+    };
+  })().finally(() => {
+    inFlightPlaylistSyncs.delete(key);
+  });
+
+  inFlightPlaylistSyncs.set(key, run);
+  return run;
 }
 
 export async function fetchConnectedPlaylistTracksNative(
@@ -407,15 +490,51 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
 
   const hasAnyConnected = accounts.youtube.signedIn || accounts.soundcloud.signedIn || accounts.spotify.signedIn;
 
-  const syncPlaylists = useCallback(async (platform: ConnectedPlatformId | "all" = "all") => {
+  const syncPlaylists = useCallback(async (platform: ConnectedPlatformId | "all" = "all", force = false) => {
     if (!isConnectedAccountsNativeAvailable()) return;
+    if (!force) {
+      const lastAt = lastAutoSyncAtByKey.get(platform) || 0;
+      const cachedList = readCachedPlaylists();
+      const cachedAccounts = readCachedAccounts();
+      const targetPlatforms: ConnectedPlatformId[] =
+        platform === "all"
+          ? (["youtube", "soundcloud", "spotify"] as ConnectedPlatformId[]).filter((p) => cachedAccounts[p]?.signedIn)
+          : cachedAccounts[platform]?.signedIn
+            ? [platform]
+            : [];
+      const allHaveCached =
+        targetPlatforms.length > 0 &&
+        targetPlatforms.every((p) => cachedList.some((pl) => pl.source === p));
+      if (allHaveCached && Date.now() - lastAt < AUTO_SYNC_COOLDOWN_MS) {
+        setPlaylists(cachedList.filter((p) => cachedAccounts[p.source]?.signedIn));
+        return;
+      }
+    }
     setPlaylistsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await fetchConnectedPlaylistsNative(platform);
+      const res = await fetchConnectedPlaylistsNative(platform, { force });
       setAccounts(res.accounts);
-      const currentList = readCachedPlaylists();
+      const currentList = readCachedPlaylists().filter((p) => res.accounts[p.source]?.signedIn);
       setPlaylists(currentList);
+
+      // Surface non-destructive error notice only if a signed-in platform failed with zero playlists
+      if (res.platformStatus) {
+        const failedEmpty = (["youtube", "soundcloud", "spotify"] as ConnectedPlatformId[]).find((p) => {
+          const st = res.platformStatus?.[p];
+          return (
+            res.accounts[p]?.signedIn &&
+            st &&
+            st.ok === false &&
+            !currentList.some((pl) => pl.source === p) &&
+            Boolean(st.error)
+          );
+        });
+        if (failedEmpty) {
+          setErrorMsg(res.platformStatus[failedEmpty]?.error || null);
+        }
+      }
+
       const missingCovers = currentList
         .filter((p) => (!p.coverUrl || !p.previewCovers?.length) && getCachedConnectedPlaylistTracks(p.id).length === 0)
         .slice(0, 4);
@@ -434,16 +553,32 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
   }, []);
 
   const refreshStatus = useCallback(async () => {
-    const next = await fetchConnectedAccountsStatusNative();
-    setAccounts(next);
-    const anySigned = next.youtube.signedIn || next.soundcloud.signedIn || next.spotify.signedIn;
-    if (!anySigned) {
-      setPlaylists([]);
-      writeCachedPlaylists([]);
-    } else {
-      setPlaylists(readCachedPlaylists().filter((p) => next[p.source]?.signedIn));
+    const plugin = getConnectedPlugin();
+    if (!plugin?.getConnectedAccountsStatus) {
+      const cached = readCachedAccounts();
+      setAccounts(cached);
+      setPlaylists(readCachedPlaylists().filter((p) => cached[p.source]?.signedIn));
+      return cached;
     }
-    return next;
+    try {
+      const res = await plugin.getConnectedAccountsStatus();
+      const next = normalizeAccountsMap(res?.accounts);
+      writeCachedAccounts(next);
+      setAccounts(next);
+      const anySigned = next.youtube.signedIn || next.soundcloud.signedIn || next.spotify.signedIn;
+      if (!anySigned) {
+        setPlaylists([]);
+        writeCachedPlaylists([]);
+      } else {
+        setPlaylists(readCachedPlaylists().filter((p) => next[p.source]?.signedIn));
+      }
+      return next;
+    } catch {
+      const cached = readCachedAccounts();
+      setAccounts(cached);
+      setPlaylists(readCachedPlaylists().filter((p) => cached[p.source]?.signedIn));
+      return cached;
+    }
   }, []);
 
   useEffect(() => {
@@ -487,7 +622,7 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
         const res = await connectPlatformAccountNative(platform, lang);
         setAccounts(res.accounts);
         if (res.signedIn) {
-          await syncPlaylists(platform);
+          await syncPlaylists(platform, true);
         }
         return res;
       } finally {

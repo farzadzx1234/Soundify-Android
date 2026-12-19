@@ -134,8 +134,24 @@ public class YouTubeDirectPlugin extends Plugin {
         SEARCH_QUERY_CACHE.put(cacheKey, new CachedSearchPayload(results, System.currentTimeMillis() + SEARCH_CACHE_TTL_MS));
     }
 
+    private static void trimMapIfOversized(Map<?, ?> map, int maxSize) {
+        if (map == null || map.size() <= maxSize) return;
+        int targetRemove = Math.max(1, map.size() - (maxSize * 3 / 4));
+        int removed = 0;
+        java.util.Iterator<?> it = map.keySet().iterator();
+        while (it.hasNext() && removed < targetRemove) {
+            try {
+                it.next();
+                it.remove();
+                removed++;
+            } catch (Throwable ignored) {
+                break;
+            }
+        }
+    }
+
     private static final Pattern SC_ASSET_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"'\\s]+\\.js");
-    private static final Pattern SC_CLIENT_ID_QUOTE = Pattern.compile("client_id\\s*[:=]\\s*\"([a-zA-Z0-9]{20,40})\"");
+    private static final Pattern SC_CLIENT_ID_QUOTE = Pattern.compile("client_id\\s*[:=]\\s*[\"']([a-zA-Z0-9]{20,40})[\"']");
     private static final Pattern SC_CLIENT_ID_QUERY = Pattern.compile("client_id=([a-zA-Z0-9]{20,40})");
     private static final Pattern SC_API_TRACK_ID = Pattern.compile("api\\.soundcloud\\.com/tracks/(\\d+)");
 
@@ -2309,11 +2325,14 @@ public class YouTubeDirectPlugin extends Plugin {
             if (resolved != null) {
                 ytAnonBotBlockedUntilMs = 0L;
                 stealthAttemptedSinceBlock = false;
+                trimMapIfOversized(STREAM_CACHE, 160);
                 STREAM_CACHE.put(videoId, resolved);
                 if (!isHlsStreamEntry(resolved)) {
+                    trimMapIfOversized(PROGRESSIVE_CACHE, 160);
                     PROGRESSIVE_CACHE.put(videoId, resolved);
                 }
                 if (resolved.userAgent != null && !resolved.userAgent.isEmpty()) {
+                    trimMapIfOversized(STREAM_UA_BY_URL, 160);
                     STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
                 }
             } else if (anonBotBlocked) {
@@ -2323,6 +2342,24 @@ public class YouTubeDirectPlugin extends Plugin {
         } finally {
             mine.complete(resolved);
             INFLIGHT_YT_RESOLVES.remove(inflightKey, mine);
+        }
+    }
+
+    public static synchronized void updateSoundCloudClientIdPublic(Context ctx, String clientId) {
+        if (clientId == null) return;
+        String trimmed = clientId.trim();
+        if (trimmed.length() < 20 || trimmed.length() > 48 || !trimmed.matches("^[a-zA-Z0-9_-]+$")) return;
+        long now = System.currentTimeMillis();
+        cachedScClientId = trimmed;
+        scClientIdFetchedAtMs = now;
+        if (ctx != null) {
+            try {
+                ctx.getSharedPreferences(SC_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(SC_PREF_CLIENT_ID, trimmed)
+                    .putLong(SC_PREF_FETCHED_AT, now)
+                    .apply();
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -2348,12 +2385,6 @@ public class YouTubeDirectPlugin extends Plugin {
             } catch (Throwable ignored) {}
         }
 
-        if (!forceRefresh) {
-            cachedScClientId = FALLBACK_SC_CLIENT_ID;
-            scClientIdFetchedAtMs = now;
-            return cachedScClientId;
-        }
-
         try {
             String html = getText("https://soundcloud.com", WEB_USER_AGENT, null, 6000, 8000);
             Set<String> assetUrlsSet = new LinkedHashSet<>();
@@ -2363,7 +2394,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }
             List<String> assetUrls = new ArrayList<>(assetUrlsSet);
             int checked = 0;
-            for (int i = assetUrls.size() - 1; i >= 0 && checked < 4; i--) {
+            for (int i = assetUrls.size() - 1; i >= 0 && checked < 12; i--) {
                 checked++;
                 String foundId = scanStreamForSoundCloudClientId(assetUrls.get(i));
                 if (foundId != null && !foundId.isEmpty()) {
@@ -2382,7 +2413,12 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
         } catch (Throwable ignored) {}
-        return cachedScClientId != null ? cachedScClientId : FALLBACK_SC_CLIENT_ID;
+        if (cachedScClientId == null || cachedScClientId.isEmpty()) {
+            cachedScClientId = FALLBACK_SC_CLIENT_ID;
+        }
+        // Cache fallback only briefly (5 minutes) instead of 24h so scraping retries quickly
+        scClientIdFetchedAtMs = now - SC_CLIENT_ID_TTL_MS + 5L * 60L * 1000L;
+        return cachedScClientId;
     }
 
     private static CachedSoundCloudStream resolveSoundCloudInternal(Context ctx, String targetUrl, boolean forceRefresh) {
@@ -2432,7 +2468,9 @@ public class YouTubeDirectPlugin extends Plugin {
                             hint.durationSec,
                             WEB_USER_AGENT
                         );
+                        trimMapIfOversized(SC_STREAM_CACHE, 160);
                         SC_STREAM_CACHE.put(cleanUrl, fastSc);
+                        trimMapIfOversized(STREAM_UA_BY_URL, 160);
                         STREAM_UA_BY_URL.put(fastSc.url, fastSc.userAgent);
                         resolvedResult = fastSc;
                         return fastSc;
@@ -2548,7 +2586,9 @@ public class YouTubeDirectPlugin extends Plugin {
                     Math.max(0, durationSec),
                     WEB_USER_AGENT
                 );
+                trimMapIfOversized(SC_STREAM_CACHE, 160);
                 SC_STREAM_CACHE.put(cleanUrl, resolved);
+                trimMapIfOversized(STREAM_UA_BY_URL, 160);
                 STREAM_UA_BY_URL.put(resolved.url, resolved.userAgent);
                 resolvedResult = resolved;
                 return resolved;
@@ -2856,7 +2896,7 @@ public class YouTubeDirectPlugin extends Plugin {
                                 coverUrl = coverUrl.replace("-large.", "-t500x500.");
                             }
                             int durationSec = (int) Math.round(tr.optLong("duration", 0L) / 1000.0);
-                            if (SC_TRANSCODING_HINT_CACHE.size() > 300) SC_TRANSCODING_HINT_CACHE.clear();
+                            trimMapIfOversized(SC_TRANSCODING_HINT_CACHE, 160);
                             SC_TRANSCODING_HINT_CACHE.put(
                                 permalink,
                                 new ScTranscodingHint(bestTcUrl, bestTcProto, bestTcMime, Math.max(1, durationSec))
@@ -4277,7 +4317,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         if (bestTcUrl.isEmpty()) continue;
 
                         int durSec = Math.max(1, (int) Math.round(tr.optLong("duration", 0L) / 1000.0));
-                        if (SC_TRANSCODING_HINT_CACHE.size() > 300) SC_TRANSCODING_HINT_CACHE.clear();
+                        trimMapIfOversized(SC_TRANSCODING_HINT_CACHE, 160);
                         SC_TRANSCODING_HINT_CACHE.put(permalink, new ScTranscodingHint(bestTcUrl, bestTcProto, bestTcMime, durSec));
 
                         JSONObject userObj = tr.optJSONObject("user");

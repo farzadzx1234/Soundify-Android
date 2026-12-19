@@ -127,7 +127,7 @@ describe("v1.2.37 WebView resume black-screen fix, Car Bluetooth zero-lag lyrics
     expect(plugin).toContain("spotifyPathfinderCache.clear()");
     expect(plugin).toContain("https://m.soundcloud.com");
     expect(plugin).toContain("h.put(\"Cookie\", \"sp_dc=\" + spDc);");
-    expect(plugin).toContain("decor.addView(wv, new ViewGroup.LayoutParams(2, 2))");
+    expect(plugin).toContain("decor.addView(wv, new ViewGroup.LayoutParams(1280, 900))");
     expect(plugin).toContain("hostRoot.removeView(wv)");
     expect(plugin).toContain("XMLHttpRequest.prototype.send");
     expect(plugin).toContain("user-widget-link");

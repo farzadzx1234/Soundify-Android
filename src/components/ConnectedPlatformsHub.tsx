@@ -221,7 +221,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
             disabled={playlistsLoading}
             onClick={() => {
               void triggerHapticFeedback("selection");
-              void syncPlaylists("all");
+              void syncPlaylists("all", true);
             }}
             icon={
               <ArrowClockwiseIcon
@@ -387,7 +387,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
               </div>
               <button
                 type="button"
-                onClick={() => void syncPlaylists("all")}
+                onClick={() => void syncPlaylists("all", true)}
                 className="font-bold underline shrink-0 cursor-pointer"
               >
                 {pickText("Retry", "تلاش مجدد")}
@@ -424,7 +424,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
               <Button
                 type="button"
                 variant="glass"
-                onClick={() => void syncPlaylists("all")}
+                onClick={() => void syncPlaylists("all", true)}
                 icon={<ArrowClockwiseIcon size={15} weight="bold" aria-hidden="true" />}
               >
                 {pickText("Sync Now", "همگام‌سازی مجدد")}

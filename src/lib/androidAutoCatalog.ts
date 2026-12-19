@@ -159,6 +159,11 @@ export function registerAutoCatalogTracks(bucket: "home" | "liked", tracks: Trac
     if (!tr?.id) continue;
     target.push(tr);
     registeredTrackLookup.set(tr.id, tr);
+    while (registeredTrackLookup.size > 300) {
+      const oldestKey = registeredTrackLookup.keys().next().value;
+      if (oldestKey === undefined) break;
+      registeredTrackLookup.delete(oldestKey);
+    }
   }
   scheduleAndroidAutoCatalogSync();
 }

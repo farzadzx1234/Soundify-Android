@@ -50,11 +50,13 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -68,7 +70,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -77,6 +81,7 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Native On-Device Connected Accounts & Cloud Playlist Bridge for YouTube / YouTube Music,
@@ -106,6 +111,8 @@ public class ConnectedAccountsPlugin extends Plugin {
         "www.youtube.com",
         "m.youtube.com",
         "api-v2.soundcloud.com",
+        "api.soundcloud.com",
+        "m.soundcloud.com",
         "soundcloud.com",
         "api.spotify.com",
         "api-partner.spotify.com",
@@ -114,11 +121,20 @@ public class ConnectedAccountsPlugin extends Plugin {
 
     private static final String KEYSTORE_ALIAS = "soundify_connected_vault_v1";
     private static final String ENC_PREFIX = "enc:v1:";
+    private static final String APP_ENC_PREFIX = "enc:appv1:";
+    private static final String APP_VAULT_KEY_PREF = "_app_vault_aes256_b64";
+    private static final String SP_PLAYLISTS_PREF = "sp_cached_playlists_json";
+    private static final String SC_PLAYLISTS_PREF = "sc_cached_playlists_json";
     private static final long SPOTIFY_TOKEN_TTL_MS = 40 * 60 * 1000L;
 
-    private static SecretKey getOrCreateVaultKey() throws Exception {
+    private static SecretKey getOrCreateVaultKey(boolean forceRegenerate) throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
+        if (forceRegenerate && ks.containsAlias(KEYSTORE_ALIAS)) {
+            try {
+                ks.deleteEntry(KEYSTORE_ALIAS);
+            } catch (Throwable ignored) {}
+        }
         if (ks.containsAlias(KEYSTORE_ALIAS)) {
             KeyStore.Entry entry = ks.getEntry(KEYSTORE_ALIAS, null);
             if (entry instanceof KeyStore.SecretKeyEntry) {
@@ -139,58 +155,102 @@ public class ConnectedAccountsPlugin extends Plugin {
         return kg.generateKey();
     }
 
-    private static String encryptSecret(String plain) {
+    private SecretKey getOrCreateAppVaultKey(Context ctx) {
+        SharedPreferences prefs = getPrefs(ctx);
+        String b64 = prefs.getString(APP_VAULT_KEY_PREF, "");
+        if (b64 != null && !b64.isEmpty()) {
+            try {
+                byte[] decoded = Base64.decode(b64, Base64.NO_WRAP);
+                if (decoded.length == 32) {
+                    return new SecretKeySpec(decoded, "AES");
+                }
+            } catch (Throwable ignored) {}
+        }
+        byte[] keyBytes = new byte[32];
+        new SecureRandom().nextBytes(keyBytes);
+        prefs.edit().putString(APP_VAULT_KEY_PREF, Base64.encodeToString(keyBytes, Base64.NO_WRAP)).apply();
+        return new SecretKeySpec(keyBytes, "AES");
+    }
+
+    private String encryptWithKey(String prefix, SecretKey key, String plain) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        byte[] iv = cipher.getIV();
+        byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+        return prefix
+            + Base64.encodeToString(iv, Base64.NO_WRAP)
+            + ":"
+            + Base64.encodeToString(ct, Base64.NO_WRAP);
+    }
+
+    private String decryptWithKey(String prefix, SecretKey key, String stored) throws Exception {
+        String rest = stored.substring(prefix.length());
+        int sep = rest.indexOf(':');
+        if (sep <= 0) return "";
+        byte[] iv = Base64.decode(rest.substring(0, sep), Base64.NO_WRAP);
+        byte[] ct = Base64.decode(rest.substring(sep + 1), Base64.NO_WRAP);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+        return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+    }
+
+    private String encryptSecret(Context ctx, String plain) {
         if (plain == null || plain.isEmpty()) return "";
         try {
-            SecretKey key = getOrCreateVaultKey();
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, key);
-            byte[] iv = cipher.getIV();
-            byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-            return ENC_PREFIX
-                + Base64.encodeToString(iv, Base64.NO_WRAP)
-                + ":"
-                + Base64.encodeToString(ct, Base64.NO_WRAP);
-        } catch (Throwable ignored) {
-            return "";
+            return encryptWithKey(ENC_PREFIX, getOrCreateVaultKey(false), plain);
+        } catch (Throwable firstErr) {
+            try {
+                return encryptWithKey(ENC_PREFIX, getOrCreateVaultKey(true), plain);
+            } catch (Throwable secondErr) {
+                android.util.Log.w(TAG, "KeyStore encrypt failed, using app AES-GCM vault fallback: " + secondErr.getMessage());
+                try {
+                    return encryptWithKey(APP_ENC_PREFIX, getOrCreateAppVaultKey(ctx), plain);
+                } catch (Throwable fallbackErr) {
+                    android.util.Log.e(TAG, "App vault encrypt failed: " + fallbackErr.getMessage());
+                    return "";
+                }
+            }
         }
     }
 
-    private static String decryptSecret(String stored) {
+    private String decryptSecret(Context ctx, String stored) {
         if (stored == null || stored.isEmpty()) return "";
+        if (stored.startsWith(APP_ENC_PREFIX)) {
+            try {
+                return decryptWithKey(APP_ENC_PREFIX, getOrCreateAppVaultKey(ctx), stored);
+            } catch (Throwable err) {
+                android.util.Log.w(TAG, "App vault decrypt failed: " + err.getMessage());
+                return "";
+            }
+        }
         if (!stored.startsWith(ENC_PREFIX)) return stored;
         try {
-            String rest = stored.substring(ENC_PREFIX.length());
-            int sep = rest.indexOf(':');
-            if (sep <= 0) return "";
-            byte[] iv = Base64.decode(rest.substring(0, sep), Base64.NO_WRAP);
-            byte[] ct = Base64.decode(rest.substring(sep + 1), Base64.NO_WRAP);
-            SecretKey key = getOrCreateVaultKey();
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
-            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
-        } catch (Throwable ignored) {
+            return decryptWithKey(ENC_PREFIX, getOrCreateVaultKey(false), stored);
+        } catch (Throwable err) {
+            android.util.Log.w(TAG, "KeyStore decrypt failed: " + err.getMessage());
             return "";
         }
     }
 
     private void putProtectedSecret(Context ctx, String prefKey, String plain) {
         if (plain == null || plain.isEmpty()) return;
-        String enc = encryptSecret(plain);
+        String enc = encryptSecret(ctx, plain);
         if (!enc.isEmpty()) {
             getPrefs(ctx).edit().putString(prefKey, enc).apply();
+        } else {
+            android.util.Log.e(TAG, "Refused to silently drop secret for key=" + prefKey);
         }
     }
 
     private String getProtectedSecret(Context ctx, String prefKey) {
         String raw = getPrefs(ctx).getString(prefKey, "");
         if (raw == null || raw.isEmpty()) return "";
-        if (!raw.startsWith(ENC_PREFIX)) {
+        if (!raw.startsWith(ENC_PREFIX) && !raw.startsWith(APP_ENC_PREFIX)) {
             // Migrate legacy value cleanly into AndroidKeyStore AES-GCM
             putProtectedSecret(ctx, prefKey, raw);
             return raw;
         }
-        return decryptSecret(raw);
+        return decryptSecret(ctx, raw);
     }
 
     private static String sanitizeSignInUserAgent(String baseUa) {
@@ -298,26 +358,50 @@ public class ConnectedAccountsPlugin extends Plugin {
         }
     }
 
+    private static String cleanCookieValue(String raw, boolean decodePercent) {
+        if (raw == null) return "";
+        String v = raw.trim();
+        if (v.length() >= 2 && v.startsWith("\"") && v.endsWith("\"")) {
+            v = v.substring(1, v.length() - 1).trim();
+        }
+        if (decodePercent && v.contains("%")) {
+            try {
+                v = URLDecoder.decode(v, "UTF-8").trim();
+            } catch (Throwable ignored) {}
+        }
+        return v;
+    }
+
     private String getSoundCloudOAuthToken(Context ctx) {
-        for (String dom : new String[]{"https://soundcloud.com", "https://m.soundcloud.com", "https://secure.soundcloud.com", "https://api-v2.soundcloud.com"}) {
-            String val = extractCookieValue(getCookieSafely(dom), "oauth_token");
+        for (String dom : new String[]{
+            "https://soundcloud.com",
+            "https://m.soundcloud.com",
+            "https://secure.soundcloud.com",
+            "https://api-v2.soundcloud.com",
+            "https://api.soundcloud.com"
+        }) {
+            String val = cleanCookieValue(extractCookieValue(getCookieSafely(dom), "oauth_token"), true);
             if (!val.isEmpty()) {
                 putProtectedSecret(ctx, "sc_oauth_token", val);
                 return val;
             }
         }
-        return getProtectedSecret(ctx, "sc_oauth_token");
+        return cleanCookieValue(getProtectedSecret(ctx, "sc_oauth_token"), true);
     }
 
     private String getSpotifySpDc(Context ctx) {
-        for (String dom : new String[]{"https://open.spotify.com", "https://accounts.spotify.com"}) {
-            String val = extractCookieValue(getCookieSafely(dom), "sp_dc");
+        for (String dom : new String[]{
+            "https://open.spotify.com",
+            "https://accounts.spotify.com",
+            "https://spotify.com"
+        }) {
+            String val = cleanCookieValue(extractCookieValue(getCookieSafely(dom), "sp_dc"), false);
             if (!val.isEmpty()) {
                 putProtectedSecret(ctx, "sp_dc", val);
                 return val;
             }
         }
-        return getProtectedSecret(ctx, "sp_dc");
+        return cleanCookieValue(getProtectedSecret(ctx, "sp_dc"), false);
     }
 
     private boolean isPlatformSignedIn(Context ctx, String platform) {
@@ -379,7 +463,10 @@ public class ConnectedAccountsPlugin extends Plugin {
             if ("youtube".equals(platform)) {
                 YouTubeDirectPlugin.clearYouTubeSignInStatic();
             } else if ("soundcloud".equals(platform)) {
-                ed.remove("sc_oauth_token");
+                ed.remove("sc_oauth_token")
+                    .remove("sc_user_id")
+                    .remove("sc_likes_count")
+                    .remove(SC_PLAYLISTS_PREF);
                 if (cm != null) {
                     String[] scDomains = new String[]{"https://soundcloud.com", "https://.soundcloud.com", "https://m.soundcloud.com"};
                     String[] scCookies = new String[]{"oauth_token", "sc_anonymous_id", "_soundcloud_session"};
@@ -391,7 +478,11 @@ public class ConnectedAccountsPlugin extends Plugin {
                     cm.flush();
                 }
             } else if ("spotify".equals(platform)) {
-                ed.remove("sp_dc").remove("sp_bearer").remove("sp_client_token").remove("sp_bearer_at");
+                ed.remove("sp_dc")
+                    .remove("sp_bearer")
+                    .remove("sp_client_token")
+                    .remove("sp_bearer_at")
+                    .remove(SP_PLAYLISTS_PREF);
                 synchronized (spotifyPathfinderCache) {
                     spotifyPathfinderCache.clear();
                 }
@@ -423,40 +514,48 @@ public class ConnectedAccountsPlugin extends Plugin {
         if (!"https".equalsIgnoreCase(parsed.getProtocol()) || !ALLOWED_API_HOSTS.contains(host)) {
             throw new SecurityException("Disallowed target host: " + host);
         }
-        HttpURLConnection conn = (HttpURLConnection) parsed.openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(connectTimeoutMs);
-        conn.setReadTimeout(readTimeoutMs);
-        conn.setInstanceFollowRedirects(true);
-        if (headers != null) {
-            for (Map.Entry<String, String> e : headers.entrySet()) {
-                conn.setRequestProperty(e.getKey(), e.getValue());
-            }
-        }
-        if (bodyStr != null) {
-            conn.setDoOutput(true);
-            byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
-            conn.setFixedLengthStreamingMode(payload.length);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
-            }
-        }
-        int code = conn.getResponseCode();
-        InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
-        StringBuilder sb = new StringBuilder();
-        if (stream != null) {
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line).append('\n');
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) parsed.openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setInstanceFollowRedirects(true);
+            if (headers != null) {
+                for (Map.Entry<String, String> e : headers.entrySet()) {
+                    conn.setRequestProperty(e.getKey(), e.getValue());
                 }
             }
+            if (bodyStr != null) {
+                conn.setDoOutput(true);
+                byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(payload.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+            StringBuilder sb = new StringBuilder();
+            if (stream != null) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line).append('\n');
+                    }
+                }
+            }
+            if (code < 200 || code >= 300) {
+                throw new RuntimeException("HTTP_" + code + ": " + sb.toString());
+            }
+            return sb.toString();
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {}
+            }
         }
-        conn.disconnect();
-        if (code < 200 || code >= 300) {
-            throw new RuntimeException("HTTP_" + code + ": " + sb.toString());
-        }
-        return sb.toString();
     }
 
     @PluginMethod
@@ -502,8 +601,10 @@ public class ConnectedAccountsPlugin extends Plugin {
 
         act.runOnUiThread(() -> {
             final AtomicBoolean resolvedOnce = new AtomicBoolean(false);
+            final AtomicBoolean spFinalizeDelayed = new AtomicBoolean(false);
             final AtomicReference<String> capturedBearer = new AtomicReference<>("");
             final AtomicReference<String> capturedClientToken = new AtomicReference<>("");
+            final AtomicReference<String> capturedScOAuth = new AtomicReference<>("");
             final Context appCtx = act.getApplicationContext();
 
             try {
@@ -646,6 +747,10 @@ public class ConnectedAccountsPlugin extends Plugin {
                             putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
                             getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
                         }
+                        // Ensure sp_dc cookie is persisted immediately after flush
+                        getSpotifySpDc(appCtx);
+                    } else if ("soundcloud".equals(platform) && !capturedScOAuth.get().isEmpty()) {
+                        putProtectedSecret(appCtx, "sc_oauth_token", capturedScOAuth.get());
                     }
                     IO_EXECUTOR.execute(() -> {
                         try {
@@ -704,18 +809,25 @@ public class ConnectedAccountsPlugin extends Plugin {
                                 finalizeSuccess.run();
                             }
                         } else if ("spotify".equals(platform)) {
+                            try {
+                                CookieManager.getInstance().flush();
+                            } catch (Throwable ignored) {}
                             String spDc = getSpotifySpDc(appCtx);
                             if (!spDc.isEmpty() && currentUrl != null && currentUrl.startsWith("https://open.spotify.com/")) {
-                                finalizeSuccess.run();
+                                if (!capturedBearer.get().isEmpty()) {
+                                    finalizeSuccess.run();
+                                } else if (spFinalizeDelayed.compareAndSet(false, true)) {
+                                    MAIN_HANDLER.postDelayed(finalizeSuccess, 850L);
+                                }
                             }
                         }
                     }
 
                     @Override
                     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                        if ("spotify".equals(platform) && request != null && request.getUrl() != null) {
+                        if (request != null && request.getUrl() != null) {
                             String host = request.getUrl().getHost();
-                            if (host != null && (host.equals("api.spotify.com") || host.equals("api-partner.spotify.com"))) {
+                            if ("spotify".equals(platform) && host != null && (host.equals("api.spotify.com") || host.equals("api-partner.spotify.com"))) {
                                 Map<String, String> reqHeaders = request.getRequestHeaders();
                                 if (reqHeaders != null) {
                                     for (Map.Entry<String, String> e : reqHeaders.entrySet()) {
@@ -727,6 +839,28 @@ public class ConnectedAccountsPlugin extends Plugin {
                                     }
                                     if (!capturedBearer.get().isEmpty() && !getSpotifySpDc(appCtx).isEmpty()) {
                                         MAIN_HANDLER.post(finalizeSuccess);
+                                    }
+                                }
+                            } else if ("soundcloud".equals(platform) && host != null && (host.equals("api-v2.soundcloud.com") || host.equals("api.soundcloud.com"))) {
+                                try {
+                                    String cidParam = request.getUrl().getQueryParameter("client_id");
+                                    if (cidParam != null && !cidParam.trim().isEmpty()) {
+                                        YouTubeDirectPlugin.updateSoundCloudClientIdPublic(appCtx, cidParam.trim());
+                                    }
+                                } catch (Throwable ignored) {}
+                                Map<String, String> reqHeaders = request.getRequestHeaders();
+                                if (reqHeaders != null) {
+                                    for (Map.Entry<String, String> e : reqHeaders.entrySet()) {
+                                        if ("authorization".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
+                                            String authVal = e.getValue().trim();
+                                            if (authVal.regionMatches(true, 0, "OAuth ", 0, 6)) {
+                                                String tok = authVal.substring(6).trim();
+                                                if (!tok.isEmpty()) {
+                                                    capturedScOAuth.set(tok);
+                                                    putProtectedSecret(appCtx, "sc_oauth_token", tok);
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -791,6 +925,9 @@ public class ConnectedAccountsPlugin extends Plugin {
                                 putProtectedSecret(appCtx, "sp_client_token", capturedClientToken.get());
                                 getPrefs(appCtx).edit().putLong("sp_bearer_at", System.currentTimeMillis()).apply();
                             }
+                            getSpotifySpDc(appCtx);
+                        } else if ("soundcloud".equals(platform) && !capturedScOAuth.get().isEmpty()) {
+                            putProtectedSecret(appCtx, "sc_oauth_token", capturedScOAuth.get());
                         }
                         IO_EXECUTOR.execute(() -> {
                             boolean signed = isPlatformSignedIn(appCtx, platform);
@@ -881,43 +1018,68 @@ public class ConnectedAccountsPlugin extends Plugin {
         } catch (Throwable ignored) {}
     }
 
+    private String soundCloudApiGet(
+        Context ctx,
+        String pathAndQuery,
+        String oauthToken,
+        AtomicReference<String> cidRef,
+        int connectTimeoutMs,
+        int readTimeoutMs
+    ) throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String cid = cidRef != null && cidRef.get() != null ? cidRef.get() : YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
+            String sep = pathAndQuery.contains("?") ? "&" : "?";
+            String fullUrl = "https://api-v2.soundcloud.com" + pathAndQuery + sep + "client_id=" + urlEncode(cid);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", WEB_DESKTOP_UA);
+            if (oauthToken != null && !oauthToken.isEmpty()) {
+                headers.put("Authorization", "OAuth " + oauthToken);
+            }
+            headers.put("Accept", "application/json");
+            headers.put("Origin", "https://soundcloud.com");
+            headers.put("Referer", "https://soundcloud.com/");
+            try {
+                return httpRequest("GET", fullUrl, headers, null, connectTimeoutMs, readTimeoutMs);
+            } catch (Exception err) {
+                String msg = err.getMessage() != null ? err.getMessage() : "";
+                if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
+                    android.util.Log.w(TAG, "sc api-v2 auth/client_id retry on " + pathAndQuery + ": " + msg);
+                    String freshCid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, true);
+                    if (cidRef != null && freshCid != null && !freshCid.isEmpty()) {
+                        cidRef.set(freshCid);
+                    }
+                    continue;
+                }
+                throw err;
+            }
+        }
+        throw new RuntimeException("SoundCloud API request exhausted retries");
+    }
+
     private void refreshSoundCloudProfile(Context ctx) {
         String token = getSoundCloudOAuthToken(ctx);
         if (token.isEmpty()) return;
-        String cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                Map<String, String> headers = new HashMap<>();
-                headers.put("User-Agent", WEB_DESKTOP_UA);
-                headers.put("Authorization", "OAuth " + token);
-                headers.put("Accept", "application/json");
-                String raw = httpRequest(
-                    "GET",
-                    "https://api-v2.soundcloud.com/me?client_id=" + URLEncoder.encode(cid, "UTF-8"),
-                    headers,
-                    null,
-                    5500,
-                    8000
-                );
-                JSONObject me = new JSONObject(raw);
-                String name = me.optString("full_name", "").trim();
-                if (name.isEmpty()) name = me.optString("username", "").trim();
-                String permalink = me.optString("permalink", "").trim();
-                String avatar = me.optString("avatar_url", "").trim().replace("-large.", "-t300x300.");
-                if (me.optLong("id", 0L) > 0L) {
-                    getPrefs(ctx).edit().putLong("sc_user_id", me.optLong("id", 0L)).apply();
-                }
-                if (!name.isEmpty()) {
-                    savePlatformProfile(ctx, "soundcloud", name, permalink.isEmpty() ? "" : "@" + permalink, avatar);
-                }
-                return;
-            } catch (Exception err) {
-                if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
-                    cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, true);
-                    continue;
-                }
-                return;
+        AtomicReference<String> cidRef = new AtomicReference<>(YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false));
+        try {
+            String raw = soundCloudApiGet(ctx, "/me", token, cidRef, 6000, 9000);
+            JSONObject me = new JSONObject(raw);
+            String name = me.optString("full_name", "").trim();
+            if (name.isEmpty()) name = me.optString("username", "").trim();
+            String permalink = me.optString("permalink", "").trim();
+            String avatar = me.optString("avatar_url", "").trim().replace("-large.", "-t300x300.");
+            SharedPreferences.Editor ed = getPrefs(ctx).edit();
+            if (me.optLong("id", 0L) > 0L) {
+                ed.putLong("sc_user_id", me.optLong("id", 0L));
             }
+            if (me.optInt("likes_count", 0) > 0) {
+                ed.putInt("sc_likes_count", me.optInt("likes_count", 0));
+            }
+            ed.apply();
+            if (!name.isEmpty()) {
+                savePlatformProfile(ctx, "soundcloud", name, permalink.isEmpty() ? "" : "@" + permalink, avatar);
+            }
+        } catch (Throwable err) {
+            android.util.Log.w(TAG, "sc /me failed: " + (err != null ? err.getMessage() : "unknown"));
         }
     }
 
@@ -970,8 +1132,54 @@ public class ConnectedAccountsPlugin extends Plugin {
         return headers;
     }
 
+    private void savePersistedPlatformPlaylists(Context ctx, String prefKey, Collection<JSObject> items) {
+        if (ctx == null || prefKey == null || items == null || items.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (JSObject item : items) {
+                if (item != null) arr.put(item);
+            }
+            if (arr.length() > 0) {
+                getPrefs(ctx).edit().putString(prefKey, arr.toString()).apply();
+            }
+        } catch (Throwable err) {
+            android.util.Log.w(TAG, "persist playlists err=" + err.getMessage());
+        }
+    }
+
+    private List<JSObject> loadPersistedPlatformPlaylists(Context ctx, String prefKey) {
+        List<JSObject> out = new ArrayList<>();
+        if (ctx == null || prefKey == null) return out;
+        try {
+            String raw = getPrefs(ctx).getString(prefKey, "");
+            if (raw == null || raw.isEmpty()) return out;
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && !o.optString("id", "").isEmpty() && !o.optString("title", "").isEmpty()) {
+                    out.add(JSObject.fromJSONObject(o));
+                }
+            }
+        } catch (Throwable err) {
+            android.util.Log.w(TAG, "load persisted playlists err=" + err.getMessage());
+        }
+        return out;
+    }
+
+    private void hydrateSpotifyCacheFromPrefsIfEmpty(Context ctx) {
+        synchronized (spotifyPathfinderCache) {
+            if (!spotifyPathfinderCache.isEmpty()) return;
+            for (JSObject pl : loadPersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF)) {
+                String extId = pl.optString("externalId", "").trim();
+                if (!extId.isEmpty()) {
+                    spotifyPathfinderCache.putIfAbsent(extId, pl);
+                }
+            }
+        }
+    }
+
     private void extractSpotifyPathfinderNode(Object node, Map<String, JSObject> out, int depth) {
-        if (node == null || depth > 28 || out.size() >= 65) return;
+        if (node == null || depth > 28 || out.size() >= 180) return;
         if (node instanceof JSONObject) {
             JSONObject obj = (JSONObject) node;
             String uri = obj.optString("uri", "").trim();
@@ -1058,6 +1266,7 @@ public class ConnectedAccountsPlugin extends Plugin {
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private synchronized String ensureSpotifyBearerToken(Context ctx, boolean forceRefresh) {
+        hydrateSpotifyCacheFromPrefsIfEmpty(ctx);
         SharedPreferences prefs = getPrefs(ctx);
         String cached = getProtectedSecret(ctx, "sp_bearer");
         long fetchedAt = prefs.getLong("sp_bearer_at", 0L);
@@ -1069,19 +1278,27 @@ public class ConnectedAccountsPlugin extends Plugin {
             return cached;
         }
 
-        // Transient headless Desktop-UA WebView with EME permission so open.spotify.com boots cleanly
+        // Transient headless Desktop-UA WebView (1280x900) with EME permission so open.spotify.com renders full Library sidebar
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<String> webBearer = new AtomicReference<>("");
         final AtomicReference<String> webClientToken = new AtomicReference<>("");
         final AtomicReference<String> webAppVersion = new AtomicReference<>("");
         final AtomicReference<WebView> wvHolder = new AtomicReference<>();
         final AtomicReference<ViewGroup> hostRootHolder = new AtomicReference<>();
-        final AtomicBoolean graceScheduled = new AtomicBoolean(false);
+        final AtomicInteger lastSeenPlaylistCount = new AtomicInteger(0);
+        final Runnable releaseRunnable = latch::countDown;
 
         final Runnable maybeReleaseEarly = () -> {
             if (!webBearer.get().isEmpty() && !spotifyPathfinderCache.isEmpty()) {
-                if (graceScheduled.compareAndSet(false, true)) {
-                    MAIN_HANDLER.postDelayed(latch::countDown, 1600L);
+                int currentSize;
+                synchronized (spotifyPathfinderCache) {
+                    currentSize = spotifyPathfinderCache.size();
+                }
+                int prevSize = lastSeenPlaylistCount.get();
+                if (currentSize > prevSize || prevSize == 0) {
+                    lastSeenPlaylistCount.set(currentSize);
+                    MAIN_HANDLER.removeCallbacks(releaseRunnable);
+                    MAIN_HANDLER.postDelayed(releaseRunnable, 2600L);
                 }
             }
         };
@@ -1093,10 +1310,11 @@ public class ConnectedAccountsPlugin extends Plugin {
                 WebView wv = new WebView(wvCtx);
                 if (act != null && !act.isFinishing() && act.getWindow() != null && act.getWindow().getDecorView() instanceof ViewGroup) {
                     ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
-                    wv.setAlpha(0.01f);
+                    wv.setAlpha(0f);
+                    wv.setTranslationX(-5000f);
                     wv.setFocusable(false);
                     wv.setClickable(false);
-                    decor.addView(wv, new ViewGroup.LayoutParams(2, 2));
+                    decor.addView(wv, new ViewGroup.LayoutParams(1280, 900));
                     hostRootHolder.set(decor);
                 }
                 CookieManager cm = CookieManager.getInstance();
@@ -1167,7 +1385,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                                         if (isPers) {
                                             existing.put("category", "personalized");
                                         }
-                                    } else if (spotifyPathfinderCache.size() < 90) {
+                                    } else if (spotifyPathfinderCache.size() < 180) {
                                         JSObject pl = new JSObject();
                                         pl.put("id", "conn-sp-" + pid);
                                         pl.put("externalId", pid);
@@ -1247,18 +1465,22 @@ public class ConnectedAccountsPlugin extends Plugin {
                     "XMLHttpRequest.prototype.send=function(){this.addEventListener('load',function(){try{var u=this.__sfUrl||'';" +
                     "if((u.indexOf('/api/token')!==-1||u.indexOf('get_access_token')!==-1||u.indexOf('pathfinder')!==-1)&&typeof this.responseText==='string'){inspectUrlAndText(u,this.responseText);}" +
                     "}catch(e){}});return origSend.apply(this,arguments);};" +
-                    "function scanDom(){try{var out=[],seen={};document.querySelectorAll('a[href*=\"/playlist/\"]').forEach(function(a){" +
+                    "var __sfDidScroll=false,__sfDidClickChip=false;" +
+                    "function scanDom(){try{var out=[],seen={};" +
+                    "document.querySelectorAll('a[href*=\"/playlist/\"], [data-testid=\"rootlist-item\"]').forEach(function(el){" +
+                    "var a=el.tagName==='A'?el:el.querySelector('a[href*=\"/playlist/\"]');if(!a)return;" +
                     "var h=a.getAttribute('href')||'';var m=h.match(/\\/playlist\\/([A-Za-z0-9]{10,})/);if(!m||seen[m[1]])return;" +
-                    "var title=(a.getAttribute('aria-label')||a.textContent||'').trim();if(!title)return;seen[m[1]]=true;" +
-                    "var img=(a.closest('div,[role]')?a.closest('div,[role]').querySelector('img'):null)||a.querySelector('img');" +
+                    "var title=(a.getAttribute('aria-label')||el.textContent||a.textContent||'').trim();if(!title)return;seen[m[1]]=true;" +
+                    "var box=el.closest('div,[role]')||a;var img=box.querySelector('img')||a.querySelector('img');" +
                     "out.push({id:m[1],title:title.slice(0,120),coverUrl:img&&img.src?img.src:''});});" +
                     "if(out.length&&window.__sfSpTap)window.__sfSpTap.onDomPlaylists(JSON.stringify(out));" +
                     "var uBtn=document.querySelector('[data-testid=\"user-widget-link\"],[data-testid=\"user-widget-avatar\"]');" +
                     "if(uBtn&&window.__sfSpTap){var uName=uBtn.getAttribute('aria-label')||uBtn.getAttribute('title')||'';" +
                     "var uImg=uBtn.querySelector('img');if(uName)window.__sfSpTap.onUser(uName,uImg&&uImg.src?uImg.src:'');}" +
+                    "if(!__sfDidScroll){var vps=document.querySelectorAll('[data-testid=\"your-library-page\"], nav[aria-label], .os-viewport');vps.forEach(function(vp){try{vp.scrollTop=(vp.scrollHeight||0);}catch(e){}});__sfDidScroll=true;}" +
                     "}catch(e){}}" +
                     "setInterval(scanDom,1500);" +
-                    "setTimeout(function(){try{if(window.__sfSpTap){var txt=(document.body&&document.body.innerText||'').replace(/\\s+/g,' ').slice(0,160);window.__sfSpTap.onDiag('url='+location.pathname+' body='+txt);scanDom();}}catch(e){}},3500);" +
+                    "setTimeout(function(){try{scanDom();if(!__sfDidClickChip){var chips=document.querySelectorAll('[role=\"checkbox\"], button');for(var i=0;i<chips.length;i++){var t=(chips[i].textContent||'').trim();if(t==='Playlists'&&chips[i].getAttribute('aria-checked')!=='true'){__sfDidClickChip=true;try{chips[i].click();}catch(e){}break;}}}setTimeout(scanDom,1200);}catch(e){}},3500);" +
                     "})();";
 
                 wv.setWebViewClient(new WebViewClient() {
@@ -1327,10 +1549,11 @@ public class ConnectedAccountsPlugin extends Plugin {
         });
 
         try {
-            latch.await(13500L, TimeUnit.MILLISECONDS);
+            latch.await(15000L, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
+            MAIN_HANDLER.removeCallbacks(releaseRunnable);
             MAIN_HANDLER.post(() -> {
                 WebView wv = wvHolder.getAndSet(null);
                 ViewGroup hostRoot = hostRootHolder.getAndSet(null);
@@ -1344,6 +1567,12 @@ public class ConnectedAccountsPlugin extends Plugin {
                     } catch (Throwable ignored) {}
                 }
             });
+        }
+
+        synchronized (spotifyPathfinderCache) {
+            if (!spotifyPathfinderCache.isEmpty()) {
+                savePersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF, spotifyPathfinderCache.values());
+            }
         }
 
         if (!webBearer.get().isEmpty()) {
@@ -1366,36 +1595,77 @@ public class ConnectedAccountsPlugin extends Plugin {
     // PLAYLIST COLLECTION FETCHERS
     // =========================================================================
 
+    private static final class PlatformFetchResult {
+        final String platform;
+        final List<JSObject> playlists;
+        final boolean ok;
+        final boolean authoritative;
+        final String error;
+
+        PlatformFetchResult(String platform, List<JSObject> playlists, boolean ok, boolean authoritative, String error) {
+            this.platform = platform;
+            this.playlists = playlists != null ? playlists : new ArrayList<>();
+            this.ok = ok;
+            this.authoritative = authoritative;
+            this.error = error != null ? error : "";
+        }
+    }
+
     @PluginMethod
     public void fetchConnectedPlaylists(PluginCall call) {
         final String filterPlatform = call.getString("platform", "all").trim().toLowerCase(Locale.ROOT);
         final Context ctx = getContext().getApplicationContext();
 
         IO_EXECUTOR.execute(() -> {
-            List<Future<List<JSObject>>> futures = new ArrayList<>();
+            Map<String, Future<PlatformFetchResult>> futures = new LinkedHashMap<>();
             boolean wantYt = ("all".equals(filterPlatform) || "youtube".equals(filterPlatform)) && isPlatformSignedIn(ctx, "youtube");
             boolean wantSc = ("all".equals(filterPlatform) || "soundcloud".equals(filterPlatform)) && isPlatformSignedIn(ctx, "soundcloud");
             boolean wantSp = ("all".equals(filterPlatform) || "spotify".equals(filterPlatform)) && isPlatformSignedIn(ctx, "spotify");
 
-            if (wantYt) futures.add(IO_EXECUTOR.submit(() -> loadYouTubePlaylists(ctx)));
-            if (wantSc) futures.add(IO_EXECUTOR.submit(() -> loadSoundCloudPlaylists(ctx)));
-            if (wantSp) futures.add(IO_EXECUTOR.submit(() -> loadSpotifyPlaylists(ctx)));
+            if (wantYt) futures.put("youtube", IO_EXECUTOR.submit(() -> new PlatformFetchResult("youtube", loadYouTubePlaylists(ctx), true, true, "")));
+            if (wantSc) futures.put("soundcloud", IO_EXECUTOR.submit(() -> loadSoundCloudPlaylistsResult(ctx)));
+            if (wantSp) futures.put("spotify", IO_EXECUTOR.submit(() -> loadSpotifyPlaylistsResult(ctx)));
 
             JSArray playlistsArr = new JSArray();
-            for (Future<List<JSObject>> f : futures) {
+            JSObject platformStatusObj = new JSObject();
+            for (Map.Entry<String, Future<PlatformFetchResult>> entry : futures.entrySet()) {
+                String plat = entry.getKey();
+                PlatformFetchResult pRes;
                 try {
-                    List<JSObject> items = f.get(18, TimeUnit.SECONDS);
-                    if (items != null) {
-                        for (JSObject item : items) {
-                            playlistsArr.put(item);
-                        }
-                    }
-                } catch (Throwable ignored) {}
+                    pRes = entry.getValue().get(28, TimeUnit.SECONDS);
+                } catch (TimeoutException tex) {
+                    android.util.Log.w(TAG, "fetchConnectedPlaylists timeout for " + plat);
+                    List<JSObject> fallback = "spotify".equals(plat)
+                        ? loadPersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF)
+                        : "soundcloud".equals(plat)
+                            ? loadPersistedPlatformPlaylists(ctx, SC_PLAYLISTS_PREF)
+                            : new ArrayList<>();
+                    pRes = new PlatformFetchResult(plat, fallback, false, false, "timeout");
+                } catch (Throwable ex) {
+                    android.util.Log.w(TAG, "fetchConnectedPlaylists failed for " + plat + ": " + ex.getMessage());
+                    List<JSObject> fallback = "spotify".equals(plat)
+                        ? loadPersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF)
+                        : "soundcloud".equals(plat)
+                            ? loadPersistedPlatformPlaylists(ctx, SC_PLAYLISTS_PREF)
+                            : new ArrayList<>();
+                    pRes = new PlatformFetchResult(plat, fallback, false, false, ex.getMessage() != null ? ex.getMessage() : "fetch_failed");
+                }
+
+                for (JSObject item : pRes.playlists) {
+                    playlistsArr.put(item);
+                }
+                JSObject st = new JSObject();
+                st.put("ok", pRes.ok);
+                st.put("authoritative", pRes.authoritative);
+                st.put("count", pRes.playlists.size());
+                if (!pRes.error.isEmpty()) st.put("error", pRes.error);
+                platformStatusObj.put(plat, st);
             }
 
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("playlists", playlistsArr);
+            ret.put("platformStatus", platformStatusObj);
             ret.put("accounts", buildAllStatuses(ctx));
             call.resolve(ret);
         });
@@ -1833,29 +2103,89 @@ public class ConnectedAccountsPlugin extends Plugin {
         out.putIfAbsent(contentId, pl);
     }
 
-    private List<JSObject> loadSoundCloudPlaylists(Context ctx) {
+    private void addSoundCloudPlaylistObject(
+        JSONObject plObj,
+        String fallbackCreator,
+        boolean forcePersonalized,
+        Map<String, JSObject> out
+    ) {
+        if (plObj == null) return;
+        String urn = plObj.optString("urn", "").trim();
+        boolean isSystemPlaylist = urn.startsWith("soundcloud:system-playlists:");
+        long numId = plObj.optLong("id", 0L);
+        String rawId = isSystemPlaylist
+            ? urn
+            : (numId > 0L ? String.valueOf(numId) : plObj.optString("id", "").trim());
+        String title = plObj.optString("title", "").trim();
+        if (title.isEmpty()) title = fallbackCreator;
+        if (rawId.isEmpty() || title.isEmpty()) return;
+
+        String slug = rawId.contains(":") ? rawId.substring(rawId.lastIndexOf(':') + 1) : rawId;
+        if (slug.isEmpty()) return;
+
+        JSONObject u = plObj.optJSONObject("user");
+        String creator = u != null ? u.optString("username", "").trim() : "";
+        if (creator.isEmpty()) creator = (fallbackCreator != null && !fallbackCreator.isEmpty()) ? fallbackCreator : "SoundCloud";
+
+        String cover = plObj.optString("artwork_url", "").trim();
+        if (cover.isEmpty() && plObj.optJSONArray("tracks") != null && plObj.optJSONArray("tracks").length() > 0) {
+            JSONObject ft = plObj.optJSONArray("tracks").optJSONObject(0);
+            if (ft != null) cover = ft.optString("artwork_url", "").trim();
+        }
+        if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
+        int trackCount = plObj.optInt("track_count", plObj.optJSONArray("tracks") != null ? plObj.optJSONArray("tracks").length() : 0);
+
+        String externalId = isSystemPlaylist ? urn : slug;
+        String mapKey = isSystemPlaylist ? urn : slug;
+        boolean personalized = forcePersonalized || isSystemPlaylist || creator.toLowerCase(Locale.ROOT).contains("soundcloud");
+
+        JSObject existing = out.get(mapKey);
+        String cleanCover = sanitizeHttpsUrl(cover);
+        if (existing != null) {
+            if (existing.optString("coverUrl", "").isEmpty() && !cleanCover.isEmpty()) {
+                existing.put("coverUrl", cleanCover);
+            }
+            if (existing.optInt("trackCount", 0) <= 0 && trackCount > 0) {
+                existing.put("trackCount", trackCount);
+            }
+            return;
+        }
+
+        JSObject pl = new JSObject();
+        pl.put("id", "conn-sc-" + slug);
+        pl.put("externalId", externalId);
+        pl.put("source", "soundcloud");
+        pl.put("title", title);
+        pl.put("creator", creator);
+        pl.put("coverUrl", cleanCover);
+        pl.put("trackCount", Math.max(0, trackCount));
+        pl.put("pageUrl", sanitizeHttpsUrl(plObj.optString("permalink_url", "")));
+        pl.put("secretToken", plObj.optString("secret_token", ""));
+        pl.put("category", plObj.optBoolean("is_album", false) ? "library" : (personalized ? "personalized" : "library"));
+        out.put(mapKey, pl);
+    }
+
+    private PlatformFetchResult loadSoundCloudPlaylistsResult(Context ctx) {
         String token = getSoundCloudOAuthToken(ctx);
-        if (token.isEmpty()) return new ArrayList<>();
+        if (token.isEmpty()) {
+            return new PlatformFetchResult("soundcloud", new ArrayList<>(), false, false, "SoundCloud session token missing");
+        }
         refreshSoundCloudProfile(ctx);
 
-        String cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
-        Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", WEB_DESKTOP_UA);
-        headers.put("Authorization", "OAuth " + token);
-        headers.put("Accept", "application/json");
-
+        AtomicReference<String> cidRef = new AtomicReference<>(YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false));
+        long scUserId = getPrefs(ctx).getLong("sc_user_id", 0L);
+        int savedLikesCount = getPrefs(ctx).getInt("sc_likes_count", 0);
         Map<String, JSObject> out = new LinkedHashMap<>();
+        int successfulEndpoints = 0;
+        String lastErr = "";
 
         // 1. User's Liked Tracks as a playable SoundCloud virtual playlist
+        String likesPath = scUserId > 0L
+            ? ("/users/" + scUserId + "/track_likes?limit=10")
+            : "/me/track_likes?limit=10";
         try {
-            String likesRaw = httpRequest(
-                "GET",
-                "https://api-v2.soundcloud.com/me/track_likes?limit=5&client_id=" + URLEncoder.encode(cid, "UTF-8"),
-                headers,
-                null,
-                5500,
-                8000
-            );
+            String likesRaw = soundCloudApiGet(ctx, likesPath, token, cidRef, 6000, 9000);
+            successfulEndpoints++;
             JSONObject likesObj = new JSONObject(likesRaw);
             JSONArray col = likesObj.optJSONArray("collection");
             if (col != null && col.length() > 0) {
@@ -1874,23 +2204,20 @@ public class ConnectedAccountsPlugin extends Plugin {
                 likedPl.put("title", "Liked Tracks");
                 likedPl.put("creator", getPrefs(ctx).getString("soundcloud_display_name", "SoundCloud"));
                 likedPl.put("coverUrl", sanitizeHttpsUrl(firstCover));
-                likedPl.put("trackCount", col.length());
+                likedPl.put("trackCount", Math.max(col.length(), savedLikesCount));
                 likedPl.put("pageUrl", "https://soundcloud.com/you/likes");
                 likedPl.put("category", "personalized");
                 out.put("likes", likedPl);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable err) {
+            lastErr = err.getMessage() != null ? err.getMessage() : "likes_error";
+            android.util.Log.w(TAG, "sc likes failed (" + likesPath + "): " + lastErr);
+        }
 
-        // 2. Personalized Platform Mixes (/mixed-selections -> Daily Drop, Discover Mixes, Upload & Stations)
+        // 2. Personalized Platform Mixes (/mixed-selections -> Daily Drop, Discover Mixes, Stations)
         try {
-            String mixRaw = httpRequest(
-                "GET",
-                "https://api-v2.soundcloud.com/mixed-selections?limit=25&client_id=" + urlEncode(cid),
-                headers,
-                null,
-                6000,
-                9000
-            );
+            String mixRaw = soundCloudApiGet(ctx, "/mixed-selections?limit=25", token, cidRef, 6500, 9500);
+            successfulEndpoints++;
             JSONObject mixRoot = new JSONObject(mixRaw);
             JSONArray mixCol = mixRoot.optJSONArray("collection");
             if (mixCol != null) {
@@ -1903,88 +2230,92 @@ public class ConnectedAccountsPlugin extends Plugin {
                     if (subPlaylists == null) continue;
                     for (int j = 0; j < subPlaylists.length(); j++) {
                         JSONObject pObj = subPlaylists.optJSONObject(j);
-                        if (pObj == null) continue;
-                        String idRaw = pObj.has("id") ? String.valueOf(pObj.opt("id")) : pObj.optString("urn", "");
-                        String title = pObj.optString("title", "").trim();
-                        if (title.isEmpty()) title = selTitle;
-                        if (idRaw.isEmpty() || title.isEmpty()) continue;
-                        String pidClean = idRaw.contains(":") ? idRaw.substring(idRaw.lastIndexOf(':') + 1) : idRaw;
-                        String cover = pObj.optString("artwork_url", "").trim();
-                        if (cover.isEmpty() && pObj.optJSONArray("tracks") != null && pObj.optJSONArray("tracks").length() > 0) {
-                            JSONObject ft = pObj.optJSONArray("tracks").optJSONObject(0);
-                            if (ft != null) cover = ft.optString("artwork_url", "").trim();
+                        if (pObj != null) {
+                            addSoundCloudPlaylistObject(pObj, selTitle.isEmpty() ? "SoundCloud Mix" : selTitle, true, out);
                         }
-                        if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
-                        int trackCount = pObj.optInt("track_count", pObj.optJSONArray("tracks") != null ? pObj.optJSONArray("tracks").length() : 0);
-                        JSObject pl = new JSObject();
-                        pl.put("id", "conn-sc-" + pidClean);
-                        pl.put("externalId", pidClean);
-                        pl.put("source", "soundcloud");
-                        pl.put("title", title);
-                        pl.put("creator", !selTitle.isEmpty() ? selTitle : "SoundCloud Mix");
-                        pl.put("coverUrl", sanitizeHttpsUrl(cover));
-                        pl.put("trackCount", Math.max(0, trackCount));
-                        pl.put("pageUrl", sanitizeHttpsUrl(pObj.optString("permalink_url", "")));
-                        pl.put("secretToken", pObj.optString("secret_token", ""));
-                        pl.put("category", "personalized");
-                        out.putIfAbsent(pidClean, pl);
                     }
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable err) {
+            lastErr = err.getMessage() != null ? err.getMessage() : "mixed_selections_error";
+            android.util.Log.w(TAG, "sc mixed-selections failed: " + lastErr);
+        }
 
-        // 3. Created + Saved Playlists across /me/library/all & /me/playlists
-        String[] scEndpoints = new String[]{
-            "https://api-v2.soundcloud.com/me/playlists?limit=50&client_id=" + urlEncode(cid),
-            "https://api-v2.soundcloud.com/me/library/all?limit=50&client_id=" + urlEncode(cid)
-        };
+        // 3. Created + Saved + Liked Playlists across SoundCloud v2 user & library endpoints
+        List<String> scEndpoints = new ArrayList<>();
+        if (scUserId > 0L) {
+            scEndpoints.add("/users/" + scUserId + "/playlists_without_albums?limit=50");
+            scEndpoints.add("/users/" + scUserId + "/playlists?limit=50");
+            scEndpoints.add("/users/" + scUserId + "/playlist_likes?limit=50");
+        }
+        scEndpoints.add("/me/library/all?limit=50");
+        scEndpoints.add("/me/playlists?limit=50");
+
         for (String ep : scEndpoints) {
             try {
-                String raw = httpRequest("GET", ep, headers, null, 6000, 9000);
+                String raw = soundCloudApiGet(ctx, ep, token, cidRef, 6500, 9500);
+                successfulEndpoints++;
                 JSONObject root = new JSONObject(raw);
                 JSONArray col = root.optJSONArray("collection");
-                if (col == null) continue;
-                for (int i = 0; i < col.length(); i++) {
-                    JSONObject entry = col.optJSONObject(i);
-                    if (entry == null) continue;
-                    JSONObject plObj = entry.has("playlist") ? entry.optJSONObject("playlist") : entry;
-                    if (plObj == null) continue;
-                    String kind = plObj.optString("kind", "").toLowerCase(Locale.ROOT);
-                    if (!"playlist".equals(kind) && !plObj.has("track_count") && !plObj.has("tracks")) continue;
-                    long pid = plObj.optLong("id", 0L);
-                    String title = plObj.optString("title", "").trim();
-                    if (pid <= 0L || title.isEmpty()) continue;
-                    String pidStr = String.valueOf(pid);
-                    JSONObject u = plObj.optJSONObject("user");
-                    String creator = u != null ? u.optString("username", "SoundCloud").trim() : "SoundCloud";
-                    String cover = plObj.optString("artwork_url", "").trim();
-                    if (cover.isEmpty() && plObj.optJSONArray("tracks") != null && plObj.optJSONArray("tracks").length() > 0) {
-                        JSONObject ft = plObj.optJSONArray("tracks").optJSONObject(0);
-                        if (ft != null) cover = ft.optString("artwork_url", "").trim();
+                if (col != null) {
+                    for (int i = 0; i < col.length(); i++) {
+                        JSONObject entry = col.optJSONObject(i);
+                        if (entry == null) continue;
+                        JSONObject plObj = entry.has("playlist")
+                            ? entry.optJSONObject("playlist")
+                            : (entry.has("system_playlist") ? entry.optJSONObject("system_playlist") : entry);
+                        if (plObj == null) continue;
+                        String kind = plObj.optString("kind", "").toLowerCase(Locale.ROOT);
+                        String type = entry.optString("type", "").toLowerCase(Locale.ROOT);
+                        if (!"playlist".equals(kind)
+                            && !kind.contains("playlist")
+                            && !type.contains("playlist")
+                            && !plObj.has("track_count")
+                            && !plObj.has("tracks")) {
+                            continue;
+                        }
+                        addSoundCloudPlaylistObject(plObj, "SoundCloud", type.contains("system-playlist"), out);
                     }
-                    if (!cover.isEmpty()) cover = cover.replace("-large.", "-t500x500.");
-                    int trackCount = plObj.optInt("track_count", plObj.optJSONArray("tracks") != null ? plObj.optJSONArray("tracks").length() : 0);
-
-                    JSObject pl = new JSObject();
-                    pl.put("id", "conn-sc-" + pidStr);
-                    pl.put("externalId", pidStr);
-                    pl.put("source", "soundcloud");
-                    pl.put("title", title);
-                    pl.put("creator", creator);
-                    pl.put("coverUrl", sanitizeHttpsUrl(cover));
-                    pl.put("trackCount", Math.max(0, trackCount));
-                    pl.put("pageUrl", sanitizeHttpsUrl(plObj.optString("permalink_url", "")));
-                    pl.put("secretToken", plObj.optString("secret_token", ""));
-                    pl.put("category", plObj.optBoolean("is_album", false) ? "library" : (creator.toLowerCase(Locale.ROOT).contains("soundcloud") ? "personalized" : "library"));
-                    out.putIfAbsent(pidStr, pl);
                 }
-            } catch (Throwable ignored) {}
+                // Follow 1 next_href page on user created playlists when available
+                if (ep.contains("/playlists_without_albums")) {
+                    String nextHref = root.optString("next_href", "").trim();
+                    if (nextHref.startsWith("https://api-v2.soundcloud.com/")) {
+                        String nextPath = nextHref.substring("https://api-v2.soundcloud.com".length());
+                        try {
+                            String raw2 = soundCloudApiGet(ctx, nextPath, token, cidRef, 6000, 9000);
+                            JSONArray col2 = new JSONObject(raw2).optJSONArray("collection");
+                            if (col2 != null) {
+                                for (int i = 0; i < col2.length(); i++) {
+                                    JSONObject p2 = col2.optJSONObject(i);
+                                    if (p2 != null) addSoundCloudPlaylistObject(p2, "SoundCloud", false, out);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            } catch (Throwable err) {
+                lastErr = err.getMessage() != null ? err.getMessage() : "sc_endpoint_error";
+                android.util.Log.w(TAG, "sc endpoint failed (" + ep + "): " + lastErr);
+            }
         }
-        return new ArrayList<>(out.values());
+
+        android.util.Log.d(TAG, "sc playlists total=" + out.size() + " okEndpoints=" + successfulEndpoints);
+        if (!out.isEmpty()) {
+            List<JSObject> list = new ArrayList<>(out.values());
+            savePersistedPlatformPlaylists(ctx, SC_PLAYLISTS_PREF, list);
+            return new PlatformFetchResult("soundcloud", list, true, successfulEndpoints >= 2, "");
+        }
+        List<JSObject> persisted = loadPersistedPlatformPlaylists(ctx, SC_PLAYLISTS_PREF);
+        if (successfulEndpoints == 0) {
+            return new PlatformFetchResult("soundcloud", persisted, false, false, lastErr.isEmpty() ? "SoundCloud unreachable" : lastErr);
+        }
+        return new PlatformFetchResult("soundcloud", persisted, true, persisted.isEmpty() && successfulEndpoints >= 3, lastErr);
     }
 
-    private List<JSObject> loadSpotifyPlaylists(Context ctx) {
-        String bearer = ensureSpotifyBearerToken(ctx, spotifyPathfinderCache.isEmpty());
+    private PlatformFetchResult loadSpotifyPlaylistsResult(Context ctx) {
+        hydrateSpotifyCacheFromPrefsIfEmpty(ctx);
+        String bearer = ensureSpotifyBearerToken(ctx, false);
         refreshSpotifyProfile(ctx);
 
         Map<String, JSObject> out = new LinkedHashMap<>();
@@ -1993,135 +2324,184 @@ public class ConnectedAccountsPlugin extends Plugin {
                 out.putIfAbsent(entry.getKey(), entry.getValue());
             }
         }
-        if (bearer.isEmpty()) {
-            return new ArrayList<>(out.values());
-        }
 
-        for (int attempt = 0; attempt < 2; attempt++) {
-            try {
-                Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
+        boolean liveApiOk = false;
+        boolean webviewRefreshedThisCall = false;
+        String lastErr = "";
 
-                // 1. User's Personalized Top Affinity Mixes from listening history ("On Repeat · Top Mix" & "Your Favorites Mix")
-                String[][] topRanges = new String[][]{
-                    {"top-short", "short_term", "On Repeat · Top Mix"},
-                    {"top-medium", "medium_term", "Your Favorites Mix"}
-                };
-                for (String[] trSpec : topRanges) {
-                    try {
-                        String topRaw = httpRequest("GET", "https://api.spotify.com/v1/me/top/tracks?limit=30&time_range=" + trSpec[1], headers, null, 5500, 8000);
-                        JSONObject topObj = new JSONObject(topRaw);
-                        JSONArray tItems = topObj.optJSONArray("items");
-                        if (tItems != null && tItems.length() > 0) {
-                            String firstCover = "";
-                            JSONObject t0 = tItems.optJSONObject(0);
-                            if (t0 != null && t0.optJSONObject("album") != null) {
-                                firstCover = extractSpotifyImages(t0.optJSONObject("album").optJSONArray("images"));
-                            }
-                            JSObject mix = new JSObject();
-                            mix.put("id", "conn-sp-" + trSpec[0]);
-                            mix.put("externalId", trSpec[0]);
-                            mix.put("source", "spotify");
-                            mix.put("title", trSpec[2]);
-                            mix.put("creator", "Made for " + getPrefs(ctx).getString("spotify_display_name", "You"));
-                            mix.put("coverUrl", sanitizeHttpsUrl(firstCover));
-                            mix.put("trackCount", tItems.length());
-                            mix.put("pageUrl", "https://open.spotify.com/collection/tracks");
-                            mix.put("category", "personalized");
-                            out.put(trSpec[0], mix);
-                        }
-                    } catch (Throwable ignored) {}
-                }
-
-                // 2. Liked Songs virtual playlist
+        if (!bearer.isEmpty()) {
+            for (int attempt = 0; attempt < 2; attempt++) {
                 try {
-                    String savedRaw = httpRequest("GET", "https://api.spotify.com/v1/me/tracks?limit=1", headers, null, 5500, 8000);
-                    JSONObject savedObj = new JSONObject(savedRaw);
-                    int total = savedObj.optInt("total", 0);
-                    if (total > 0) {
-                        String cover = "";
-                        JSONArray items = savedObj.optJSONArray("items");
-                        if (items != null && items.length() > 0 && items.optJSONObject(0) != null) {
-                            JSONObject tr = items.optJSONObject(0).optJSONObject("track");
-                            if (tr != null && tr.optJSONObject("album") != null) {
-                                cover = extractSpotifyImages(tr.optJSONObject("album").optJSONArray("images"));
+                    Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
+
+                    // 1. User's Personalized Top Affinity Mixes
+                    String[][] topRanges = new String[][]{
+                        {"top-short", "short_term", "On Repeat · Top Mix"},
+                        {"top-medium", "medium_term", "Your Favorites Mix"}
+                    };
+                    for (String[] trSpec : topRanges) {
+                        try {
+                            String topRaw = httpRequest("GET", "https://api.spotify.com/v1/me/top/tracks?limit=30&time_range=" + trSpec[1], headers, null, 5500, 8000);
+                            liveApiOk = true;
+                            JSONObject topObj = new JSONObject(topRaw);
+                            JSONArray tItems = topObj.optJSONArray("items");
+                            if (tItems != null && tItems.length() > 0) {
+                                String firstCover = "";
+                                JSONObject t0 = tItems.optJSONObject(0);
+                                if (t0 != null && t0.optJSONObject("album") != null) {
+                                    firstCover = extractSpotifyImages(t0.optJSONObject("album").optJSONArray("images"));
+                                }
+                                JSObject mix = new JSObject();
+                                mix.put("id", "conn-sp-" + trSpec[0]);
+                                mix.put("externalId", trSpec[0]);
+                                mix.put("source", "spotify");
+                                mix.put("title", trSpec[2]);
+                                mix.put("creator", "Made for " + getPrefs(ctx).getString("spotify_display_name", "You"));
+                                mix.put("coverUrl", sanitizeHttpsUrl(firstCover));
+                                mix.put("trackCount", tItems.length());
+                                mix.put("pageUrl", "https://open.spotify.com/collection/tracks");
+                                mix.put("category", "personalized");
+                                out.put(trSpec[0], mix);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+
+                    // 2. Liked Songs virtual playlist
+                    try {
+                        String savedRaw = httpRequest("GET", "https://api.spotify.com/v1/me/tracks?limit=1", headers, null, 5500, 8000);
+                        liveApiOk = true;
+                        JSONObject savedObj = new JSONObject(savedRaw);
+                        int total = savedObj.optInt("total", 0);
+                        if (total > 0) {
+                            String cover = "";
+                            JSONArray items = savedObj.optJSONArray("items");
+                            if (items != null && items.length() > 0 && items.optJSONObject(0) != null) {
+                                JSONObject tr = items.optJSONObject(0).optJSONObject("track");
+                                if (tr != null && tr.optJSONObject("album") != null) {
+                                    cover = extractSpotifyImages(tr.optJSONObject("album").optJSONArray("images"));
+                                }
+                            }
+                            JSObject liked = new JSObject();
+                            liked.put("id", "conn-sp-liked");
+                            liked.put("externalId", "liked");
+                            liked.put("source", "spotify");
+                            liked.put("title", "Liked Songs");
+                            liked.put("creator", getPrefs(ctx).getString("spotify_display_name", "Spotify"));
+                            liked.put("coverUrl", sanitizeHttpsUrl(cover));
+                            liked.put("trackCount", total);
+                            liked.put("pageUrl", "https://open.spotify.com/collection/tracks");
+                            liked.put("category", "personalized");
+                            out.put("liked", liked);
+                        }
+                    } catch (Exception err) {
+                        lastErr = err.getMessage() != null ? err.getMessage() : "sp_tracks_err";
+                        android.util.Log.w(TAG, "sp /v1/me/tracks err=" + lastErr);
+                        if (attempt == 0 && !webviewRefreshedThisCall && (lastErr.contains("HTTP_401") || lastErr.contains("HTTP_403"))) {
+                            webviewRefreshedThisCall = true;
+                            bearer = ensureSpotifyBearerToken(ctx, true);
+                            if (!bearer.isEmpty()) continue;
+                        }
+                    }
+
+                    // 3. Saved & Followed User Playlists (paginated up to 4 pages = 200 playlists)
+                    String nextUrl = "https://api.spotify.com/v1/me/playlists?limit=50";
+                    for (int page = 0; page < 4 && nextUrl != null && nextUrl.startsWith("https://api.spotify.com/v1/"); page++) {
+                        String plsRaw = httpRequest("GET", nextUrl, headers, null, 6500, 9500);
+                        liveApiOk = true;
+                        JSONObject plsObj = new JSONObject(plsRaw);
+                        JSONArray items = plsObj.optJSONArray("items");
+                        if (items != null) {
+                            for (int i = 0; i < items.length(); i++) {
+                                JSONObject p = items.optJSONObject(i);
+                                if (p == null) continue;
+                                String pid = p.optString("id", "").trim();
+                                String title = p.optString("name", "").trim();
+                                if (pid.isEmpty() || title.isEmpty()) continue;
+                                JSONObject owner = p.optJSONObject("owner");
+                                String ownerId = owner != null ? owner.optString("id", "").trim() : "";
+                                String creator = owner != null ? owner.optString("display_name", "Spotify").trim() : "Spotify";
+                                String lowerTitle = title.toLowerCase(Locale.ROOT);
+                                boolean isPersonalized = "spotify".equalsIgnoreCase(ownerId)
+                                    || lowerTitle.contains("daily mix")
+                                    || lowerTitle.contains("discover weekly")
+                                    || lowerTitle.contains("release radar")
+                                    || lowerTitle.contains("on repeat")
+                                    || lowerTitle.contains("daylist")
+                                    || lowerTitle.contains("blend")
+                                    || lowerTitle.contains("time capsule");
+                                String cover = sanitizeHttpsUrl(extractSpotifyImages(p.optJSONArray("images")));
+                                JSONObject tracksMeta = p.optJSONObject("tracks");
+                                int count = tracksMeta != null ? tracksMeta.optInt("total", 0) : 0;
+                                JSObject existing = out.get(pid);
+                                if (existing != null) {
+                                    if (existing.optString("coverUrl", "").isEmpty() && !cover.isEmpty()) {
+                                        existing.put("coverUrl", cover);
+                                    }
+                                    if (count > existing.optInt("trackCount", 0)) {
+                                        existing.put("trackCount", count);
+                                    }
+                                    if (isPersonalized) {
+                                        existing.put("category", "personalized");
+                                    }
+                                } else {
+                                    JSObject pl = new JSObject();
+                                    pl.put("id", "conn-sp-" + pid);
+                                    pl.put("externalId", pid);
+                                    pl.put("source", "spotify");
+                                    pl.put("title", title);
+                                    pl.put("creator", creator.isEmpty() ? "Spotify" : creator);
+                                    pl.put("coverUrl", cover);
+                                    pl.put("trackCount", Math.max(0, count));
+                                    pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
+                                    pl.put("category", isPersonalized ? "personalized" : "library");
+                                    out.put(pid, pl);
+                                }
                             }
                         }
-                        JSObject liked = new JSObject();
-                        liked.put("id", "conn-sp-liked");
-                        liked.put("externalId", "liked");
-                        liked.put("source", "spotify");
-                        liked.put("title", "Liked Songs");
-                        liked.put("creator", getPrefs(ctx).getString("spotify_display_name", "Spotify"));
-                        liked.put("coverUrl", sanitizeHttpsUrl(cover));
-                        liked.put("trackCount", total);
-                        liked.put("pageUrl", "https://open.spotify.com/collection/tracks");
-                        liked.put("category", "personalized");
-                        out.put("liked", liked);
+                        String rawNext = plsObj.optString("next", "").trim();
+                        nextUrl = (!rawNext.isEmpty() && !"null".equalsIgnoreCase(rawNext) && rawNext.startsWith("https://api.spotify.com/v1/"))
+                            ? rawNext
+                            : null;
                     }
+                    break;
                 } catch (Exception err) {
-                    android.util.Log.w(TAG, "sp /v1/me/tracks err=" + err.getMessage());
-                    if (attempt == 0 && err.getMessage() != null && (err.getMessage().contains("HTTP_401") || err.getMessage().contains("HTTP_403"))) {
+                    lastErr = err.getMessage() != null ? err.getMessage() : "sp_playlists_err";
+                    android.util.Log.w(TAG, "sp /v1/me/playlists err=" + lastErr);
+                    if (attempt == 0 && !webviewRefreshedThisCall && (lastErr.contains("HTTP_401") || lastErr.contains("HTTP_403"))) {
+                        webviewRefreshedThisCall = true;
                         bearer = ensureSpotifyBearerToken(ctx, true);
-                        continue;
+                        if (!bearer.isEmpty()) continue;
                     }
+                    break;
                 }
-
-                // 3. Saved & Followed User Playlists (tag Spotify-curated mixes like Daily Mix / Discover Weekly / Release Radar / Daylist / Blend)
-                String plsRaw = httpRequest("GET", "https://api.spotify.com/v1/me/playlists?limit=50", headers, null, 6000, 9000);
-                JSONObject plsObj = new JSONObject(plsRaw);
-                JSONArray items = plsObj.optJSONArray("items");
-                if (items != null) {
-                    for (int i = 0; i < items.length(); i++) {
-                        JSONObject p = items.optJSONObject(i);
-                        if (p == null) continue;
-                        String pid = p.optString("id", "").trim();
-                        String title = p.optString("name", "").trim();
-                        if (pid.isEmpty() || title.isEmpty()) continue;
-                        JSONObject owner = p.optJSONObject("owner");
-                        String ownerId = owner != null ? owner.optString("id", "").trim() : "";
-                        String creator = owner != null ? owner.optString("display_name", "Spotify").trim() : "Spotify";
-                        String lowerTitle = title.toLowerCase(Locale.ROOT);
-                        boolean isPersonalized = "spotify".equalsIgnoreCase(ownerId)
-                            || lowerTitle.contains("daily mix")
-                            || lowerTitle.contains("discover weekly")
-                            || lowerTitle.contains("release radar")
-                            || lowerTitle.contains("on repeat")
-                            || lowerTitle.contains("daylist")
-                            || lowerTitle.contains("blend")
-                            || lowerTitle.contains("time capsule");
-                        String cover = extractSpotifyImages(p.optJSONArray("images"));
-                        JSONObject tracksMeta = p.optJSONObject("tracks");
-                        int count = tracksMeta != null ? tracksMeta.optInt("total", 0) : 0;
-                        JSObject pl = new JSObject();
-                        pl.put("id", "conn-sp-" + pid);
-                        pl.put("externalId", pid);
-                        pl.put("source", "spotify");
-                        pl.put("title", title);
-                        pl.put("creator", creator.isEmpty() ? "Spotify" : creator);
-                        pl.put("coverUrl", sanitizeHttpsUrl(cover));
-                        pl.put("trackCount", Math.max(0, count));
-                        pl.put("pageUrl", "https://open.spotify.com/playlist/" + pid);
-                        pl.put("category", isPersonalized ? "personalized" : "library");
-                        out.put(pid, pl);
-                    }
-                }
-                break;
-            } catch (Exception err) {
-                android.util.Log.w(TAG, "sp /v1/me/playlists err=" + err.getMessage());
-                if (attempt == 0 && err.getMessage() != null && (err.getMessage().contains("HTTP_401") || err.getMessage().contains("HTTP_403"))) {
-                    bearer = ensureSpotifyBearerToken(ctx, true);
-                    if (!bearer.isEmpty()) continue;
-                }
-                break;
             }
         }
+
         synchronized (spotifyPathfinderCache) {
             for (Map.Entry<String, JSObject> entry : spotifyPathfinderCache.entrySet()) {
-                out.putIfAbsent(entry.getKey(), entry.getValue());
+                JSObject pf = entry.getValue();
+                JSObject existing = out.get(entry.getKey());
+                if (existing == null) {
+                    out.put(entry.getKey(), pf);
+                } else {
+                    if (existing.optString("coverUrl", "").isEmpty() && !pf.optString("coverUrl", "").isEmpty()) {
+                        existing.put("coverUrl", pf.optString("coverUrl", ""));
+                    }
+                    if ("personalized".equals(pf.optString("category", ""))) {
+                        existing.put("category", "personalized");
+                    }
+                }
             }
         }
-        android.util.Log.d(TAG, "sp playlists total=" + out.size());
-        return new ArrayList<>(out.values());
+
+        android.util.Log.d(TAG, "sp playlists total=" + out.size() + " liveApiOk=" + liveApiOk);
+        if (!out.isEmpty()) {
+            List<JSObject> list = new ArrayList<>(out.values());
+            savePersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF, list);
+            return new PlatformFetchResult("spotify", list, true, liveApiOk, "");
+        }
+        List<JSObject> persisted = loadPersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF);
+        return new PlatformFetchResult("spotify", persisted, liveApiOk, false, lastErr.isEmpty() ? "Spotify playlists unavailable" : lastErr);
     }
 
     // =========================================================================
@@ -2433,16 +2813,15 @@ public class ConnectedAccountsPlugin extends Plugin {
 
     private JSArray fetchSoundCloudPlaylistTracksInternal(Context ctx, String externalId, String secretToken) throws Exception {
         String token = getSoundCloudOAuthToken(ctx);
-        String cid = YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false);
-        Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", WEB_DESKTOP_UA);
-        if (!token.isEmpty()) headers.put("Authorization", "OAuth " + token);
-        headers.put("Accept", "application/json");
+        AtomicReference<String> cidRef = new AtomicReference<>(YouTubeDirectPlugin.getSoundCloudClientIdPublic(ctx, false));
+        long scUserId = getPrefs(ctx).getLong("sc_user_id", 0L);
 
         JSArray out = new JSArray();
         if ("likes".equals(externalId)) {
-            String url = "https://api-v2.soundcloud.com/me/track_likes?limit=80&client_id=" + URLEncoder.encode(cid, "UTF-8");
-            String raw = httpRequest("GET", url, headers, null, 6000, 9500);
+            String path = scUserId > 0L
+                ? ("/users/" + scUserId + "/track_likes?limit=80")
+                : "/me/track_likes?limit=80";
+            String raw = soundCloudApiGet(ctx, path, token, cidRef, 6500, 9500);
             JSONObject obj = new JSONObject(raw);
             JSONArray col = obj.optJSONArray("collection");
             if (col != null) {
@@ -2455,15 +2834,21 @@ public class ConnectedAccountsPlugin extends Plugin {
             return out;
         }
 
-        StringBuilder urlSb = new StringBuilder("https://api-v2.soundcloud.com/playlists/")
-            .append(URLEncoder.encode(externalId, "UTF-8"))
-            .append("?representation=full&client_id=")
-            .append(URLEncoder.encode(cid, "UTF-8"));
+        StringBuilder pathSb;
+        if (externalId != null && externalId.startsWith("soundcloud:system-playlists:")) {
+            pathSb = new StringBuilder("/system-playlists/")
+                .append(urlEncode(externalId))
+                .append("?representation=full");
+        } else {
+            pathSb = new StringBuilder("/playlists/")
+                .append(urlEncode(externalId))
+                .append("?representation=full");
+        }
         if (secretToken != null && !secretToken.isEmpty()) {
-            urlSb.append("&secret_token=").append(URLEncoder.encode(secretToken, "UTF-8"));
+            pathSb.append("&secret_token=").append(urlEncode(secretToken));
         }
 
-        String raw = httpRequest("GET", urlSb.toString(), headers, null, 6000, 9500);
+        String raw = soundCloudApiGet(ctx, pathSb.toString(), token, cidRef, 6500, 9500);
         JSONObject plObj = new JSONObject(raw);
         JSONObject plUser = plObj.optJSONObject("user");
         String plCreator = plUser != null ? plUser.optString("username", "SoundCloud").trim() : "SoundCloud";
@@ -2490,12 +2875,14 @@ public class ConnectedAccountsPlugin extends Plugin {
                     csv.append(missingIds.get(j));
                 }
                 try {
-                    String tUrl = "https://api-v2.soundcloud.com/tracks?ids=" + csv + "&client_id=" + URLEncoder.encode(cid, "UTF-8");
-                    JSONArray extra = new JSONArray(httpRequest("GET", tUrl, headers, null, 5000, 8000));
+                    String extraRaw = soundCloudApiGet(ctx, "/tracks?ids=" + csv, token, cidRef, 5500, 8500);
+                    JSONArray extra = new JSONArray(extraRaw);
                     for (int k = 0; k < extra.length(); k++) {
                         if (extra.optJSONObject(k) != null) hydrated.add(extra.optJSONObject(k));
                     }
-                } catch (Throwable ignored) {}
+                } catch (Throwable err) {
+                    android.util.Log.w(TAG, "sc /tracks?ids hydration err: " + err.getMessage());
+                }
             }
         }
         for (JSONObject t : hydrated) {

@@ -45,6 +45,11 @@ const cachedMixesById = new Map<string, PersonalizedMix>();
 export function registerGeneratedMixes(mixes: PersonalizedMix[]): void {
   for (const mix of mixes) {
     cachedMixesById.set(mix.id, mix);
+    while (cachedMixesById.size > 40) {
+      const oldestKey = cachedMixesById.keys().next().value;
+      if (oldestKey === undefined) break;
+      cachedMixesById.delete(oldestKey);
+    }
   }
 }
 

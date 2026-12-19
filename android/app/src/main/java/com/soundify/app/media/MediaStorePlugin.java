@@ -3547,4 +3547,24 @@ public class MediaStorePlugin extends Plugin {
             + (value != null ? value : "") + "\r\n";
         out.write(header.getBytes(StandardCharsets.UTF_8));
     }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            for (File f : pendingChunkUploads.values()) {
+                if (f != null && f.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+            pendingChunkUploads.clear();
+        } catch (Throwable ignored) {}
+        try {
+            ioExecutor.shutdownNow();
+        } catch (Throwable ignored) {}
+        try {
+            downloadExecutor.shutdownNow();
+        } catch (Throwable ignored) {}
+        super.handleOnDestroy();
+    }
 }

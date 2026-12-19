@@ -698,4 +698,12 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {}
         });
     }
+
+    @Override
+    public void onDestroy() {
+        try {
+            externalOpenExecutor.shutdownNow();
+        } catch (Throwable ignored) {}
+        super.onDestroy();
+    }
 }

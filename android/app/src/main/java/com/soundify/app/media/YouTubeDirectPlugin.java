@@ -77,6 +77,7 @@ public class YouTubeDirectPlugin extends Plugin {
             YouTubeBotGuardEngine.prewarmAsync(appCtx);
             PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(appCtx, false));
             PREFETCH_EXECUTOR.execute(() -> refillSwVisitorPool(appCtx, 2));
+            PREFETCH_EXECUTOR.execute(() -> getSoundCloudClientId(appCtx, false));
         }
     }
 
@@ -1650,7 +1651,11 @@ public class YouTubeDirectPlugin extends Plugin {
                 boolean isHlsStream = false;
                 boolean skipProducerProbe = "IOS_PRODUCER".equals(profile.clientName) && candidateUrl.contains("googlevideo.com");
                 streamUrl = candidateUrl;
-                if (skipProducerProbe || probePlayableUrl(streamUrl, effectiveUa, isHlsStream)) {
+                boolean probeOk = skipProducerProbe
+                    || (isMuxedProgressive
+                        ? probePlayableUrl(streamUrl, effectiveUa, isHlsStream, 0, true)
+                        : probePlayableUrl(streamUrl, effectiveUa, isHlsStream));
+                if (probeOk) {
                     mimeType = candMime.isEmpty() ? "audio/mp4" : candMime;
                     bitrate = candBitrate;
                     contentLength = candCl;
@@ -1660,7 +1665,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
                 if (!isMuxedProgressive) {
                     adaptiveAudioFailedInProfile = true;
-                    if (isWebClient) {
+                    if (isWebClient && YouTubeBotGuardEngine.isPlayerSolverReady()) {
                         webAdaptive403UntilMs = System.currentTimeMillis() + 15L * 60L * 1000L;
                     }
                 }
@@ -2030,7 +2035,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
                 return true;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ex) {
+            Log.w("SoundifyYT", "probe EXC=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
             return false;
         } finally {
             if (conn != null) {
@@ -2107,12 +2113,17 @@ public class YouTubeDirectPlugin extends Plugin {
         CachedStream resolved = null;
         CachedStream hlsFallback = null;
         try {
+            // Ensure player JS URL is known via fast /iframe_api (immune to /watch HTTP_429)
+            if (YouTubeBotGuardEngine.getCachedPlayerJsUrl().isEmpty()) {
+                PREFETCH_EXECUTOR.execute(YouTubeBotGuardEngine::ensurePlayerJsUrlFromIframeApi);
+            }
             // Fetch full watch-page visitorData (~452 chars) + STS + player jsUrl before launching InnerTube race
             String vd = YouTubeBotGuardEngine.getCachedVisitorData();
-            if (vd == null || vd.length() < 100) {
+            boolean hasAuthCookie = hasSignedInYouTubeCookie();
+            if ((!hasAuthCookie || vd == null || vd.length() < 20) && (vd == null || vd.length() < 100)) {
                 try {
                     Future<String> vdFuture = PREFETCH_EXECUTOR.submit(() -> YouTubeBotGuardEngine.ensureWatchPageMeta(videoId));
-                    vd = vdFuture.get(3800L, TimeUnit.MILLISECONDS);
+                    vd = vdFuture.get(1800L, TimeUnit.MILLISECONDS);
                 } catch (Throwable ignored) {
                     vd = YouTubeBotGuardEngine.getCachedVisitorData();
                 }
@@ -2131,6 +2142,9 @@ public class YouTubeDirectPlugin extends Plugin {
 
             // Authenticated Fast-Path: When user signed into YouTube in-app, prioritize authenticated web/TV clients
             if (hasSignedInYouTubeCookie()) {
+                if (!YouTubeBotGuardEngine.isPlayerSolverReady()) {
+                    YouTubeBotGuardEngine.ensurePlayerJsUrlFromIframeApi();
+                }
                 CompletionService<CachedStream> authEcs = new ExecutorCompletionService<>(PROBE_EXECUTOR);
                 List<Future<CachedStream>> authFutures = new ArrayList<>(4);
                 for (final InnerTubeClientProfile profile : PLAYER_PROFILES) {
@@ -2264,7 +2278,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     stealthAttemptedSinceBlock = true;
                 }
                 YouTubeBotGuardEngine.CapturedAudioResult stealth =
-                    YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 8000L);
+                    YouTubeBotGuardEngine.captureAudioStreamViaStealthWebView(ctx, videoId, 4500L);
                 if (stealth != null
                     && stealth.url != null
                     && !stealth.url.isEmpty()
@@ -2419,6 +2433,51 @@ public class YouTubeDirectPlugin extends Plugin {
         // Cache fallback only briefly (5 minutes) instead of 24h so scraping retries quickly
         scClientIdFetchedAtMs = now - SC_CLIENT_ID_TTL_MS + 5L * 60L * 1000L;
         return cachedScClientId;
+    }
+
+    public static void cacheSoundCloudTranscodingHintFromTrackJson(JSONObject tr) {
+        if (tr == null) return;
+        try {
+            String permalink = tr.optString("permalink_url", "").trim();
+            if (permalink.isEmpty()) return;
+            JSONObject media = tr.optJSONObject("media");
+            JSONArray transcodings = media != null ? media.optJSONArray("transcodings") : null;
+            if (transcodings == null || transcodings.length() == 0) return;
+            String bestTcUrl = "";
+            String bestTcProto = "hls";
+            String bestTcMime = "audio/mpeg";
+            int bestTcScore = Integer.MIN_VALUE;
+            for (int j = 0; j < transcodings.length(); j++) {
+                JSONObject tc = transcodings.optJSONObject(j);
+                if (tc == null || tc.optBoolean("snipped", false)) continue;
+                String tcUrl = tc.optString("url", "").trim();
+                if (tcUrl.isEmpty()) continue;
+                JSONObject tcFmt = tc.optJSONObject("format");
+                String proto = tcFmt != null ? tcFmt.optString("protocol", "").toLowerCase(Locale.ROOT) : "";
+                String mime = tcFmt != null ? tcFmt.optString("mime_type", "").toLowerCase(Locale.ROOT) : "";
+                if (proto.contains("encrypted") || proto.contains("drm")) continue;
+                if ("hls".equals(proto) && (mime.contains("ogg") || mime.contains("opus"))) continue;
+                int s = -1;
+                if ("progressive".equals(proto)) {
+                    s = 1000 + (mime.contains("mpeg") ? 200 : (mime.contains("mp4") || mime.contains("aac") ? 150 : 0));
+                } else if ("hls".equals(proto)) {
+                    s = 500 + (mime.contains("mp4") || mime.contains("aac") ? 200 : 150);
+                }
+                if (s > bestTcScore) {
+                    bestTcScore = s;
+                    bestTcUrl = tcUrl;
+                    bestTcProto = proto;
+                    bestTcMime = mime.contains(";") ? mime.substring(0, mime.indexOf(";")).trim() : (mime.isEmpty() ? "audio/mpeg" : mime);
+                }
+            }
+            if (bestTcUrl.isEmpty()) return;
+            int durationSec = (int) Math.round(tr.optLong("duration", 0L) / 1000.0);
+            trimMapIfOversized(SC_TRANSCODING_HINT_CACHE, 160);
+            SC_TRANSCODING_HINT_CACHE.put(
+                permalink,
+                new ScTranscodingHint(bestTcUrl, bestTcProto, bestTcMime, Math.max(1, durationSec))
+            );
+        } catch (Throwable ignored) {}
     }
 
     private static CachedSoundCloudStream resolveSoundCloudInternal(Context ctx, String targetUrl, boolean forceRefresh) {
@@ -2826,9 +2885,10 @@ public class YouTubeDirectPlugin extends Plugin {
 
             for (int attempt = 0; attempt < 2; attempt++) {
                 try {
+                    final int fetchLimit = Math.min(25, Math.max(limit * 3, 18));
                     String apiUrl = "https://api-v2.soundcloud.com/search/tracks?q="
                         + URLEncoder.encode(query, "UTF-8")
-                        + "&limit=" + limit
+                        + "&limit=" + fetchLimit
                         + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
                     String raw;
                     try {
@@ -2844,7 +2904,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     ok = true;
                     JSONArray collection = new JSONObject(raw).optJSONArray("collection");
                     if (collection != null) {
-                        for (int i = 0; i < collection.length(); i++) {
+                        for (int i = 0; i < collection.length() && results.length() < limit; i++) {
                             JSONObject tr = collection.optJSONObject(i);
                             if (tr == null) continue;
                             long id = tr.optLong("id", 0L);

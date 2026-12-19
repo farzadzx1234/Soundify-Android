@@ -2298,6 +2298,54 @@ public class ConnectedAccountsPlugin extends Plugin {
         out.putIfAbsent(contentId, pl);
     }
 
+    private static boolean isSoundCloudGenericShelfUrn(String selUrn, String plUrn) {
+        String s = selUrn != null ? selUrn.toLowerCase(Locale.ROOT) : "";
+        String p = plUrn != null ? plUrn.toLowerCase(Locale.ROOT) : "";
+        return s.contains("trending-by-genre")
+            || s.contains("buzzing")
+            || s.contains("promo-campaign")
+            || s.contains("personalised-curated-global")
+            || s.contains("charts-top")
+            || s.contains("charts-new")
+            || p.contains("trending-by-genre")
+            || p.contains("charts-top")
+            || p.contains("charts-new");
+    }
+
+    private static boolean isSoundCloudPersonalizedPlaylist(String urn, String title, String selUrn) {
+        if (isSoundCloudGenericShelfUrn(selUrn, urn)) {
+            return false;
+        }
+        String combined = ((urn != null ? urn : "") + " " + (title != null ? title : "") + " " + (selUrn != null ? selUrn : "")).toLowerCase(Locale.ROOT);
+        return combined.contains("personalized-tracks")
+            || combined.contains("daily-drop")
+            || combined.contains("daily drop")
+            || combined.contains("weekly-wave")
+            || combined.contains("weekly wave")
+            || combined.contains("the-upload")
+            || combined.contains("the upload")
+            || combined.contains("discovery-mix")
+            || combined.contains("discovery mix")
+            || combined.contains("mixed-for")
+            || combined.contains("mixed for")
+            || combined.contains("more-of-what-you-like")
+            || combined.contains("more of what you like")
+            || combined.contains("made-for")
+            || combined.contains("made for")
+            || combined.contains("because-you")
+            || combined.contains("because you")
+            || combined.contains("station")
+            || combined.contains("your-mix")
+            || combined.contains("your mix")
+            || combined.contains("for-you")
+            || combined.contains("for you")
+            || combined.contains("playback")
+            || combined.contains("recently-played")
+            || combined.contains("recently played")
+            || combined.contains("liked")
+            || combined.contains("stream");
+    }
+
     private void addSoundCloudPlaylistObject(
         JSONObject plObj,
         String fallbackCreator,
@@ -2315,7 +2363,9 @@ public class ConnectedAccountsPlugin extends Plugin {
         if (title.isEmpty()) title = fallbackCreator;
         if (rawId.isEmpty() || title.isEmpty()) return;
 
-        String slug = rawId.contains(":") ? rawId.substring(rawId.lastIndexOf(':') + 1) : rawId;
+        String slug = isSystemPlaylist
+            ? ("sys-" + urn.substring("soundcloud:system-playlists:".length()).replaceAll("[^a-zA-Z0-9_-]", "-"))
+            : (rawId.contains(":") ? rawId.substring(rawId.lastIndexOf(':') + 1) : rawId);
         if (slug.isEmpty()) return;
 
         JSONObject u = plObj.optJSONObject("user");
@@ -2332,7 +2382,9 @@ public class ConnectedAccountsPlugin extends Plugin {
 
         String externalId = isSystemPlaylist ? urn : slug;
         String mapKey = isSystemPlaylist ? urn : slug;
-        boolean personalized = forcePersonalized || isSystemPlaylist || creator.toLowerCase(Locale.ROOT).contains("soundcloud");
+        boolean isGeneric = isSoundCloudGenericShelfUrn("", urn);
+        boolean personalized = !plObj.optBoolean("is_album", false)
+            && (forcePersonalized || (!isGeneric && isSoundCloudPersonalizedPlaylist(urn, title, "")));
 
         JSObject existing = out.get(mapKey);
         String cleanCover = sanitizeHttpsUrl(cover);
@@ -2356,8 +2408,280 @@ public class ConnectedAccountsPlugin extends Plugin {
         pl.put("trackCount", Math.max(0, trackCount));
         pl.put("pageUrl", sanitizeHttpsUrl(plObj.optString("permalink_url", "")));
         pl.put("secretToken", plObj.optString("secret_token", ""));
-        pl.put("category", plObj.optBoolean("is_album", false) ? "library" : (personalized ? "personalized" : "library"));
+        pl.put("category", personalized ? "personalized" : "library");
         out.put(mapKey, pl);
+    }
+
+    private void processSoundCloudMixedSelectionsJson(
+        JSONObject mixRoot,
+        Map<String, JSObject> personalizedOut,
+        Map<String, JSObject> genericDiscoverOut
+    ) {
+        if (mixRoot == null) return;
+        JSONArray mixCol = mixRoot.optJSONArray("collection");
+        if (mixCol == null) return;
+        for (int i = 0; i < mixCol.length(); i++) {
+            JSONObject sel = mixCol.optJSONObject(i);
+            if (sel == null) continue;
+            String selUrn = sel.optString("urn", "").trim();
+            String selTitle = sel.optString("title", "").trim();
+            boolean isGenericShelf = isSoundCloudGenericShelfUrn(selUrn, "");
+            JSONObject playlistsHolder = sel.optJSONObject("items");
+            JSONArray subPlaylists = playlistsHolder != null ? playlistsHolder.optJSONArray("collection") : sel.optJSONArray("playlists");
+            if (subPlaylists == null) continue;
+            for (int j = 0; j < subPlaylists.length(); j++) {
+                JSONObject pObj = subPlaylists.optJSONObject(j);
+                if (pObj == null) continue;
+                String plUrn = pObj.optString("urn", "").trim();
+                String plTitle = pObj.optString("title", "").trim();
+                if (!isGenericShelf && !isSoundCloudGenericShelfUrn(selUrn, plUrn)) {
+                    addSoundCloudPlaylistObject(
+                        pObj,
+                        selTitle.isEmpty() ? "SoundCloud Mix" : selTitle,
+                        true,
+                        personalizedOut
+                    );
+                } else if (isSoundCloudPersonalizedPlaylist(plUrn, plTitle, selUrn)) {
+                    addSoundCloudPlaylistObject(
+                        pObj,
+                        selTitle.isEmpty() ? "SoundCloud Mix" : selTitle,
+                        true,
+                        personalizedOut
+                    );
+                } else {
+                    addSoundCloudPlaylistObject(
+                        pObj,
+                        selTitle.isEmpty() ? "SoundCloud" : selTitle,
+                        false,
+                        genericDiscoverOut
+                    );
+                }
+            }
+        }
+    }
+
+    private final class ScDiscoverBridge {
+        private final Map<String, JSObject> personalizedOut;
+        private final Map<String, JSObject> genericOut;
+        private final CountDownLatch doneLatch;
+
+        ScDiscoverBridge(Map<String, JSObject> personalizedOut, Map<String, JSObject> genericOut, CountDownLatch doneLatch) {
+            this.personalizedOut = personalizedOut;
+            this.genericOut = genericOut;
+            this.doneLatch = doneLatch;
+        }
+
+        @JavascriptInterface
+        public void onApiJson(String url, String body) {
+            if (url == null || body == null || body.isEmpty()) return;
+            try {
+                if (url.contains("/mixed-selections") || url.contains("/selections")) {
+                    JSONObject root = new JSONObject(body);
+                    synchronized (personalizedOut) {
+                        processSoundCloudMixedSelectionsJson(root, personalizedOut, genericOut);
+                    }
+                    if (!personalizedOut.isEmpty()) {
+                        doneLatch.countDown();
+                    } else if (url.contains("/mixed-selections")) {
+                        MAIN_HANDLER.postDelayed(doneLatch::countDown, 450L);
+                    }
+                } else if (url.contains("/system-playlists/")) {
+                    JSONObject obj = new JSONObject(body);
+                    if (obj.optJSONArray("tracks") != null && obj.optJSONArray("tracks").length() > 0) {
+                        synchronized (personalizedOut) {
+                            addSoundCloudPlaylistObject(obj, "Made for you · SoundCloud", true, personalizedOut);
+                        }
+                        doneLatch.countDown();
+                    }
+                } else if (url.contains("/me/library/stations") || url.contains("/me/play-history/contexts")) {
+                    JSONObject root = new JSONObject(body);
+                    JSONArray col = root.optJSONArray("collection");
+                    if (col != null) {
+                        synchronized (personalizedOut) {
+                            for (int i = 0; i < col.length(); i++) {
+                                JSONObject entry = col.optJSONObject(i);
+                                if (entry == null) continue;
+                                JSONObject spObj = entry.has("system_playlist")
+                                    ? entry.optJSONObject("system_playlist")
+                                    : (entry.has("playlist") ? entry.optJSONObject("playlist") : entry);
+                                if (spObj != null) {
+                                    addSoundCloudPlaylistObject(spObj, "SoundCloud Station", true, personalizedOut);
+                                }
+                            }
+                        }
+                        if (!personalizedOut.isEmpty()) {
+                            doneLatch.countDown();
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        @JavascriptInterface
+        public void onHydration(String hydrationJson) {
+            if (hydrationJson == null || hydrationJson.isEmpty()) return;
+            try {
+                JSONArray arr = new JSONArray(hydrationJson);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    String hyd = item.optString("hydratable", "");
+                    if ("mixedSelections".equalsIgnoreCase(hyd) || "selections".equalsIgnoreCase(hyd)) {
+                        JSONObject data = item.optJSONObject("data");
+                        if (data != null) {
+                            synchronized (personalizedOut) {
+                                processSoundCloudMixedSelectionsJson(data, personalizedOut, genericOut);
+                            }
+                        }
+                    } else if ("systemPlaylist".equalsIgnoreCase(hyd)) {
+                        JSONObject data = item.optJSONObject("data");
+                        if (data != null) {
+                            synchronized (personalizedOut) {
+                                addSoundCloudPlaylistObject(data, "SoundCloud Mix", true, personalizedOut);
+                            }
+                        }
+                    }
+                }
+                if (!personalizedOut.isEmpty()) {
+                    doneLatch.countDown();
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void captureSoundCloudDiscoverViaWebView(
+        Context ctx,
+        AtomicReference<String> tokenRef,
+        AtomicReference<String> cidRef,
+        Map<String, JSObject> personalizedOut,
+        Map<String, JSObject> genericOut
+    ) {
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<WebView> wvHolder = new AtomicReference<>();
+        final AtomicReference<ViewGroup> hostRootHolder = new AtomicReference<>();
+        final String bridgeName = "ScDiscoverBridge";
+
+        MAIN_HANDLER.post(() -> {
+            try {
+                Activity act = getActivity();
+                Context wvCtx = act != null && !act.isFinishing() ? act : ctx;
+                WebView wv = new WebView(wvCtx);
+                if (act != null && !act.isFinishing() && act.getWindow() != null && act.getWindow().getDecorView() instanceof ViewGroup) {
+                    ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
+                    wv.setAlpha(0.01f);
+                    wv.setFocusable(false);
+                    wv.setClickable(false);
+                    decor.addView(wv, 0, new ViewGroup.LayoutParams(1280, 900));
+                    hostRootHolder.set(decor);
+                }
+                CookieManager cm = CookieManager.getInstance();
+                cm.setAcceptCookie(true);
+                cm.setAcceptThirdPartyCookies(wv, true);
+                WebSettings ws = wv.getSettings();
+                ws.setJavaScriptEnabled(true);
+                ws.setDomStorageEnabled(true);
+                ws.setAllowFileAccess(false);
+                ws.setAllowContentAccess(false);
+                ws.setAllowFileAccessFromFileURLs(false);
+                ws.setAllowUniversalAccessFromFileURLs(false);
+                ws.setSaveFormData(false);
+                ws.setGeolocationEnabled(false);
+                ws.setMediaPlaybackRequiresUserGesture(true);
+                ws.setUserAgentString(WEB_DESKTOP_UA);
+                wv.addJavascriptInterface(new ScDiscoverBridge(personalizedOut, genericOut, latch), bridgeName);
+
+                wv.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                        String hookJs = "(function(){if(window.__sfScHooked)return;window.__sfScHooked=true;"
+                            + "var ok=function(u){return typeof u==='string'&&u.indexOf('api-v2.soundcloud.com')>=0&&(u.indexOf('mixed-selections')>=0||u.indexOf('/selections')>=0||u.indexOf('system-playlists')>=0||u.indexOf('play-history')>=0||u.indexOf('library/stations')>=0);};"
+                            + "var of=window.fetch;if(of){window.fetch=function(input){var u=typeof input==='string'?input:(input&&input.url)||'';return of.apply(this,arguments).then(function(r){try{if(ok(u)){r.clone().text().then(function(t){try{window.ScDiscoverBridge.onApiJson(u,t);}catch(_){}}).catch(function(){});}}catch(_){}return r;});};}"
+                            + "var ox=XMLHttpRequest.prototype.open;var os=XMLHttpRequest.prototype.send;"
+                            + "XMLHttpRequest.prototype.open=function(m,u){this.__sfScUrl=String(u||'');return ox.apply(this,arguments);};"
+                            + "XMLHttpRequest.prototype.send=function(){var self=this;if(ok(self.__sfScUrl)){self.addEventListener('load',function(){try{window.ScDiscoverBridge.onApiJson(self.__sfScUrl,self.responseText||'');}catch(_){}});}return os.apply(this,arguments);};"
+                            + "})();";
+                        try {
+                            view.evaluateJavascript(hookJs, null);
+                        } catch (Throwable ignored) {}
+                    }
+
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                        if (request != null && request.getUrl() != null) {
+                            String host = request.getUrl().getHost();
+                            if (host != null && (host.equals("api-v2.soundcloud.com") || host.equals("api.soundcloud.com"))) {
+                                try {
+                                    String cidParam = request.getUrl().getQueryParameter("client_id");
+                                    if (cidParam != null && !cidParam.trim().isEmpty()) {
+                                        YouTubeDirectPlugin.updateSoundCloudClientIdPublic(ctx, cidParam.trim());
+                                        if (cidRef != null) cidRef.set(cidParam.trim());
+                                    }
+                                } catch (Throwable ignored) {}
+                                Map<String, String> rh = request.getRequestHeaders();
+                                if (rh != null) {
+                                    for (Map.Entry<String, String> e : rh.entrySet()) {
+                                        if ("authorization".equalsIgnoreCase(e.getKey()) && e.getValue() != null) {
+                                            String authVal = e.getValue().trim();
+                                            if (authVal.regionMatches(true, 0, "OAuth ", 0, 6)) {
+                                                String tok = authVal.substring(6).trim();
+                                                if (!tok.isEmpty()) {
+                                                    putProtectedSecret(ctx, "sc_oauth_token", tok);
+                                                    if (tokenRef != null) tokenRef.set(tok);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        try {
+                            CookieManager.getInstance().flush();
+                        } catch (Throwable ignored) {}
+                        String readHyd = "(function(){try{if(Array.isArray(window.__sc_hydration)){window.ScDiscoverBridge.onHydration(JSON.stringify(window.__sc_hydration));}}catch(_){}})();";
+                        try {
+                            view.evaluateJavascript(readHyd, null);
+                        } catch (Throwable ignored) {}
+                    }
+
+                    @Override
+                    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                        latch.countDown();
+                        return true;
+                    }
+                });
+                wvHolder.set(wv);
+                wv.loadUrl("https://soundcloud.com/discover");
+            } catch (Throwable ignored) {
+                latch.countDown();
+            }
+        });
+
+        try {
+            latch.await(4500L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } finally {
+            MAIN_HANDLER.post(() -> {
+                WebView wv = wvHolder.getAndSet(null);
+                ViewGroup hostRoot = hostRootHolder.getAndSet(null);
+                if (wv != null) {
+                    try {
+                        if (hostRoot != null) hostRoot.removeView(wv);
+                        wv.removeJavascriptInterface(bridgeName);
+                        wv.onPause();
+                        wv.stopLoading();
+                        wv.loadUrl("about:blank");
+                        wv.destroy();
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
     }
 
     private PlatformFetchResult loadSoundCloudPlaylistsResult(Context ctx) {
@@ -2372,11 +2696,14 @@ public class ConnectedAccountsPlugin extends Plugin {
 
         long scUserId = getPrefs(ctx).getLong("sc_user_id", 0L);
         int savedLikesCount = getPrefs(ctx).getInt("sc_likes_count", 0);
-        Map<String, JSObject> out = new LinkedHashMap<>();
+        String displayName = getPrefs(ctx).getString("soundcloud_display_name", "SoundCloud");
+        Map<String, JSObject> personalizedOut = new LinkedHashMap<>();
+        Map<String, JSObject> libraryOut = new LinkedHashMap<>();
+        Map<String, JSObject> genericDiscoverOut = new LinkedHashMap<>();
         int successfulEndpoints = 0;
         String lastErr = "";
 
-        // 1. User's Liked Tracks as a playable SoundCloud virtual playlist
+        // 1. User's Liked Tracks as a playable SoundCloud personalized playlist
         String likesPath = scUserId > 0L
             ? ("/users/" + scUserId + "/track_likes?limit=10")
             : "/me/track_likes?limit=10";
@@ -2399,44 +2726,209 @@ public class ConnectedAccountsPlugin extends Plugin {
                 likedPl.put("externalId", "likes");
                 likedPl.put("source", "soundcloud");
                 likedPl.put("title", "Liked Tracks");
-                likedPl.put("creator", getPrefs(ctx).getString("soundcloud_display_name", "SoundCloud"));
+                likedPl.put("creator", displayName);
                 likedPl.put("coverUrl", sanitizeHttpsUrl(firstCover));
                 likedPl.put("trackCount", Math.max(col.length(), savedLikesCount));
                 likedPl.put("pageUrl", "https://soundcloud.com/you/likes");
                 likedPl.put("category", "personalized");
-                out.put("likes", likedPl);
+                personalizedOut.put("likes", likedPl);
             }
         } catch (Throwable err) {
             lastErr = err.getMessage() != null ? err.getMessage() : "likes_error";
             android.util.Log.w(TAG, "sc likes failed (" + likesPath + "): " + lastErr);
         }
 
-        // 2. Personalized Platform Mixes (/mixed-selections -> Daily Drop, Discover Mixes, Stations)
+        // 1b. Direct personalized SoundCloud system-playlist URNs (Daily Drops, Weekly Wave, personalized-tracks)
+        if (scUserId > 0L) {
+            String[] directUrns = new String[] {
+                "soundcloud:system-playlists:personalized-tracks:" + scUserId,
+                "soundcloud:system-playlists:daily-drops:" + scUserId,
+                "soundcloud:system-playlists:weekly-wave:" + scUserId
+            };
+            for (String urn : directUrns) {
+                try {
+                    String raw = soundCloudApiGet(
+                        ctx,
+                        "/system-playlists/" + urlEncode(urn) + "?representation=full",
+                        tokenRef,
+                        cidRef,
+                        false,
+                        oauthRefreshedOnce,
+                        4500,
+                        7000
+                    );
+                    JSONObject spObj = new JSONObject(raw);
+                    JSONArray tracks = spObj.optJSONArray("tracks");
+                    if (tracks != null && tracks.length() > 0) {
+                        successfulEndpoints++;
+                        addSoundCloudPlaylistObject(spObj, "Made for you · SoundCloud", true, personalizedOut);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+
+        // 1c. Stations, liked system playlists, play-history contexts, recently played tracks, and user feed stream
         try {
-            String mixRaw = soundCloudApiGet(ctx, "/mixed-selections?limit=25", tokenRef, cidRef, true, oauthRefreshedOnce, 6500, 9500);
+            String stRaw = soundCloudApiGet(ctx, "/me/library/stations?limit=30", tokenRef, cidRef, false, oauthRefreshedOnce, 5000, 7500);
             successfulEndpoints++;
-            JSONObject mixRoot = new JSONObject(mixRaw);
-            JSONArray mixCol = mixRoot.optJSONArray("collection");
-            if (mixCol != null) {
-                for (int i = 0; i < mixCol.length(); i++) {
-                    JSONObject sel = mixCol.optJSONObject(i);
-                    if (sel == null) continue;
-                    String selTitle = sel.optString("title", "").trim();
-                    JSONObject playlistsHolder = sel.optJSONObject("items");
-                    JSONArray subPlaylists = playlistsHolder != null ? playlistsHolder.optJSONArray("collection") : sel.optJSONArray("playlists");
-                    if (subPlaylists == null) continue;
-                    for (int j = 0; j < subPlaylists.length(); j++) {
-                        JSONObject pObj = subPlaylists.optJSONObject(j);
-                        if (pObj != null) {
-                            addSoundCloudPlaylistObject(pObj, selTitle.isEmpty() ? "SoundCloud Mix" : selTitle, true, out);
+            JSONArray stCol = new JSONObject(stRaw).optJSONArray("collection");
+            if (stCol != null) {
+                for (int i = 0; i < stCol.length(); i++) {
+                    JSONObject entry = stCol.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject plObj = entry.has("system_playlist")
+                        ? entry.optJSONObject("system_playlist")
+                        : (entry.has("playlist") ? entry.optJSONObject("playlist") : entry);
+                    if (plObj != null) {
+                        addSoundCloudPlaylistObject(plObj, "SoundCloud Station", true, personalizedOut);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            String urnRaw = soundCloudApiGet(ctx, "/me/system_playlist_likes/urns?limit=25", tokenRef, cidRef, false, oauthRefreshedOnce, 5000, 7500);
+            successfulEndpoints++;
+            JSONArray urnCol = new JSONObject(urnRaw).optJSONArray("collection");
+            if (urnCol != null) {
+                for (int i = 0; i < Math.min(urnCol.length(), 10); i++) {
+                    String likedUrn = urnCol.optString(i, "").trim();
+                    if (!likedUrn.startsWith("soundcloud:system-playlists:")) continue;
+                    try {
+                        String spRaw = soundCloudApiGet(
+                            ctx,
+                            "/system-playlists/" + urlEncode(likedUrn) + "?representation=full",
+                            tokenRef,
+                            cidRef,
+                            true,
+                            oauthRefreshedOnce,
+                            4500,
+                            7000
+                        );
+                        addSoundCloudPlaylistObject(new JSONObject(spRaw), "SoundCloud Mix", true, personalizedOut);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            String ctxRaw = soundCloudApiGet(ctx, "/me/play-history/contexts?limit=25", tokenRef, cidRef, false, oauthRefreshedOnce, 5000, 7500);
+            successfulEndpoints++;
+            JSONArray ctxCol = new JSONObject(ctxRaw).optJSONArray("collection");
+            if (ctxCol != null) {
+                for (int i = 0; i < ctxCol.length(); i++) {
+                    JSONObject entry = ctxCol.optJSONObject(i);
+                    if (entry == null) continue;
+                    if (entry.optJSONObject("system_playlist") != null) {
+                        addSoundCloudPlaylistObject(entry.optJSONObject("system_playlist"), "SoundCloud Mix", true, personalizedOut);
+                    } else if (entry.optJSONObject("playlist") != null) {
+                        addSoundCloudPlaylistObject(entry.optJSONObject("playlist"), "SoundCloud", false, libraryOut);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            String histRaw = soundCloudApiGet(ctx, "/me/play-history/tracks?limit=40", tokenRef, cidRef, false, oauthRefreshedOnce, 5000, 7500);
+            successfulEndpoints++;
+            JSONArray histCol = new JSONObject(histRaw).optJSONArray("collection");
+            if (histCol != null && histCol.length() > 0) {
+                String firstCover = "";
+                for (int i = 0; i < histCol.length(); i++) {
+                    JSONObject tr = histCol.optJSONObject(i) != null ? histCol.optJSONObject(i).optJSONObject("track") : null;
+                    if (tr != null) {
+                        firstCover = tr.optString("artwork_url", "").trim().replace("-large.", "-t500x500.");
+                        if (!firstCover.isEmpty()) break;
+                    }
+                }
+                JSObject histPl = new JSObject();
+                histPl.put("id", "conn-sc-play-history");
+                histPl.put("externalId", "play-history");
+                histPl.put("source", "soundcloud");
+                histPl.put("title", "Recently Played");
+                histPl.put("creator", displayName);
+                histPl.put("coverUrl", sanitizeHttpsUrl(firstCover));
+                histPl.put("trackCount", histCol.length());
+                histPl.put("pageUrl", "https://soundcloud.com/you/history");
+                histPl.put("category", "personalized");
+                personalizedOut.put("play-history", histPl);
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            String streamRaw = soundCloudApiGet(ctx, "/stream?limit=40", tokenRef, cidRef, false, oauthRefreshedOnce, 5000, 7500);
+            successfulEndpoints++;
+            JSONArray sCol = new JSONObject(streamRaw).optJSONArray("collection");
+            if (sCol != null && sCol.length() > 0) {
+                String firstCover = "";
+                int count = 0;
+                for (int i = 0; i < sCol.length(); i++) {
+                    JSONObject entry = sCol.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject tr = entry.optJSONObject("track");
+                    if (tr != null) {
+                        count++;
+                        if (firstCover.isEmpty()) {
+                            firstCover = tr.optString("artwork_url", "").trim().replace("-large.", "-t500x500.");
                         }
                     }
                 }
+                if (count > 0) {
+                    JSObject streamPl = new JSObject();
+                    streamPl.put("id", "conn-sc-stream");
+                    streamPl.put("externalId", "stream");
+                    streamPl.put("source", "soundcloud");
+                    streamPl.put("title", "Your Feed · Following");
+                    streamPl.put("creator", displayName);
+                    streamPl.put("coverUrl", sanitizeHttpsUrl(firstCover));
+                    streamPl.put("trackCount", count);
+                    streamPl.put("pageUrl", "https://soundcloud.com/feed");
+                    streamPl.put("category", "personalized");
+                    personalizedOut.put("stream", streamPl);
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // 2. Personalized Platform Mixes (/mixed-selections -> Daily Drop, Discover Mixes, Stations vs generic charts)
+        try {
+            String mixRaw = soundCloudApiGet(ctx, "/mixed-selections?variant_ids=&limit=25&app_locale=en", tokenRef, cidRef, true, oauthRefreshedOnce, 6500, 9500);
+            successfulEndpoints++;
+            JSONObject mixRoot = new JSONObject(mixRaw);
+            processSoundCloudMixedSelectionsJson(mixRoot, personalizedOut, genericDiscoverOut);
+            String nextHref = mixRoot.optString("next_href", "").trim();
+            if (nextHref.startsWith("https://api-v2.soundcloud.com/")) {
+                String nextPath = nextHref.substring("https://api-v2.soundcloud.com".length());
+                try {
+                    String mixRaw2 = soundCloudApiGet(ctx, nextPath, tokenRef, cidRef, true, oauthRefreshedOnce, 5500, 8000);
+                    processSoundCloudMixedSelectionsJson(new JSONObject(mixRaw2), personalizedOut, genericDiscoverOut);
+                } catch (Throwable ignored) {}
             }
         } catch (Throwable err) {
             lastErr = err.getMessage() != null ? err.getMessage() : "mixed_selections_error";
             android.util.Log.w(TAG, "sc mixed-selections failed: " + lastErr);
         }
+
+        // 2b. Discovery playlists endpoint (/playlists/discovery)
+        try {
+            String discRaw = soundCloudApiGet(ctx, "/playlists/discovery?limit=20", tokenRef, cidRef, true, oauthRefreshedOnce, 4500, 6500);
+            JSONObject discRoot = new JSONObject(discRaw);
+            JSONArray discCol = discRoot.optJSONArray("collection");
+            if (discCol != null) {
+                for (int i = 0; i < discCol.length(); i++) {
+                    JSONObject entry = discCol.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject plObj = entry.has("system_playlist")
+                        ? entry.optJSONObject("system_playlist")
+                        : (entry.has("playlist") ? entry.optJSONObject("playlist") : entry);
+                    if (plObj == null) continue;
+                    String plUrn = plObj.optString("urn", "").trim();
+                    String plTitle = plObj.optString("title", "").trim();
+                    if (!isSoundCloudGenericShelfUrn("", plUrn) && isSoundCloudPersonalizedPlaylist(plUrn, plTitle, "")) {
+                        addSoundCloudPlaylistObject(plObj, "SoundCloud Mix", true, personalizedOut);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
 
         // 3. Created + Saved + Liked Playlists across SoundCloud v2 user & library endpoints
         List<String> scEndpoints = new ArrayList<>();
@@ -2444,9 +2936,9 @@ public class ConnectedAccountsPlugin extends Plugin {
             scEndpoints.add("/users/" + scUserId + "/playlists_without_albums?limit=50");
             scEndpoints.add("/users/" + scUserId + "/playlists?limit=50");
             scEndpoints.add("/users/" + scUserId + "/playlist_likes?limit=50");
+            scEndpoints.add("/users/" + scUserId + "/likes?limit=50");
         }
         scEndpoints.add("/me/library/all?limit=50");
-        scEndpoints.add("/me/playlists?limit=50");
 
         for (String ep : scEndpoints) {
             boolean allowPublic = ep.startsWith("/users/");
@@ -2459,6 +2951,8 @@ public class ConnectedAccountsPlugin extends Plugin {
                     for (int i = 0; i < col.length(); i++) {
                         JSONObject entry = col.optJSONObject(i);
                         if (entry == null) continue;
+                        boolean isSystemEntry = entry.has("system_playlist")
+                            || entry.optString("type", "").toLowerCase(Locale.ROOT).contains("system-playlist");
                         JSONObject plObj = entry.has("playlist")
                             ? entry.optJSONObject("playlist")
                             : (entry.has("system_playlist") ? entry.optJSONObject("system_playlist") : entry);
@@ -2472,7 +2966,11 @@ public class ConnectedAccountsPlugin extends Plugin {
                             && !plObj.has("tracks")) {
                             continue;
                         }
-                        addSoundCloudPlaylistObject(plObj, "SoundCloud", type.contains("system-playlist"), out);
+                        if (isSystemEntry) {
+                            addSoundCloudPlaylistObject(plObj, "SoundCloud Mix", true, personalizedOut);
+                        } else {
+                            addSoundCloudPlaylistObject(plObj, "SoundCloud", false, libraryOut);
+                        }
                     }
                 }
                 // Follow 1 next_href page on user created playlists when available
@@ -2486,7 +2984,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                             if (col2 != null) {
                                 for (int i = 0; i < col2.length(); i++) {
                                     JSONObject p2 = col2.optJSONObject(i);
-                                    if (p2 != null) addSoundCloudPlaylistObject(p2, "SoundCloud", false, out);
+                                    if (p2 != null) addSoundCloudPlaylistObject(p2, "SoundCloud", false, libraryOut);
                                 }
                             }
                         } catch (Throwable ignored) {}
@@ -2498,7 +2996,34 @@ public class ConnectedAccountsPlugin extends Plugin {
             }
         }
 
-        android.util.Log.d(TAG, "sc playlists total=" + out.size() + " okEndpoints=" + successfulEndpoints);
+        // 4. Headless Discover Capture fallback when raw api-v2 withheld personalized shelves
+        if (personalizedOut.isEmpty()) {
+            captureSoundCloudDiscoverViaWebView(ctx, tokenRef, cidRef, personalizedOut, genericDiscoverOut);
+        }
+
+        Map<String, JSObject> out = new LinkedHashMap<>();
+        out.putAll(personalizedOut);
+        for (Map.Entry<String, JSObject> e : libraryOut.entrySet()) {
+            out.putIfAbsent(e.getKey(), e.getValue());
+        }
+        int genericCap = (personalizedOut.isEmpty() && libraryOut.isEmpty()) ? 24 : 10;
+        int addedGeneric = 0;
+        for (Map.Entry<String, JSObject> e : genericDiscoverOut.entrySet()) {
+            if (addedGeneric >= genericCap) break;
+            if (!out.containsKey(e.getKey())) {
+                out.put(e.getKey(), e.getValue());
+                addedGeneric++;
+            }
+        }
+
+        android.util.Log.d(
+            TAG,
+            "sc playlists total=" + out.size()
+                + " personalized=" + personalizedOut.size()
+                + " library=" + libraryOut.size()
+                + " generic=" + addedGeneric
+                + " okEndpoints=" + successfulEndpoints
+        );
         if (!out.isEmpty()) {
             List<JSObject> list = new ArrayList<>(out.values());
             savePersistedPlatformPlaylists(ctx, SC_PLAYLISTS_PREF, list);
@@ -3035,6 +3560,41 @@ public class ConnectedAccountsPlugin extends Plugin {
         long scUserId = getPrefs(ctx).getLong("sc_user_id", 0L);
 
         JSArray out = new JSArray();
+        if ("play-history".equals(externalId)) {
+            String raw = soundCloudApiGet(ctx, "/me/play-history/tracks?limit=60", tokenRef, cidRef, false, oauthRefreshedOnce, 6000, 9000);
+            JSONArray col = new JSONObject(raw).optJSONArray("collection");
+            if (col != null) {
+                for (int i = 0; i < col.length(); i++) {
+                    JSONObject item = col.optJSONObject(i);
+                    JSONObject t = item != null ? item.optJSONObject("track") : null;
+                    if (t != null) appendSoundCloudTrack(t, "SoundCloud", out);
+                }
+            }
+            return out;
+        }
+        if ("stream".equals(externalId)) {
+            String raw = soundCloudApiGet(ctx, "/stream?limit=60", tokenRef, cidRef, false, oauthRefreshedOnce, 6000, 9000);
+            JSONArray col = new JSONObject(raw).optJSONArray("collection");
+            if (col != null) {
+                for (int i = 0; i < col.length(); i++) {
+                    JSONObject item = col.optJSONObject(i);
+                    if (item == null) continue;
+                    JSONObject t = item.optJSONObject("track");
+                    if (t != null) {
+                        appendSoundCloudTrack(t, "SoundCloud", out);
+                    } else if (item.optJSONObject("playlist") != null) {
+                        JSONArray pts = item.optJSONObject("playlist").optJSONArray("tracks");
+                        if (pts != null) {
+                            for (int j = 0; j < pts.length(); j++) {
+                                JSONObject pt = pts.optJSONObject(j);
+                                if (pt != null) appendSoundCloudTrack(pt, "SoundCloud", out);
+                            }
+                        }
+                    }
+                }
+            }
+            return out;
+        }
         if ("likes".equals(externalId)) {
             String path = scUserId > 0L
                 ? ("/users/" + scUserId + "/track_likes?limit=80")
@@ -3114,6 +3674,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         String title = trObj.optString("title", "").trim();
         String pageUrl = sanitizeHttpsUrl(trObj.optString("permalink_url", ""));
         if (tid <= 0L || title.isEmpty() || pageUrl.isEmpty()) return;
+        YouTubeDirectPlugin.cacheSoundCloudTranscodingHintFromTrackJson(trObj);
         JSONObject tu = trObj.optJSONObject("user");
         String artist = tu != null ? tu.optString("username", fallbackArtist).trim() : fallbackArtist;
         String cover = trObj.optString("artwork_url", "").trim();

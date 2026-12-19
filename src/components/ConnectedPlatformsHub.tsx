@@ -80,11 +80,26 @@ function getPlaylistDisplayRank(pl: ConnectedPlatformPlaylist): { tier: number; 
     return { tier: 0, sub: Number.isFinite(num) ? num : 99 };
   }
   if (
+    title.includes("daily drop") ||
+    title.includes("weekly wave") ||
+    title.includes("the upload") ||
+    title.includes("your mix") ||
+    title.includes("discovery mix")
+  ) {
+    return { tier: 0, sub: 50 };
+  }
+  if (
     title.includes("discover weekly") ||
     title.includes("release radar") ||
     title.includes("daylist") ||
     title.includes("on repeat") ||
     title.includes("liked songs") ||
+    title.includes("liked tracks") ||
+    title.includes("recently played") ||
+    title.includes("your feed") ||
+    title.includes("more of what you like") ||
+    title.includes("mixed for") ||
+    title.includes("station") ||
     title.includes("supermix") ||
     /^my\s+mix\b/.test(title)
   ) {

@@ -51,8 +51,8 @@ describe("v1.2.28 Live-Diagnosed Ping-Pong Bridge Race, .m4a Fragment Duration, 
     expect(playerSrc).toContain('.replace(/[\\u015F\\u015E]/g, "s")');
     expect(playerSrc).toContain("score = 88;");
     expect(playerSrc).toContain("Tier 3 safe fallback");
-    expect(playerSrc).toContain("for (const entry of matchedYt.slice(0, 5))");
-    expect(playerSrc).toContain("for (const entry of matchedSc.slice(0, 5))");
+    expect(playerSrc).toContain("resolveFirstMatchingInParallel(matchedYt,");
+    expect(playerSrc).toContain("resolveFirstMatchingInParallel(matchedSc,");
     expect(playerSrc).toContain("12000");
     expect(playerSrc).not.toContain(
       "if (matchedYt.length === 0 && !cleanArtist && titleOnlyQuery && titleOnlyQuery !== baseQuery)",

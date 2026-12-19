@@ -82,7 +82,7 @@ export function ConnectedPlaylistDetailModal({
 }: ConnectedPlaylistDetailModalProps) {
   const { lang, pickText, formatNum, t } = useI18n();
   const { resolved } = useTheme();
-  const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
+  const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay, warmTracksForInstantPlay } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
   const activeDownloads = useActiveDownloads();
   const customPlaylists = useCustomPlaylists();
@@ -164,6 +164,14 @@ export function ConnectedPlaylistDetailModal({
       window.clearTimeout(timer);
     };
   }, [loadTracks, playlist]);
+
+  useEffect(() => {
+    if (!playlist || tracks.length === 0) return;
+    const timer = window.setTimeout(() => {
+      warmTracksForInstantPlay?.(tracks, 3);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [playlist, tracks, warmTracksForInstantPlay]);
 
   // Keep Android system navigation bar icons legible over light/dark sheets
   useEffect(() => {
@@ -629,6 +637,11 @@ export function ConnectedPlaylistDetailModal({
                 >
                   <button
                     type="button"
+                    onPointerDown={() => {
+                      if (!isCurrent) {
+                        warmTracksForInstantPlay?.([tr], 1);
+                      }
+                    }}
                     onClick={() => {
                       void triggerHapticFeedback("tap");
                       if (isCurrent) {

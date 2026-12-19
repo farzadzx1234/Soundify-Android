@@ -55,14 +55,19 @@ public final class YouTubeBotGuardEngine {
     private static final String BOTGUARD_REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
     private static final String BOTGUARD_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
     private static final String BOTGUARD_WATCH_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&app=desktop";
+    private static final String IFRAME_API_URL = "https://www.youtube.com/iframe_api";
     private static final String ATT_GET_URL = "https://www.youtube.com/youtubei/v1/att/get?prettyPrint=false";
     private static final String SW_JS_DATA_URL = "https://www.youtube.com/sw.js_data";
     private static final Pattern SW_VISITOR_DATA_PATTERN = Pattern.compile("(Cg[a-zA-Z0-9_%-]{18,64})");
+    private static final Pattern IFRAME_PLAYER_HASH_PATTERN = Pattern.compile("/s/player/([a-zA-Z0-9_-]{6,16})/");
+    private static final Pattern BASE_JS_STS_PATTERN = Pattern.compile("signatureTimestamp\\s*:\\s*(\\d{4,8})");
     private static final String CONSENT_COOKIE = "SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg";
     private static final int DEFAULT_STS = 20796001;
     private static final String WATCH_WEB_USER_AGENT =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
     private static final long WATCH_META_TTL_MS = 25L * 60L * 1000L;
+    private static final long PLAYER_JS_TTL_MS = 6L * 60L * 60L * 1000L;
+    private static final long WATCH_429_BACKOFF_MS = 10L * 60L * 1000L;
 
     private static final long TOKEN_CACHE_TTL_MS = 20L * 60L * 1000L;
     private static final long MINTER_INIT_TIMEOUT_MS = 15_000L;
@@ -91,7 +96,9 @@ public final class YouTubeBotGuardEngine {
     private static volatile String cachedVisitorData = "";
     private static volatile int cachedSts = DEFAULT_STS;
     private static volatile String cachedPlayerJsUrl = "";
+    private static volatile long playerJsUrlFetchedAtMs = 0L;
     private static volatile long watchMetaFetchedAtMs = 0L;
+    private static volatile long watchPage429BackoffUntilMs = 0L;
     private static volatile MinterInstance activeMinter = null;
     private static volatile PlayerJsSolver activePlayerSolver = null;
     private static final Object SOLVER_LOCK = new Object();
@@ -240,14 +247,58 @@ public final class YouTubeBotGuardEngine {
         return cachedPlayerJsUrl;
     }
 
+    public static String ensurePlayerJsUrlFromIframeApi() {
+        long now = System.currentTimeMillis();
+        if (cachedPlayerJsUrl != null
+            && !cachedPlayerJsUrl.isEmpty()
+            && (now - playerJsUrlFetchedAtMs) < PLAYER_JS_TTL_MS) {
+            return cachedPlayerJsUrl;
+        }
+        try {
+            String apiTxt = httpGetText(IFRAME_API_URL, WATCH_WEB_USER_AGENT, null, 3000, 4000);
+            if (apiTxt != null && !apiTxt.isEmpty()) {
+                String cleaned = apiTxt.replace("\\/", "/");
+                Matcher m = IFRAME_PLAYER_HASH_PATTERN.matcher(cleaned);
+                if (m.find()) {
+                    String hash = m.group(1);
+                    if (hash != null && !hash.isEmpty()) {
+                        cachedPlayerJsUrl = "/s/player/" + hash + "/player_ias.vflset/en_US/base.js";
+                        playerJsUrlFetchedAtMs = System.currentTimeMillis();
+                        Log.w("SoundifyYT", "PlayerJsUrl from iframe_api=" + cachedPlayerJsUrl);
+                    }
+                }
+            }
+        } catch (Throwable ex) {
+            Log.w("SoundifyYT", "iframe_api err=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+        return cachedPlayerJsUrl != null ? cachedPlayerJsUrl : "";
+    }
+
+    public static boolean isPlayerSolverReady() {
+        PlayerJsSolver cur = activePlayerSolver;
+        return cur != null
+            && cachedPlayerJsUrl != null
+            && !cachedPlayerJsUrl.isEmpty()
+            && cur.isUsable(cachedPlayerJsUrl);
+    }
+
     public static String ensureWatchPageMeta(String sampleVideoId) {
         long now = System.currentTimeMillis();
+        if (cachedPlayerJsUrl == null || cachedPlayerJsUrl.isEmpty()) {
+            ensurePlayerJsUrlFromIframeApi();
+        }
         if (cachedVisitorData != null
             && cachedVisitorData.length() >= 100
             && cachedPlayerJsUrl != null
             && !cachedPlayerJsUrl.isEmpty()
             && (now - watchMetaFetchedAtMs) < WATCH_META_TTL_MS) {
             return cachedVisitorData;
+        }
+        if (now < watchPage429BackoffUntilMs) {
+            if (cachedVisitorData == null || cachedVisitorData.isEmpty()) {
+                fetchSwVisitorData();
+            }
+            return cachedVisitorData != null ? cachedVisitorData : "";
         }
         String vid = (sampleVideoId != null && sampleVideoId.matches("^[a-zA-Z0-9_-]{11}$"))
             ? sampleVideoId
@@ -256,7 +307,7 @@ public final class YouTubeBotGuardEngine {
             String html = httpGetText(
                 "https://www.youtube.com/watch?v=" + vid,
                 WATCH_WEB_USER_AGENT,
-                CONSENT_COOKIE,
+                getCookieForUrl("https://www.youtube.com/"),
                 4500,
                 6000
             );
@@ -269,13 +320,21 @@ public final class YouTubeBotGuardEngine {
                 String jsUrl = extractRegexGroup(PLAYER_JS_URL_PATTERN, html);
                 if (jsUrl != null && !jsUrl.trim().isEmpty()) {
                     cachedPlayerJsUrl = jsUrl.trim();
+                    playerJsUrlFetchedAtMs = System.currentTimeMillis();
                 }
                 if (cachedVisitorData != null && cachedVisitorData.length() >= 80) {
                     watchMetaFetchedAtMs = System.currentTimeMillis();
                 }
             }
         } catch (Throwable ex) {
-            Log.w("SoundifyYT", "ensureWatchPageMeta err=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+            String msg = ex.getMessage() != null ? ex.getMessage() : "";
+            Log.w("SoundifyYT", "ensureWatchPageMeta err=" + ex.getClass().getSimpleName() + ": " + msg);
+            if (msg.contains("HTTP_429")) {
+                watchPage429BackoffUntilMs = System.currentTimeMillis() + WATCH_429_BACKOFF_MS;
+                if (cachedVisitorData == null || cachedVisitorData.isEmpty()) {
+                    fetchSwVisitorData();
+                }
+            }
         }
         return cachedVisitorData != null ? cachedVisitorData : "";
     }
@@ -286,15 +345,18 @@ public final class YouTubeBotGuardEngine {
         final Context appCtx = ctx.getApplicationContext();
         MAIN_HANDLER.postDelayed(() -> ENGINE_EXECUTOR.execute(() -> {
             try {
-                ensureWatchPageMeta(null);
+                ensurePlayerJsUrlFromIframeApi();
             } catch (Throwable ignored) {}
             try {
                 ensurePlayerSolverReady(appCtx);
             } catch (Throwable ignored) {}
             try {
+                ensureWatchPageMeta(null);
+            } catch (Throwable ignored) {}
+            try {
                 ensureMinterReady(appCtx);
             } catch (Throwable ignored) {}
-        }), 1500L);
+        }), 300L);
     }
 
     public static String mintPoTokenIfWarm(Context ctx, String identifier) {
@@ -1289,6 +1351,9 @@ public final class YouTubeBotGuardEngine {
             if (ctx == null) return null;
             String jsUrl = cachedPlayerJsUrl;
             if (jsUrl == null || jsUrl.isEmpty()) {
+                jsUrl = ensurePlayerJsUrlFromIframeApi();
+            }
+            if (jsUrl == null || jsUrl.isEmpty()) {
                 ensureWatchPageMeta(null);
                 jsUrl = cachedPlayerJsUrl;
             }
@@ -1479,6 +1544,16 @@ public final class YouTubeBotGuardEngine {
                     try {
                         String fullJsUrl = jsUrl.startsWith("http") ? jsUrl : ("https://www.youtube.com" + jsUrl);
                         String baseJs = httpGetText(fullJsUrl, WATCH_WEB_USER_AGENT, CONSENT_COOKIE, 5000, 8000);
+                        try {
+                            Matcher stsM = BASE_JS_STS_PATTERN.matcher(baseJs);
+                            if (stsM.find()) {
+                                int parsedSts = Integer.parseInt(stsM.group(1));
+                                if (parsedSts > 10000) {
+                                    cachedSts = parsedSts;
+                                    Log.w("SoundifyYT", "PlayerJsSolver sts=" + parsedSts);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
                         String patched = buildPatchedSolverJs(baseJs);
                         if (patched == null || patched.isEmpty()) {
                             Log.w("SoundifyYT", "PlayerJsSolver patch failed for " + jsUrl);

@@ -24,11 +24,14 @@ import { usePlayer } from "@/context/PlayerContext";
 import { syncAndroidSystemBarsStyle, useTheme } from "@/context/ThemeContext";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
 import {
+  enrichSpotifyTrackCoversNative,
   fetchConnectedPlaylistTracksNative,
   getCachedConnectedPlaylistTracks,
+  updateCachedConnectedPlaylistCovers,
   type ConnectedPlatformId,
   type ConnectedPlatformPlaylist,
 } from "@/lib/connectedAccounts";
+import { optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { createCustomPlaylist, isTrackInCustomPlaylist, useCustomPlaylists } from "@/lib/customPlaylists";
 import {
   batchDownloadTracks,
@@ -128,7 +131,33 @@ export function ConnectedPlaylistDetailModal({
       const res = await fetchConnectedPlaylistTracksNative(pl);
       if (isCancelled?.()) return;
       if (res.tracks.length > 0) {
-        setTracks(res.tracks);
+        const cachedById = new Map<string, string>();
+        for (const ct of cached) {
+          if (ct.id && ct.coverUrl && ct.coverUrl.trim() && ct.coverUrl !== pl.coverUrl) {
+            cachedById.set(ct.id, ct.coverUrl);
+          }
+        }
+        const mergedTracks =
+          cachedById.size > 0
+            ? res.tracks.map((tr) => {
+                const preserved = cachedById.get(tr.id);
+                return preserved && (!tr.coverUrl || tr.coverUrl === pl.coverUrl)
+                  ? { ...tr, coverUrl: preserved }
+                  : tr;
+              })
+            : res.tracks;
+        setTracks(mergedTracks);
+        if (cachedById.size > 0) {
+          const patchMap: Record<string, string> = {};
+          for (const tr of mergedTracks) {
+            if (tr.coverUrl && cachedById.has(tr.id)) {
+              patchMap[tr.id] = tr.coverUrl;
+            }
+          }
+          if (Object.keys(patchMap).length > 0) {
+            updateCachedConnectedPlaylistCovers(pl.id, patchMap);
+          }
+        }
       } else if (!cached.length && !res.ok) {
         setErrorMsg(
           res.error ||
@@ -172,6 +201,42 @@ export function ConnectedPlaylistDetailModal({
     }, 120);
     return () => window.clearTimeout(timer);
   }, [playlist, tracks, warmTracksForInstantPlay]);
+
+  // Background non-blocking hydration of Spotify track album covers beyond the fast initial 14
+  const hydratedSpotifyIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!playlist || playlist.source !== "spotify" || tracks.length === 0 || loading) return;
+    const pendingIds = tracks
+      .filter((tr) => !tr.coverUrl || tr.coverUrl === playlist.coverUrl)
+      .map((tr) => tr.id.replace(/^ext-spotify-/, "").trim())
+      .filter((id) => /^[A-Za-z0-9]{22}$/.test(id) && !hydratedSpotifyIdsRef.current.has(id));
+    if (pendingIds.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (let i = 0; i < pendingIds.length; i += 25) {
+        if (cancelled) return;
+        const batch = pendingIds.slice(i, i + 25);
+        for (const id of batch) hydratedSpotifyIdsRef.current.add(id);
+        const covers = await enrichSpotifyTrackCoversNative(batch);
+        if (cancelled) return;
+        if (Object.keys(covers).length > 0) {
+          updateCachedConnectedPlaylistCovers(playlist.id, covers);
+          setTracks((prev) =>
+            prev.map((tr) => {
+              const spId = tr.id.replace(/^ext-spotify-/, "").trim();
+              const nextCover = covers[spId];
+              return nextCover && (!tr.coverUrl || tr.coverUrl === playlist.coverUrl)
+                ? { ...tr, coverUrl: nextCover }
+                : tr;
+            }),
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [playlist, tracks, loading]);
 
   // Keep Android system navigation bar icons legible over light/dark sheets
   useEffect(() => {
@@ -391,10 +456,11 @@ export function ConnectedPlaylistDetailModal({
             <>
               <img
                 data-glisse-backdrop=""
-                src={playlist.coverUrl}
+                src={optimizeCoverUrlForDisplay(playlist.coverUrl, "thumb")}
                 alt=""
                 aria-hidden="true"
                 referrerPolicy="no-referrer"
+                decoding="async"
                 className="pointer-events-none absolute inset-0 h-full w-full object-cover scale-125 blur-2xl opacity-30 dark:opacity-35"
               />
               <div
@@ -667,6 +733,8 @@ export function ConnectedPlaylistDetailModal({
                         artistName={tr.artistName}
                         pageUrl={tr.pageUrl}
                         alt=""
+                        priority={idx < 12}
+                        size="thumb"
                         className="h-full w-full object-cover"
                       />
                     </div>

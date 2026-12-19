@@ -2,7 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import { extractYouTubeIdClient, resolveMediaUrl } from "@/lib/api";
-import { getCachedCoverUrl } from "@/lib/coverCacheManager";
+import { getCachedCoverUrl, getCachedCoverUrlSync, isCoverCached } from "@/lib/coverCacheManager";
+import {
+  optimizeCoverUrlForDisplay,
+  unwrapProxiedExternalCoverUrl,
+  type CoverSizeHint,
+} from "@/lib/coverUrlOptimizer";
 import {
   getTrackDownloadSnapshot,
   resolveDownloadedTrackId,
@@ -55,6 +60,7 @@ function MosaicTile({
   artistName = "",
   audioUri = "",
   loadingAttr,
+  sizeHint = "card",
   className = "h-full w-full object-cover",
 }: {
   src?: string;
@@ -64,14 +70,17 @@ function MosaicTile({
   artistName?: string;
   audioUri?: string;
   loadingAttr?: "lazy";
+  sizeHint?: CoverSizeHint;
   className?: string;
 }) {
   const downloadIndexVersion = useDownloadIndexVersion();
   const isCorruptedDefault = Boolean(trackId && trackId !== "track-01" && src === "/covers/track-01.jpg");
-  const cleanRaw =
+  const rawResolved =
     src && !src.startsWith("blob:") && !isCorruptedDefault
       ? resolveMediaUrl(src)
       : "";
+  const { directUrl: unwrappedDirect, proxyFallbackUrl } = unwrapProxiedExternalCoverUrl(rawResolved);
+  const cleanRaw = unwrappedDirect ? optimizeCoverUrlForDisplay(unwrappedDirect, sizeHint) : "";
   const lookupTrack =
     trackId || title || artistName
       ? { id: trackId, title, artistName, pageUrl }
@@ -90,16 +99,17 @@ function MosaicTile({
     : isDeviceLocalTile && trackId
       ? getCachedLocalDeviceCoverDataUrl(trackId)
       : null;
+  const memCachedSync =
+    !offlineSync && !offlineId && !isDeviceLocalTile && cleanRaw && !cleanRaw.startsWith("content://")
+      ? getCachedCoverUrlSync(cleanRaw)
+      : null;
   const ytFallbackRaw = (() => {
     const ytId = extractYouTubeIdClient(cleanRaw || pageUrl || trackId);
-    return ytId
-      ? resolveMediaUrl(
-          `/api/stream/external-cover?url=${encodeURIComponent(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`)}&id=${encodeURIComponent(trackId)}`,
-        )
-      : "";
+    return ytId ? `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg` : "";
   })();
 
-  const baseSrc = offlineSync || (offlineId || isDeviceLocalTile ? "" : cleanRaw || ytFallbackRaw || MOSAIC_FALLBACK_SVG);
+  const baseSrc =
+    offlineSync || memCachedSync || (offlineId || isDeviceLocalTile ? "" : cleanRaw || ytFallbackRaw || MOSAIC_FALLBACK_SVG);
   const [override, setOverride] = useState<{ forBase: string; src: string } | null>(null);
   const imgSrc = override && override.forBase === baseSrc ? override.src : baseSrc;
 
@@ -129,7 +139,7 @@ function MosaicTile({
             return;
           }
         }
-        if (cleanRaw && !cleanRaw.startsWith("content://")) {
+        if (!memCachedSync && cleanRaw && !cleanRaw.startsWith("content://") && isCoverCached(cleanRaw)) {
           const cachedUrl = await getCachedCoverUrl(cleanRaw).catch(() => null);
           if (active && cachedUrl) {
             setOverride({ forBase: baseSrc, src: cachedUrl });
@@ -148,9 +158,22 @@ function MosaicTile({
     return () => {
       active = false;
     };
-  }, [trackId, offlineId, offlineSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion]);
+  }, [trackId, offlineId, offlineSync, memCachedSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion]);
 
   const handleError = () => {
+    if (
+      unwrappedDirect &&
+      imgSrc !== unwrappedDirect &&
+      !imgSrc.startsWith("blob:") &&
+      !imgSrc.startsWith("data:") &&
+      !imgSrc.includes("/api/stream/external-cover")
+    ) {
+      setOverride({
+        forBase: baseSrc,
+        src: unwrappedDirect,
+      });
+      return;
+    }
     const ytId =
       extractYouTubeIdClient(imgSrc) ||
       extractYouTubeIdClient(pageUrl) ||
@@ -168,15 +191,27 @@ function MosaicTile({
       return;
     }
     if (
-      cleanRaw &&
-      cleanRaw.startsWith("https://") &&
+      proxyFallbackUrl &&
+      imgSrc !== resolveMediaUrl(proxyFallbackUrl) &&
+      !imgSrc.includes("/api/stream/external-cover") &&
+      !imgSrc.includes("/api/external/cover")
+    ) {
+      setOverride({
+        forBase: baseSrc,
+        src: resolveMediaUrl(proxyFallbackUrl),
+      });
+      return;
+    }
+    if (
+      unwrappedDirect &&
+      unwrappedDirect.startsWith("https://") &&
       !imgSrc.includes("/api/stream/external-cover") &&
       !imgSrc.includes("/api/external/cover")
     ) {
       setOverride({
         forBase: baseSrc,
         src: resolveMediaUrl(
-          `/api/stream/external-cover?url=${encodeURIComponent(cleanRaw)}${trackId ? `&id=${encodeURIComponent(trackId)}` : ""}`,
+          `/api/stream/external-cover?url=${encodeURIComponent(unwrappedDirect)}${trackId ? `&id=${encodeURIComponent(trackId)}` : ""}`,
         ),
       });
       return;
@@ -212,6 +247,7 @@ function MosaicTile({
       referrerPolicy="no-referrer"
       loading={loadingAttr}
       decoding="async"
+      fetchPriority={loadingAttr === "lazy" ? "auto" : "high"}
       onError={handleError}
       className={`${className} ${isLetterboxTile ? "scale-[1.35]" : ""}`}
     />
@@ -385,6 +421,7 @@ export function PlaylistMosaic({
           artistName={t0.artistName}
           audioUri={t0.audioUri}
           loadingAttr={loadingAttr}
+          sizeHint="card"
           className="h-full w-full object-cover"
         />
       </div>,
@@ -404,6 +441,7 @@ export function PlaylistMosaic({
             artistName={tile.artistName}
             audioUri={tile.audioUri}
             loadingAttr={loadingAttr}
+            sizeHint="thumb"
             className="h-full w-full object-cover"
           />
         ))}
@@ -423,6 +461,7 @@ export function PlaylistMosaic({
           artistName={tiles[0].artistName}
           audioUri={tiles[0].audioUri}
           loadingAttr={loadingAttr}
+          sizeHint="thumb"
           className="row-span-2 h-full w-full object-cover"
         />
         <MosaicTile
@@ -434,6 +473,7 @@ export function PlaylistMosaic({
           artistName={tiles[1].artistName}
           audioUri={tiles[1].audioUri}
           loadingAttr={loadingAttr}
+          sizeHint="thumb"
           className="h-full w-full object-cover"
         />
         <MosaicTile
@@ -445,6 +485,7 @@ export function PlaylistMosaic({
           artistName={tiles[2].artistName}
           audioUri={tiles[2].audioUri}
           loadingAttr={loadingAttr}
+          sizeHint="thumb"
           className="h-full w-full object-cover"
         />
       </div>,
@@ -463,6 +504,7 @@ export function PlaylistMosaic({
           artistName={tile.artistName}
           audioUri={tile.audioUri}
           loadingAttr={loadingAttr}
+          sizeHint="thumb"
           className="h-full w-full object-cover"
         />
       ))}

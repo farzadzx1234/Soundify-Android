@@ -57,6 +57,7 @@ import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -126,6 +127,17 @@ public class ConnectedAccountsPlugin extends Plugin {
     private static final String SP_PLAYLISTS_PREF = "sp_cached_playlists_json";
     private static final String SC_PLAYLISTS_PREF = "sc_cached_playlists_json";
     private static final long SPOTIFY_TOKEN_TTL_MS = 40 * 60 * 1000L;
+    private static final long SPOTIFY_WEB_API_COOLDOWN_MS = 90_000L;
+    private static final int SPOTIFY_COVER_CACHE_MAX_ENTRIES = 1200;
+    private static volatile long spotifyWebApiCooldownUntilMs = 0L;
+    private static final Map<String, String> SPOTIFY_TRACK_COVER_CACHE = Collections.synchronizedMap(
+        new LinkedHashMap<String, String>(256, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                return size() > SPOTIFY_COVER_CACHE_MAX_ENTRIES;
+            }
+        }
+    );
 
     private static SecretKey getOrCreateVaultKey(boolean forceRegenerate) throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
@@ -3696,7 +3708,14 @@ public class ConnectedAccountsPlugin extends Plugin {
         String bearer = ensureSpotifyBearerToken(ctx, false);
         JSArray out = new JSArray();
 
-        if (!bearer.isEmpty()) {
+        boolean canTryWebApi =
+            !bearer.isEmpty() &&
+            ("liked".equals(externalId)
+                || "top-short".equals(externalId)
+                || "top-medium".equals(externalId)
+                || System.currentTimeMillis() >= spotifyWebApiCooldownUntilMs);
+
+        if (canTryWebApi) {
             for (int attempt = 0; attempt < 2; attempt++) {
                 try {
                     Map<String, String> headers = buildSpotifyHeaders(ctx, bearer);
@@ -3734,6 +3753,10 @@ public class ConnectedAccountsPlugin extends Plugin {
                             JSONObject albumObj = trObj.optJSONObject("album");
                             String albumName = albumObj != null ? albumObj.optString("name", "Spotify").trim() : "Spotify";
                             String cover = albumObj != null ? extractSpotifyImages(albumObj.optJSONArray("images")) : "";
+                            String safeCover = sanitizeHttpsUrl(cover);
+                            if (!safeCover.isEmpty()) {
+                                SPOTIFY_TRACK_COVER_CACHE.put(spId, safeCover);
+                            }
                             int durSec = Math.max(1, (int) Math.round(trObj.optLong("duration_ms", 0L) / 1000.0));
 
                             JSObject tr = new JSObject();
@@ -3742,7 +3765,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                             tr.put("artistName", artistSb.length() > 0 ? artistSb.toString() : "Spotify");
                             tr.put("album", albumName);
                             tr.put("durationSec", durSec);
-                            tr.put("coverUrl", sanitizeHttpsUrl(cover));
+                            tr.put("coverUrl", safeCover);
                             tr.put("explicit", trObj.optBoolean("explicit", false));
                             tr.put("pageUrl", "https://open.spotify.com/track/" + spId);
                             tr.put("source", "spotify");
@@ -3752,7 +3775,12 @@ public class ConnectedAccountsPlugin extends Plugin {
                     if (out.length() > 0) return out;
                     break;
                 } catch (Exception err) {
-                    if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                    String msg = err.getMessage() != null ? err.getMessage() : "";
+                    if (msg.contains("HTTP_429") || msg.contains("HTTP_403")) {
+                        spotifyWebApiCooldownUntilMs = System.currentTimeMillis() + SPOTIFY_WEB_API_COOLDOWN_MS;
+                        break;
+                    }
+                    if (attempt == 0 && msg.contains("HTTP_401")) {
                         bearer = ensureSpotifyBearerToken(ctx, true);
                         if (!bearer.isEmpty()) continue;
                     }
@@ -3823,6 +3851,82 @@ public class ConnectedAccountsPlugin extends Plugin {
         return out;
     }
 
+    @PluginMethod
+    public void enrichSpotifyTrackCovers(PluginCall call) {
+        JSArray idsArr = call.getArray("trackIds");
+        if (idsArr == null || idsArr.length() == 0) {
+            JSObject empty = new JSObject();
+            empty.put("ok", true);
+            empty.put("covers", new JSObject());
+            call.resolve(empty);
+            return;
+        }
+        List<String> validIds = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < idsArr.length() && validIds.size() < 40; i++) {
+            String tid = idsArr.optString(i, "").trim();
+            if (tid.matches("^[A-Za-z0-9]{22}$") && seen.add(tid)) {
+                validIds.add(tid);
+            }
+        }
+        IO_EXECUTOR.execute(() -> {
+            JSObject covers = new JSObject();
+            List<String> missing = new ArrayList<>();
+            for (String tid : validIds) {
+                String cached = SPOTIFY_TRACK_COVER_CACHE.get(tid);
+                if (cached != null && !cached.isEmpty()) {
+                    covers.put(tid, cached);
+                } else {
+                    missing.add(tid);
+                }
+            }
+            if (!missing.isEmpty()) {
+                ExecutorService pool = Executors.newFixedThreadPool(Math.min(10, missing.size()));
+                List<Future<?>> futures = new ArrayList<>(missing.size());
+                final Map<String, String> fetched = new java.util.concurrent.ConcurrentHashMap<>();
+                for (final String tid : missing) {
+                    futures.add(pool.submit(() -> {
+                        try {
+                            Map<String, String> headers = new HashMap<>();
+                            headers.put("User-Agent", WEB_DESKTOP_UA);
+                            headers.put("Accept", "application/json");
+                            String raw = httpRequest(
+                                "GET",
+                                "https://open.spotify.com/oembed?url=" + urlEncode("https://open.spotify.com/track/" + tid),
+                                headers,
+                                null,
+                                2200,
+                                2800
+                            );
+                            String thumb = sanitizeHttpsUrl(new JSONObject(raw).optString("thumbnail_url", ""));
+                            if (!thumb.isEmpty()) {
+                                fetched.put(tid, thumb);
+                                SPOTIFY_TRACK_COVER_CACHE.put(tid, thumb);
+                            }
+                        } catch (Throwable ignored) {}
+                    }));
+                }
+                long deadline = System.currentTimeMillis() + 3200L;
+                for (Future<?> f : futures) {
+                    long rem = Math.max(40L, deadline - System.currentTimeMillis());
+                    try {
+                        f.get(rem, TimeUnit.MILLISECONDS);
+                    } catch (Throwable ignored) {
+                        f.cancel(true);
+                    }
+                }
+                pool.shutdownNow();
+                for (Map.Entry<String, String> entry : fetched.entrySet()) {
+                    covers.put(entry.getKey(), entry.getValue());
+                }
+            }
+            JSObject out = new JSObject();
+            out.put("ok", true);
+            out.put("covers", covers);
+            call.resolve(out);
+        });
+    }
+
     private void enrichSpotifyEmbedTracksWithAlbumCovers(
         Context ctx,
         String bearer,
@@ -3839,13 +3943,20 @@ public class ConnectedAccountsPlugin extends Plugin {
         for (String tid : trackIds) {
             if (tid != null && tid.matches("^[A-Za-z0-9]{22}$")) {
                 validSpotifyIds.add(tid);
+                String cached = SPOTIFY_TRACK_COVER_CACHE.get(tid);
+                if (cached != null && !cached.isEmpty()) {
+                    trackCovers.put(tid, cached);
+                }
             }
         }
 
-        // Fast batch lookup via /v1/tracks?ids= (50 per request) when a bearer token is present
-        if (bearer != null && !bearer.isEmpty() && !validSpotifyIds.isEmpty()) {
+        // Fast batch lookup via /v1/tracks?ids= (50 per request) only when Web API is not in cooldown
+        boolean anyMissingForApi = trackCovers.size() < validSpotifyIds.size();
+        if (anyMissingForApi && bearer != null && !bearer.isEmpty() && !validSpotifyIds.isEmpty()
+            && System.currentTimeMillis() >= spotifyWebApiCooldownUntilMs) {
             String activeBearer = bearer;
             for (int start = 0; start < validSpotifyIds.size(); start += 50) {
+                if (System.currentTimeMillis() < spotifyWebApiCooldownUntilMs) break;
                 int end = Math.min(validSpotifyIds.size(), start + 50);
                 StringBuilder idsParam = new StringBuilder();
                 for (int k = start; k < end; k++) {
@@ -3860,8 +3971,8 @@ public class ConnectedAccountsPlugin extends Plugin {
                             "https://api.spotify.com/v1/tracks?ids=" + urlEncode(idsParam.toString()),
                             headers,
                             null,
-                            5000,
-                            7500
+                            3500,
+                            5000
                         );
                         JSONArray arr = new JSONObject(raw).optJSONArray("tracks");
                         if (arr != null) {
@@ -3872,8 +3983,11 @@ public class ConnectedAccountsPlugin extends Plugin {
                                 if (tid.isEmpty()) continue;
                                 JSONObject albumObj = trObj.optJSONObject("album");
                                 if (albumObj != null) {
-                                    String cov = extractSpotifyImages(albumObj.optJSONArray("images"));
-                                    if (!cov.isEmpty()) trackCovers.put(tid, cov);
+                                    String cov = sanitizeHttpsUrl(extractSpotifyImages(albumObj.optJSONArray("images")));
+                                    if (!cov.isEmpty()) {
+                                        trackCovers.put(tid, cov);
+                                        SPOTIFY_TRACK_COVER_CACHE.put(tid, cov);
+                                    }
                                     String alb = albumObj.optString("name", "").trim();
                                     if (!alb.isEmpty()) trackAlbums.put(tid, alb);
                                 }
@@ -3882,7 +3996,13 @@ public class ConnectedAccountsPlugin extends Plugin {
                         }
                         break;
                     } catch (Exception err) {
-                        if (attempt == 0 && err.getMessage() != null && err.getMessage().contains("HTTP_401")) {
+                        String msg = err.getMessage() != null ? err.getMessage() : "";
+                        if (msg.contains("HTTP_429") || msg.contains("HTTP_403")) {
+                            spotifyWebApiCooldownUntilMs = System.currentTimeMillis() + SPOTIFY_WEB_API_COOLDOWN_MS;
+                            start = validSpotifyIds.size();
+                            break;
+                        }
+                        if (attempt == 0 && msg.contains("HTTP_401")) {
                             activeBearer = ensureSpotifyBearerToken(ctx, true);
                             if (!activeBearer.isEmpty()) continue;
                         }
@@ -3892,17 +4012,20 @@ public class ConnectedAccountsPlugin extends Plugin {
             }
         }
 
-        // Public concurrent Spotify oEmbed enrichment for every track missing individual album artwork
-        List<String> missingIds = new ArrayList<>();
-        for (String tid : validSpotifyIds) {
+        // Fast above-the-fold oEmbed enrichment ONLY for the first 14 uncached tracks (strict 1.8s budget)
+        // Remaining tracks hydrate asynchronously via enrichSpotifyTrackCovers without stalling modal open.
+        final int syncLimit = 14;
+        List<String> priorityMissingIds = new ArrayList<>();
+        for (int i = 0; i < validSpotifyIds.size() && i < syncLimit; i++) {
+            String tid = validSpotifyIds.get(i);
             if (!trackCovers.containsKey(tid)) {
-                missingIds.add(tid);
+                priorityMissingIds.add(tid);
             }
         }
-        if (!missingIds.isEmpty()) {
-            ExecutorService pool = Executors.newFixedThreadPool(Math.min(8, missingIds.size()));
-            List<Future<?>> futures = new ArrayList<>(missingIds.size());
-            for (final String tid : missingIds) {
+        if (!priorityMissingIds.isEmpty()) {
+            ExecutorService pool = Executors.newFixedThreadPool(Math.min(12, priorityMissingIds.size()));
+            List<Future<?>> futures = new ArrayList<>(priorityMissingIds.size());
+            for (final String tid : priorityMissingIds) {
                 futures.add(pool.submit(() -> {
                     try {
                         Map<String, String> headers = new HashMap<>();
@@ -3913,19 +4036,20 @@ public class ConnectedAccountsPlugin extends Plugin {
                             "https://open.spotify.com/oembed?url=" + urlEncode("https://open.spotify.com/track/" + tid),
                             headers,
                             null,
-                            3500,
-                            4500
+                            2000,
+                            2600
                         );
                         String thumb = sanitizeHttpsUrl(new JSONObject(raw).optString("thumbnail_url", ""));
                         if (!thumb.isEmpty()) {
                             trackCovers.put(tid, thumb);
+                            SPOTIFY_TRACK_COVER_CACHE.put(tid, thumb);
                         }
                     } catch (Throwable ignored) {}
                 }));
             }
-            long deadline = System.currentTimeMillis() + 6500L;
+            long deadline = System.currentTimeMillis() + 1800L;
             for (Future<?> f : futures) {
-                long rem = Math.max(40L, deadline - System.currentTimeMillis());
+                long rem = Math.max(30L, deadline - System.currentTimeMillis());
                 try {
                     f.get(rem, TimeUnit.MILLISECONDS);
                 } catch (Throwable ignored) {
@@ -3942,7 +4066,7 @@ public class ConnectedAccountsPlugin extends Plugin {
             String cov = tid != null ? trackCovers.get(tid) : null;
             if (cov != null && !cov.isEmpty()) {
                 tr.put("coverUrl", sanitizeHttpsUrl(cov));
-            } else if (!safeFallback.isEmpty()) {
+            } else if (i < syncLimit && !safeFallback.isEmpty()) {
                 tr.put("coverUrl", safeFallback);
             }
             String alb = tid != null ? trackAlbums.get(tid) : null;
@@ -4007,13 +4131,49 @@ public class ConnectedAccountsPlugin extends Plugin {
             if (img != null) thumbs = img.optJSONArray("sources");
         }
         if (thumbs == null || thumbs.length() == 0) return "";
-        JSONObject last = thumbs.optJSONObject(thumbs.length() - 1);
-        return last != null ? sanitizeHttpsUrl(last.optString("url", "")) : "";
+        JSONObject best = null;
+        int bestDelta = Integer.MAX_VALUE;
+        for (int i = 0; i < thumbs.length(); i++) {
+            JSONObject cand = thumbs.optJSONObject(i);
+            if (cand == null) continue;
+            int w = cand.optInt("width", 0);
+            String u = cand.optString("url", "");
+            if (u.isEmpty()) continue;
+            if (w >= 200 && w <= 480) {
+                int delta = Math.abs(w - 320);
+                if (delta < bestDelta) {
+                    bestDelta = delta;
+                    best = cand;
+                }
+            }
+        }
+        if (best == null) {
+            best = thumbs.optJSONObject(thumbs.length() - 1);
+        }
+        return best != null ? sanitizeHttpsUrl(best.optString("url", "")) : "";
     }
 
     private static String extractSpotifyImages(JSONArray imgs) {
         if (imgs == null || imgs.length() == 0) return "";
-        JSONObject best = imgs.optJSONObject(0);
+        JSONObject best = null;
+        int bestDelta = Integer.MAX_VALUE;
+        for (int i = 0; i < imgs.length(); i++) {
+            JSONObject cand = imgs.optJSONObject(i);
+            if (cand == null) continue;
+            int w = cand.optInt("width", 0);
+            String u = cand.optString("url", "");
+            if (u.isEmpty()) continue;
+            if (w >= 220 && w <= 420) {
+                int delta = Math.abs(w - 300);
+                if (delta < bestDelta) {
+                    bestDelta = delta;
+                    best = cand;
+                }
+            }
+        }
+        if (best == null) {
+            best = imgs.optJSONObject(0);
+        }
         return best != null ? sanitizeHttpsUrl(best.optString("url", "")) : "";
     }
 

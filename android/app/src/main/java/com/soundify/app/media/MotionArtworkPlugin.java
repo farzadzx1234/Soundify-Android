@@ -2501,8 +2501,8 @@ public class MotionArtworkPlugin extends Plugin {
                                         String dedupKey = normalizeForMatch(albTitle);
                                         if (!seenAlbumTitles.add(dedupKey)) continue;
 
-                                        String cover = item.optString("cover_xl", "");
-                                        if (cover.isEmpty()) cover = item.optString("cover_big", "");
+                                        String cover = item.optString("cover_big", "");
+                                        if (cover.isEmpty()) cover = item.optString("cover_xl", "");
                                         String releaseDate = item.optString("release_date", "").trim();
                                         String recordType = item.optString("record_type", "album").trim();
 
@@ -2576,8 +2576,8 @@ public class MotionArtworkPlugin extends Plugin {
                                         String trAlbum = albObj != null ? albObj.optString("title", "").trim() : "Spotify";
                                         String trCover = "";
                                         if (albObj != null) {
-                                            trCover = albObj.optString("cover_xl", "");
-                                            if (trCover.isEmpty()) trCover = albObj.optString("cover_big", "");
+                                            trCover = albObj.optString("cover_big", "");
+                                            if (trCover.isEmpty()) trCover = albObj.optString("cover_xl", "");
                                         }
 
                                         String trRel = tr.optString("release_date", "").trim();
@@ -2625,8 +2625,8 @@ public class MotionArtworkPlugin extends Plugin {
                                     String plNorm = normalizeForMatch(plTitle);
                                     if (!containsWholeWordPhrase(plNorm, cacheKey)) continue;
 
-                                    String cover = item.optString("picture_xl", "");
-                                    if (cover.isEmpty()) cover = item.optString("picture_big", "");
+                                    String cover = item.optString("picture_big", "");
+                                    if (cover.isEmpty()) cover = item.optString("picture_xl", "");
                                     if (cover.isEmpty()) continue;
 
                                     JSONObject userObj = item.optJSONObject("user");
@@ -2785,7 +2785,7 @@ public class MotionArtworkPlugin extends Plugin {
                                             int durSec = (int) Math.round(tr.optLong("trackTimeMillis", 0L) / 1000.0);
                                             if (trId <= 0L || title.isEmpty() || durSec <= 15 || durSec > 900) continue;
 
-                                            String art = tr.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb");
+                                            String art = tr.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "300x300bb");
                                             String relDate = tr.optString("releaseDate", "").trim();
                                             if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
 
@@ -2824,7 +2824,7 @@ public class MotionArtworkPlugin extends Plugin {
                                             String dedup = normalizeForMatch(colTitle);
                                             if (!seenAmAlb.add(dedup)) continue;
 
-                                            String art = col.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb");
+                                            String art = col.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "300x300bb");
                                             String relDate = col.optString("releaseDate", "").trim();
                                             if (relDate.length() >= 10) relDate = relDate.substring(0, 10);
                                             int trkCnt = col.optInt("trackCount", 0);
@@ -3063,7 +3063,7 @@ public class MotionArtworkPlugin extends Plugin {
                                 if (trArtist.isEmpty()) trArtist = fallbackArtist != null ? fallbackArtist : "";
                                 String trAlbum = tr.optString("collectionName", "").trim();
                                 if (trAlbum.isEmpty()) trAlbum = fallbackAlbum != null ? fallbackAlbum : "";
-                                String trCover = tr.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "600x600bb");
+                                String trCover = tr.optString("artworkUrl100", "").trim().replaceAll("\\d+x\\d+bb", "300x300bb");
                                 if (trCover.isEmpty() && fallbackCover != null) trCover = fallbackCover;
                                 String relDate = tr.optString("releaseDate", "").trim();
                                 if (relDate.length() >= 10) {
@@ -3113,8 +3113,8 @@ public class MotionArtworkPlugin extends Plugin {
 
                                 String trCover = "";
                                 if (albObj != null) {
-                                    trCover = albObj.optString("cover_xl", "");
-                                    if (trCover.isEmpty()) trCover = albObj.optString("cover_big", "");
+                                    trCover = albObj.optString("cover_big", "");
+                                    if (trCover.isEmpty()) trCover = albObj.optString("cover_xl", "");
                                 }
                                 if (trCover.isEmpty() && fallbackCover != null) trCover = fallbackCover;
 

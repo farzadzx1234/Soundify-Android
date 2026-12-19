@@ -51,6 +51,14 @@ let cachedStoragePromise: Promise<Cache> | null = null;
 let activePrefetchCount = 0;
 const prefetchWaiters: Array<() => void> = [];
 let indexHydrated = false;
+let persistIndexTimer: ReturnType<typeof setTimeout> | null = null;
+let deferredPrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+const deferredPrefetchQueue: string[] = [];
+const deferredPrefetchSet = new Set<string>();
+let activeDeferredFetcher: ((url: string) => Promise<boolean>) | null = null;
+const MAX_DEFERRED_PREFETCH_QUEUE = 24;
+const DEFERRED_PREFETCH_INITIAL_DELAY_MS = 2200;
+const DEFERRED_PREFETCH_STEP_DELAY_MS = 300;
 
 function hydratePersistedIndex(): void {
   if (indexHydrated) return;
@@ -76,11 +84,26 @@ function hydratePersistedIndex(): void {
   } catch {}
 }
 
-function persistIndexToStorage(): void {
+function flushPersistIndexToStorage(): void {
+  if (persistIndexTimer !== null) {
+    clearTimeout(persistIndexTimer);
+    persistIndexTimer = null;
+  }
   if (typeof window === "undefined") return;
   try {
     window.localStorage?.setItem(INDEX_LS_KEY, JSON.stringify(Array.from(persistedIndex.values())));
   } catch {}
+}
+
+function persistIndexToStorage(): void {
+  if (typeof window === "undefined") return;
+  if (persistIndexTimer !== null) return;
+  persistIndexTimer = setTimeout(() => {
+    persistIndexTimer = null;
+    try {
+      window.localStorage?.setItem(INDEX_LS_KEY, JSON.stringify(Array.from(persistedIndex.values())));
+    } catch {}
+  }, 350);
 }
 
 function buildLookupCandidates(rawUrl: string): string[] {
@@ -210,9 +233,10 @@ function rememberObjectUrl(url: string, objUrl: string): void {
 }
 
 /**
- * Retrieves a cached cover as an Object URL if available in memory or persistent CacheStorage.
+ * Synchronous in-memory cover cache lookup (never touches CacheStorage or disk).
+ * Use during render to avoid blank flashes or async state swaps on cache hits.
  */
-export async function getCachedCoverUrl(url: string): Promise<string | null> {
+export function getCachedCoverUrlSync(url: string): string | null {
   if (!url) return null;
   hydratePersistedIndex();
   const candidates = buildLookupCandidates(url);
@@ -239,6 +263,23 @@ export async function getCachedCoverUrl(url: string): Promise<string | null> {
         } catch {}
       }
     }
+  }
+
+  return null;
+}
+
+/**
+ * Retrieves a cached cover as an Object URL if available in memory or persistent CacheStorage.
+ */
+export async function getCachedCoverUrl(url: string): Promise<string | null> {
+  if (!url) return null;
+  const syncHit = getCachedCoverUrlSync(url);
+  if (syncHit) return syncHit;
+
+  const candidates = buildLookupCandidates(url);
+  const hasPersistedHit = candidates.some((cand) => persistedIndex.has(cand));
+  if (!hasPersistedHit) {
+    return null;
   }
 
   if (hasCacheStorage()) {
@@ -404,6 +445,58 @@ export async function prefetchCover(url: string): Promise<boolean> {
   return fetchPromise;
 }
 
+function drainDeferredCoverPrefetch(): void {
+  deferredPrefetchTimer = null;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    deferredPrefetchQueue.length = 0;
+    deferredPrefetchSet.clear();
+    return;
+  }
+  const nextUrl = deferredPrefetchQueue.shift();
+  if (!nextUrl) return;
+  deferredPrefetchSet.delete(nextUrl);
+  const runFetch = activeDeferredFetcher ?? prefetchCover;
+  void runFetch(nextUrl)
+    .catch(() => false)
+    .finally(() => {
+      if (deferredPrefetchQueue.length > 0 && deferredPrefetchTimer === null) {
+        deferredPrefetchTimer = setTimeout(drainDeferredCoverPrefetch, DEFERRED_PREFETCH_STEP_DELAY_MS);
+      }
+    });
+}
+
+/**
+ * Schedules a low-priority background cover cache write strictly after visible UI images finish
+ * competing for HTTP connections (prevents duplicate concurrent fetches during sheet/page open).
+ */
+export function scheduleDeferredCoverPrefetch(
+  url: string,
+  fetcher: (u: string) => Promise<boolean> = prefetchCover,
+): void {
+  const clean = (url || "").trim();
+  if (
+    !clean ||
+    clean.startsWith("data:") ||
+    clean.startsWith("blob:") ||
+    clean.startsWith("/covers/") ||
+    clean.startsWith("/icons/") ||
+    isCoverCached(clean) ||
+    deferredPrefetchSet.has(clean)
+  ) {
+    return;
+  }
+  activeDeferredFetcher = fetcher;
+  if (deferredPrefetchQueue.length >= MAX_DEFERRED_PREFETCH_QUEUE) {
+    const dropped = deferredPrefetchQueue.shift();
+    if (dropped) deferredPrefetchSet.delete(dropped);
+  }
+  deferredPrefetchQueue.push(clean);
+  deferredPrefetchSet.add(clean);
+  if (deferredPrefetchTimer === null) {
+    deferredPrefetchTimer = setTimeout(drainDeferredCoverPrefetch, DEFERRED_PREFETCH_INITIAL_DELAY_MS);
+  }
+}
+
 /**
  * Concurrency-bounded batch prefetcher for playlist tracks and queues so covers cache smoothly.
  */
@@ -508,7 +601,7 @@ export async function enforceCoverCacheBudget(incomingBytes = 0): Promise<{ evic
   }
 
   if (evictedCount > 0) {
-    persistIndexToStorage();
+    flushPersistIndexToStorage();
   }
 
   return { evictedCount, freedBytes };
@@ -538,6 +631,17 @@ export async function clearCoverCache(): Promise<void> {
       try { URL.revokeObjectURL(url); } catch {}
     }
   }
+  if (persistIndexTimer !== null) {
+    clearTimeout(persistIndexTimer);
+    persistIndexTimer = null;
+  }
+  if (deferredPrefetchTimer !== null) {
+    clearTimeout(deferredPrefetchTimer);
+    deferredPrefetchTimer = null;
+  }
+  deferredPrefetchQueue.length = 0;
+  deferredPrefetchSet.clear();
+  activeDeferredFetcher = null;
   memoryObjectUrls.clear();
   activeObjectUrlOrder.length = 0;
   memoryCache.clear();

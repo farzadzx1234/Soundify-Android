@@ -80,6 +80,12 @@ interface NativeConnectedAccountsPlugin {
     error?: string;
     tracks?: Array<Record<string, unknown>>;
   }>;
+  enrichSpotifyTrackCovers?: (options: {
+    trackIds: string[];
+  }) => Promise<{
+    ok?: boolean;
+    covers?: Record<string, string>;
+  }>;
 }
 
 const ACCOUNTS_CACHE_KEY = "soundify_connected_accounts_v1";
@@ -292,6 +298,59 @@ export function normalizeConnectedTrackItem(raw: Record<string, unknown>): Track
   });
   externalTracksCache.set(normalized.id, normalized);
   return normalized;
+}
+
+export function updateCachedConnectedPlaylistCovers(
+  playlistId: string,
+  coversByTrackId: Record<string, string>,
+): void {
+  if (typeof window === "undefined" || !playlistId) return;
+  const entries = Object.entries(coversByTrackId).filter(([, u]) => Boolean(u && u.startsWith("https://")));
+  if (entries.length === 0) return;
+  try {
+    const raw = window.localStorage.getItem(TRACKS_CACHE_PREFIX + playlistId);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    let changed = false;
+    const updated = (parsed as Track[]).map((tr) => {
+      const spId = tr.id.replace(/^ext-spotify-/, "");
+      const nextCover = coversByTrackId[spId] || coversByTrackId[tr.id];
+      if (nextCover && nextCover !== tr.coverUrl) {
+        changed = true;
+        const patched = { ...tr, coverUrl: nextCover };
+        externalTracksCache.set(patched.id, patched);
+        return patched;
+      }
+      return tr;
+    });
+    if (changed) {
+      saveCachedConnectedPlaylistTracks(playlistId, updated);
+    }
+  } catch {}
+}
+
+export async function enrichSpotifyTrackCoversNative(
+  trackIds: string[],
+): Promise<Record<string, string>> {
+  const plugin = getConnectedPlugin();
+  if (!plugin?.enrichSpotifyTrackCovers || trackIds.length === 0) {
+    return {};
+  }
+  const cleanIds = Array.from(
+    new Set(
+      trackIds
+        .map((id) => id.replace(/^ext-spotify-/, "").trim())
+        .filter((id) => /^[A-Za-z0-9]{22}$/.test(id)),
+    ),
+  );
+  if (cleanIds.length === 0) return {};
+  try {
+    const res = await plugin.enrichSpotifyTrackCovers({ trackIds: cleanIds.slice(0, 40) });
+    return res?.ok && res.covers ? res.covers : {};
+  } catch {
+    return {};
+  }
 }
 
 export async function fetchConnectedAccountsStatusNative(): Promise<ConnectedAccountsMap> {

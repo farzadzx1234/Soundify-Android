@@ -1588,7 +1588,7 @@ export default function LibraryPage() {
             </Glass>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-              {customPlaylists.map((rec) => {
+              {customPlaylists.map((rec, idx) => {
                 const pl = customRecordToPlaylist(rec);
                 return (
                   <div
@@ -1603,7 +1603,7 @@ export default function LibraryPage() {
                         accentColor={pl.accentColor}
                         overlaySize="md"
                         className="h-full w-full rounded-xl"
-                        lazy
+                        lazy={idx >= 6}
                       />
                     </Link>
                     <div className="flex items-center justify-between gap-2 min-w-0 px-0.5">
@@ -1631,7 +1631,7 @@ export default function LibraryPage() {
 
               {playlists
                 .filter((pl) => !customPlaylists.some((cp) => cp.cloudPlaylistId === pl.id))
-                .map((pl) => (
+                .map((pl, idx) => (
                 <div
                   key={pl.id}
                   className="sf-scroll-card group sf-content-card rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2"
@@ -1643,7 +1643,7 @@ export default function LibraryPage() {
                       accentColor={pl.accentColor}
                       overlaySize="md"
                       className="h-full w-full rounded-xl"
-                      lazy
+                      lazy={idx >= 6}
                     />
                   </Link>
                   <div className="flex items-center justify-between gap-2 min-w-0 px-0.5">

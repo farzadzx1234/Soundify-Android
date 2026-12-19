@@ -28,6 +28,7 @@ import {
   isAggregatorOrGenericChannel,
   toPhoneticSkeleton,
 } from "@/lib/artistResolver";
+import { isSlowCoverCdn, optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
 import { extractTrackReleaseInfo, sortExternalTracksByReleaseDate } from "@/lib/externalSort";
@@ -133,10 +134,16 @@ function resolveTrackSourceBucket(track: Track): "spotify" | "youtube" | "soundc
 function mergeTrackMetadata(existing: Track, incoming: Track): Track {
   const existingInfo = extractTrackReleaseInfo(existing);
   const incomingInfo = extractTrackReleaseInfo(incoming);
+  const existingCover = existing.coverUrl || "";
+  const incomingCover = incoming.coverUrl || "";
   const betterCover =
-    existing.coverUrl && !existing.coverUrl.includes("unsplash")
-      ? existing.coverUrl
-      : incoming.coverUrl || existing.coverUrl;
+    existingCover && !isSlowCoverCdn(existingCover)
+      ? existingCover
+      : incomingCover && !isSlowCoverCdn(incomingCover)
+        ? incomingCover
+        : existingCover && !existingCover.includes("unsplash")
+          ? existingCover
+          : incomingCover || existingCover;
   const betterAlbum = !isGenericAlbumLabel(existing.album)
     ? existing.album
     : !isGenericAlbumLabel(incoming.album)
@@ -272,6 +279,10 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [overscrollY, setOverscrollY] = useState(0);
   const [isOverscrolling, setIsOverscrolling] = useState(false);
+  const [motionReady, setMotionReady] = useState(false);
+  const [visibleTrackLimit, setVisibleTrackLimit] = useState(30);
+  const [prevLimitResetKey, setPrevLimitResetKey] = useState("");
+  const loadMoreTracksSentinelRef = useRef<HTMLDivElement>(null);
 
   const followedRaw = useSyncExternalStore(
     subscribeFollowedArtists,
@@ -311,11 +322,31 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     setSourceFilter("all");
     setActionMenuOpen(false);
     setOverscrollY(0);
+    setMotionReady(false);
+    setVisibleTrackLimit(30);
     setLoadingRemote(Boolean(artistName));
     setProfileLoading(Boolean(artistName));
   }
 
   const isOpen = Boolean(artistName && artistName.trim().length > 0);
+
+  // Delay hero HLS motion video slightly so initial hero & track covers get full bandwidth first
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setTimeout(() => setMotionReady(true), 650);
+    return () => {
+      window.clearTimeout(timer);
+      setMotionReady(false);
+    };
+  }, [isOpen, artistName]);
+
+  const limitResetKey = `${artistName ?? ""}|${sourceFilter}|${selectedCollection?.id ?? ""}`;
+  if (limitResetKey !== prevLimitResetKey) {
+    setPrevLimitResetKey(limitResetKey);
+    if (visibleTrackLimit !== 30) {
+      setVisibleTrackLimit(30);
+    }
+  }
 
   useLayoutEffect(() => {
     const dlg = dialogRef.current;
@@ -737,6 +768,28 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     return artistTracks.filter((tr) => resolveTrackSourceBucket(tr) === sourceFilter);
   }, [artistTracks, selectedCollection, sourceFilter]);
 
+  const visibleDisplayedTracks = useMemo(
+    () => displayedTracks.slice(0, visibleTrackLimit),
+    [displayedTracks, visibleTrackLimit],
+  );
+  const hasMoreTracksToRender = displayedTracks.length > visibleDisplayedTracks.length;
+
+  useEffect(() => {
+    if (!isOpen || !hasMoreTracksToRender) return;
+    const el = loadMoreTracksSentinelRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleTrackLimit((prev) => prev + 30);
+        }
+      },
+      { root: scrollRef.current, rootMargin: "240px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isOpen, hasMoreTracksToRender]);
+
   if (!isOpen || !artistName) return null;
 
   const realArtistPortrait = !heroPhotoFailed ? artistProfile?.heroImageUrl || "" : "";
@@ -929,6 +982,9 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           <img
             src={realArtistPortrait}
             alt=""
+            referrerPolicy="no-referrer"
+            loading="eager"
+            fetchPriority="high"
             decoding="async"
             onError={() => setHeroPhotoFailed(true)}
             className="h-full w-full object-cover object-top scale-[1.03] saturate-115"
@@ -951,7 +1007,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         )}
         <ArtistMotionHeaderOverlay
           artistName={artistName}
-          active={isOpen}
+          active={isOpen && motionReady}
         />
         {/* Multi-stop smootherstep dissolve */}
         <div
@@ -1121,12 +1177,17 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                       artistName={topRelease.coverTrack.artistName}
                       pageUrl={topRelease.coverTrack.pageUrl}
                       alt={topRelease.title}
+                      priority
+                      size="card"
                       className="h-full w-full object-cover"
                     />
                   ) : (
                     <img
-                      src={topRelease.coverUrl}
+                      src={optimizeCoverUrlForDisplay(topRelease.coverUrl, "card")}
                       alt={topRelease.title}
+                      referrerPolicy="no-referrer"
+                      loading="eager"
+                      fetchPriority="high"
                       decoding="async"
                       className="h-full w-full object-cover"
                     />
@@ -1165,7 +1226,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                 </h2>
               </div>
               <div className="flex gap-3.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {artistPlaylists.map((pl) => {
+                {artistPlaylists.map((pl, idx) => {
                   const activePl = selectedCollection?.kind === "playlist" && selectedCollection.id === pl.id;
                   return (
                     <button
@@ -1188,8 +1249,10 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                       <div className="relative aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10 bg-black/10 dark:bg-white/5">
                         {pl.coverUrl ? (
                           <img
-                            src={pl.coverUrl}
+                            src={optimizeCoverUrlForDisplay(pl.coverUrl, "card")}
                             alt={pl.title}
+                            referrerPolicy="no-referrer"
+                            loading={idx < 4 ? "eager" : "lazy"}
                             decoding="async"
                             className="h-full w-full object-cover object-top"
                           />
@@ -1228,7 +1291,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                 )}
               </div>
               <div className="flex gap-3.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {officialReleases.map((alb) => {
+                {officialReleases.map((alb, idx) => {
                   const activeAlb =
                     selectedCollection?.kind === alb.kind && selectedCollection.id === alb.id;
                   return (
@@ -1251,12 +1314,16 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                             artistName={alb.coverTrack.artistName}
                             pageUrl={alb.coverTrack.pageUrl}
                             alt={alb.title}
+                            priority={idx < 4}
+                            size="card"
                             className="h-full w-full object-cover"
                           />
                         ) : (
                           <img
-                            src={alb.coverUrl}
+                            src={optimizeCoverUrlForDisplay(alb.coverUrl, "card")}
                             alt={alb.title}
+                            referrerPolicy="no-referrer"
+                            loading={idx < 4 ? "eager" : "lazy"}
                             decoding="async"
                             className="h-full w-full object-cover"
                           />
@@ -1343,7 +1410,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                   {lang === "fa" ? "آهنگی برای این خواننده پیدا نشد." : "No tracks found for this artist."}
                 </p>
               ) : (
-                displayedTracks.map((tr, index) => {
+                visibleDisplayedTracks.map((tr, index) => {
                   const isCurr = Boolean(currentTrack && areTracksSameIdentity(currentTrack, tr));
                   const isCurrPlaying = isCurr && isPlaying;
                   const trTitle = pickText(tr.title, tr.titleFa);
@@ -1383,6 +1450,8 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                             artistName={tr.artistName}
                             pageUrl={tr.pageUrl}
                             alt={trTitle}
+                            priority={index < 12}
+                            size="thumb"
                             className="h-full w-full object-cover"
                           />
                           {isCurr && (
@@ -1435,6 +1504,19 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                 })
               )}
             </div>
+            {hasMoreTracksToRender && (
+              <div ref={loadMoreTracksSentinelRef} className="pt-1 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleTrackLimit((prev) => prev + 30)}
+                  className="sf-lg-pill-glass px-4 py-2 rounded-full text-xs font-bold text-slate-800 dark:text-white/85 cursor-pointer"
+                >
+                  {lang === "fa"
+                    ? `نمایش ${formatNum(displayedTracks.length - visibleDisplayedTracks.length)} آهنگ دیگر`
+                    : `Show ${formatNum(displayedTracks.length - visibleDisplayedTracks.length)} more tracks`}
+                </button>
+              </div>
+            )}
           </section>
         </div>
       </div>

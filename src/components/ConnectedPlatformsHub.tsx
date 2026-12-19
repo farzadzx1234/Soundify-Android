@@ -447,7 +447,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
             </Glass>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-              {visiblePlaylists.map((pl) => {
+              {visiblePlaylists.map((pl, idx) => {
                 const cfg = PLATFORM_CONFIG.find((c) => c.id === pl.source) ?? PLATFORM_CONFIG[0];
                 const isCardActive = Boolean(currentTrack && playbackContextId === `extpl:${pl.id}`);
                 const isCardPlaying = isCardActive && isPlaying;
@@ -484,7 +484,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                         accentColor={cfg.accentHex}
                         overlaySize="md"
                         className="h-full w-full rounded-xl"
-                        lazy
+                        lazy={idx >= 6}
                       />
 
                       {/* Subtle top-start platform source / personalized pill */}

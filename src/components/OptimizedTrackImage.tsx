@@ -13,7 +13,19 @@ import {
   getLocalDeviceCoverDataUrl,
   saveLocalDeviceCover,
 } from "@/lib/mediaExport";
-import { cacheCoverImage, getCachedCoverUrl, prefetchCover } from "@/lib/coverCacheManager";
+import {
+  cacheCoverImage,
+  getCachedCoverUrl,
+  getCachedCoverUrlSync,
+  isCoverCached,
+  prefetchCover,
+  scheduleDeferredCoverPrefetch,
+} from "@/lib/coverCacheManager";
+import {
+  optimizeCoverUrlForDisplay,
+  unwrapProxiedExternalCoverUrl,
+  type CoverSizeHint,
+} from "@/lib/coverUrlOptimizer";
 import {
   getCachedCoverBlobUrl,
   getDownloadedCoverBlobUrl,
@@ -33,6 +45,7 @@ interface OptimizedTrackImageProps {
   artistName?: string;
   audioUri?: string;
   sizes?: string;
+  size?: CoverSizeHint;
   onError?: () => void;
 }
 
@@ -64,6 +77,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   trackTitle = "",
   artistName = "",
   audioUri = "",
+  size = "card",
   onError,
 }: OptimizedTrackImageProps) {
   const downloadIndexVersion = useDownloadIndexVersion();
@@ -83,7 +97,12 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     src && trackId && trackId !== "track-01" && src.trim() === "/covers/track-01.jpg"
       ? ""
       : src;
-  const resolvedTarget = resolveMediaUrl(sanitizedSrc) || FALLBACK_PLACEHOLDER;
+  const rawResolvedTarget = resolveMediaUrl(sanitizedSrc) || FALLBACK_PLACEHOLDER;
+  const { directUrl: unwrappedDirectTarget, proxyFallbackUrl } = unwrapProxiedExternalCoverUrl(rawResolvedTarget);
+  const resolvedTarget =
+    unwrappedDirectTarget !== FALLBACK_PLACEHOLDER
+      ? optimizeCoverUrlForDisplay(unwrappedDirectTarget, size)
+      : FALLBACK_PLACEHOLDER;
   const cachedOfflineSync = resolvedOfflineTrackId
     ? getCachedCoverBlobUrl(resolvedOfflineTrackId) ||
       getCachedLocalDeviceCoverDataUrl(resolvedOfflineTrackId) ||
@@ -91,9 +110,16 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     : isDeviceLocalTrack && trackId
       ? getCachedLocalDeviceCoverDataUrl(trackId)
       : null;
-  const initialSrc = cachedOfflineSync || (resolvedOfflineTrackId || isDeviceLocalTrack ? "" : resolvedTarget);
+  const cachedMemSync =
+    !cachedOfflineSync && !resolvedOfflineTrackId && !isDeviceLocalTrack
+      ? getCachedCoverUrlSync(resolvedTarget)
+      : null;
+  const initialSrc =
+    cachedOfflineSync || cachedMemSync || (resolvedOfflineTrackId || isDeviceLocalTrack ? "" : resolvedTarget);
   const [currentSrc, setCurrentSrc] = useState<string>(initialSrc);
-  const [isLoaded, setIsLoaded] = useState<boolean>(() => Boolean(cachedOfflineSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(resolvedTarget))));
+  const [isLoaded, setIsLoaded] = useState<boolean>(() =>
+    Boolean(cachedOfflineSync || cachedMemSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(resolvedTarget))),
+  );
   const [hasError, setHasError] = useState(false);
   const [coverShapeMode, setCoverShapeMode] = useState<"normal" | "small" | "wide" | "letterboxed">("normal");
   const imgRef = useRef<HTMLImageElement>(null);
@@ -117,7 +143,12 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       : isDeviceLocalTrack && trackId
         ? getCachedLocalDeviceCoverDataUrl(trackId)
         : null;
-    const httpTarget = resolveMediaUrl(src) || FALLBACK_PLACEHOLDER;
+    const rawHttpTarget = resolveMediaUrl(sanitizedSrc) || FALLBACK_PLACEHOLDER;
+    const { directUrl: unwrappedHttp } = unwrapProxiedExternalCoverUrl(rawHttpTarget);
+    const httpTarget =
+      unwrappedHttp !== FALLBACK_PLACEHOLDER
+        ? optimizeCoverUrlForDisplay(unwrappedHttp, size)
+        : FALLBACK_PLACEHOLDER;
 
     if (offlineSync) {
       setCurrentSrc(offlineSync);
@@ -163,7 +194,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
           return;
         }
 
-        if (httpTarget && !httpTarget.startsWith("data:") && !httpTarget.startsWith("blob:")) {
+        if (httpTarget && !httpTarget.startsWith("data:") && !httpTarget.startsWith("blob:") && isCoverCached(httpTarget)) {
           const cachedUrl = await getCachedCoverUrl(httpTarget).catch(() => null);
           if (!active) return;
           if (cachedUrl) {
@@ -209,6 +240,16 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       };
     }
 
+    const memSync = getCachedCoverUrlSync(httpTarget);
+    if (memSync) {
+      setCurrentSrc(memSync);
+      setHasError(false);
+      setIsLoaded(true);
+      return () => {
+        active = false;
+      };
+    }
+
     setCurrentSrc(httpTarget);
     setHasError(false);
 
@@ -226,10 +267,15 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       !httpTarget.startsWith("data:") &&
       !httpTarget.startsWith("blob:") &&
       !httpTarget.startsWith("/covers/") &&
-      !httpTarget.startsWith("/icons/")
+      !httpTarget.startsWith("/icons/") &&
+      isCoverCached(httpTarget)
     ) {
       void getCachedCoverUrl(httpTarget).then((cachedUrl) => {
-        if (active && cachedUrl) {
+        if (
+          active &&
+          cachedUrl &&
+          (!imgRef.current || !imgRef.current.complete || imgRef.current.naturalWidth === 0)
+        ) {
           setCurrentSrc(cachedUrl);
           setIsLoaded(true);
           setHasError(false);
@@ -240,7 +286,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     return () => {
       active = false;
     };
-  }, [src, trackId, pageUrl, alt, trackTitle, artistName, audioUri, isDeviceLocalTrack, downloadIndexVersion]);
+  }, [src, sanitizedSrc, size, trackId, pageUrl, alt, trackTitle, artistName, audioUri, isDeviceLocalTrack, downloadIndexVersion]);
 
   const handleLoad = () => {
     const el = imgRef.current;
@@ -268,7 +314,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       !currentSrc.startsWith("/covers/") &&
       !currentSrc.startsWith("/icons/")
     ) {
-      void prefetchCover(currentSrc).catch(() => false);
+      scheduleDeferredCoverPrefetch(currentSrc, prefetchCover);
     }
   };
 
@@ -291,6 +337,28 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         });
         return;
       }
+    }
+
+    if (
+      unwrappedDirectTarget &&
+      unwrappedDirectTarget !== FALLBACK_PLACEHOLDER &&
+      currentSrc !== unwrappedDirectTarget &&
+      !currentSrc.startsWith("blob:") &&
+      !currentSrc.startsWith("data:") &&
+      !currentSrc.includes("/api/stream/external-cover")
+    ) {
+      setCurrentSrc(unwrappedDirectTarget);
+      return;
+    }
+
+    if (
+      proxyFallbackUrl &&
+      currentSrc !== resolveMediaUrl(proxyFallbackUrl) &&
+      !currentSrc.includes("/api/stream/external-cover") &&
+      !currentSrc.includes("/api/external/cover")
+    ) {
+      setCurrentSrc(resolveMediaUrl(proxyFallbackUrl));
+      return;
     }
 
     const ytId =

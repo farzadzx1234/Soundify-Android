@@ -127,6 +127,8 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
               trackTitle={tr.title}
               artistName={tr.artistName}
               audioUri={tr.audioUrl}
+              priority
+              size="thumb"
             />
             <span className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
               {isPlayingNow ? (

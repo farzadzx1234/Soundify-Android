@@ -16,6 +16,7 @@ import {
 } from "@phosphor-icons/react";
 import { api, getCachedCatalogTracks, getPlaylistDetailHref, resolveMediaUrl } from "@/lib/api";
 import { prefetchCoverBatch } from "@/lib/coverCacheManager";
+import { optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { isDeviceLocalOnlyTrack, isPlaylistContextPlaying } from "@/lib/trackIdentity";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
@@ -201,7 +202,10 @@ export default function PlaylistClient() {
       .map((tr) => resolveMediaUrl(tr.coverUrl))
       .filter((u) => Boolean(u && !u.startsWith("data:") && !u.startsWith("blob:")));
     if (urls.length > 0) {
-      void prefetchCoverBatch(urls, { concurrency: 3, maxItems: 50 });
+      const timer = window.setTimeout(() => {
+        void prefetchCoverBatch(urls, { concurrency: 1, maxItems: 24 });
+      }, 2500);
+      return () => window.clearTimeout(timer);
     }
   }, [tracks]);
 
@@ -332,8 +336,10 @@ export default function PlaylistClient() {
         >
           {leadArtwork ? (
             <img
-              src={leadArtwork}
+              src={optimizeCoverUrlForDisplay(leadArtwork, "thumb")}
               alt=""
+              referrerPolicy="no-referrer"
+              decoding="async"
               className="h-full w-full object-cover scale-125 blur-3xl opacity-35 dark:opacity-50 saturate-150"
             />
           ) : (

@@ -180,6 +180,38 @@ export function subscribeToAppState(callback: (isActive: boolean) => void): () =
 }
 
 // Global hook for Android MainActivity to communicate backgrounding & compositor recovery immediately
+let webWakeLockSentinel: { release?: () => Promise<void> } | null = null;
+
+/**
+ * Keeps the screen awake while viewing synced lyrics (BitChord v1.11 parity).
+ * Uses native Android FLAG_KEEP_SCREEN_ON on Capacitor and Screen Wake Lock API on web.
+ */
+export async function setKeepScreenOn(enabled: boolean): Promise<void> {
+  try {
+    const win = getWindow();
+    const nativeAudio = win?.Capacitor?.Plugins?.NativeAudio as
+      | { setKeepScreenOn?: (opts: { enabled: boolean }) => Promise<void> }
+      | undefined;
+    if (nativeAudio?.setKeepScreenOn) {
+      await nativeAudio.setKeepScreenOn({ enabled });
+      return;
+    }
+    const nav = getNavigator() as
+      | (Navigator & { wakeLock?: { request: (type: "screen") => Promise<{ release?: () => Promise<void> }> } })
+      | undefined;
+    if (enabled && nav?.wakeLock?.request) {
+      if (!webWakeLockSentinel) {
+        webWakeLockSentinel = await nav.wakeLock.request("screen").catch(() => null);
+      }
+    } else if (!enabled && webWakeLockSentinel?.release) {
+      await webWakeLockSentinel.release().catch(() => {});
+      webWakeLockSentinel = null;
+    }
+  } catch {
+    // Ignore unsupported platforms / permission denials
+  }
+}
+
 if (typeof window !== "undefined") {
   const winAny = window as unknown as {
     __soundifySetBackground?: (isBg: boolean) => void;

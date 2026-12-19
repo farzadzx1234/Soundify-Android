@@ -1252,11 +1252,25 @@ export function LyricsPanel({
                   dir="auto"
                   style={{ textAlign: "center", width: "100%" }}
                   className={`block text-center w-full mx-auto ${
-                    isEffectiveFullScreen ? "leading-tight sm:leading-snug" : "leading-snug sm:leading-relaxed"
+                    line.isBg
+                      ? "text-[0.72em] font-medium italic opacity-80 leading-snug"
+                      : isEffectiveFullScreen
+                        ? "leading-tight sm:leading-snug"
+                        : "leading-snug sm:leading-relaxed"
                   } text-wrap-balance break-words`}
                 >
-                  {line.text}
+                  <bdi>{line.text}</bdi>
                 </span>
+                {line.bgText && (
+                  <span
+                    dir="auto"
+                    data-testid="lyric-bg-vocal"
+                    style={{ textAlign: "center", width: "100%" }}
+                    className="block text-center w-full mx-auto text-[0.62em] font-medium italic opacity-68 mt-0.5 leading-snug break-words"
+                  >
+                    <bdi>{line.bgText}</bdi>
+                  </span>
+                )}
                 {translateTarget !== "off" && lyrics.length > 0 && translatedLines[index] && (
                   <span
                     dir={translateTarget === "fa" ? "rtl" : "ltr"}

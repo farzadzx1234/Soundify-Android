@@ -1,7 +1,16 @@
 import type { LyricLine } from "./types";
 
 const TIMESTAMP_REGEX = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+const INLINE_WORD_TS_REGEX = /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g;
+const BG_VOCAL_LINE_REGEX = /^\[bg:(.*)\]$/i;
+const LEADING_DUET_TAG_REGEX = /^(?:\{?\s*v[12]\s*:\s*\}?|\[\s*v[12]\s*:\s*\])\s*/i;
 const META_REGEX = /^\[([a-zA-Z]+):(.*)\]$/;
+
+function normalizeLyricRowText(raw: string): string {
+  // Collapse inline word-timing tags without splitting or fusing adjacent syllables/words.
+  const withoutWordTs = raw.replace(INLINE_WORD_TS_REGEX, "");
+  return withoutWordTs.replace(LEADING_DUET_TAG_REGEX, "").replace(/\s{2,}/g, " ").trim();
+}
 
 export function parseLrc(lrcContent: string): LyricLine[] {
   if (!lrcContent || !lrcContent.trim()) return [];
@@ -11,6 +20,17 @@ export function parseLrc(lrcContent: string): LyricLine[] {
   for (const raw of lrcContent.split(/\r?\n/)) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
+
+    // Handle standalone [bg:...] background vocal lines attached to the preceding timed line (BitChord v1.11.1 parity)
+    const standaloneBg = BG_VOCAL_LINE_REGEX.exec(trimmed);
+    if (standaloneBg) {
+      const bgText = normalizeLyricRowText(standaloneBg[1] || "");
+      if (bgText && lines.length > 0) {
+        const prev = lines[lines.length - 1];
+        prev.bgText = prev.bgText ? `${prev.bgText} · ${bgText}` : bgText;
+      }
+      continue;
+    }
 
     TIMESTAMP_REGEX.lastIndex = 0;
     const timestamps: number[] = [];
@@ -36,7 +56,19 @@ export function parseLrc(lrcContent: string): LyricLine[] {
       continue;
     }
 
-    const text = trimmed.replace(TIMESTAMP_REGEX, "").trim();
+    const stripped = trimmed.replace(TIMESTAMP_REGEX, "").trim();
+    const inlineBgMatch = BG_VOCAL_LINE_REGEX.exec(stripped);
+    if (inlineBgMatch) {
+      const bgText = normalizeLyricRowText(inlineBgMatch[1] || "");
+      if (bgText) {
+        for (const ts of timestamps) {
+          lines.push({ timeMs: Math.max(0, ts + offsetMs), text: bgText, isBg: true });
+        }
+      }
+      continue;
+    }
+
+    const text = normalizeLyricRowText(stripped);
     for (const ts of timestamps) {
       lines.push({ timeMs: Math.max(0, ts + offsetMs), text });
     }

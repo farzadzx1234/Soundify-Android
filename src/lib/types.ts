@@ -78,6 +78,8 @@ export interface ExternalPlaylistResponse {
 export interface LyricLine {
   timeMs: number;
   text: string;
+  bgText?: string;
+  isBg?: boolean;
 }
 
 export interface LyricsSourceCandidate {

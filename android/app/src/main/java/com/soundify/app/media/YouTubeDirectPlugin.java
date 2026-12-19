@@ -5,6 +5,10 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -31,11 +35,18 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,11 +85,137 @@ public class YouTubeDirectPlugin extends Plugin {
         super.load();
         if (getContext() != null) {
             final Context appCtx = getContext().getApplicationContext();
+            sAppContext = appCtx;
             YouTubeBotGuardEngine.prewarmAsync(appCtx);
             PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(appCtx, false));
             PREFETCH_EXECUTOR.execute(() -> refillSwVisitorPool(appCtx, 2));
             PREFETCH_EXECUTOR.execute(() -> getSoundCloudClientId(appCtx, false));
         }
+    }
+
+    private static volatile Context sAppContext;
+    private static final Set<String> IPV4_REQUIRED_NETWORK_KEYS =
+        Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final SSLSocketFactory DEFAULT_SSL_FACTORY = HttpsURLConnection.getDefaultSSLSocketFactory();
+    private static final SSLSocketFactory IPV4_SSL_SOCKET_FACTORY = new SSLSocketFactory() {
+        private InetAddress resolveIpv4(String host) throws UnknownHostException {
+            InetAddress[] all = InetAddress.getAllByName(host);
+            for (InetAddress addr : all) {
+                if (addr instanceof Inet4Address) {
+                    return addr;
+                }
+            }
+            return all.length > 0 ? all[0] : InetAddress.getByName(host);
+        }
+
+        @Override
+        public String[] getDefaultCipherSuites() {
+            return DEFAULT_SSL_FACTORY.getDefaultCipherSuites();
+        }
+
+        @Override
+        public String[] getSupportedCipherSuites() {
+            return DEFAULT_SSL_FACTORY.getSupportedCipherSuites();
+        }
+
+        @Override
+        public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
+            return DEFAULT_SSL_FACTORY.createSocket(s, host, port, autoClose);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port) throws IOException {
+            InetAddress v4 = resolveIpv4(host);
+            Socket raw = new Socket(v4, port);
+            return DEFAULT_SSL_FACTORY.createSocket(raw, host, port, true);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+            InetAddress v4 = resolveIpv4(host);
+            Socket raw = new Socket(v4, port, localHost, localPort);
+            return DEFAULT_SSL_FACTORY.createSocket(raw, host, port, true);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress host, int port) throws IOException {
+            return DEFAULT_SSL_FACTORY.createSocket(host, port);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+            return DEFAULT_SSL_FACTORY.createSocket(address, port, localAddress, localPort);
+        }
+    };
+
+    private static String getActiveNetworkKey(Context ctx) {
+        if (ctx == null) return "default";
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return "default";
+            Network active = cm.getActiveNetwork();
+            if (active == null) return "none";
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            String transport = "other";
+            if (caps != null) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) transport = "vpn";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transport = "wifi";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) transport = "cell";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) transport = "eth";
+            }
+            return transport + ":" + active.hashCode();
+        } catch (Throwable ignored) {
+            return "default";
+        }
+    }
+
+    private static void rememberIpv4Required(String networkKey) {
+        if (networkKey == null || networkKey.isEmpty() || "none".equals(networkKey)) return;
+        if (IPV4_REQUIRED_NETWORK_KEYS.size() >= 32) {
+            IPV4_REQUIRED_NETWORK_KEYS.clear();
+        }
+        IPV4_REQUIRED_NETWORK_KEYS.add(networkKey);
+    }
+
+    private static HttpURLConnection openHttpWithIpv4Fallback(String endpoint, boolean forceIpv4) throws IOException {
+        URL url = new URL(endpoint);
+        String networkKey = getActiveNetworkKey(sAppContext);
+        boolean useIpv4 = forceIpv4 || IPV4_REQUIRED_NETWORK_KEYS.contains(networkKey);
+        if (useIpv4 && "http".equalsIgnoreCase(url.getProtocol()) && url.getHost() != null && !url.getHost().isEmpty()) {
+            try {
+                InetAddress[] all = InetAddress.getAllByName(url.getHost());
+                for (InetAddress addr : all) {
+                    if (addr instanceof Inet4Address) {
+                        int port = url.getPort();
+                        String hostPort = url.getHost() + (port > 0 ? ":" + port : "");
+                        URL v4Url = new URL(url.getProtocol(), addr.getHostAddress(), port, url.getFile());
+                        HttpURLConnection conn = (HttpURLConnection) v4Url.openConnection();
+                        conn.setRequestProperty("Host", hostPort);
+                        return conn;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        if (useIpv4 && conn instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) conn).setSSLSocketFactory(IPV4_SSL_SOCKET_FACTORY);
+        }
+        return conn;
+    }
+
+    private static void disconnectOffMainThread(final HttpURLConnection conn) {
+        if (conn == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            PREFETCH_EXECUTOR.execute(() -> {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {}
+            });
+            return;
+        }
+        try {
+            conn.disconnect();
+        } catch (Throwable ignored) {}
     }
 
     private static final long STREAM_CACHE_TTL_MS = 2L * 60L * 60L * 1000L; // 2 hours
@@ -729,10 +866,29 @@ public class YouTubeDirectPlugin extends Plugin {
         int connectTimeoutMs,
         int readTimeoutMs
     ) throws Exception {
+        String netKey = getActiveNetworkKey(sAppContext);
+        boolean startWithIpv4 = IPV4_REQUIRED_NETWORK_KEYS.contains(netKey);
+        try {
+            return getTextOnce(endpoint, userAgent, extraHeaders, connectTimeoutMs, readTimeoutMs, startWithIpv4);
+        } catch (IOException ioEx) {
+            if (startWithIpv4) throw ioEx;
+            String res = getTextOnce(endpoint, userAgent, extraHeaders, connectTimeoutMs, readTimeoutMs, true);
+            rememberIpv4Required(netKey);
+            return res;
+        }
+    }
+
+    private static String getTextOnce(
+        String endpoint,
+        String userAgent,
+        Map<String, String> extraHeaders,
+        int connectTimeoutMs,
+        int readTimeoutMs,
+        boolean forceIpv4
+    ) throws Exception {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(endpoint);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = openHttpWithIpv4Fallback(endpoint, forceIpv4);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(readTimeoutMs);
@@ -764,9 +920,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }
             return text;
         } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            disconnectOffMainThread(conn);
         }
     }
 
@@ -803,9 +957,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         } catch (Throwable ignored) {
         } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            disconnectOffMainThread(conn);
         }
         return null;
     }
@@ -818,10 +970,30 @@ public class YouTubeDirectPlugin extends Plugin {
         int connectTimeoutMs,
         int readTimeoutMs
     ) throws Exception {
+        String netKey = getActiveNetworkKey(sAppContext);
+        boolean startWithIpv4 = IPV4_REQUIRED_NETWORK_KEYS.contains(netKey);
+        try {
+            return postJsonOnce(endpoint, payload, userAgent, extraHeaders, connectTimeoutMs, readTimeoutMs, startWithIpv4);
+        } catch (IOException ioEx) {
+            if (startWithIpv4) throw ioEx;
+            String res = postJsonOnce(endpoint, payload, userAgent, extraHeaders, connectTimeoutMs, readTimeoutMs, true);
+            rememberIpv4Required(netKey);
+            return res;
+        }
+    }
+
+    private static String postJsonOnce(
+        String endpoint,
+        JSONObject payload,
+        String userAgent,
+        Map<String, String> extraHeaders,
+        int connectTimeoutMs,
+        int readTimeoutMs,
+        boolean forceIpv4
+    ) throws Exception {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(endpoint);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = openHttpWithIpv4Fallback(endpoint, forceIpv4);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(connectTimeoutMs);
@@ -862,9 +1034,7 @@ public class YouTubeDirectPlugin extends Plugin {
             }
             return text;
         } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            disconnectOffMainThread(conn);
         }
     }
 
@@ -1924,12 +2094,38 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static boolean probePlayableUrl(String streamUrl, String userAgent, boolean isHls, int hlsDepth, boolean skipTailProbe) {
+        String netKey = getActiveNetworkKey(sAppContext);
+        boolean startWithIpv4 = IPV4_REQUIRED_NETWORK_KEYS.contains(netKey);
+        try {
+            return probePlayableUrlOnce(streamUrl, userAgent, isHls, hlsDepth, skipTailProbe, startWithIpv4);
+        } catch (IOException ioEx) {
+            if (startWithIpv4) {
+                Log.w("SoundifyYT", "probe EXC=" + ioEx.getClass().getSimpleName() + ": " + ioEx.getMessage());
+                return false;
+            }
+            try {
+                boolean okV4 = probePlayableUrlOnce(streamUrl, userAgent, isHls, hlsDepth, skipTailProbe, true);
+                if (okV4) {
+                    rememberIpv4Required(netKey);
+                }
+                return okV4;
+            } catch (Throwable retryEx) {
+                Log.w("SoundifyYT", "probe IPv4 EXC=" + retryEx.getClass().getSimpleName() + ": " + retryEx.getMessage());
+                return false;
+            }
+        } catch (Throwable ex) {
+            Log.w("SoundifyYT", "probe EXC=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean probePlayableUrlOnce(String streamUrl, String userAgent, boolean isHls, int hlsDepth, boolean skipTailProbe, boolean forceIpv4) throws IOException {
         HttpURLConnection conn = null;
         try {
             URL u = new URL(streamUrl);
             String lowerReq = streamUrl.toLowerCase(Locale.ROOT);
             boolean hasPathOrQueryRange = lowerReq.contains("/range/") || lowerReq.contains("range=");
-            conn = (HttpURLConnection) u.openConnection();
+            conn = openHttpWithIpv4Fallback(streamUrl, forceIpv4);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(3800);
             conn.setReadTimeout(4500);
@@ -2035,13 +2231,13 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
                 return true;
             }
+        } catch (IOException ioEx) {
+            throw ioEx;
         } catch (Throwable ex) {
             Log.w("SoundifyYT", "probe EXC=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
             return false;
         } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
+            disconnectOffMainThread(conn);
         }
     }
 
@@ -2841,7 +3037,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 } catch (Throwable ignored) {
                 } finally {
-                    if (conn != null) conn.disconnect();
+                    disconnectOffMainThread(conn);
                     INFLIGHT_PREFETCH.remove("mono:" + monochromeUrl);
                 }
             });
@@ -3382,7 +3578,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     conn.setRequestProperty("User-Agent", WEB_USER_AGENT);
                     int code = conn.getResponseCode();
                     String loc = conn.getHeaderField("Location");
-                    conn.disconnect();
+                    disconnectOffMainThread(conn);
                     if (code >= 300 && code < 400 && loc != null && !loc.isEmpty()) {
                         current = new URL(new URL(current), loc).toString();
                         if (current.contains("soundcloud.com/") && !current.contains("on.soundcloud.com/")) {
@@ -3956,7 +4152,7 @@ public class YouTubeDirectPlugin extends Plugin {
             } catch (Throwable ignored) {
                 reachable = false;
             } finally {
-                if (conn != null) conn.disconnect();
+                disconnectOffMainThread(conn);
             }
             JSObject ret = new JSObject();
             ret.put("ok", reachable);

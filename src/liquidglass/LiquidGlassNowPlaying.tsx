@@ -35,10 +35,13 @@ import {
   SpeakerHighIcon,
   SpeakerLowIcon,
   SpeakerSlashIcon,
+  SparkleIcon,
+  SunIcon,
   UserIcon,
   VideoCameraIcon,
   XIcon,
 } from "@phosphor-icons/react";
+import { setKeepScreenOn } from "@/lib/androidBridge";
 import { openAudioEffectsSheet } from "@/lib/audioEffects";
 import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { GlassSegmented } from "@/components/GlassControls";
@@ -85,6 +88,19 @@ import { computeBestPartSeconds } from "./bestPart";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 900px)";
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
+const PLAYER_THEME_STORAGE_KEY = "soundify_player_theme_v1";
+const PANEL_STAGE_DELAY_MS = 110;
+
+type PlayerThemeMode = "glassy" | "simple";
+
+function readInitialPlayerTheme(): PlayerThemeMode {
+  if (typeof window === "undefined") return "glassy";
+  try {
+    return window.localStorage.getItem(PLAYER_THEME_STORAGE_KEY) === "simple" ? "simple" : "glassy";
+  } catch {
+    return "glassy";
+  }
+}
 
 const GENERIC_PROVIDER_ALBUMS = new Set([
   "soundcloud",
@@ -576,6 +592,10 @@ export function LiquidGlassNowPlaying() {
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [mobileTab, setMobileTab] = useState<"hero" | "lyrics" | "queue">(queueOpen ? "queue" : "hero");
   const [desktopTab, setDesktopTab] = useState<"lyrics" | "queue">(queueOpen ? "queue" : "lyrics");
+  const [playerTheme, setPlayerTheme] = useState<PlayerThemeMode>(readInitialPlayerTheme);
+  const [keepLyricsScreenOn, setKeepLyricsScreenOn] = useState(true);
+  const [panelReady, setPanelReady] = useState<boolean>(queueOpen);
+  const [prevIsPanelOpen, setPrevIsPanelOpen] = useState<boolean>(queueOpen);
   const [isLyricsFullscreen, setIsLyricsFullscreen] = useState(false);
   const [lyricsSearchOpen, setLyricsSearchOpen] = useState(false);
   const [lyricsToolsOpen, setLyricsToolsOpen] = useState(false);
@@ -755,6 +775,41 @@ export function LiquidGlassNowPlaying() {
       stopSheetSpring();
     };
   }, [stopSheetSpring]);
+
+  const togglePlayerTheme = useCallback(() => {
+    void triggerHapticFeedback("selection");
+    setPlayerTheme((prev) => {
+      const next: PlayerThemeMode = prev === "glassy" ? "simple" : "glassy";
+      try {
+        window.localStorage.setItem(PLAYER_THEME_STORAGE_KEY, next);
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const isPanelOpen = mobileTab === "lyrics" || mobileTab === "queue";
+
+  if (isPanelOpen !== prevIsPanelOpen) {
+    setPrevIsPanelOpen(isPanelOpen);
+    setPanelReady(false);
+  }
+
+  useEffect(() => {
+    if (!isPanelOpen || panelReady) return;
+    const delay = reducedMotion ? 0 : PANEL_STAGE_DELAY_MS;
+    const timer = window.setTimeout(() => {
+      setPanelReady(true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [isPanelOpen, panelReady, reducedMotion]);
+
+  useEffect(() => {
+    const shouldKeepOn = expanded && mobileTab === "lyrics" && keepLyricsScreenOn;
+    void setKeepScreenOn(shouldKeepOn);
+    return () => {
+      void setKeepScreenOn(false);
+    };
+  }, [expanded, mobileTab, keepLyricsScreenOn]);
 
   const hasCurrentTrack = Boolean(currentTrack);
 
@@ -1212,6 +1267,7 @@ export function LiquidGlassNowPlaying() {
         lastDragYRef.current = 0;
         runSheetSpring(0, 0);
       }}
+      data-player-theme={playerTheme}
       className={`dark fixed inset-0 z-50 m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#0d0d10] text-white overflow-hidden flex flex-col will-change-transform outline-none focus:outline-none ${
         isClosing ? "pointer-events-none" : ""
       }`}
@@ -1229,7 +1285,7 @@ export function LiquidGlassNowPlaying() {
           pageUrl={currentTrack.pageUrl}
           accentColor={currentTrack.accentColor}
           alt=""
-          className="hidden md:block h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
+          className="sf-lg-ambient-cover hidden md:block h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
         />
         <div
           className="md:sf-lg-ambient-breathe absolute inset-0 transition-opacity duration-500"
@@ -1689,12 +1745,20 @@ export function LiquidGlassNowPlaying() {
           </>
         ) : (
           /* =================================================================
-             MOBILE LIQUID GLASS FULL-BLEED PLAYER / LYRICS / QUEUE (photo_1,3,5,6,8,9)
+             MOBILE LIQUID GLASS UNIFIED MORPHING PLAYER / LYRICS / QUEUE
+             BitChord-grade GPU morphing sleeve, staged panel mount & persistent
+             bottom utility bar (Lyrics | Output/QueueMode | Queue + badges)
              ================================================================= */
-          <div className="flex flex-col h-full w-full overflow-hidden">
-            {mobileTab === "hero" ? (
-              /* ---- PLAYER HERO VIEW (photo_1 & photo_5) ---- */
-              <div className="sf-lg-view-switch relative flex flex-col h-full w-full min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="relative flex flex-col h-full w-full overflow-hidden">
+            {/* 1. PERSISTENT UPPER STAGE (Hero Artwork <-> Morphing Sleeve Header + Staged Panel) */}
+            <div className="relative flex-1 min-h-0 overflow-hidden">
+              {/* ---- HERO ARTWORK LAYER (permanently mounted; collapses via GPU transform/opacity) ---- */}
+              <div
+                data-testid="mobile-hero-artwork-layer"
+                data-panel-open={isPanelOpen ? "true" : "false"}
+                aria-hidden={isPanelOpen}
+                className="sf-lg-sleeve-morph absolute inset-0 flex flex-col overflow-hidden"
+              >
                 {/* Top Drag Handle + "Playing from ..." cleanly cleared below notch/status bar */}
                 <div
                   data-sheet-drag-handle="true"
@@ -1723,7 +1787,7 @@ export function LiquidGlassNowPlaying() {
                 {/* Full-Bleed Edge-to-Edge Artwork with Adjacent Track Peek & Smooth Bottom Gradient Fade */}
                 <div
                   {...artworkTouchHandlers}
-                  className="relative w-full flex-1 min-h-[34dvh] max-h-[54dvh] overflow-hidden touch-pan-y select-none"
+                  className="relative w-full flex-1 min-h-[28dvh] overflow-hidden touch-pan-y select-none"
                 >
                   <div
                     className="relative h-full w-full will-change-transform"
@@ -1931,13 +1995,12 @@ export function LiquidGlassNowPlaying() {
                   );
                 })()}
 
-                {/* Controls Stage melting directly below artwork */}
-                <div className="shrink-0 px-6 pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))] -mt-8 relative z-20 space-y-3.5">
-                  {/* Track Title + Artist + [...] Context Button */}
+                {/* Hero Title + Artist + Like + Dots + Live Lyric Preview Row */}
+                <div className="shrink-0 px-6 pb-2 -mt-8 relative z-20 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <h2 className="truncate text-[21px] min-[380px]:text-[23px] font-black tracking-tight text-white leading-tight">
+                        <h2 dir="auto" className="truncate text-[21px] min-[380px]:text-[23px] font-black tracking-tight text-white leading-tight">
                           {title}
                         </h2>
                         {isExplicit && <ExplicitBadge size="md" tone="light" />}
@@ -1950,7 +2013,7 @@ export function LiquidGlassNowPlaying() {
                         }}
                         className="truncate max-w-full text-start text-[14px] font-medium text-white/75 hover:text-white mt-0.5 cursor-pointer block"
                       >
-                        {artist}
+                        <bdi dir="auto">{artist}</bdi>
                       </button>
                     </div>
 
@@ -1992,174 +2055,17 @@ export function LiquidGlassNowPlaying() {
                     </div>
                     <LiquidGlassBestPartButton className="shrink-0 !min-h-[30px] !px-2.5 !py-1 !text-[11px]" />
                   </div>
-
-                  {/* Liquid Glass Tactile Pill Scrubber */}
-                  <LiquidGlassPillScrubber
-                    defaultDuration={safeDuration}
-                    statusLabel={statusBadge}
-                    isCrossfading={isCrossfading}
-                    onScrubbingChange={setIsScrubbing}
-                  />
-
-                  {/* Large Tactile Transport Controls */}
-                  <div className="flex items-center justify-around px-2 py-1">
-                    <LiquidGlassTransportButton
-                      onClick={triggerPrevTrack}
-                      aria-label={t("prevTrack")}
-                      className="sf-lg-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <LiquidGlassSkipGlyph
-                        direction="prev"
-                        isRtl={dir === "rtl"}
-                        tapCount={prevTapCount}
-                        size={34}
-                      />
-                    </LiquidGlassTransportButton>
-
-                    <LiquidGlassTransportButton
-                      onClick={() => {
-                        void triggerHapticFeedback("playPause");
-                        togglePlay();
-                      }}
-                      aria-label={isPlaying ? t("pause") : t("play")}
-                      className="sf-lg-control-btn h-16 w-16 min-h-[56px] min-w-[56px] rounded-full flex items-center justify-center text-white cursor-pointer"
-                    >
-                      {(pressed) => (
-                        <LiquidGlassPlayPauseGlyph
-                          isPlaying={isPlaying}
-                          isBuffering={isBuffering}
-                          variant="expanded"
-                          pressed={pressed}
-                          size={38}
-                        />
-                      )}
-                    </LiquidGlassTransportButton>
-
-                    <LiquidGlassTransportButton
-                      onClick={triggerNextTrack}
-                      aria-label={t("nextTrack")}
-                      className="sf-lg-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <LiquidGlassSkipGlyph
-                        direction="next"
-                        isRtl={dir === "rtl"}
-                        tapCount={nextTapCount}
-                        size={34}
-                      />
-                    </LiquidGlassTransportButton>
-                  </div>
-
-                  {/* Volume Row */}
-                  <LiquidGlassVolumeBar
-                    volume={volume}
-                    muted={muted}
-                    label={t("volume")}
-                    onToggleMute={toggleMute}
-                    onVolumeChange={setVolume}
-                  />
-
-                  {/* Bottom Utility Bar (Lyrics | Output Device | Queue) + OutputCaption */}
-                  <div className="pt-0.5 space-y-0.5">
-                    <div className="flex items-center justify-between px-4">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          setMobileTab("lyrics");
-                        }}
-                        aria-label={t("showLyrics")}
-                        className="sf-lg-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
-                      >
-                        <QuotesIcon size={22} weight="fill" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          if (outputDevice.permissionNeeded) {
-                            void requestBluetoothNamesIfNeeded();
-                          }
-                          toggleDevicePicker();
-                        }}
-                        aria-label={t("devicesTitle")}
-                        className="sf-lg-control-btn h-11 w-12 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
-                      >
-                        <LiquidGlassOutputGlyph
-                          device={outputDevice}
-                          isRemoteActive={isRemotePlaybackActive}
-                          size={22}
-                        />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          setQueueOpen(true);
-                          setMobileTab("queue");
-                        }}
-                        aria-label={t("queue")}
-                        className="sf-lg-control-btn h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
-                      >
-                        <QueueIcon size={22} weight="bold" aria-hidden="true" />
-                      </button>
-                    </div>
-
-                    <div className="flex justify-center">
-                      {isRemotePlaybackActive ? (
-                        <div
-                          data-testid="nowplaying-bottom-remote-pill"
-                          className="inline-flex items-center gap-2 rounded-full bg-white/[0.1] backdrop-blur-xl border border-white/15 ps-3 pe-1.5 py-1 text-[11px] max-w-full overflow-hidden"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void triggerHapticFeedback("selection");
-                              if (outputDevice.permissionNeeded) {
-                                void requestBluetoothNamesIfNeeded();
-                              }
-                              toggleDevicePicker();
-                            }}
-                            className="inline-flex items-center gap-1.5 min-w-0 text-white/80 hover:text-white font-medium cursor-pointer"
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
-                            <span className="truncate max-w-[140px]">{outputDeviceLabel}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void triggerHapticFeedback("selection");
-                              void transferToThisDevice();
-                            }}
-                            className="rounded-full bg-white text-slate-950 px-2.5 py-0.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 active:scale-95 transition-transform"
-                          >
-                            {t("playOnThisDevice")}
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void triggerHapticFeedback("selection");
-                            if (outputDevice.permissionNeeded) {
-                              void requestBluetoothNamesIfNeeded();
-                            }
-                            toggleDevicePicker();
-                          }}
-                          className="px-3 py-0.5 text-[11px] font-medium text-white/60 hover:text-white/90 truncate max-w-[68%] cursor-pointer"
-                        >
-                          {outputDeviceLabel}
-                        </button>
-                      )}
-                    </div>
-                  </div>
                 </div>
               </div>
-            ) : mobileTab === "lyrics" ? (
-              /* ---- IMMERSIVE LYRICS VIEW ---- */
-              <div className="sf-lg-subview-in flex flex-col h-full w-full px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))]">
-                <div data-sheet-drag-handle="true" className="flex justify-center pb-2">
+
+              {/* ---- MORPHING PANEL LAYER (Lyrics / Queue — sleeve stays anchored when switching tabs) ---- */}
+              <div
+                data-testid="mobile-panel-stage"
+                data-panel-open={isPanelOpen ? "true" : "false"}
+                aria-hidden={!isPanelOpen}
+                className="sf-lg-panel-stage absolute inset-0 flex flex-col px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-1 overflow-hidden"
+              >
+                <div data-sheet-drag-handle="true" className="flex justify-center pb-2 shrink-0">
                   <button
                     type="button"
                     data-sheet-drag-handle="true"
@@ -2177,12 +2083,13 @@ export function LiquidGlassNowPlaying() {
                   </button>
                 </div>
 
-                {/* Clean Single-Row Lyrics Header (Cover + Title/Artist + Inline Utility Icons) */}
+                {/* Persistent Single-Row Morphing Sleeve Header (anchored at 1.0 between Lyrics <-> Queue) */}
                 <div className="flex items-center justify-between gap-2 pb-3 shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       void triggerHapticFeedback("selection");
+                      setQueueOpen(false);
                       setMobileTab("hero");
                     }}
                     className="flex items-center gap-2.5 min-w-0 flex-1 text-start cursor-pointer"
@@ -2200,385 +2107,304 @@ export function LiquidGlassNowPlaying() {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 min-w-0">
-                        <p className="truncate text-[13.5px] font-bold text-white">{title}</p>
+                        <p dir="auto" className="truncate text-[13.5px] font-bold text-white">{title}</p>
                         {isExplicit && <ExplicitBadge size="sm" tone="light" />}
                       </div>
-                      <p className="truncate text-[11.5px] text-white/65">{artist}</p>
+                      <p dir="auto" className="truncate text-[11.5px] text-white/65">{artist}</p>
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    {lyrics.length > 0 && lyricsSource !== "none" && (
+                  {mobileTab === "lyrics" ? (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {lyrics.length > 0 && lyricsSource !== "none" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void triggerHapticFeedback("selection");
+                            setLyricsSourcesOpen(true);
+                          }}
+                          aria-label={t("lyricsSources")}
+                          title={`${t("lyricsSyncedFrom")} ${lyricsSource}`}
+                          className="sf-lg-control-btn inline-flex items-center justify-center gap-1 h-8 px-2 min-w-[32px] rounded-full bg-white/14 text-emerald-300 text-[10.5px] font-semibold cursor-pointer max-w-[78px]"
+                        >
+                          <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
+                          <span className="hidden min-[440px]:inline truncate">
+                            {lyricsSource === "bundled-offline" ? (lang === "fa" ? "آفلاین" : "Offline") : lyricsSource}
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
+                        data-testid="lyrics-keep-screen-on-toggle"
+                        aria-pressed={keepLyricsScreenOn}
                         onClick={() => {
                           void triggerHapticFeedback("selection");
-                          setLyricsSourcesOpen(true);
+                          setKeepLyricsScreenOn((prev) => !prev);
                         }}
-                        aria-label={t("lyricsSources")}
-                        title={`${t("lyricsSyncedFrom")} ${lyricsSource}`}
-                        className="sf-lg-control-btn inline-flex items-center gap-1 h-8 px-2 rounded-full bg-white/14 text-emerald-300 text-[10.5px] font-semibold cursor-pointer max-w-[78px]"
-                      >
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-                        <span className="truncate">
-                          {lyricsSource === "bundled-offline" ? (lang === "fa" ? "آفلاین" : "Offline") : lyricsSource}
-                        </span>
-                      </button>
-                    )}
-                    {lyrics.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          setLyricsTranslateTarget((prev) =>
-                            prev === "off" ? (lang === "fa" ? "fa" : "en") : prev === "fa" ? "en" : "off",
-                          );
-                        }}
-                        aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
-                        className={`sf-lg-control-btn h-8 px-2 min-w-[32px] rounded-full inline-flex items-center justify-center gap-1 text-[10.5px] font-bold cursor-pointer ${
-                          lyricsTranslateTarget !== "off"
-                            ? "bg-white text-slate-950"
-                            : "bg-white/14 text-white"
+                        aria-label={lang === "fa" ? "روشن نگه داشتن صفحه" : "Keep screen on"}
+                        title={lang === "fa" ? "روشن نگه داشتن صفحه" : "Keep screen on"}
+                        className={`sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${
+                          keepLyricsScreenOn ? "bg-amber-300/25 text-amber-200" : "bg-white/14 text-white/65"
                         }`}
                       >
-                        <GlobeHemisphereWestIcon size={14} aria-hidden="true" />
-                        {lyricsTranslateTarget !== "off" && (
-                          <span>{lyricsTranslateTarget === "fa" ? "فا" : "EN"}</span>
-                        )}
+                        <SunIcon size={15} weight={keepLyricsScreenOn ? "fill" : "regular"} aria-hidden="true" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setLyricsSearchOpen((p) => !p)}
-                      aria-label={t("navSearch")}
-                      className={`sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${
-                        lyricsSearchOpen ? "bg-white text-slate-950" : "bg-white/14 text-white"
-                      }`}
-                    >
-                      <MagnifyingGlassIcon size={15} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLyricsOffsetSheetOpen(true)}
-                      aria-label={t("lyricsSyncOffset")}
-                      className={`sf-lg-control-btn relative h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${
-                        lyricsOffsetSheetOpen ? "bg-white text-slate-950" : "bg-white/14 text-white"
-                      }`}
-                    >
-                      <FadersIcon size={15} aria-hidden="true" />
-                      {lyricsOffsetMs !== 0 && (
-                        <span className="absolute top-1 end-1 h-1.5 w-1.5 rounded-full bg-amber-400" />
+                      {lyrics.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void triggerHapticFeedback("selection");
+                            setLyricsTranslateTarget((prev) =>
+                              prev === "off" ? (lang === "fa" ? "fa" : "en") : prev === "fa" ? "en" : "off",
+                            );
+                          }}
+                          aria-label={lang === "fa" ? "ترجمه متن آهنگ" : "Translate lyrics"}
+                          className={`sf-lg-control-btn h-8 px-2 min-w-[32px] rounded-full inline-flex items-center justify-center gap-1 text-[10.5px] font-bold cursor-pointer ${
+                            lyricsTranslateTarget !== "off"
+                              ? "bg-white text-slate-950"
+                              : "bg-white/14 text-white"
+                          }`}
+                        >
+                          <GlobeHemisphereWestIcon size={14} aria-hidden="true" />
+                          {lyricsTranslateTarget !== "off" && (
+                            <span>{lyricsTranslateTarget === "fa" ? "فا" : "EN"}</span>
+                          )}
+                        </button>
                       )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setContextMenuOpen(true)}
-                      aria-label="Track options"
-                      className="sf-lg-control-btn h-8 w-8 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <DotsThreeIcon size={17} weight="bold" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Large Bold Apple-Music / Liquid Glass Synced Lyrics */}
-                <div className="flex-1 min-h-0 flex flex-col">
-                  <LyricsPanel
-                    key={currentTrack.id}
-                    fullScreen
-                    darkSurface
-                    borderless
-                    hideToolbar
-                    externalSearchOpen={lyricsSearchOpen}
-                    onExternalSearchOpenChange={setLyricsSearchOpen}
-                    externalToolsOpen={lyricsToolsOpen}
-                    onExternalToolsOpenChange={setLyricsToolsOpen}
-                    externalSourcesOpen={lyricsSourcesOpen}
-                    onExternalSourcesOpenChange={setLyricsSourcesOpen}
-                    externalTranslateTarget={lyricsTranslateTarget}
-                    onExternalTranslateTargetChange={setLyricsTranslateTarget}
-                    showControls={false}
-                    className="h-full"
-                  />
-                </div>
-
-                {/* Compact Bottom Transport + Tab Switcher */}
-                <div className="shrink-0 pt-2 space-y-2.5">
-                  <LiquidGlassPillScrubber
-                    defaultDuration={safeDuration}
-                    statusLabel={isCrossfading ? statusBadge : null}
-                    isCrossfading={isCrossfading}
-                    onScrubbingChange={setIsScrubbing}
-                  />
-                  <div className="flex items-center justify-between px-4">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void triggerHapticFeedback("selection");
-                        setMobileTab("hero");
-                      }}
-                      aria-label={t("nowPlaying")}
-                      className="sf-lg-control-btn h-10 w-10 rounded-[10px] bg-white/22 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <QuotesIcon size={20} weight="fill" aria-hidden="true" />
-                    </button>
-
-                    <div className="flex items-center gap-4">
-                      <LiquidGlassTransportButton
-                        onClick={triggerPrevTrack}
-                        aria-label={t("prevTrack")}
-                        className="sf-lg-control-btn h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <LiquidGlassSkipGlyph
-                          direction="prev"
-                          isRtl={dir === "rtl"}
-                          tapCount={prevTapCount}
-                          size={24}
-                        />
-                      </LiquidGlassTransportButton>
-
-                      <LiquidGlassTransportButton
-                        onClick={() => {
-                          void triggerHapticFeedback("playPause");
-                          togglePlay();
-                        }}
-                        aria-label={isPlaying ? t("pause") : t("play")}
-                        className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <LiquidGlassPlayPauseGlyph
-                          isPlaying={isPlaying}
-                          isBuffering={isBuffering}
-                          variant="expanded"
-                          size={30}
-                        />
-                      </LiquidGlassTransportButton>
-
-                      <LiquidGlassTransportButton
-                        onClick={triggerNextTrack}
-                        aria-label={t("nextTrack")}
-                        className="sf-lg-control-btn h-10 w-10 rounded-full flex items-center justify-center text-white cursor-pointer"
-                      >
-                        <LiquidGlassSkipGlyph
-                          direction="next"
-                          isRtl={dir === "rtl"}
-                          tapCount={nextTapCount}
-                          size={24}
-                        />
-                      </LiquidGlassTransportButton>
-                    </div>
-
-                    <div className="flex items-center">
                       <button
                         type="button"
-                        onClick={() => {
-                          void triggerHapticFeedback("selection");
-                          setQueueOpen(true);
-                          setMobileTab("queue");
-                        }}
-                        aria-label={t("queue")}
-                        className="sf-lg-control-btn h-10 w-10 rounded-xl text-white/75 hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                        onClick={() => setLyricsSearchOpen((p) => !p)}
+                        aria-label={t("navSearch")}
+                        className={`sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${
+                          lyricsSearchOpen ? "bg-white text-slate-950" : "bg-white/14 text-white"
+                        }`}
                       >
-                        <QueueIcon size={20} weight="bold" aria-hidden="true" />
+                        <MagnifyingGlassIcon size={15} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLyricsOffsetSheetOpen(true)}
+                        aria-label={t("lyricsSyncOffset")}
+                        className={`sf-lg-control-btn relative h-8 w-8 rounded-full flex items-center justify-center cursor-pointer ${
+                          lyricsOffsetSheetOpen ? "bg-white text-slate-950" : "bg-white/14 text-white"
+                        }`}
+                      >
+                        <FadersIcon size={15} aria-hidden="true" />
+                        {lyricsOffsetMs !== 0 && (
+                          <span className="absolute top-1 end-1 h-1.5 w-1.5 rounded-full bg-amber-400" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setContextMenuOpen(true)}
+                        aria-label="Track options"
+                        className="sf-lg-control-btn h-8 w-8 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <DotsThreeIcon size={17} weight="bold" aria-hidden="true" />
                       </button>
                     </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* ---- QUEUE VIEW ---- */
-              <div className="sf-lg-subview-in flex flex-col h-full w-full px-5 pt-[max(1rem,calc(var(--sat,env(safe-area-inset-top,0px))+0.55rem))] pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))]">
-                <div data-sheet-drag-handle="true" className="flex justify-center pb-2">
-                  <button
-                    type="button"
-                    data-sheet-drag-handle="true"
-                    onClick={() => {
-                      if (handleDraggedRef.current) {
-                        handleDraggedRef.current = false;
-                        return;
-                      }
-                      dismissWithPhysics();
-                    }}
-                    aria-label={t("collapse")}
-                    className="py-2 px-8 rounded-full cursor-pointer touch-none outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/45"
-                  >
-                    <span className="block h-1.5 w-11 rounded-full bg-white/55" />
-                  </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={radioLoading}
+                        aria-pressed={isRadioActive}
+                        onClick={() => {
+                          void triggerQueueRadio();
+                        }}
+                        className={`sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                          isRadioActive && !radioLoading
+                            ? "bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
+                            : "bg-white/14 hover:bg-white/22 border-white/15 text-white"
+                        }`}
+                      >
+                        {isRadioActive && !radioLoading ? (
+                          <CheckIcon size={13} weight="bold" aria-hidden="true" />
+                        ) : (
+                          <BroadcastIcon
+                            size={14}
+                            weight="bold"
+                            className={radioLoading ? "animate-pulse" : undefined}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="whitespace-nowrap">
+                          {radioLoading
+                            ? (lang === "fa" ? "در حال ساخت..." : "Starting...")
+                            : isRadioActive
+                              ? (lang === "fa" ? "رادیو فعال" : "Radio On")
+                              : (lang === "fa" ? "شروع رادیو" : "Start Radio")}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setContextMenuOpen(true)}
+                        aria-label="Track options"
+                        className="sf-lg-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Compact Mini Header */}
-                <div className="flex items-center justify-between gap-3 pb-3 shrink-0">
+                {/* Staged Panel Body (waits for initial sleeve collapse before mounting heavy DOM) */}
+                {isPanelOpen && panelReady && (
+                  mobileTab === "lyrics" ? (
+                    <div key="panel-lyrics" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col">
+                      <LyricsPanel
+                        key={currentTrack.id}
+                        fullScreen
+                        darkSurface
+                        borderless
+                        hideToolbar
+                        externalSearchOpen={lyricsSearchOpen}
+                        onExternalSearchOpenChange={setLyricsSearchOpen}
+                        externalToolsOpen={lyricsToolsOpen}
+                        onExternalToolsOpenChange={setLyricsToolsOpen}
+                        externalSourcesOpen={lyricsSourcesOpen}
+                        onExternalSourcesOpenChange={setLyricsSourcesOpen}
+                        externalTranslateTarget={lyricsTranslateTarget}
+                        onExternalTranslateTargetChange={setLyricsTranslateTarget}
+                        showControls={false}
+                        className="h-full"
+                      />
+                    </div>
+                  ) : (
+                    <div key="panel-queue" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col">
+                      <div className="flex items-baseline gap-2 pb-1 shrink-0 min-w-0">
+                        <h3 className="text-lg font-extrabold text-white">
+                          {lang === "fa" ? "صف پخش" : "Queue"}
+                        </h3>
+                        <span className="text-xs font-medium text-white/60 tabular-nums">
+                          {queue.length} {t("tracksCount")}
+                        </span>
+                      </div>
+                      <p dir="auto" className="text-xs font-medium text-white/60 pb-2 truncate shrink-0">
+                        {isRadioActive
+                          ? lang === "fa"
+                            ? `رادیوی «${title}» فعال است (${queue.length} آهنگ در صف)`
+                            : `${title} Radio is active (${queue.length} tracks in queue)`
+                          : hasGenuineAlbum
+                            ? lang === "fa"
+                              ? `ادامه از: ${album}`
+                              : `Next from: ${album}`
+                            : isLocalOrDownloaded
+                              ? lang === "fa"
+                                ? "ادامه از: دانلودها"
+                                : "Next from: Downloads"
+                              : lang === "fa"
+                                ? "قطعات بعدی صف"
+                                : "Up Next"}
+                      </p>
+
+                      <LiquidGlassQueueList
+                        queue={queue}
+                        currentTrackId={currentTrack.id}
+                        onPlay={(tr) => playTrack(tr, queue)}
+                      />
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* 2. PERSISTENT ANCHORED BOTTOM CONTROLS (zero vertical jump across Hero / Lyrics / Queue) */}
+            <div className="shrink-0 px-6 pb-[max(1rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.65rem))] pt-1 relative z-20 space-y-2.5">
+              {/* Liquid Glass Tactile Pill Scrubber */}
+              <LiquidGlassPillScrubber
+                defaultDuration={safeDuration}
+                statusLabel={mobileTab === "lyrics" && !isCrossfading ? null : statusBadge}
+                isCrossfading={isCrossfading}
+                onScrubbingChange={setIsScrubbing}
+              />
+
+              {/* Persistent Tactile Transport Controls */}
+              <div className="flex items-center justify-around px-2">
+                <LiquidGlassTransportButton
+                  onClick={triggerPrevTrack}
+                  aria-label={t("prevTrack")}
+                  className="sf-lg-control-btn h-12 w-12 min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-white cursor-pointer"
+                >
+                  <LiquidGlassSkipGlyph
+                    direction="prev"
+                    isRtl={dir === "rtl"}
+                    tapCount={prevTapCount}
+                    size={mobileTab === "hero" ? 34 : 28}
+                  />
+                </LiquidGlassTransportButton>
+
+                <LiquidGlassTransportButton
+                  onClick={() => {
+                    void triggerHapticFeedback("playPause");
+                    togglePlay();
+                  }}
+                  aria-label={isPlaying ? t("pause") : t("play")}
+                  className="sf-lg-control-btn h-14 w-14 min-h-[48px] min-w-[48px] rounded-full flex items-center justify-center text-white cursor-pointer"
+                >
+                  {(pressed) => (
+                    <LiquidGlassPlayPauseGlyph
+                      isPlaying={isPlaying}
+                      isBuffering={isBuffering}
+                      variant="expanded"
+                      pressed={pressed}
+                      size={mobileTab === "hero" ? 38 : 32}
+                    />
+                  )}
+                </LiquidGlassTransportButton>
+
+                <LiquidGlassTransportButton
+                  onClick={triggerNextTrack}
+                  aria-label={t("nextTrack")}
+                  className="sf-lg-control-btn h-12 w-12 min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-white cursor-pointer"
+                >
+                  <LiquidGlassSkipGlyph
+                    direction="next"
+                    isRtl={dir === "rtl"}
+                    tapCount={nextTapCount}
+                    size={mobileTab === "hero" ? 34 : 28}
+                  />
+                </LiquidGlassTransportButton>
+              </div>
+
+              {/* Volume Bar (shown on Hero view to maximize Lyrics/Queue reading height) */}
+              {mobileTab === "hero" && (
+                <LiquidGlassVolumeBar
+                  volume={volume}
+                  muted={muted}
+                  label={t("volume")}
+                  onToggleMute={toggleMute}
+                  onVolumeChange={setVolume}
+                />
+              )}
+
+              {/* Persistent Anchored Bottom Utility Row (Lyrics | Output or QueueMode | Queue + corner micro-badges) */}
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between gap-2 px-1">
                   <button
                     type="button"
+                    data-testid="mobile-tab-lyrics"
+                    aria-pressed={mobileTab === "lyrics"}
                     onClick={() => {
                       void triggerHapticFeedback("selection");
-                      setQueueOpen(false);
-                      setMobileTab("hero");
-                    }}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
-                  >
-                    <div className="h-11 w-11 rounded-xl overflow-hidden shadow-md ring-1 ring-white/15 shrink-0">
-                      <OptimizedTrackImage
-                        src={currentTrack.coverUrl}
-                        trackId={currentTrack.id}
-                        trackTitle={currentTrack.title}
-                        artistName={currentTrack.artistName}
-                        pageUrl={currentTrack.pageUrl}
-                        alt={title}
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="truncate text-sm font-bold text-white">{title}</p>
-                        {isExplicit && <ExplicitBadge size="sm" tone="light" />}
-                      </div>
-                      <p className="truncate text-xs text-white/65">{artist}</p>
-                    </div>
-                  </button>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={radioLoading}
-                      aria-pressed={isRadioActive}
-                      onClick={() => {
-                        void triggerQueueRadio();
-                      }}
-                      className={`sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60 ${
-                        isRadioActive && !radioLoading
-                          ? "bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
-                          : "bg-white/14 hover:bg-white/22 border-white/15 text-white"
-                      }`}
-                    >
-                      {isRadioActive && !radioLoading ? (
-                        <CheckIcon size={13} weight="bold" aria-hidden="true" />
-                      ) : (
-                        <BroadcastIcon
-                          size={14}
-                          weight="bold"
-                          className={radioLoading ? "animate-pulse" : undefined}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="whitespace-nowrap">
-                        {radioLoading
-                          ? (lang === "fa" ? "در حال ساخت..." : "Starting...")
-                          : isRadioActive
-                            ? (lang === "fa" ? "رادیو فعال" : "Radio On")
-                            : (lang === "fa" ? "شروع رادیو" : "Start Radio")}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setContextMenuOpen(true)}
-                      aria-label="Track options"
-                      className="sf-lg-control-btn h-9 w-9 rounded-full bg-white/14 text-white flex items-center justify-center cursor-pointer shrink-0"
-                    >
-                      <DotsThreeIcon size={18} weight="bold" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-baseline gap-2 pb-1 shrink-0 min-w-0">
-                  <h3 className="text-lg font-extrabold text-white">
-                    {lang === "fa" ? "صف پخش" : "Queue"}
-                  </h3>
-                  <span className="text-xs font-medium text-white/60 tabular-nums">
-                    {queue.length} {t("tracksCount")}
-                  </span>
-                </div>
-                <p className="text-xs font-medium text-white/60 pb-2 truncate shrink-0">
-                  {isRadioActive
-                    ? lang === "fa"
-                      ? `رادیوی «${title}» فعال است (${queue.length} آهنگ در صف)`
-                      : `${title} Radio is active (${queue.length} tracks in queue)`
-                    : hasGenuineAlbum
-                      ? lang === "fa"
-                        ? `ادامه از: ${album}`
-                        : `Next from: ${album}`
-                      : isLocalOrDownloaded
-                        ? lang === "fa"
-                          ? "ادامه از: دانلودها"
-                          : "Next from: Downloads"
-                        : lang === "fa"
-                          ? "قطعات بعدی صف"
-                          : "Up Next"}
-                </p>
-
-                <LiquidGlassQueueList
-                  queue={queue}
-                  currentTrackId={currentTrack.id}
-                  onPlay={(tr) => playTrack(tr, queue)}
-                />
-
-                {/* Persistent Scrubber + Transport + [Lyrics | Shuffle/Repeat/AutoMix Pill | Queue] */}
-                <div className="shrink-0 pt-2 space-y-3">
-                  <LiquidGlassPillScrubber
-                    defaultDuration={safeDuration}
-                    statusLabel={statusBadge}
-                    isCrossfading={isCrossfading}
-                    onScrubbingChange={setIsScrubbing}
-                  />
-
-                  <div className="flex items-center justify-around px-2">
-                    <LiquidGlassTransportButton
-                      onClick={triggerPrevTrack}
-                      aria-label={t("prevTrack")}
-                      className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <LiquidGlassSkipGlyph
-                        direction="prev"
-                        isRtl={dir === "rtl"}
-                        tapCount={prevTapCount}
-                        size={30}
-                      />
-                    </LiquidGlassTransportButton>
-
-                    <LiquidGlassTransportButton
-                      onClick={() => {
-                        void triggerHapticFeedback("playPause");
-                        togglePlay();
-                      }}
-                      aria-label={isPlaying ? t("pause") : t("play")}
-                      className="sf-lg-control-btn h-14 w-14 rounded-full flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <LiquidGlassPlayPauseGlyph
-                        isPlaying={isPlaying}
-                        isBuffering={isBuffering}
-                        variant="expanded"
-                        size={34}
-                      />
-                    </LiquidGlassTransportButton>
-
-                    <LiquidGlassTransportButton
-                      onClick={triggerNextTrack}
-                      aria-label={t("nextTrack")}
-                      className="sf-lg-control-btn h-12 w-12 rounded-full flex items-center justify-center text-white cursor-pointer"
-                    >
-                      <LiquidGlassSkipGlyph
-                        direction="next"
-                        isRtl={dir === "rtl"}
-                        tapCount={nextTapCount}
-                        size={30}
-                      />
-                    </LiquidGlassTransportButton>
-                  </div>
-
-                  {/* Bottom Bar with [Shuffle | Repeat | AutoMix] Segmented Pill (photo_6 & photo_9) */}
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void triggerHapticFeedback("selection");
+                      if (mobileTab === "lyrics") {
+                        setMobileTab("hero");
+                      } else {
                         setQueueOpen(false);
                         setMobileTab("lyrics");
-                      }}
-                      aria-label={t("showLyrics")}
-                      className="sf-lg-control-btn h-11 w-11 rounded-2xl flex items-center justify-center text-white/75 hover:bg-white/10 cursor-pointer shrink-0"
-                    >
-                      <QuotesIcon size={21} weight="fill" aria-hidden="true" />
-                    </button>
+                      }
+                    }}
+                    aria-label={mobileTab === "lyrics" ? t("nowPlaying") : t("showLyrics")}
+                    className={`sf-lg-utility-pill h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center cursor-pointer shrink-0 ${
+                      mobileTab === "lyrics"
+                        ? "bg-white text-slate-950 shadow-md"
+                        : "text-white/75 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    <QuotesIcon size={21} weight="fill" aria-hidden="true" />
+                  </button>
 
+                  {mobileTab === "queue" ? (
                     <div
                       role="group"
                       aria-label={lang === "fa" ? "کنترل‌های صف پخش" : "Queue playback controls"}
@@ -2652,23 +2478,119 @@ export function LiquidGlassNowPlaying() {
                         <InfinityIcon size={18} weight="bold" aria-hidden="true" />
                       </button>
                     </div>
-
+                  ) : (
                     <button
                       type="button"
                       onClick={() => {
                         void triggerHapticFeedback("selection");
+                        if (outputDevice.permissionNeeded) {
+                          void requestBluetoothNamesIfNeeded();
+                        }
+                        toggleDevicePicker();
+                      }}
+                      aria-label={t("devicesTitle")}
+                      className="sf-lg-utility-pill h-11 w-12 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center text-white/85 hover:text-white hover:bg-white/10 cursor-pointer"
+                    >
+                      <LiquidGlassOutputGlyph
+                        device={outputDevice}
+                        isRemoteActive={isRemotePlaybackActive}
+                        size={22}
+                      />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="mobile-tab-queue"
+                    aria-pressed={mobileTab === "queue"}
+                    onClick={() => {
+                      void triggerHapticFeedback("selection");
+                      if (mobileTab === "queue") {
                         setQueueOpen(false);
                         setMobileTab("hero");
-                      }}
-                      aria-label={t("nowPlaying")}
-                      className="sf-lg-control-btn h-11 w-11 rounded-2xl bg-white text-slate-950 flex items-center justify-center shadow-md cursor-pointer shrink-0"
-                    >
-                      <QueueIcon size={21} weight="bold" aria-hidden="true" />
-                    </button>
-                  </div>
+                      } else {
+                        setQueueOpen(true);
+                        setMobileTab("queue");
+                      }
+                    }}
+                    aria-label={mobileTab === "queue" ? t("nowPlaying") : t("queue")}
+                    className={`sf-lg-utility-pill relative h-11 w-11 min-h-[44px] min-w-[44px] rounded-2xl flex items-center justify-center cursor-pointer shrink-0 ${
+                      mobileTab === "queue"
+                        ? "bg-white text-slate-950 shadow-md"
+                        : "text-white/75 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    <QueueIcon size={21} weight="bold" aria-hidden="true" />
+                    {(repeat !== "off" || shuffle) && mobileTab !== "queue" && (
+                      <span
+                        data-testid="queue-mode-badge"
+                        aria-hidden="true"
+                        className="sf-lg-queue-microbadge top-1 end-1 h-3 min-w-[12px] px-0.5 bg-emerald-400 text-slate-950"
+                      >
+                        {repeat === "one" ? "1" : ""}
+                      </span>
+                    )}
+                    {autoMixEnabled && mobileTab !== "queue" && (
+                      <span
+                        data-testid="queue-automix-badge"
+                        aria-hidden="true"
+                        className="sf-lg-queue-microbadge bottom-1 end-1 h-2.5 w-2.5 bg-sky-400 text-slate-950"
+                      />
+                    )}
+                  </button>
                 </div>
+
+                {mobileTab === "hero" && (
+                  <div className="flex justify-center">
+                    {isRemotePlaybackActive ? (
+                      <div
+                        data-testid="nowplaying-bottom-remote-pill"
+                        className="inline-flex items-center gap-2 rounded-full bg-white/[0.1] backdrop-blur-xl border border-white/15 ps-3 pe-1.5 py-1 text-[11px] max-w-full overflow-hidden"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void triggerHapticFeedback("selection");
+                            if (outputDevice.permissionNeeded) {
+                              void requestBluetoothNamesIfNeeded();
+                            }
+                            toggleDevicePicker();
+                          }}
+                          className="inline-flex items-center gap-1.5 min-w-0 text-white/80 hover:text-white font-medium cursor-pointer"
+                        >
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+                          <span className="truncate max-w-[140px]">{outputDeviceLabel}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void triggerHapticFeedback("selection");
+                            void transferToThisDevice();
+                          }}
+                          className="rounded-full bg-white text-slate-950 px-2.5 py-0.5 text-[10.5px] font-bold whitespace-nowrap cursor-pointer shrink-0 active:scale-95 transition-transform"
+                        >
+                          {t("playOnThisDevice")}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void triggerHapticFeedback("selection");
+                          if (outputDevice.permissionNeeded) {
+                            void requestBluetoothNamesIfNeeded();
+                          }
+                          toggleDevicePicker();
+                        }}
+                        className="px-3 py-0.5 text-[11px] font-medium text-white/60 hover:text-white/90 truncate max-w-[68%] cursor-pointer"
+                      >
+                        {outputDeviceLabel}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         )}
       </div>
@@ -3081,6 +3003,27 @@ export function LiquidGlassNowPlaying() {
                   >
                     <FadersIcon size={19} aria-hidden="true" />
                     <span>{lang === "fa" ? "اکولایزر ۵ بانده و یکسان‌ساز صدا" : "5-Band Equalizer & Loudness"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="player-theme-toggle"
+                    onClick={togglePlayerTheme}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
+                  >
+                    <span className="flex items-center gap-3">
+                      <SparkleIcon size={19} aria-hidden="true" />
+                      <span>{lang === "fa" ? "حالت ظاهری پلیر" : "Player Theme"}</span>
+                    </span>
+                    <span className="text-xs font-bold text-white/70">
+                      {playerTheme === "simple"
+                        ? lang === "fa"
+                          ? "ساده (روان)"
+                          : "Simple"
+                        : lang === "fa"
+                          ? "شیشه‌ای"
+                          : "Glassy"}
+                    </span>
                   </button>
 
                   <button

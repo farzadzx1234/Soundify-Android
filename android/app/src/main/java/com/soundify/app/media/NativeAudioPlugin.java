@@ -594,6 +594,27 @@ public class NativeAudioPlugin extends Plugin {
         call.resolve();
     }
 
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        final android.app.Activity activity = getActivity();
+        if (activity != null && !activity.isFinishing()) {
+            activity.runOnUiThread(() -> {
+                try {
+                    android.view.Window window = activity.getWindow();
+                    if (window != null) {
+                        if (enabled) {
+                            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        } else {
+                            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            });
+        }
+        call.resolve();
+    }
+
     public static void dispatchExternalAudioOpen(JSObject payload) {
         if (payload == null) return;
         pendingExternalAudioOpen = payload;

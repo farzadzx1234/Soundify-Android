@@ -56,6 +56,7 @@ import {
 } from "./appVersion";
 import {
   hasMismatchedVersionQualifier,
+  hasUnofficialMirrorNoise,
   isMatchingExternalFallback,
 } from "./externalFallbackMatcher";
 import { reportNetworkFailure, reportNetworkSuccess } from "./networkResilience";
@@ -733,6 +734,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
     if (candidates.length > 0) {
       const hasKnownTitle = Boolean(effectiveTitle) && (!isInitiallyGenericTitle || foundOembedTitle);
       const cleanArtist = effectiveArtist && !stillGenericArtist ? effectiveArtist : "";
+      const artistFirst = cleanArtist.toLowerCase().split(/[,&]|feat|ft/i)[0]?.trim() || "";
       const rankedCandidates: Track[] = [];
       const seenCandidateIds = new Set<string>();
       const pushCandidate = (c: Track | undefined) => {
@@ -764,38 +766,45 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
           .replace(/[^\p{L}\p{N}\s]/gu, " ")
           .split(/\s+/)
           .filter((w) => w.length >= 2);
-        const artistFirst = cleanArtist.toLowerCase().split(/[,&]|feat|ft/i)[0]?.trim() || "";
         for (const c of candidates) {
-          if (hasMismatchedVersionQualifier(effectiveTitle, c.title)) {
+          if (hasUnofficialMirrorNoise(effectiveTitle, cleanArtist, c.title, c.artistName, c.pageUrl)) {
             continue;
           }
-          if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 90) {
+          if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 45) {
             continue;
           }
-          const cHay = `${c.title} ${c.artistName}`.toLowerCase();
-          const hasTitleHit = coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok));
+          const cTitleNorm = c.title.toLowerCase().replace(/[_./\\|]+/g, " ");
+          const cHay = `${cTitleNorm} ${(c.artistName || "").toLowerCase()}`;
+          const hitCount = coreTokens.filter((tok) => cTitleNorm.includes(tok)).length;
+          const hasTitleHit = coreTokens.length === 0 || hitCount >= Math.ceil(coreTokens.length * 0.6);
           const hasArtistHit = !artistFirst || artistFirst.length < 2 || cHay.includes(artistFirst);
           if (hasTitleHit && hasArtistHit) {
             pushCandidate(c);
           }
         }
 
-        // Tier 3: playable non-short, non-hour-mix video containing a title token (never mismatched remix/cover/live)
+        // Tier 3: playable non-short candidate with matching artist, matching title recall, and sane duration
+        // (never return unrelated DJ remixes, mashups, or unverified random fallback tracks)
         for (const c of candidates) {
-          if (hasMismatchedVersionQualifier(effectiveTitle, c.title)) {
+          if (hasUnofficialMirrorNoise(effectiveTitle, cleanArtist, c.title, c.artistName, c.pageUrl)) {
             continue;
           }
+          if (track.durationSec > 20 && c.durationSec > 20 && Math.abs(track.durationSec - c.durationSec) > 60) {
+            continue;
+          }
+          const cTitleNorm = c.title.toLowerCase().replace(/[_./\\|]+/g, " ");
+          const cHay = `${cTitleNorm} ${(c.artistName || "").toLowerCase()}`;
+          const hasArtistHit = !artistFirst || artistFirst.length < 2 || cHay.includes(artistFirst);
+          const hitCount = coreTokens.filter((tok) => cTitleNorm.includes(tok)).length;
+          const hasTitleHit = coreTokens.length === 0 || hitCount >= Math.ceil(coreTokens.length * 0.6);
           if (
-            (c.durationSec <= 0 || (c.durationSec >= 30 && c.durationSec <= 660)) &&
-            (coreTokens.length === 0 || coreTokens.some((tok) => c.title.toLowerCase().includes(tok)))
+            hasArtistHit &&
+            hasTitleHit &&
+            (c.durationSec <= 0 || (c.durationSec >= 30 && c.durationSec <= 600))
           ) {
             pushCandidate(c);
           }
         }
-        const safeFallback = candidates.find(
-          (c) => !hasMismatchedVersionQualifier(effectiveTitle, c.title),
-        );
-        pushCandidate(safeFallback);
       } else {
         for (const c of candidates.slice(0, 3)) {
           pushCandidate(c);
@@ -822,7 +831,9 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
         // 2. Fall back to matched SoundCloud candidate if YouTube didn't resolve cleanly
         if (!verifiedMatch) {
           const matchedSc = rankedCandidates.find(
-            (cand) => cand.source === "soundcloud" && !hasMismatchedVersionQualifier(effectiveTitle, cand.title),
+            (cand) =>
+              cand.source === "soundcloud" &&
+              !hasUnofficialMirrorNoise(effectiveTitle, cleanArtist, cand.title, cand.artistName, cand.pageUrl),
           );
           if (matchedSc) {
             verifiedMatch = matchedSc;
@@ -831,7 +842,7 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
               const scMirrors = await searchSoundCloudDirect(query, 6);
               if (scMirrors && scMirrors.length > 0) {
                 const strictSc = scMirrors.find((sc) =>
-                  !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
+                  !hasUnofficialMirrorNoise(effectiveTitle, cleanArtist, sc.title, sc.artistName, sc.pageUrl) &&
                   isMatchingExternalFallback(
                     effectiveTitle,
                     cleanArtist,
@@ -845,10 +856,11 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
                   strictSc ||
                   scMirrors.find(
                     (sc) =>
-                      !hasMismatchedVersionQualifier(effectiveTitle, sc.title) &&
+                      !hasUnofficialMirrorNoise(effectiveTitle, cleanArtist, sc.title, sc.artistName, sc.pageUrl) &&
                       (sc.durationSec <= 0 ||
                         track.durationSec <= 20 ||
-                        Math.abs(track.durationSec - sc.durationSec) <= 45),
+                        Math.abs(track.durationSec - sc.durationSec) <= 30) &&
+                      (!artistFirst || `${sc.title} ${sc.artistName}`.toLowerCase().includes(artistFirst)),
                   );
               }
             } catch {}

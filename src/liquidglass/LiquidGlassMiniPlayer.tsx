@@ -35,15 +35,20 @@ function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
   const { activeLyricIndex } = usePlayerProgress();
   if (isCrossfading) {
     return (
-      <p className="sf-lg-automix-label-pulse truncate text-start text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 leading-tight">
+      <p className="sf-lg-automix-label-pulse max-w-full w-full truncate text-start text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 leading-tight">
         <bdi>{lang === "fa" ? "در حال میکس..." : "Soundify Mix mixing..."}</bdi>
       </p>
     );
   }
   const activeLine = activeLyricIndex >= 0 ? lyrics[activeLyricIndex]?.text?.trim() : null;
+  const displayText = activeLine || fallback;
+  const isRtlText = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(displayText);
   return (
-    <p className="truncate text-start text-[11.5px] font-medium text-slate-600 dark:text-white/65 leading-tight">
-      <bdi>{activeLine || fallback}</bdi>
+    <p
+      dir={isRtlText ? "rtl" : "ltr"}
+      className="max-w-full w-full truncate text-start text-[11.5px] font-medium text-slate-600 dark:text-white/65 leading-tight"
+    >
+      {displayText}
     </p>
   );
 }

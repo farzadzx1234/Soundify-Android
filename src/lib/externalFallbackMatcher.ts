@@ -137,8 +137,10 @@ const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
   { key: "live", re: /\blive\b|\bconcert\b|اجرای\s*زنده|کنسرت/i },
   {
     key: "remix",
-    re: /\b(?:remix|rmx|rework|bootleg|flip)\b|\b(?:dj|club|dance|house|techno|trap|drill|dubstep|electro|deep\s*house|extended)\s*(?:remix|mix|edit)\b|ریمیکس|رمیکس/i,
+    re: /\b(?:remix|rmx|rework|bootleg|flip|refix|blend|re-?edit|mega\s*-?\s*mix|non\s*-?\s*stop|mixtape)\b|\b(?:dj|deej|deejay|club|dance|house|techno|trap|drill|dubstep|electro|deep\s*house|party|persian|rap|pop|extended|vip)\s*(?:remix|mix|edit)\b|ریمیکس|رمیکس|میکس\s*(?:شاد|جدید|رپ|پاپ|کلاب|تلفیقی|دی\s*جی)|ادیت/i,
   },
+  { key: "dj", re: /\b(?:dj|deej|deejay)\b|دیجی|دی\s*جی/i },
+  { key: "podcast", re: /\b(?:podcast|episode|medley|session)\b|پادکست|اپیزود|مدلی/i },
   { key: "cover", re: /\b(?:cover|tribute)\b|کاور/i },
   { key: "mashup", re: /\bmash\s*-?\s*up\b|مشاپ|مش\s*آپ/i },
   { key: "vip", re: /\bvip\s*(?:mix|remix|edit)?\b/i },
@@ -159,7 +161,96 @@ function normalizeForVersionDetection(title: string | null | undefined): string 
     .replace(/[\u064B-\u065F\u0670]/g, "")
     .replace(/[\u064A\u0649]/g, "ی")
     .replace(/\u0643/g, "ک")
-    .replace(/[\u0622\u0623\u0625]/g, "ا");
+    .replace(/[\u0622\u0623\u0625]/g, "ا")
+    .replace(/[_./\\|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const UNOFFICIAL_UPLOADER_NOISE_RE =
+  /\b(?:dj|deej|deejay|remix|rmx|rework|bootleg|flip|refix|mash\s*-?\s*up|slowed|slow\s*(?:\+|&|and)?\s*reverb|reverb|sped\s*up|speed\s*up|nightcore|karaoke|instrumental|8d|lo-?fi|bass\s*boost(?:ed)?|mega\s*-?\s*mix|non\s*-?\s*stop|podcast|edit|mixtape|tik\s*tok)\b|دیجی|دی\s*جی|ریمیکس|رمیکس|مشاپ|مش\s*آپ|اسلو|ریورب|اسپید|کارائوکه|پادکست|ادیت/i;
+
+const GENERIC_PLATFORM_ARTIST_RE =
+  /^(?:spotify|spotify artist|apple|apple music|artist|youtube|soundcloud|deezer|various artists|music)$/;
+
+function extractUrlSlugText(pageUrl?: string | null): string {
+  if (!pageUrl) return "";
+  try {
+    const u = new URL(pageUrl);
+    const decoded = decodeURIComponent(u.pathname || "");
+    return decoded
+      .replace(/[-_./\\]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  } catch {
+    return (pageUrl || "")
+      .replace(/^https?:\/\/[^/]+/i, "")
+      .replace(/[-_./\\?#&=]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+}
+
+/**
+ * Detects unofficial DJ/deej/remix/mashup uploads hidden in title underscores, `.mp3` rips,
+ * uploader handles (e.g. `deej.farzad`), URL slugs (`ali_yasini_nesfe_shab_deej`), or
+ * third-party mashup leads (`Amin Safari Ft (behnam bani) & (KAGAN) - Kojaye in shahri`).
+ */
+export function hasUnofficialMirrorNoise(
+  targetTitle: string,
+  targetArtist: string,
+  candidateTitle: string,
+  candidateArtist?: string,
+  candidatePageUrl?: string,
+): boolean {
+  const normTargetAll = normalizeForVersionDetection(`${targetTitle || ""} ${targetArtist || ""}`);
+  const rawCandLower = (candidateTitle || "").toLowerCase();
+
+  // Raw audio filename rip (e.g. "Ali_yasini_Nesfe_Shab_deej.farzad.mp3")
+  if (/\.(?:mp3|wav|m4a|flac|ogg|aac)\b/i.test(rawCandLower) && !/\.(?:mp3|wav|m4a|flac|ogg|aac)\b/i.test(targetTitle || "")) {
+    return true;
+  }
+
+  // Check explicit version mismatches on normalized (underscore/dot-safe) title
+  if (hasMismatchedVersionQualifier(targetTitle, candidateTitle)) {
+    return true;
+  }
+
+  // Only check uploader/slug noise if the user isn't intentionally requesting that variant
+  const targetWantsNoise = UNOFFICIAL_UPLOADER_NOISE_RE.test(normTargetAll);
+  if (!targetWantsNoise) {
+    const normCandArtist = normalizeForVersionDetection(candidateArtist);
+    if (normCandArtist && UNOFFICIAL_UPLOADER_NOISE_RE.test(normCandArtist)) {
+      return true;
+    }
+    const slug = normalizeForVersionDetection(extractUrlSlugText(candidatePageUrl));
+    if (slug && UNOFFICIAL_UPLOADER_NOISE_RE.test(slug)) {
+      return true;
+    }
+  }
+
+  // Third-party lead mashup/collab guard: e.g. "Amin Safari Ft (behnam bani) & (KAGAN - Kojaye in shahri"
+  const normTargetArtist = foldDiacriticsAndTurkish(targetArtist || "");
+  if (normTargetArtist && !GENERIC_PLATFORM_ARTIST_RE.test(normTargetArtist)) {
+    const leadMatch = (candidateTitle || "")
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .match(/^\s*([^()[\]\-–—|]+?)\s+(?:feat\.?|ft\.?|featuring|vs\.?|x|×)\s+/i);
+    if (leadMatch?.[1]) {
+      const leadArtist = foldDiacriticsAndTurkish(leadMatch[1]);
+      if (leadArtist && leadArtist.length >= 3 && !FALLBACK_NOISE_TOKENS.has(leadArtist)) {
+        const targetArtistCompact = normTargetArtist.replace(/\s+/g, "");
+        const leadTokens = leadArtist.split(/\s+/).filter((t) => t.length >= 3 && !FALLBACK_NOISE_TOKENS.has(t));
+        const leadIsTarget =
+          targetArtistCompact.includes(leadArtist.replace(/\s+/g, "")) ||
+          leadTokens.some((tok) => normTargetArtist.includes(tok));
+        if (!leadIsTarget) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
 }
 
 export function extractTrackVersionTag(title: string | null | undefined): string {
@@ -207,6 +298,7 @@ export function isMatchingExternalFallback(
   candidateArtist?: string,
   targetDurationSec?: number,
   candidateDurationSec?: number,
+  candidatePageUrl?: string,
 ): boolean {
   if (
     typeof targetDurationSec === "number" &&
@@ -220,7 +312,7 @@ export function isMatchingExternalFallback(
     return false;
   }
 
-  if (hasMismatchedVersionQualifier(targetTitle, candidateTitle)) {
+  if (hasUnofficialMirrorNoise(targetTitle, targetArtist, candidateTitle, candidateArtist, candidatePageUrl)) {
     return false;
   }
 
@@ -344,10 +436,29 @@ export function isMatchingExternalFallback(
   }
 
   const artistTokenSet = new Set<string>();
-  for (const aStr of [normTargetArtist, ...splitTargetArtists, normCandidateArtist, ...candidateArtistVariants, sharedDashPrefix]) {
+  const targetArtistWordSet = new Set<string>();
+  for (const aStr of [normTargetArtist, ...splitTargetArtists, sharedDashPrefix]) {
     if (!aStr) continue;
     for (const tok of aStr.split(/\s+/)) {
-      if (tok.length > 1) artistTokenSet.add(tok);
+      if (tok.length > 1) {
+        artistTokenSet.add(tok);
+        targetArtistWordSet.add(tok);
+      }
+    }
+  }
+  // Only strip candidate channel/artist tokens that actually belong to the target artist (or channel suffixes
+  // like "VEVO"/"Official") so unrelated mashup/DJ uploader names (e.g. "Amin Safari Ft Behnam Bani") stay
+  // visible as mismatched extra title tokens instead of erasing themselves!
+  for (const aStr of [normCandidateArtist, ...candidateArtistVariants]) {
+    if (!aStr) continue;
+    for (const tok of aStr.split(/\s+/)) {
+      if (tok.length <= 1) continue;
+      if (
+        targetArtistWordSet.has(tok) ||
+        Array.from(targetArtistWordSet).some((tw) => tw.length >= 3 && tok.startsWith(tw))
+      ) {
+        artistTokenSet.add(tok);
+      }
     }
   }
 

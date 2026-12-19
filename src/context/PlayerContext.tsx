@@ -32,7 +32,7 @@ import {
 import { findActiveLyricIndex, parseLrc } from "@/lib/lrc";
 import { convertPlainLyricsToLines, extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
 import {
-  hasMismatchedVersionQualifier,
+  hasUnofficialMirrorNoise,
   isMatchingExternalFallback,
 } from "@/lib/externalFallbackMatcher";
 import {
@@ -252,11 +252,15 @@ function isRelaxedMirrorMatch(
   candidateArtist?: string,
   targetDurationSec?: number,
   candidateDurationSec?: number,
+  candidatePageUrl?: string,
 ): boolean {
-  if (hasMismatchedVersionQualifier(targetTitle, candidateTitle)) {
+  if (hasUnofficialMirrorNoise(targetTitle, targetArtist, candidateTitle, candidateArtist, candidatePageUrl)) {
     return false;
   }
-  if (!MIRROR_NOISE_RE.test(targetTitle || "") && MIRROR_NOISE_RE.test(candidateTitle || "")) {
+  if (
+    !MIRROR_NOISE_RE.test(`${targetTitle || ""} ${targetArtist || ""}`) &&
+    MIRROR_NOISE_RE.test((candidateTitle || "").replace(/[_./\\|]+/g, " "))
+  ) {
     return false;
   }
   if (isMatchingExternalFallback(targetTitle, targetArtist, candidateTitle, candidateArtist, targetDurationSec, candidateDurationSec)) {
@@ -360,7 +364,18 @@ function isRelaxedMirrorMatch(
     }
   }
 
-  const artistTokenSet = new Set([...artistWords, ...candArtistVariants]);
+  const targetArtistTokenSet = new Set([
+    ...artistWords,
+    ...allTargetArtists.flatMap((a) => a.split(/\s+/).filter((w) => w.length >= 2)),
+  ]);
+  // Only strip candidate artist tokens that actually belong to the requested artist so
+  // third-party mashup/remix uploader names (e.g. "Amin Safari Ft Behnam Bani") cannot erase themselves.
+  const matchedCandArtistTokens = candArtistVariants.filter(
+    (tok) =>
+      targetArtistTokenSet.has(tok) ||
+      Array.from(targetArtistTokenSet).some((tw) => tw.length >= 3 && tok.startsWith(tw)),
+  );
+  const artistTokenSet = new Set([...targetArtistTokenSet, ...matchedCandArtistTokens]);
   const stripDecoratorsForMirror = (s: string) =>
     s
       .replace(/[\u200B-\u200D\uFEFF]/g, "")
@@ -434,20 +449,20 @@ function isRelaxedMirrorMatch(
 }
 
 const MIRROR_NOISE_RE =
-  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slow(?:ed)?\s*(?:[\+&/,_-]\s*reverb|down|version)?|reverb|0\.\d+x|1\.\d+x|chopped|screwed|bass\s*boost(?:ed)?|8d|sped\s*up|speed\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer|demo|freestyle|snippet|preview|ringtone|tik\s*tok\s*(?:version|edit|remix|sound)|remix|rmx|mash\s*-?\s*up|bootleg|rework|cover|vip|lo-?fi|unplugged|live|concert)\b|\(\s*slow\s*\)|\[\s*slow\s*\]|کارائوکه|کاور|تور|پشت\s*صحنه|ریمیکس|رمیکس|مشاپ|اجرای\s*زنده|اسلو|ریورب|اسپید|دمو|تیزر/i;
+  /\b(?:karaoke|reaction|1\s*hour|10\s*hours|slow(?:ed)?\s*(?:[\+&/,_-]\s*reverb|down|version)?|reverb|0\.\d+x|1\.\d+x|chopped|screwed|bass\s*boost(?:ed)?|8d|sped\s*up|speed\s*up|nightcore|instrumental|tutorial|lyrics?\s*prank|teaser|trailer|demo|freestyle|snippet|preview|ringtone|tik\s*tok\s*(?:version|edit|remix|sound)|remix|rmx|mash\s*-?\s*up|bootleg|rework|refix|blend|re-?edit|mega\s*-?\s*mix|non\s*-?\s*stop|mixtape|podcast|episode|medley|cover|vip|lo-?fi|unplugged|live|concert|dj|deej|deejay)\b|\(\s*slow\s*\)|\[\s*slow\s*\]|کارائوکه|کاور|تور|پشت\s*صحنه|ریمیکس|رمیکس|مشاپ|اجرای\s*زنده|اسلو|ریورب|اسپید|دمو|تیزر|دیجی|دی\s*جی|پادکست|اپیزود|مدلی|ادیت/i;
 
 function scoreMirrorCandidate(
   targetTitle: string,
   targetArtist: string,
   targetDurationSec: number | undefined,
-  cand: { title: string; artistName?: string; durationSec?: number },
+  cand: { title: string; artistName?: string; durationSec?: number; pageUrl?: string },
   source: "youtube" | "soundcloud" | "direct",
   hasPersianScript: boolean,
 ): number {
   if (!cand?.title) return -1;
-  const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
-  if (hasMismatchedVersionQualifier(targetTitle, cand.title)) return -1;
-  if (!allowNoise && MIRROR_NOISE_RE.test(cand.title)) return -1;
+  const allowNoise = MIRROR_NOISE_RE.test(`${targetTitle || ""} ${targetArtist || ""}`);
+  if (hasUnofficialMirrorNoise(targetTitle, targetArtist, cand.title, cand.artistName, cand.pageUrl)) return -1;
+  if (!allowNoise && MIRROR_NOISE_RE.test(cand.title.replace(/[_./\\|]+/g, " "))) return -1;
 
   let score = -1;
   if (
@@ -469,6 +484,7 @@ function scoreMirrorCandidate(
       cand.artistName,
       targetDurationSec,
       cand.durationSec,
+      cand.pageUrl,
     )
   ) {
     score = 88;
@@ -501,36 +517,47 @@ function scoreMirrorCandidate(
   const targetIsGeneric =
     !cleanTargetLead ||
     /^(?:spotify|spotify artist|artist|youtube|soundcloud|apple music|deezer|music)$/.test(cleanTargetLead);
+  let directLeadMatch = false;
   if (!targetIsGeneric) {
     const cleanCandLead = normLead(extractPrimaryArtist(candArtist) || candArtist);
     const { artist: extractedCandArtist } = extractCleanTitleAndArtist(cand.title, candArtist);
     const cleanExtractedCandLead = normLead(extractPrimaryArtist(extractedCandArtist) || extractedCandArtist);
     const normCandTitle = normLead(cand.title);
     const normTargetAll = normLead(targetArtist);
-    const directLeadMatch =
-      (cleanCandLead && (cleanCandLead === cleanTargetLead || cleanCandLead.includes(cleanTargetLead))) ||
-      (cleanExtractedCandLead &&
-        (cleanExtractedCandLead === cleanTargetLead || cleanExtractedCandLead.includes(cleanTargetLead)));
-    if (directLeadMatch) {
-      score += 25;
+    const channelOwnsArtist = Boolean(
+      cleanCandLead && (cleanCandLead === cleanTargetLead || cleanCandLead.includes(cleanTargetLead)),
+    );
+    directLeadMatch =
+      channelOwnsArtist ||
+      Boolean(
+        cleanExtractedCandLead &&
+          (cleanExtractedCandLead === cleanTargetLead || cleanExtractedCandLead.includes(cleanTargetLead)),
+      );
+    if (channelOwnsArtist) {
+      score += 30;
+    } else if (directLeadMatch) {
+      // On SoundCloud, random reuploaders stuff the artist into the title; trust uploader-owned tracks more
+      score += source === "soundcloud" ? -5 : 18;
     } else if (normCandTitle.includes(cleanTargetLead)) {
-      score += 15;
+      score += source === "soundcloud" ? -15 : 8;
     } else if (
       cleanCandLead &&
       !normTargetAll.includes(cleanCandLead) &&
       !cleanTargetLead.includes(cleanCandLead) &&
       !normLead(candMeta).includes(cleanTargetLead)
     ) {
-      score -= 20;
+      score -= 35;
     }
   }
   if (source === "youtube") {
-    score += 20;
+    score += 22;
     if (/-\s*topic$/i.test(candArtist) || /\bofficial\s*audio\b/i.test(cand.title)) {
       score += 35;
     } else if (/\b(?:vevo|official)\b/i.test(candMeta)) {
       score += 15;
     }
+  } else if (source === "soundcloud" && !targetIsGeneric && !directLeadMatch) {
+    score -= 20;
   } else if (source === "direct" && hasPersianScript) {
     score += 15;
   }
@@ -598,9 +625,9 @@ function hasCrossScriptSkeletonMatch(expected: string, candidateHaystack: string
 }
 
 function pickCrossScriptMirrorCandidates<
-  T extends { title: string; artistName?: string; durationSec?: number },
+  T extends { title: string; artistName?: string; durationSec?: number; pageUrl?: string },
 >(candidates: T[], targetTitle: string, targetDurationSec?: number, targetArtist?: string): T[] {
-  const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
+  const allowNoise = MIRROR_NOISE_RE.test(`${targetTitle || ""} ${targetArtist || ""}`);
   const cleanTargetA = (targetArtist || "").trim();
   const hasRealArtist =
     cleanTargetA.length >= 2 &&
@@ -609,8 +636,8 @@ function pickCrossScriptMirrorCandidates<
   return candidates
     .filter((cand) => {
       if (!cand?.title) return false;
-      if (hasMismatchedVersionQualifier(targetTitle, cand.title)) return false;
-      if (!allowNoise && MIRROR_NOISE_RE.test(cand.title)) return false;
+      if (hasUnofficialMirrorNoise(targetTitle, cleanTargetA, cand.title, cand.artistName, cand.pageUrl)) return false;
+      if (!allowNoise && MIRROR_NOISE_RE.test(cand.title.replace(/[_./\\|]+/g, " "))) return false;
       if (typeof cand.durationSec === "number" && cand.durationSec > 0) {
         if (cand.durationSec < 45 || cand.durationSec > 600) return false;
         if (
@@ -633,14 +660,14 @@ function pickCrossScriptMirrorCandidates<
 }
 
 function pickSafeCutsceneOrRelaxedFallback<
-  T extends { title: string; artistName?: string; durationSec?: number },
+  T extends { title: string; artistName?: string; durationSec?: number; pageUrl?: string },
 >(
   candidates: T[],
   targetTitle: string,
   cleanArtist: string,
   targetDurationSec?: number,
 ): T[] {
-  const allowNoise = MIRROR_NOISE_RE.test(targetTitle || "");
+  const allowNoise = MIRROR_NOISE_RE.test(`${targetTitle || ""} ${cleanArtist || ""}`);
   const cleanTargetA = (cleanArtist || "").trim();
   const hasRealArtist =
     cleanTargetA.length >= 2 &&
@@ -669,8 +696,8 @@ function pickSafeCutsceneOrRelaxedFallback<
   return candidates
     .filter((cand) => {
       if (!cand?.title) return false;
-      if (hasMismatchedVersionQualifier(targetTitle, cand.title)) return false;
-      if (!allowNoise && MIRROR_NOISE_RE.test(cand.title)) return false;
+      if (hasUnofficialMirrorNoise(targetTitle, cleanArtist, cand.title, cand.artistName, cand.pageUrl)) return false;
+      if (!allowNoise && MIRROR_NOISE_RE.test(cand.title.replace(/[_./\\|]+/g, " "))) return false;
       const candDur = typeof cand.durationSec === "number" ? cand.durationSec : 0;
       if (candDur > 0 && (candDur < 35 || candDur > 600)) return false;
       if (typeof targetDurationSec === "number" && targetDurationSec > 20 && candDur > 20) {
@@ -1165,20 +1192,26 @@ async function resolveDirectMirrorOnDevice(
           if (!bestFastCandidate || match.score > bestFastCandidate.score) {
             bestFastCandidate = match;
           }
-          // Immediate 0ms finish for any high-confidence verified match (YouTube/SoundCloud/JioSaavn)
-          if (match.score >= 130) {
+          // Immediate 0ms finish only for high-confidence official/exact-artist matches so unofficial
+          // SoundCloud reuploads never preempt YouTube - Topic / Official Audio / studio masters.
+          const isInstantOfficialWin =
+            match.score >= 165 ||
+            (match.source === "youtube" && match.score >= 140) ||
+            (match.source === "direct" && match.score >= 145);
+          if (isInstantOfficialWin) {
             finish(bestFastCandidate);
             return;
           }
           if (bestFastCandidate.score >= 120) {
             if (graceTimer) clearTimeout(graceTimer);
+            const waitMs = bestFastCandidate.source === "soundcloud" ? 480 : 180;
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
-            }, 180);
+            }, waitMs);
           } else if (!graceTimer && fastRemaining > 1) {
             graceTimer = setTimeout(() => {
               finish(bestFastCandidate || bestMonoBackup);
-            }, 450);
+            }, 600);
           }
         }
         fastRemaining -= 1;

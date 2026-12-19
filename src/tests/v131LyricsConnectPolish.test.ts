@@ -40,6 +40,10 @@ describe("v1.3.1 header alignment, 8-source lyrics cascade, and Soundify Connect
     expect(lyricsSrc).toContain("handleAutoFetch(true)");
     expect(lyricsSrc).toContain('data-testid="lyric-instrumental-break"');
     expect(lyricsSrc).toContain("sf-lyric-break-dot");
+    // Top-Layer <dialog> prevents clipping inside transformed .sf-lg-panel-stage
+    expect(lyricsSrc).toContain('data-testid="lyrics-sources-dialog"');
+    expect(lyricsSrc).toContain("createPortal(");
+    expect(lyricsSrc).toContain("dlg.showModal()");
   });
 
   it("upgrades Soundify Connect sheet and global sheet/backdrop transitions", () => {

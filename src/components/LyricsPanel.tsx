@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/GlassControls";
+import { createPortal } from "react-dom";
 import {
   ArrowsDownUpIcon,
   ArrowsInSimpleIcon,
@@ -119,6 +120,60 @@ export interface LyricsPanelProps {
   showControls?: boolean;
   trackPage?: boolean;
   className?: string;
+}
+
+function LyricsSourcesDialog({
+  open,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const dlgRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    const dlg = dlgRef.current;
+    if (!dlg) return;
+    if (open) {
+      if (!dlg.open) {
+        try {
+          dlg.showModal();
+        } catch {
+          dlg.setAttribute("open", "");
+        }
+      }
+    } else if (dlg.open) {
+      try {
+        dlg.close();
+      } catch {
+        dlg.removeAttribute("open");
+      }
+    }
+  }, [open]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <dialog
+      ref={dlgRef}
+      role="dialog"
+      aria-modal="true"
+      data-testid="lyrics-sources-dialog"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === dlgRef.current) onClose();
+      }}
+      className="dark sf-device-picker-dialog fixed inset-0 z-[140] m-0 bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
+    >
+      {children}
+    </dialog>,
+    document.body,
+  );
 }
 
 export function LyricsPanel({
@@ -1354,151 +1409,171 @@ export function LyricsPanel({
         </>
       )}
 
-      {/* Multi-Source Lyrics Switcher Modal */}
-      {showSourcesModal && (
+      {/* Multi-Source Lyrics Switcher Bottom Sheet (native Top-Layer <dialog>, escapes transformed ancestors) */}
+      <LyricsSourcesDialog open={showSourcesModal} onClose={() => setShowSourcesModal(false)}>
         <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-in fade-in duration-200"
+          className="sf-sheet-up relative w-full max-w-xl max-h-[82dvh] flex flex-col rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/95 border-t sm:border border-white/[0.12] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.8] text-white overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
         >
-          <div className="relative w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl bg-[#0b0e12]/92 backdrop-blur-2xl border border-white/18 p-5 sm:p-6 shadow-2xl text-white overflow-hidden">
-            <div className="flex items-center justify-between pb-3.5 border-b border-white/10 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="h-8 w-8 rounded-xl bg-white/15 text-white flex items-center justify-center border border-white/20">
-                  <ListDashesIcon size={18} weight="bold" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold">{t("lyricsSources")}</h3>
-                  <p className="text-xs opacity-60">{t("lyricsSourcesDesc")}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSourcesModal(false)}
-                aria-label={t("close")}
-                className="h-10 w-10 min-h-[40px] min-w-[40px] rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors cursor-pointer"
-              >
-                <XIcon size={18} aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* Interactive Multi-Source Query Form inside Sources Modal */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setSourcesSearchNonce((n) => n + 1);
-              }}
-              className="mt-3 grid grid-cols-1 sm:grid-cols-5 gap-2 shrink-0"
+          {/* Sheet Grabber */}
+          <div className="flex justify-center pb-2 sm:hidden shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowSourcesModal(false)}
+              aria-label={t("close")}
+              className="h-4 w-12 flex items-center justify-center cursor-pointer"
             >
+              <span className="h-[4.5px] w-10 rounded-full bg-white/28" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08] shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-9 w-9 shrink-0 rounded-2xl bg-white/[0.1] text-white flex items-center justify-center border border-white/[0.14]">
+                <ListDashesIcon size={18} weight="bold" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[15.5px] font-extrabold tracking-tight truncate">{t("lyricsSources")}</h3>
+                <p className="text-[11px] text-white/55 truncate">{t("lyricsSourcesDesc")}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSourcesModal(false)}
+              aria-label={t("close")}
+              className="h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] flex items-center justify-center text-white/85 active:scale-95 transition-all cursor-pointer"
+            >
+              <XIcon size={17} weight="bold" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Sleek Single-Row Interactive Multi-Source Query Form */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSourcesSearchNonce((n) => n + 1);
+            }}
+            className="mt-3.5 flex items-center gap-2 shrink-0"
+          >
+            <div className="flex-1 min-w-0 grid grid-cols-2 gap-2">
               <input
                 type="text"
+                dir="auto"
                 value={queryTitle}
                 onChange={(e) => setQueryTitle(e.target.value)}
                 placeholder={t("customLyricsTitlePlaceholder")}
-                className="sm:col-span-2 rounded-xl bg-white/10 px-3 py-2 text-xs text-white placeholder:text-white/45 outline-none focus:bg-white/15"
+                className="w-full min-w-0 h-10 rounded-xl bg-white/[0.08] border border-white/[0.08] px-3 text-xs text-white placeholder:text-white/40 outline-none focus:border-white/25 focus:bg-white/[0.12] transition-colors"
               />
               <input
                 type="text"
+                dir="auto"
                 value={queryArtist}
                 onChange={(e) => setQueryArtist(e.target.value)}
                 placeholder={t("customLyricsArtistPlaceholder")}
-                className="sm:col-span-2 rounded-xl bg-white/10 px-3 py-2 text-xs text-white placeholder:text-white/45 outline-none focus:bg-white/15"
+                className="w-full min-w-0 h-10 rounded-xl bg-white/[0.08] border border-white/[0.08] px-3 text-xs text-white placeholder:text-white/40 outline-none focus:border-white/25 focus:bg-white/[0.12] transition-colors"
               />
-              <button
-                type="submit"
-                disabled={sourcesLoading}
-                className="rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-950 hover:bg-white/90 active:scale-95 transition cursor-pointer disabled:opacity-50"
-              >
-                {sourcesLoading ? "..." : t("navSearch")}
-              </button>
-            </form>
-
-            <div className="flex-1 overflow-y-auto py-4 space-y-3 [scrollbar-width:thin]">
+            </div>
+            <button
+              type="submit"
+              disabled={sourcesLoading}
+              aria-label={t("navSearch")}
+              className="h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 rounded-full bg-white text-slate-950 flex items-center justify-center hover:bg-white/90 active:scale-95 transition-all cursor-pointer disabled:opacity-60 shadow-sm"
+            >
               {sourcesLoading ? (
-                <div className="py-14 flex flex-col items-center justify-center gap-3 text-sm opacity-70">
-                  <div className="h-8 w-8 rounded-full border-2 border-white/80 border-t-transparent animate-spin" />
-                  <p>{t("searchingSources")}</p>
-                </div>
-              ) : availableSources.length === 0 ? (
-                <div className="py-12 text-center text-sm opacity-70 space-y-2">
-                  <p>{t("noOtherSourcesFound")}</p>
-                  <p className="text-xs opacity-50">{t("tryManualSearchHint")}</p>
-                </div>
+                <span className="h-4 w-4 rounded-full border-2 border-slate-950/75 border-t-transparent animate-spin" aria-hidden="true" />
               ) : (
-                availableSources.map((cand, idx) => {
-                  const isCurrent = cand.source === lyricsSource;
-                  const isBusy = applyingSource === cand.source;
+                <MagnifyingGlassIcon size={17} weight="bold" aria-hidden="true" />
+              )}
+            </button>
+          </form>
 
-                  return (
-                    <div
-                      key={idx}
-                      className={`rounded-2xl p-4 border transition-all ${
-                        isCurrent
-                          ? "bg-white/[0.12] border-white/30 shadow-sm"
-                          : "bg-white/[0.04] hover:bg-white/[0.08] border-white/10"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-sm">{cand.name}</span>
-                          <span
-                            className={`text-[10.5px] px-2.5 py-0.5 rounded-full font-medium ${
-                              cand.isSynced
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                                : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                            }`}
-                          >
-                            {cand.isSynced ? t("syncedSource") : t("plainSource")}
-                          </span>
-                          <span className="text-xs opacity-60">
-                            ({cand.lineCount} {t("linesCount")})
-                          </span>
-                        </div>
+          <div className="flex-1 overflow-y-auto py-4 space-y-2.5 [scrollbar-width:thin]">
+            {sourcesLoading ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                <div className="h-8 w-8 rounded-full border-2 border-emerald-400/90 border-t-transparent animate-spin" />
+                <p className="text-xs font-medium text-white/70 max-w-xs leading-relaxed">
+                  {t("searchingSources")}
+                </p>
+              </div>
+            ) : availableSources.length === 0 ? (
+              <div className="py-12 text-center text-sm text-white/65 space-y-1.5">
+                <p className="font-semibold">{t("noOtherSourcesFound")}</p>
+                <p className="text-xs text-white/45">{t("tryManualSearchHint")}</p>
+              </div>
+            ) : (
+              availableSources.map((cand, idx) => {
+                const isCurrent = cand.source === lyricsSource;
+                const isBusy = applyingSource === cand.source;
 
-                        <button
-                          type="button"
-                          disabled={isCurrent || isBusy}
-                          onClick={async () => {
-                            setApplyingSource(cand.source);
-                            const ok = await applyLyricsSource(cand.source, cand.lrcContent);
-                            setApplyingSource(null);
-                            if (ok) {
-                              setShowSourcesModal(false);
-                            }
-                          }}
-                          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
-                            isCurrent
-                              ? "bg-white/10 text-white/50 cursor-default"
-                              : "bg-white text-slate-950 hover:bg-white/90 active:scale-95 shadow cursor-pointer"
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-2xl p-3.5 border transition-all ${
+                      isCurrent
+                        ? "bg-white/[0.11] border-white/25 shadow-sm"
+                        : "bg-white/[0.045] hover:bg-white/[0.08] border-white/[0.08]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                        <span className="font-bold text-[13.5px] text-white">{cand.name}</span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                            cand.isSynced
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                              : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
                           }`}
                         >
-                          {isBusy ? t("applyingSource") : isCurrent ? t("activeSource") : t("applyThisSource")}
-                        </button>
+                          {cand.isSynced ? t("syncedSource") : t("plainSource")}
+                        </span>
+                        <span className="text-[11px] text-white/50 tabular-nums">
+                          {cand.lineCount} {t("linesCount")}
+                        </span>
                       </div>
 
-                      {cand.providerTrackName && (
-                        <p dir="auto" className="text-xs opacity-50 mb-2 truncate">
-                          {t("sourceTrackLabel")}: {cand.providerTrackName} {cand.providerArtistName ? `• ${cand.providerArtistName}` : ""}
-                        </p>
-                      )}
-
-                      {/* Snippet preview */}
-                      <div dir="auto" className="text-xs opacity-75 font-sans leading-relaxed line-clamp-2 bg-black/25 p-2.5 rounded-xl border border-white/5">
-                        {cand.lrcContent
-                          .replace(/\[\d{2}:\d{2}\.\d{2,3}\]/g, "")
-                          .split("\n")
-                          .filter((l) => l.trim().length > 0)
-                          .slice(0, 3)
-                          .join(" • ")}
-                      </div>
+                      <button
+                        type="button"
+                        disabled={isCurrent || isBusy}
+                        onClick={async () => {
+                          setApplyingSource(cand.source);
+                          const ok = await applyLyricsSource(cand.source, cand.lrcContent);
+                          setApplyingSource(null);
+                          if (ok) {
+                            setShowSourcesModal(false);
+                          }
+                        }}
+                        className={`shrink-0 px-3 py-1.5 rounded-full text-[11.5px] font-bold transition-all ${
+                          isCurrent
+                            ? "bg-white/10 text-white/50 cursor-default"
+                            : "bg-white text-slate-950 hover:bg-white/90 active:scale-95 shadow cursor-pointer"
+                        }`}
+                      >
+                        {isBusy ? t("applyingSource") : isCurrent ? t("activeSource") : t("applyThisSource")}
+                      </button>
                     </div>
-                  );
-                })
-              )}
-            </div>
+
+                    {cand.providerTrackName && (
+                      <p dir="auto" className="text-[11px] text-white/50 mb-1.5 truncate text-start">
+                        {cand.providerTrackName} {cand.providerArtistName ? `• ${cand.providerArtistName}` : ""}
+                      </p>
+                    )}
+
+                    <div dir="auto" className="text-[11.5px] text-white/75 font-sans leading-relaxed line-clamp-2 bg-black/28 px-3 py-2 rounded-xl border border-white/[0.06] text-start">
+                      {cand.lrcContent
+                        .replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, "")
+                        .replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, "")
+                        .split("\n")
+                        .filter((l) => l.trim().length > 0)
+                        .slice(0, 3)
+                        .join(" • ")}
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
-      )}
+      </LyricsSourcesDialog>
       {!isModal && currentTrack && lyrics.length > 0 && (
         <LyricShareStudioModal
           open={showShareStudio}

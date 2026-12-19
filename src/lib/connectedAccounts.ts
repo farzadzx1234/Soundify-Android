@@ -63,6 +63,7 @@ interface NativeConnectedAccountsPlugin {
   }>;
   fetchConnectedPlaylists?: (options?: {
     platform?: ConnectedPlatformId | "all";
+    force?: boolean;
   }) => Promise<{
     ok?: boolean;
     playlists?: ConnectedPlatformPlaylist[];
@@ -425,7 +426,7 @@ export async function fetchConnectedPlaylistsNative(
   }
 
   const run = (async () => {
-    const res = await plugin.fetchConnectedPlaylists!({ platform });
+    const res = await plugin.fetchConnectedPlaylists!({ platform, force: Boolean(options?.force) });
     const accounts = normalizeAccountsMap(res?.accounts);
     writeCachedAccounts(accounts);
     const rawIncoming = Array.isArray(res?.playlists) ? res.playlists : [];

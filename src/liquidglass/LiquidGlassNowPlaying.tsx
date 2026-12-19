@@ -130,6 +130,12 @@ const GENERIC_PROVIDER_ALBUMS = new Set([
 const PORTAL_ARCHIVE_ALBUM_REGEX =
   /(?:موزیک[\s\u200c_-]*فا|musics?[\s_-]*fa|گلسار[\s\u200c_-]*موزیک|نکس[\s\u200c_-]*وان|رز[\s\u200c_-]*موزیک|تابا[\s\u200c_-]*موزیک|آپ[\s\u200c_-]*موزیک|پاپ[\s\u200c_-]*موزیک|golsarmusic|nex1music|rozmusic|tabamusic|upmusics|popmusic|ahangha|آرشیو\s*(?:موزیک|موسیقی))/i;
 
+const RTL_SCRIPT_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+function detectTextDir(text: string | undefined | null): "rtl" | "ltr" {
+  return text && RTL_SCRIPT_REGEX.test(text) ? "rtl" : "ltr";
+}
+
 function isGenuineAlbumLabel(albumText: string | undefined | null): boolean {
   const clean = (albumText || "").trim().toLowerCase();
   if (!clean) return false;
@@ -1998,9 +2004,12 @@ export function LiquidGlassNowPlaying() {
                 {/* Hero Title + Artist + Like + Dots + Live Lyric Preview Row */}
                 <div className="shrink-0 px-6 pb-2 -mt-8 relative z-20 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <h2 dir="auto" className="truncate text-[21px] min-[380px]:text-[23px] font-black tracking-tight text-white leading-tight">
+                    <div className="min-w-0 flex-1 flex flex-col items-start">
+                      <div className="flex items-center justify-start gap-1.5 min-w-0 max-w-full">
+                        <h2
+                          dir={detectTextDir(title)}
+                          className="min-w-0 max-w-full truncate text-[21px] min-[380px]:text-[23px] font-black tracking-tight text-white leading-tight"
+                        >
                           {title}
                         </h2>
                         {isExplicit && <ExplicitBadge size="md" tone="light" />}
@@ -2011,9 +2020,11 @@ export function LiquidGlassNowPlaying() {
                           void triggerHapticFeedback("selection");
                           openNewUiArtistProfile(artist, currentTrack);
                         }}
-                        className="truncate max-w-full text-start text-[14px] font-medium text-white/75 hover:text-white mt-0.5 cursor-pointer block"
+                        className="max-w-full flex items-center justify-start text-[14px] font-medium text-white/75 hover:text-white mt-0.5 cursor-pointer"
                       >
-                        <bdi dir="auto">{artist}</bdi>
+                        <span dir={detectTextDir(artist)} className="min-w-0 max-w-full truncate">
+                          {artist}
+                        </span>
                       </button>
                     </div>
 
@@ -2105,12 +2116,22 @@ export function LiquidGlassNowPlaying() {
                         className="h-full w-full object-cover"
                       />
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1 min-w-0">
-                        <p dir="auto" className="truncate text-[13.5px] font-bold text-white">{title}</p>
+                    <div className="min-w-0 flex-1 flex flex-col items-start">
+                      <div className="flex items-center justify-start gap-1 min-w-0 max-w-full">
+                        <p
+                          dir={detectTextDir(title)}
+                          className="min-w-0 max-w-full truncate text-[13.5px] font-bold text-white"
+                        >
+                          {title}
+                        </p>
                         {isExplicit && <ExplicitBadge size="sm" tone="light" />}
                       </div>
-                      <p dir="auto" className="truncate text-[11.5px] text-white/65">{artist}</p>
+                      <p
+                        dir={detectTextDir(artist)}
+                        className="min-w-0 max-w-full truncate text-[11.5px] text-white/65"
+                      >
+                        {artist}
+                      </p>
                     </div>
                   </button>
 
@@ -2280,7 +2301,7 @@ export function LiquidGlassNowPlaying() {
                           {queue.length} {t("tracksCount")}
                         </span>
                       </div>
-                      <p dir="auto" className="text-xs font-medium text-white/60 pb-2 truncate shrink-0">
+                      <p className="text-start text-xs font-medium text-white/60 pb-2 truncate shrink-0">
                         {isRadioActive
                           ? lang === "fa"
                             ? `رادیوی «${title}» فعال است (${queue.length} آهنگ در صف)`

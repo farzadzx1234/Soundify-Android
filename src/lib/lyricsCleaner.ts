@@ -292,6 +292,7 @@ interface LyricsDirectNativePlugin {
     artist: string;
     durationSec?: number;
     videoId?: string;
+    forceRefresh?: boolean;
   }) => Promise<{
     ok?: boolean;
     found?: boolean;
@@ -385,6 +386,7 @@ export async function fetchMultiSourceLyricsDirectly(
   artist?: string,
   durationSec?: number,
   videoId?: string,
+  forceRefresh?: boolean,
 ): Promise<DirectLyricsResult> {
   const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(title, artist);
   if (!cleanTitle || cleanTitle.length < 2) {
@@ -399,6 +401,7 @@ export async function fetchMultiSourceLyricsDirectly(
         artist: cleanArtist || "",
         durationSec: typeof durationSec === "number" && durationSec > 0 ? Math.round(durationSec) : 0,
         videoId: videoId || "",
+        forceRefresh: Boolean(forceRefresh),
       });
       if (res?.ok && res?.found) {
         if (res.lrcContent && res.lrcContent.trim().length > 0) {

@@ -154,7 +154,7 @@ export function LyricsPanel({
     seek,
     refreshLyrics,
   } = usePlayer();
-  const { activeLyricIndex } = usePlayerProgress();
+  const { activeLyricIndex, currentTime } = usePlayerProgress();
 
   const activeLineRef = useRef<HTMLElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1095,7 +1095,7 @@ export function LyricsPanel({
             <Button
               variant="glass"
               disabled={lyricsLoading}
-              onClick={() => void handleAutoFetch(false)}
+              onClick={() => void handleAutoFetch(true)}
               icon={<MagicWandIcon size={16} aria-hidden="true" />}
               className="text-xs"
             >
@@ -1175,9 +1175,37 @@ export function LyricsPanel({
                   ? "text-base sm:text-lg md:text-xl py-1.5 sm:py-2"
                   : "text-lg sm:text-xl lg:text-2xl py-1.5 sm:py-2";
 
+            const currentMs = currentTime * 1000;
+            const prevLine = index > 0 ? lyrics[index - 1] : null;
+            const showIntroBreak = index === 0 && line.text.trim().length > 0 && line.timeMs >= 5000;
+            const showGapBreak =
+              Boolean(prevLine && prevLine.text.trim() && line.text.trim()) &&
+              line.timeMs - (prevLine?.timeMs ?? 0) >= 8500;
+            const isBreakActive = showIntroBreak
+              ? activeLyricIndex < 0 && currentMs < line.timeMs
+              : showGapBreak && prevLine
+                ? activeLyricIndex === index - 1 && currentMs >= prevLine.timeMs + 4200 && currentMs < line.timeMs
+                : false;
+
+            const breakIndicator = (showIntroBreak || showGapBreak) ? (
+              <div
+                data-testid="lyric-instrumental-break"
+                data-active={isBreakActive ? "true" : "false"}
+                aria-hidden="true"
+                className={`py-2 flex items-center justify-center gap-2 select-none transition-[transform,opacity] duration-300 ${
+                  isBreakActive ? "opacity-100 scale-110" : "opacity-28 scale-95"
+                }`}
+              >
+                <span className={`sf-lyric-break-dot h-2 w-2 rounded-full bg-white ${isBreakActive ? "is-live" : ""}`} style={{ animationDelay: "0ms" }} />
+                <span className={`sf-lyric-break-dot h-2 w-2 rounded-full bg-white ${isBreakActive ? "is-live" : ""}`} style={{ animationDelay: "180ms" }} />
+                <span className={`sf-lyric-break-dot h-2 w-2 rounded-full bg-white ${isBreakActive ? "is-live" : ""}`} style={{ animationDelay: "360ms" }} />
+              </div>
+            ) : null;
+
             return (
+              <React.Fragment key={`${line.timeMs}-${index}`}>
+              {breakIndicator}
               <button
-                key={`${line.timeMs}-${index}`}
                 ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
                 data-active={isActive ? "true" : undefined}
                 type="button"
@@ -1289,6 +1317,7 @@ export function LyricsPanel({
                   </span>
                 )}
               </button>
+              </React.Fragment>
             );
           })}
         </div>

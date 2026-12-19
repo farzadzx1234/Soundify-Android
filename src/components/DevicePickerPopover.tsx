@@ -15,6 +15,7 @@ import {
   SkipBackIcon,
   SkipForwardIcon,
   SpeakerHighIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { useDeviceSync } from "@/context/DeviceSyncContext";
 import { useI18n } from "@/context/I18nContext";
@@ -23,6 +24,12 @@ import { getDeviceTypeLabel, localizeDeviceName } from "@/lib/deviceFormatter";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import type { Track } from "@/lib/types";
+
+const RTL_SCRIPT_REGEX = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+function detectTextDir(text: string | undefined | null): "rtl" | "ltr" {
+  return text && RTL_SCRIPT_REGEX.test(text) ? "rtl" : "ltr";
+}
 
 function ActiveOutputCover({
   track,
@@ -37,19 +44,19 @@ function ActiveOutputCover({
   const currentCoverKey = track ? `${track.id}-${track.coverUrl || "no-cover"}` : null;
   const isFailed = currentCoverKey !== null && failedCoverKey === currentCoverKey;
 
-  if (!track || !track.coverUrl || isFailed) {
+  if (!track || isFailed) {
     return (
       <span
         aria-hidden="true"
-        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/25 via-white/[0.08] to-purple-500/15 text-indigo-300 border border-white/15 backdrop-blur-md shadow-[inset_0_1px_1px_rgba(255,255,255,0.2)] ring-1 ring-white/10"
+        className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500/25 via-white/[0.08] to-sky-500/18 text-emerald-300 ring-1 ring-white/15 shadow-lg"
       >
-        <BroadcastIcon size={22} weight="fill" className="text-white/85" />
+        <BroadcastIcon size={24} weight="fill" className="text-white/90" />
       </span>
     );
   }
 
   return (
-    <div className="relative h-12 w-12 rounded-xl overflow-hidden ring-1 ring-white/20 shrink-0 shadow-md bg-white/[0.05]">
+    <div className="relative h-13 w-13 rounded-2xl overflow-hidden ring-1 ring-white/20 shrink-0 shadow-[0_8px_24px_rgba(0,0,0,0.45)] bg-white/[0.06]">
       <OptimizedTrackImage
         src={track.coverUrl}
         trackId={track.id}
@@ -65,12 +72,12 @@ function ActiveOutputCover({
       {isPlaying && (
         <span
           aria-hidden="true"
-          className="absolute inset-0 bg-black/45 flex items-center justify-center"
+          className="absolute inset-0 bg-black/38 flex items-center justify-center"
         >
-          <span className="flex items-end gap-0.5 h-3.5">
-            <span className="w-0.5 h-2 bg-emerald-400 rounded-full animate-pulse" />
-            <span className="w-0.5 h-3.5 bg-emerald-400 rounded-full animate-pulse" style={{ animationDelay: "0.2s" }} />
-            <span className="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" style={{ animationDelay: "0.4s" }} />
+          <span className="flex items-end gap-[3px] h-4">
+            <span className="sf-connect-eq-bar w-[2.5px] h-3.5 bg-emerald-400 rounded-full" style={{ animationDelay: "0ms" }} />
+            <span className="sf-connect-eq-bar w-[2.5px] h-4 bg-emerald-300 rounded-full" style={{ animationDelay: "220ms" }} />
+            <span className="sf-connect-eq-bar w-[2.5px] h-2.5 bg-emerald-400 rounded-full" style={{ animationDelay: "410ms" }} />
           </span>
         </span>
       )}
@@ -175,7 +182,7 @@ export function DevicePickerPopover() {
     if (!isDragging || e.touches.length !== 1) return;
     const deltaY = e.touches[0].clientY - touchStartY.current;
     if (deltaY > 0) {
-      setDragY(deltaY * 0.72);
+      setDragY(deltaY * 0.78);
     } else {
       setDragY(0);
     }
@@ -213,7 +220,6 @@ export function DevicePickerPopover() {
     }
   }, [devicePickerOpen]);
 
-  // Handle native cancel (Escape key) and backdrop tap outside sheet
   useEffect(() => {
     if (!devicePickerOpen) return;
     const dlg = dialogRef.current;
@@ -242,7 +248,6 @@ export function DevicePickerPopover() {
 
   const effectiveActiveDeviceId = activeDeviceId || deviceId;
 
-  // Never display a stale PC song inside the banner when THIS device is active locally
   const displayedTrack = isRemotePlaybackActive
     ? (syncState?.track ?? currentTrack)
     : (currentTrack ?? syncState?.track ?? null);
@@ -251,9 +256,15 @@ export function DevicePickerPopover() {
     ? Boolean(syncState?.isPlaying)
     : isLocalPlaying;
 
+  const displayedTitle = displayedTrack ? pickText(displayedTrack.title, displayedTrack.titleFa) : "";
+  const displayedArtist = displayedTrack ? pickText(displayedTrack.artistName, displayedTrack.artistNameFa) : "";
+
+  const otherDevices = devices.filter((dev) => dev.id !== deviceId);
+  const showDeviceList = isRemotePlaybackActive || otherDevices.length > 0 || devices.length === 0;
+
   const getDeviceIcon = (type: string, isTargetActive: boolean) => {
     const iconSize = 20;
-    const colorClass = isTargetActive ? "text-emerald-400" : "text-white/75";
+    const colorClass = isTargetActive ? "text-emerald-400" : "text-white/80";
 
     if (type === "smartphone") return <DeviceMobileIcon size={iconSize} weight={isTargetActive ? "fill" : "regular"} className={colorClass} aria-hidden="true" />;
     if (type === "tablet") return <DeviceTabletIcon size={iconSize} weight={isTargetActive ? "fill" : "regular"} className={colorClass} aria-hidden="true" />;
@@ -319,10 +330,11 @@ export function DevicePickerPopover() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="device-picker-title"
+      data-closing={isClosing ? "true" : undefined}
       onClose={() => {
         if (!isClosingRef.current) setDevicePickerOpen(false);
       }}
-      className="dark sf-device-picker-dialog fixed inset-0 z-[120] m-auto bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full backdrop:bg-black/60 backdrop:backdrop-blur-md"
+      className="dark sf-device-picker-dialog fixed inset-0 z-[120] m-auto bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
     >
       <div
         onAnimationEnd={(e) => {
@@ -345,7 +357,7 @@ export function DevicePickerPopover() {
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className={`relative w-full max-w-md rounded-t-[30px] sm:rounded-[28px] bg-black/85 dark:bg-[#12141c]/92 border-t sm:border border-white/[0.14] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-3xl backdrop-saturate-[1.8] overflow-hidden px-4 pt-3 pb-[max(1.35rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-5 space-y-4 text-white select-none touch-pan-y ${
+        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/92 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.85] overflow-hidden px-5 pt-2.5 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-4 text-white select-none touch-pan-y ${
           isClosing
             ? "sf-sheet-down pointer-events-none"
             : !hasEntered && !isDragging && dragY === 0
@@ -353,20 +365,31 @@ export function DevicePickerPopover() {
             : ""
         }`}
       >
-        {/* Apple HIG Sheet Grabber */}
-        <div className="flex justify-center pb-0.5 sm:hidden">
+        {/* Subtle Ambient Cover Glow (Apple AirPlay polish) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 inset-x-0 h-56 opacity-35 blur-3xl"
+          style={{
+            background: displayedIsPlaying
+              ? "radial-gradient(ellipse 80% 70% at 50% 25%, rgba(52,211,153,0.45), rgba(56,189,248,0.18) 55%, transparent 80%)"
+              : "radial-gradient(ellipse 75% 65% at 50% 20%, rgba(148,163,184,0.28), transparent 75%)",
+          }}
+        />
+
+        {/* Sheet Grabber */}
+        <div className="relative flex justify-center pb-0.5 sm:hidden">
           <button
             type="button"
             onClick={dismissSheet}
             aria-label={t("close")}
             className="h-5 w-14 flex items-center justify-center cursor-pointer"
           >
-            <span className="h-[5px] w-9 rounded-full bg-white/25 transition-colors hover:bg-white/40" aria-hidden="true" />
+            <span className="h-[4.5px] w-10 rounded-full bg-white/28 hover:bg-white/45 transition-colors" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Apple HIG Sheet Navigation Header */}
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
+        {/* Clean Symmetrical Header */}
+        <div className="relative flex items-center justify-between gap-2 pb-1">
           <button
             type="button"
             onClick={() => {
@@ -376,13 +399,13 @@ export function DevicePickerPopover() {
             disabled={isRefreshing}
             aria-label={t("refreshDevices")}
             title={t("refreshDevices")}
-            className="sf-1c-pill h-10 w-10 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full text-white/80 hover:text-white hover:bg-white/[0.14] active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+            className="h-10 w-10 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] text-white/85 active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
           >
             <ArrowClockwiseIcon size={17} className={isRefreshing ? "animate-spin text-emerald-400" : ""} aria-hidden="true" />
           </button>
 
-          <div className="min-w-0 text-center flex-1 px-1">
-            <h2 id="device-picker-title" className="text-[15px] font-bold text-white tracking-tight truncate">
+          <div className="min-w-0 text-center flex-1 px-2">
+            <h2 id="device-picker-title" className="text-[16px] font-extrabold text-white tracking-tight truncate">
               {t("devicesTitle")}
             </h2>
           </div>
@@ -391,40 +414,45 @@ export function DevicePickerPopover() {
             type="button"
             onClick={dismissSheet}
             aria-label={t("close")}
-            className="sf-1c-pill inline-flex h-10 min-h-[40px] min-w-[44px] items-center justify-center rounded-full px-3.5 text-xs font-bold text-white hover:bg-white/[0.16] active:scale-95 transition-all cursor-pointer shrink-0"
+            className="h-10 w-10 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] text-white/85 active:scale-95 transition-all cursor-pointer shrink-0"
           >
-            {lang === "fa" ? "بستن" : "Done"}
+            <XIcon size={17} weight="bold" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Active Output Card (Clean HIG Content Material, max 1 prominent action) */}
-        <div className="rounded-2xl bg-white/[0.06] border border-white/[0.09] p-3.5 space-y-3">
+        {/* Unified Active Output Hero Card */}
+        <div className="relative rounded-[24px] bg-white/[0.06] border border-white/[0.1] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-3.5 min-w-0 flex-1">
               <ActiveOutputCover
                 track={displayedTrack}
-                title={displayedTrack ? pickText(displayedTrack.title, displayedTrack.titleFa) : ""}
+                title={displayedTitle}
                 isPlaying={displayedIsPlaying}
               />
 
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1 flex flex-col items-start">
+                <div className="flex items-center gap-1.5 max-w-full">
                   <span
                     className={`inline-block h-2 w-2 rounded-full shrink-0 ${
-                      displayedIsPlaying ? "bg-emerald-400" : "bg-white/40"
+                      displayedIsPlaying
+                        ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                        : "bg-white/35"
                     }`}
                     aria-hidden="true"
                   />
-                  <p className="text-[11px] font-semibold text-white/65 truncate">
+                  <span className="text-[11px] font-bold text-emerald-300/95 truncate">
                     {!isRemotePlaybackActive ? t("listeningOnThisDevice") : t("listeningOnRemoteDevice")}
-                  </p>
+                  </span>
                 </div>
-                <p className="text-sm font-bold truncate text-white mt-0.5">
+                <p className="text-[15px] font-extrabold text-white truncate max-w-full mt-0.5">
                   {localizedActiveDeviceName}
                 </p>
                 {displayedTrack && (
-                  <p className="text-[11px] text-white/60 truncate mt-0.5">
-                    {pickText(displayedTrack.title, displayedTrack.titleFa)} • {pickText(displayedTrack.artistName, displayedTrack.artistNameFa)}
+                  <p
+                    dir={detectTextDir(displayedTitle)}
+                    className="text-[11.5px] text-white/60 truncate max-w-full mt-0.5"
+                  >
+                    {displayedTitle}{displayedArtist ? ` • ${displayedArtist}` : ""}
                   </p>
                 )}
               </div>
@@ -435,7 +463,7 @@ export function DevicePickerPopover() {
                 type="button"
                 disabled={Boolean(transferringId)}
                 onClick={() => void handleClaimThisDevice()}
-                className="shrink-0 min-h-[36px] text-xs px-3.5 py-1.5 font-bold bg-white hover:bg-white/90 text-slate-950 rounded-full shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
+                className="shrink-0 min-h-[38px] text-xs px-3.5 py-2 font-bold bg-white hover:bg-white/90 text-slate-950 rounded-full shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5"
               >
                 {transferringId === deviceId && (
                   <ArrowClockwiseIcon size={13} className="animate-spin" aria-hidden="true" />
@@ -445,9 +473,9 @@ export function DevicePickerPopover() {
             )}
           </div>
 
-          {/* Remote AirPlay Transport Controls (Shown ONLY while another device is actively outputting) */}
+          {/* Remote AirPlay Transport Controls */}
           {isRemotePlaybackActive && syncState?.track && (
-            <div className="pt-2.5 border-t border-white/[0.08] space-y-2.5">
+            <div className="pt-3 border-t border-white/[0.08] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <button
@@ -468,9 +496,9 @@ export function DevicePickerPopover() {
                       void sendRemoteCommand("TOGGLE_PLAY");
                     }}
                     aria-label={syncState.isPlaying ? t("pause") : t("play")}
-                    className="h-9 w-9 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full bg-white text-slate-950 hover:bg-white/90 active:scale-95 transition-all shadow-sm cursor-pointer"
+                    className="h-10 w-10 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full bg-white text-slate-950 hover:bg-white/90 active:scale-95 transition-all shadow-sm cursor-pointer"
                   >
-                    {syncState.isPlaying ? <PauseIcon size={16} weight="fill" /> : <PlayIcon size={16} weight="fill" />}
+                    {syncState.isPlaying ? <PauseIcon size={17} weight="fill" /> : <PlayIcon size={17} weight="fill" />}
                   </button>
                   <button
                     type="button"
@@ -485,7 +513,6 @@ export function DevicePickerPopover() {
                   </button>
                 </div>
 
-                {/* Apple Slider Volume Control */}
                 <div dir="ltr" className="flex items-center gap-2 flex-1 max-w-[175px]" data-prevent-sheet-drag="true">
                   <SpeakerHighIcon size={14} className="text-white/55 shrink-0" aria-hidden="true" />
                   <input
@@ -514,16 +541,119 @@ export function DevicePickerPopover() {
           )}
         </div>
 
-        {/* Apple HIG Real-Time Sync Toggle Switch */}
-        <div className="rounded-2xl bg-white/[0.06] border border-white/[0.09] p-3.5 flex items-center justify-between gap-3 shadow-sm">
+        {/* Grouped Other Devices (only shown when remote/multiple devices or scanning — no duplicate self row!) */}
+        {showDeviceList ? (
+          <div className="relative space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <p className="text-[11.5px] font-semibold text-white/55">
+                {isSyncEnabled
+                  ? t("selectDeviceToPlay")
+                  : lang === "fa"
+                    ? "همگام‌سازی خاموش است"
+                    : "Sync is disabled"}
+              </p>
+              {devices.length > 0 && isSyncEnabled && (
+                <span className="text-[11px] text-white/45 font-mono tabular-nums">
+                  {devices.length}
+                </span>
+              )}
+            </div>
+
+            <div
+              className={`sf-device-list-scroll rounded-[22px] bg-white/[0.045] border border-white/[0.08] divide-y divide-white/[0.06] max-h-56 overflow-y-auto [scrollbar-width:thin] transition-opacity duration-250 ${
+                !isSyncEnabled ? "opacity-35 pointer-events-none select-none" : ""
+              }`}
+            >
+              {devices.map((dev) => {
+                const isCurrent = dev.id === deviceId;
+                const isTargetActive = dev.id === effectiveActiveDeviceId;
+                const isSwitching = transferringId === dev.id;
+                const localizedName = localizeDeviceName(dev.name, lang);
+                const typeLabel = getDeviceTypeLabel(dev.type, t);
+
+                return (
+                  <button
+                    key={dev.id}
+                    type="button"
+                    disabled={!isSyncEnabled || Boolean(transferringId)}
+                    aria-disabled={!isSyncEnabled}
+                    onClick={() => void handleSelectDevice(dev.id)}
+                    className="w-full min-h-[62px] flex items-center justify-between gap-3 px-4 py-3 text-start hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.985] transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border transition-colors ${
+                          isTargetActive
+                            ? "bg-emerald-500/18 border-emerald-400/35"
+                            : "bg-white/[0.07] border-white/[0.09]"
+                        }`}
+                      >
+                        {getDeviceIcon(dev.type, isTargetActive)}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <p className={`text-[13.5px] font-bold truncate ${isTargetActive ? "text-white" : "text-white/90"}`}>
+                            {localizedName}
+                          </p>
+                          {isCurrent && (
+                            <span className="shrink-0 rounded-full bg-white/[0.12] px-2 py-0.5 text-[10px] font-semibold text-white/80">
+                              {t("currentDeviceBadge")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-white/50 truncate mt-0.5">
+                          {typeLabel} • {isTargetActive ? t("deviceActive") : t("deviceOnlineReady")}
+                        </p>
+                      </div>
+                    </div>
+
+                    {isSwitching ? (
+                      <ArrowClockwiseIcon size={18} className="animate-spin text-emerald-300 shrink-0" aria-hidden="true" />
+                    ) : isTargetActive ? (
+                      <CheckCircleIcon size={22} weight="fill" className="text-emerald-400 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <span className="inline-flex h-[20px] w-[20px] rounded-full border border-white/25 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+
+              {devices.length === 0 && (
+                <div className="text-center py-7 px-4 space-y-2">
+                  <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.08] text-white/75 mb-0.5">
+                    <BroadcastIcon size={22} className="animate-pulse text-emerald-300" />
+                  </span>
+                  <p className="text-[13px] font-bold text-white">{t("scanningDevices")}</p>
+                  <p className="text-[11.5px] text-white/50 max-w-xs mx-auto leading-relaxed">
+                    {t("noOtherDevicesFound")}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="relative flex items-center gap-3 rounded-[20px] bg-white/[0.035] border border-dashed border-white/[0.12] px-4 py-3.5">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-emerald-300/90">
+              <LaptopIcon size={18} aria-hidden="true" />
+            </span>
+            <p className="text-[11.5px] text-white/60 leading-relaxed">
+              {lang === "fa"
+                ? "برای انتقال پخش به کامپیوتر یا گوشی دیگر، همان حساب را روی دستگاه دوم باز کنید."
+                : "Open the same account on another phone or desktop to hand off playback instantly."}
+            </p>
+          </div>
+        )}
+
+        {/* Compact Integrated Real-Time Sync Row */}
+        <div className="relative pt-1 border-t border-white/[0.07] flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1 pe-2">
             <p className="text-[13px] font-bold text-white">
               {lang === "fa" ? "همگام‌سازی بلادرنگ دستگاه‌ها" : "Real-Time Device Sync"}
             </p>
-            <p className="text-[11px] text-white/55 mt-0.5 leading-snug">
+            <p className="text-[11px] text-white/50 mt-0.5 leading-snug">
               {lang === "fa"
-                ? "امکان پخش همزمان و مستقل در چندین دستگاه با خاموش کردن"
-                : "Listen independently & simultaneously on multiple devices when disabled"}
+                ? "خاموش کنید تا روی هر دستگاه مستقل پخش شود"
+                : "Turn off to play independently on each device"}
             </p>
           </div>
           <button
@@ -540,105 +670,12 @@ export function DevicePickerPopover() {
             }`}
           >
             <span
-              className={`pointer-events-none inline-block h-6 w-6 rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,0.25)] ring-0 transition-transform duration-200 ease-in-out ${
+              className={`pointer-events-none inline-block h-6 w-6 rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,0.3)] ring-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 isSyncEnabled ? (dir === "rtl" ? "-translate-x-5" : "translate-x-5") : "translate-x-0"
               }`}
             />
           </button>
         </div>
-
-        {/* Apple HIG Grouped Inset Device List */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between px-1">
-            <p className="text-[11px] font-semibold text-white/55">
-              {isSyncEnabled
-                ? t("selectDeviceToPlay")
-                : (lang === "fa" ? "همگام‌سازی خاموش است (انتخاب دستگاه غیرفعال)" : "Sync is disabled (device selection locked)")}
-            </p>
-            {devices.length > 0 && isSyncEnabled && (
-              <span className="text-[11px] text-white/45 font-mono tabular-nums">
-                {devices.length}
-              </span>
-            )}
-          </div>
-
-          <div
-            className={`sf-device-list-scroll rounded-[20px] bg-white/[0.05] border border-white/[0.08] divide-y divide-white/[0.07] max-h-60 overflow-y-auto [scrollbar-width:thin] transition-all duration-300 ${
-              !isSyncEnabled ? "opacity-35 pointer-events-none select-none grayscale" : ""
-            }`}
-          >
-            {devices.map((dev) => {
-              const isCurrent = dev.id === deviceId;
-              const isTargetActive = dev.id === effectiveActiveDeviceId;
-              const isSwitching = transferringId === dev.id;
-              const localizedName = localizeDeviceName(dev.name, lang);
-              const typeLabel = getDeviceTypeLabel(dev.type, t);
-
-              return (
-                <button
-                  key={dev.id}
-                  type="button"
-                  disabled={!isSyncEnabled || Boolean(transferringId)}
-                  aria-disabled={!isSyncEnabled}
-                  onClick={() => void handleSelectDevice(dev.id)}
-                  className="w-full min-h-[60px] flex items-center justify-between gap-3 px-3.5 py-2.5 text-start hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.98] transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors ${
-                        isTargetActive
-                          ? "bg-emerald-500/15 border-emerald-400/35"
-                          : "bg-white/[0.06] border-white/[0.08]"
-                      }`}
-                    >
-                      {getDeviceIcon(dev.type, isTargetActive)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <p className={`text-[13.5px] font-semibold truncate ${isTargetActive ? "text-white" : "text-white/90"}`}>
-                          {localizedName}
-                        </p>
-                        {isCurrent && (
-                          <span className="shrink-0 rounded-full bg-white/[0.1] px-2 py-0.5 text-[10px] font-semibold text-white/75">
-                            {t("currentDeviceBadge")}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-white/50 truncate mt-0.5">
-                        {typeLabel} • {isTargetActive ? t("deviceActive") : t("deviceOnlineReady")}
-                      </p>
-                    </div>
-                  </div>
-
-                  {isSwitching ? (
-                    <ArrowClockwiseIcon size={18} className="animate-spin text-white/75 shrink-0" aria-hidden="true" />
-                  ) : isTargetActive ? (
-                    <CheckCircleIcon size={22} weight="fill" className="text-emerald-400 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <span className="inline-flex h-[20px] w-[20px] rounded-full border border-white/25 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
-              );
-            })}
-
-            {devices.length === 0 && (
-              <div className="text-center py-7 px-4 space-y-2">
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.08] text-white/70 mb-0.5">
-                  <BroadcastIcon size={20} />
-                </span>
-                <p className="text-xs font-semibold text-white">{t("scanningDevices")}</p>
-                <p className="text-[11px] text-white/50 max-w-xs mx-auto leading-relaxed">
-                  {t("noOtherDevicesFound")}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Concise HIG Footnote */}
-        <p className="text-center text-[11px] text-white/45 pt-0.5">
-          {t("deviceSyncFooter")}
-        </p>
       </div>
     </dialog>
   );

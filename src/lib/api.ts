@@ -2502,6 +2502,28 @@ export const api = {
       } catch {}
     }
 
+    // Direct 8-source native lyrics cascade runs FIRST on Android so tracks never wait on backend misses/timeouts
+    const ytIdMatch = id.match(/^(?:ext-youtube-|yt-)([a-zA-Z0-9_-]{11})$/);
+    const videoId = ytIdMatch ? ytIdMatch[1] : undefined;
+    const isNativeAndroid =
+      typeof window !== "undefined" &&
+      Boolean((window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.());
+
+    if (isNativeAndroid && cleanTitle) {
+      try {
+        const directFirst = await fetchMultiSourceLyricsDirectly(
+          cleanTitle,
+          cleanArtist,
+          params?.durationSec,
+          videoId,
+          params?.forceRefresh,
+        );
+        if (directFirst && directFirst.found && directFirst.lines.length > 0) {
+          return directFirst;
+        }
+      } catch {}
+    }
+
     try {
       const res = await apiFetch<{
         found: boolean;
@@ -2539,12 +2561,16 @@ export const api = {
       // Backend unavailable or error
     }
 
-    // Direct multi-source lyrics cascade fallback (7-source native on Android, LRCLIB on web)
-    if (cleanTitle) {
+    // Direct multi-source lyrics cascade fallback (web or when native wasn't checked first)
+    if (!isNativeAndroid && cleanTitle) {
       try {
-        const ytIdMatch = id.match(/^(?:ext-youtube-|yt-)([a-zA-Z0-9_-]{11})$/);
-        const videoId = ytIdMatch ? ytIdMatch[1] : undefined;
-        const direct = await fetchMultiSourceLyricsDirectly(cleanTitle, cleanArtist, params?.durationSec, videoId);
+        const direct = await fetchMultiSourceLyricsDirectly(
+          cleanTitle,
+          cleanArtist,
+          params?.durationSec,
+          videoId,
+          params?.forceRefresh,
+        );
         if (direct && direct.found && direct.lines.length > 0) {
           return direct;
         }

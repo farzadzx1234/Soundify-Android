@@ -73,5 +73,18 @@ describe("v1.3.11 YouTube Canvas stability & decoder release", () => {
     expect(javaSrc).toContain("buildYtCanvasLoopbackUrl");
     // Preserve v1.3.0 disconnectOffMainThread invariant
     expect((javaSrc.match(/conn\.disconnect\(\)/g) ?? []).length).toBe(2);
+    expect(javaSrc).toContain('call.getBoolean("cacheOnly", false)');
+    expect(javaSrc).toContain('ret.put("cacheMiss", true)');
+
+    const serviceSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java"),
+      "utf8",
+    );
+    expect(serviceSrc).toContain("setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)");
+
+    expect(overlaySrc).toContain("cacheOnly: true");
+    expect(overlaySrc).toContain('e.currentTarget.getAttribute("src")');
+    expect(overlaySrc).toContain("ytRetriedRef.current.delete(ytId)");
+    expect(overlaySrc).toContain("ytFallbackTriedRef");
   });
 });

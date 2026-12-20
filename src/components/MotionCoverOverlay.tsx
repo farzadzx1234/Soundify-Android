@@ -95,13 +95,23 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const activeTrackIdRef = useRef<string>(trackId);
   activeTrackIdRef.current = trackId;
   const ytRetriedRef = useRef<Set<string>>(new Set());
+  const ytFallbackTriedRef = useRef<Set<string>>(new Set());
 
   // Reset transient error & candidate failover state whenever the active overlay reopens or track changes
   useEffect(() => {
     if (!trackId) return;
     setCandidateIdx({ trackId, idx: 0 });
     setFailedTrackId((prev) => (prev === trackId ? "" : prev));
-  }, [trackId, active]);
+    const ytId = extractYouTubeVideoIdForCanvas({
+      id: trackId,
+      pageUrl: trackPageUrl,
+      audioUrl: trackAudioUrl,
+    });
+    if (ytId) {
+      ytRetriedRef.current.delete(ytId);
+      ytFallbackTriedRef.current.delete(trackId);
+    }
+  }, [trackId, active, trackPageUrl, trackAudioUrl]);
 
   const shouldLoad = Boolean(track && trackId && active && enabled && inForeground && failedTrackId !== trackId);
   const shouldPlay = Boolean(shouldLoad && (playing ?? active));
@@ -115,7 +125,39 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   useEffect(() => {
     if (!shouldLoad || !trackId || !trackTitle || !trackArtist) return;
     let alive = true;
+    const ytCandidate = {
+      id: trackId,
+      title: trackTitle,
+      artistName: trackArtist,
+      source: trackSource,
+      pageUrl: trackPageUrl,
+      audioUrl: trackAudioUrl,
+    };
+    const ytVideoId = extractYouTubeVideoIdForCanvas(ytCandidate);
+    const eligibleYtMv = Boolean(ytVideoId && isLikelyYouTubeMusicVideo(ytCandidate));
+    let showedCachedYt = false;
+
     const timer = setTimeout(() => {
+      // Fast path: if a 15s YouTube MV clip is already cached on disk, display it immediately (<50ms)
+      // instead of blocking for 5–8s on Apple/Tidal negative lookups.
+      if (eligibleYtMv && ytVideoId) {
+        void resolveYouTubeVideoCanvas({
+          videoId: ytVideoId,
+          title: trackTitle,
+          artist: trackArtist,
+          durationSec: trackDurationRef.current,
+          cacheOnly: true,
+        }).then((cachedYt) => {
+          if (!alive || !cachedYt.found || !cachedYt.url) return;
+          setResolved((prev) => {
+            if (prev?.trackId === trackId && prev.candidates.length > 0) return prev;
+            showedCachedYt = true;
+            return { trackId, candidates: [cachedYt.url!] };
+          });
+          setCandidateIdx((prev) => (prev.trackId === trackId ? prev : { trackId, idx: 0 }));
+        });
+      }
+
       void lookupMotionArtwork({
         id: trackId,
         title: trackTitle,
@@ -138,16 +180,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         }
         // Fallback: for YouTube Music Videos without Apple/Tidal official motion canvas,
         // cut & loop a lightweight 15-second clip from the music video itself.
-        const ytCandidate = {
-          id: trackId,
-          title: trackTitle,
-          artistName: trackArtist,
-          source: trackSource,
-          pageUrl: trackPageUrl,
-          audioUrl: trackAudioUrl,
-        };
-        const ytVideoId = extractYouTubeVideoIdForCanvas(ytCandidate);
-        if (ytVideoId && isLikelyYouTubeMusicVideo(ytCandidate)) {
+        if (eligibleYtMv && ytVideoId && !showedCachedYt) {
           const ytCanvas = await resolveYouTubeVideoCanvas({
             videoId: ytVideoId,
             title: trackTitle,
@@ -231,9 +264,12 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       onCanPlayThrough={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
       onPlaying={() => setPlayingTrackId(trackId)}
       onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget)}
-      onError={() => {
+      onError={(e) => {
+        // Ignore synthetic error events fired after releaseVideoDecoder removes the src attribute
+        if (!e.currentTarget.getAttribute("src")) return;
         setPlayingTrackId("");
-        if (videoUrl.includes("127.0.0.1") && videoUrl.includes("ytcanvas_")) {
+        const isYtCanvasUrl = videoUrl.includes("127.0.0.1") && videoUrl.includes("ytcanvas_");
+        if (isYtCanvasUrl) {
           const ytVideoId = extractYouTubeVideoIdForCanvas({
             id: trackId,
             pageUrl: trackPageUrl,
@@ -264,9 +300,39 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         }
         if (activeIdx + 1 < activeCandidates.length) {
           setCandidateIdx({ trackId, idx: activeIdx + 1 });
-        } else {
-          setFailedTrackId(trackId);
+          return;
         }
+        // If Apple/Tidal/Community canvas failed to play, fall back to the YouTube Music Video clip once
+        if (!isYtCanvasUrl && !ytFallbackTriedRef.current.has(trackId)) {
+          const ytCandidate = {
+            id: trackId,
+            title: trackTitle,
+            artistName: trackArtist,
+            source: trackSource,
+            pageUrl: trackPageUrl,
+            audioUrl: trackAudioUrl,
+          };
+          const ytVideoId = extractYouTubeVideoIdForCanvas(ytCandidate);
+          if (ytVideoId && isLikelyYouTubeMusicVideo(ytCandidate)) {
+            ytFallbackTriedRef.current.add(trackId);
+            void resolveYouTubeVideoCanvas({
+              videoId: ytVideoId,
+              title: trackTitle,
+              artist: trackArtist,
+              durationSec: trackDurationRef.current,
+            }).then((fallbackRes) => {
+              if (activeTrackIdRef.current !== trackId) return;
+              if (fallbackRes.found && fallbackRes.url) {
+                setResolved({ trackId, candidates: [fallbackRes.url] });
+                setCandidateIdx({ trackId, idx: 0 });
+              } else {
+                setFailedTrackId(trackId);
+              }
+            });
+            return;
+          }
+        }
+        setFailedTrackId(trackId);
       }}
       className={`pointer-events-none absolute inset-0 z-[2] h-full w-full object-cover transition-opacity duration-500 ${
         isVideoReady ? "opacity-100" : "opacity-0"

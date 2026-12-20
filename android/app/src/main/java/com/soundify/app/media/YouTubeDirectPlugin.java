@@ -5923,7 +5923,9 @@ public class YouTubeDirectPlugin extends Plugin {
                             + "/youtubei/v1/player?prettyPrint=false&t="
                             + generateRandomAlphaNum(12)
                             + "&id=" + URLEncoder.encode(videoId, "UTF-8");
-                        String raw = postJson(reqUrl, body, effectiveUa, headers, 3800, 4800);
+                        int reqConnTimeout = isWebClientProfile(profile.clientName) ? 3800 : 2400;
+                        int reqReadTimeout = isWebClientProfile(profile.clientName) ? 4800 : 3200;
+                        String raw = postJson(reqUrl, body, effectiveUa, headers, reqConnTimeout, reqReadTimeout);
                         JSONObject json = new JSONObject(raw);
                         JSONObject playability = json.optJSONObject("playabilityStatus");
                         String status = playability != null ? playability.optString("status", "") : "";
@@ -6007,6 +6009,7 @@ public class YouTubeDirectPlugin extends Plugin {
         final String artist = call.getString("artist", "").trim();
         final int durationSec = call.getInt("durationSec", 0);
         final boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
+        final boolean cacheOnly = Boolean.TRUE.equals(call.getBoolean("cacheOnly", false));
 
         if (!videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
             JSObject ret = new JSObject();
@@ -6021,13 +6024,21 @@ public class YouTubeDirectPlugin extends Plugin {
         YT_CANVAS_CACHE_EXECUTOR.execute(() -> {
             String cachedUrl = tryServeCachedYtCanvas(appCtx, videoId, forceRefresh);
             if (cachedUrl != null && !cachedUrl.isEmpty()) {
-                Log.i("SoundifyYTCanvas", "cache hit videoId=" + videoId);
+                Log.i("SoundifyYTCanvas", "cache hit videoId=" + videoId + (cacheOnly ? " (fast)" : ""));
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("found", true);
                 ret.put("url", cachedUrl);
                 ret.put("source", "youtube-mv");
                 ret.put("cached", true);
+                call.resolve(ret);
+                return;
+            }
+            if (cacheOnly) {
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("found", false);
+                ret.put("cacheMiss", true);
                 call.resolve(ret);
                 return;
             }

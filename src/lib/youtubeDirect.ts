@@ -72,7 +72,8 @@ interface YouTubeDirectNativePlugin {
     artist?: string;
     durationSec?: number;
     forceRefresh?: boolean;
-  }) => Promise<{ ok?: boolean; found?: boolean; url?: string; source?: string; transient?: boolean; cached?: boolean }>;
+    cacheOnly?: boolean;
+  }) => Promise<{ ok?: boolean; found?: boolean; url?: string; source?: string; transient?: boolean; cached?: boolean; cacheMiss?: boolean }>;
   invalidateStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string; monochromeUrl?: string }) => Promise<{ ok?: boolean }>;
@@ -1266,32 +1267,41 @@ export async function resolveYouTubeVideoCanvas(options: {
   artist?: string;
   durationSec?: number;
   forceRefresh?: boolean;
+  cacheOnly?: boolean;
 }): Promise<{ found: boolean; url?: string }> {
   const cleanId = (options.videoId || "").trim();
   if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) {
     return { found: false };
   }
   const forceRefresh = Boolean(options.forceRefresh);
+  const cacheOnly = Boolean(options.cacheOnly);
   if (forceRefresh) {
     ytCanvasCache.delete(cleanId);
   } else {
     const cached = ytCanvasCache.get(cleanId);
     if (cached) {
-      const ttl = cached.found ? YT_CANVAS_CACHE_TTL_HIT_MS : YT_CANVAS_CACHE_TTL_MISS_MS;
-      if (Date.now() - cached.cachedAt < ttl) {
-        return { found: cached.found, url: cached.url };
+      if (cached.found && Date.now() - cached.cachedAt < YT_CANVAS_CACHE_TTL_HIT_MS) {
+        return { found: true, url: cached.url };
       }
-      ytCanvasCache.delete(cleanId);
+      if (!cacheOnly && !cached.found && Date.now() - cached.cachedAt < YT_CANVAS_CACHE_TTL_MISS_MS) {
+        return { found: false };
+      }
+      if (Date.now() - cached.cachedAt >= (cached.found ? YT_CANVAS_CACHE_TTL_HIT_MS : YT_CANVAS_CACHE_TTL_MISS_MS)) {
+        ytCanvasCache.delete(cleanId);
+      }
     }
-    const existing = ytCanvasInFlight.get(cleanId);
-    if (existing) {
-      return existing;
+    if (!cacheOnly) {
+      const existing = ytCanvasInFlight.get(cleanId);
+      if (existing) {
+        return existing;
+      }
     }
   }
   const plugin = getYouTubeDirectNativePlugin();
   if (!plugin?.resolveVideoCanvas) {
     return { found: false };
   }
+  const timeoutMs = cacheOnly ? 3000 : 25000;
   const promise = (async (): Promise<{ found: boolean; url?: string }> => {
     try {
       const res = await Promise.race([
@@ -1304,8 +1314,9 @@ export async function resolveYouTubeVideoCanvas(options: {
               ? Math.round(options.durationSec)
               : 0,
           forceRefresh,
+          cacheOnly,
         }),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 16000)),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
       ]);
       if (res?.ok && res?.found && res?.url) {
         if (ytCanvasCache.size >= 32) {
@@ -1315,8 +1326,8 @@ export async function resolveYouTubeVideoCanvas(options: {
         ytCanvasCache.set(cleanId, { found: true, url: res.url, cachedAt: Date.now() });
         return { found: true, url: res.url };
       }
-      // Only cache explicit non-MV misses; never poison timeouts or transient network/bot failures.
-      if (res?.ok && res?.found === false && !res?.transient) {
+      // Only cache explicit non-MV misses; never poison timeouts, cacheOnly checks, or transient failures.
+      if (!cacheOnly && res?.ok && res?.found === false && !res?.transient && !res?.cacheMiss) {
         ytCanvasCache.set(cleanId, { found: false, cachedAt: Date.now() });
       }
       return { found: false };
@@ -1324,7 +1335,7 @@ export async function resolveYouTubeVideoCanvas(options: {
       return { found: false };
     }
   })();
-  if (!forceRefresh) {
+  if (!forceRefresh && !cacheOnly) {
     ytCanvasInFlight.set(cleanId, promise);
     void promise.finally(() => {
       if (ytCanvasInFlight.get(cleanId) === promise) {

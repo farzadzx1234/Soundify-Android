@@ -17,7 +17,19 @@ export interface FlipCoverTransform {
   toTransform: string;
 }
 
+export interface PillRectSnapshot {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+  borderRadius: number;
+  timestamp: number;
+}
+
 let pendingOrigin: CoverRectSnapshot | null = null;
+let pendingPillOrigin: PillRectSnapshot | null = null;
 
 function isValidRect(rect: { width: number; height: number } | null | undefined): boolean {
   return Boolean(
@@ -27,6 +39,75 @@ function isValidRect(rect: { width: number; height: number } | null | undefined)
       rect.width >= 16 &&
       rect.height >= 16,
   );
+}
+
+/**
+ * Snapshot the floating Mini-Player capsule rect right before expanding Now Playing
+ * so the entire dialog expands cohesively out of the pill (single GPU surface, zero detached ghost).
+ */
+export function captureMiniPlayerPillOrigin(el: Element | null): PillRectSnapshot | null {
+  if (!el || typeof el.getBoundingClientRect !== "function") return null;
+  const rect = el.getBoundingClientRect();
+  if (!isValidRect(rect)) return null;
+  const radius = Math.min(rect.height / 2, 36);
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const snap: PillRectSnapshot = {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+    borderRadius: radius,
+    timestamp: now,
+  };
+  pendingPillOrigin = snap;
+  return snap;
+}
+
+export function consumeMiniPlayerPillOrigin(maxAgeMs = 900): PillRectSnapshot | null {
+  const snap = pendingPillOrigin;
+  pendingPillOrigin = null;
+  if (!snap) return null;
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (now - snap.timestamp > maxAgeMs) return null;
+  return snap;
+}
+
+export function getMiniPlayerPillRect(): PillRectSnapshot | null {
+  if (typeof document === "undefined") return null;
+  const el = document.querySelector('[data-mini-player-pill="true"]');
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  if (!isValidRect(rect)) return null;
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+    borderRadius: Math.min(rect.height / 2, 36),
+    timestamp: typeof performance !== "undefined" ? performance.now() : Date.now(),
+  };
+}
+
+/**
+ * Computes a clamped CSS clip-path inset() matching the Mini-Player pill inside the viewport.
+ */
+export function computePillClipInset(
+  pill: Pick<PillRectSnapshot, "left" | "top" | "right" | "bottom" | "borderRadius">,
+  viewportW: number,
+  viewportH: number,
+): string {
+  const vw = Math.max(1, viewportW);
+  const vh = Math.max(1, viewportH);
+  const top = Math.max(0, Math.min(vh - 16, Math.round(pill.top)));
+  const left = Math.max(0, Math.min(vw - 16, Math.round(pill.left)));
+  const right = Math.max(0, Math.min(vw - left - 16, Math.round(vw - pill.right)));
+  const bottom = Math.max(0, Math.min(vh - top - 16, Math.round(vh - pill.bottom)));
+  const r = Math.max(0, Math.min(48, Math.round(pill.borderRadius)));
+  return `inset(${top}px ${right}px ${bottom}px ${left}px round ${r}px)`;
 }
 
 /**

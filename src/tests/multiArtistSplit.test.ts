@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { splitTrackArtists } from "@/lib/artistResolver";
 
@@ -47,5 +49,15 @@ describe("Phase 4 — Multi-artist detection & dotted name preservation", () => 
   it("does not split Persian words containing the letter و inside the word", () => {
     expect(splitTrackArtists("سروش هیچکس")).toEqual(["سروش هیچکس"]);
     expect(splitTrackArtists("پوریا پوتک")).toEqual(["پوریا پوتک"]);
+  });
+
+  it("renders LiquidGlassArtistPickerSheet as a native <dialog> via showModal() so it stays above Now Playing", () => {
+    const pickerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/liquidglass/LiquidGlassArtistPickerSheet.tsx"),
+      "utf8",
+    );
+    expect(pickerSrc).toContain("<dialog");
+    expect(pickerSrc).toContain("showModal()");
+    expect(pickerSrc).not.toContain("createPortal(");
   });
 });

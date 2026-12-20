@@ -601,7 +601,7 @@ export default function HomePage() {
                   {getStyleLabel(userTasteProfile?.topStyle, lang)}
                 </span>
               </div>
-              <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex items-stretch gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {hybridTasteShelfTracks.slice(0, 8).map((tr) => {
                   const isRowCurrent = currentTrack?.id === tr.id;
                   const isRowPlaying = isRowCurrent && isPlaying;
@@ -619,9 +619,9 @@ export default function HomePage() {
                           playTrack(tr, hybridTasteShelfTracks, 0, true, "home:taste-hybrid");
                         }
                       }}
-                      className="sf-scroll-card sf-press group w-[148px] sm:w-auto shrink-0 snap-start rounded-[20px] p-2 flex flex-col gap-2 text-start bg-white/88 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_rgba(0,0,0,0.28)] cursor-pointer transition-[transform,background-color] duration-150 active:scale-[0.97]"
+                      className="sf-press group w-[152px] sm:w-auto shrink-0 snap-start rounded-[20px] p-2 flex flex-col items-stretch gap-2 text-start bg-white/88 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_rgba(0,0,0,0.28)] cursor-pointer transition-[transform,background-color] duration-150 active:scale-[0.97]"
                     >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-black/20">
+                      <div className="relative aspect-square w-full shrink-0 overflow-hidden rounded-[14px] bg-black/20">
                         <OptimizedTrackImage
                           src={tr.coverUrl}
                           alt={trTitle}
@@ -633,13 +633,13 @@ export default function HomePage() {
                           className="h-full w-full object-cover"
                         />
                         <span
-                          className="absolute bottom-2 end-2 flex h-8 w-8 items-center justify-center rounded-full text-slate-950 shadow-md"
+                          className="absolute bottom-2 end-2 z-10 flex h-8 w-8 items-center justify-center rounded-full text-slate-950 shadow-md"
                           style={{ backgroundColor: isRowPlaying ? "#10b981" : "rgba(255,255,255,0.95)" }}
                         >
                           {isRowPlaying ? <PauseIcon size={13} weight="fill" /> : <PlayIcon size={13} weight="fill" className="translate-x-[0.5px]" />}
                         </span>
                       </div>
-                      <div className="min-w-0 px-0.5 space-y-0.5">
+                      <div className="w-full min-w-0 px-0.5 space-y-0.5">
                         <p className="text-[12.5px] font-bold truncate text-slate-950 dark:text-white"><bdi>{trTitle}</bdi></p>
                         <p className="text-[11px] truncate text-[var(--sf-muted)] dark:text-zinc-400"><bdi>{trArtist}</bdi></p>
                       </div>

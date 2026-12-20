@@ -538,6 +538,10 @@ dialog.sf-device-picker-dialog[data-closing="true"]::backdrop {
   animation: sf-backdrop-out 0.22s cubic-bezier(0.32, 0.72, 0, 1) forwards;
 }
 
+dialog.sf-artist-picker-dialog::backdrop {
+  background: transparent;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   dialog.sf-dialog {
     -webkit-backdrop-filter: none;

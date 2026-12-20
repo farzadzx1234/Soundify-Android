@@ -1377,6 +1377,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         artists={artistPicker?.artists ?? null}
         seedTrack={artistPicker?.seedTrack ?? null}
         onSelectArtist={(name, seed) => {
+          setArtistPicker(null);
           setArtistView({ name, seedTrack: seed });
         }}
         onClose={() => setArtistPicker(null)}

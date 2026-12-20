@@ -28,7 +28,7 @@ import {
   LiquidGlassTransportButton,
 } from "./LiquidGlassGlyphs";
 import { pullLift } from "./motion";
-import { captureMiniPlayerCoverOrigin } from "./playerTransitionOrigin";
+import { captureMiniPlayerPillOrigin } from "./playerTransitionOrigin";
 
 function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
   const { lyrics, isCrossfading } = usePlayer();
@@ -197,6 +197,7 @@ export function LiquidGlassMiniPlayer() {
   const [prevTapCount, setPrevTapCount] = useState(0);
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
   const prevTrackIdRef = useRef<string | null>(null);
+  const mobilePillRef = useRef<HTMLDivElement | null>(null);
   const mobileCoverRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number; axis: "x" | "y" | null } | null>(null);
 
@@ -302,7 +303,7 @@ export function LiquidGlassMiniPlayer() {
         window.setTimeout(() => setSwipingDock(false), 120);
         if (dy < -24 || (dy < -12 && upVelocity > 0.25)) {
           void triggerHapticFeedback("selection");
-          captureMiniPlayerCoverOrigin(mobileCoverRef.current, currentTrack?.coverUrl, 10);
+          captureMiniPlayerPillOrigin(mobilePillRef.current);
           setExpanded(true);
         }
         return;
@@ -360,6 +361,8 @@ export function LiquidGlassMiniPlayer() {
       )}
 
       <div
+        ref={mobilePillRef}
+        data-mini-player-pill="true"
         {...dockTouchHandlers}
         onClickCapture={(e) => {
           if (swipingDock) {
@@ -397,7 +400,7 @@ export function LiquidGlassMiniPlayer() {
             type="button"
             onClick={() => {
               void triggerHapticFeedback("selection");
-              captureMiniPlayerCoverOrigin(mobileCoverRef.current, currentTrack.coverUrl, 10);
+              captureMiniPlayerPillOrigin(mobilePillRef.current);
               setExpanded(true);
             }}
             aria-label={`${t("expandPlayer")}: ${title}`}

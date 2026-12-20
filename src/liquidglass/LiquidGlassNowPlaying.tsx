@@ -87,9 +87,9 @@ import {
 } from "./sleepTimer";
 import { computeBestPartSeconds } from "./bestPart";
 import {
-  computeFlipCoverTransform,
-  consumeMiniPlayerCoverOrigin,
-  getMiniPlayerCoverRect,
+  computePillClipInset,
+  consumeMiniPlayerPillOrigin,
+  getMiniPlayerPillRect,
 } from "./playerTransitionOrigin";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 900px)";
@@ -638,12 +638,6 @@ export function LiquidGlassNowPlaying() {
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
 
   const containerRef = useRef<HTMLDialogElement>(null);
-  const backdropStageRef = useRef<HTMLDivElement>(null);
-  const contentStageRef = useRef<HTMLDivElement>(null);
-  const heroArtContainerRef = useRef<HTMLDivElement>(null);
-  const morphGhostRef = useRef<HTMLDivElement>(null);
-  const morphGhostImgRef = useRef<HTMLImageElement>(null);
-  const morphWaapiRefs = useRef<Animation[]>([]);
   const isClosingRef = useRef(false);
   const isDraggingRef = useRef(false);
   const sheetPosRef = useRef(0);
@@ -669,27 +663,6 @@ export function LiquidGlassNowPlaying() {
         sheetWaapiRef.current.cancel();
       } catch {}
       sheetWaapiRef.current = null;
-    }
-    if (morphWaapiRefs.current.length > 0) {
-      for (const a of morphWaapiRefs.current) {
-        try {
-          a.cancel();
-        } catch {}
-      }
-      morphWaapiRefs.current = [];
-    }
-    if (morphGhostRef.current) {
-      morphGhostRef.current.style.display = "none";
-    }
-    if (heroArtContainerRef.current) {
-      heroArtContainerRef.current.style.opacity = "";
-    }
-    if (backdropStageRef.current) {
-      backdropStageRef.current.style.opacity = "";
-    }
-    if (contentStageRef.current) {
-      contentStageRef.current.style.opacity = "";
-      contentStageRef.current.style.transform = "";
     }
   }, []);
 
@@ -869,129 +842,47 @@ export function LiquidGlassNowPlaying() {
       } catch {}
     }
     const travel = typeof window !== "undefined" ? Math.max(window.innerHeight, 640) : 800;
-    const origin = !isDesktop && !reducedMotion ? consumeMiniPlayerCoverOrigin() : null;
-    const heroEl = heroArtContainerRef.current;
-    const ghostEl = morphGhostRef.current;
-    const ghostImg = morphGhostImgRef.current;
-    const backdropEl = backdropStageRef.current;
-    const contentEl = contentStageRef.current;
+    const pillOrigin = !isDesktop && !reducedMotion ? consumeMiniPlayerPillOrigin() : null;
 
     if (reducedMotion) {
       sheetPosRef.current = 0;
       paintSheetY(0);
-    } else if (
-      origin &&
-      heroEl &&
-      ghostEl &&
-      ghostImg &&
-      typeof ghostEl.animate === "function"
-    ) {
+    } else if (pillOrigin && typeof dialog.animate === "function") {
+      // Single cohesive Liquid Glass expansion directly out of the Mini-Player capsule:
+      // artwork & controls remain 100% unified inside <dialog> from frame 0.
       stopSheetSpring();
       sheetPosRef.current = 0;
       sheetVelRef.current = 0;
       paintSheetY(0);
-
-      const targetRect = heroEl.getBoundingClientRect();
-      const liveHeroImg = heroEl.querySelector("img");
-      const morphSrc = origin.coverSrc || liveHeroImg?.currentSrc || liveHeroImg?.getAttribute("src") || "";
-      if (targetRect.width >= 80 && targetRect.height >= 80 && morphSrc) {
-        const flip = computeFlipCoverTransform(origin, targetRect);
-        ghostImg.src = morphSrc;
-        ghostEl.style.left = `${targetRect.left}px`;
-        ghostEl.style.top = `${targetRect.top}px`;
-        ghostEl.style.width = `${targetRect.width}px`;
-        ghostEl.style.height = `${targetRect.height}px`;
-        ghostEl.style.borderRadius = "0px";
-        ghostEl.style.display = "block";
-        ghostEl.style.opacity = "1";
-        heroEl.style.opacity = "0";
-
-        const anims: Animation[] = [];
-        try {
-          const ghostAnim = ghostEl.animate(
-            [
-              { transform: flip.fromTransform, borderRadius: `${origin.borderRadius * (1 / Math.max(0.1, flip.sx))}px`, opacity: 1 },
-              { transform: flip.toTransform, borderRadius: "0px", opacity: 1 },
-            ],
-            { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-          );
-          anims.push(ghostAnim);
-          if (backdropEl) {
-            anims.push(
-              backdropEl.animate([{ opacity: 0 }, { opacity: 1 }], {
-                duration: 300,
-                easing: "cubic-bezier(0.23, 1, 0.32, 1)",
-                fill: "both",
-              }),
-            );
-          }
-          if (contentEl) {
-            anims.push(
-              contentEl.animate(
-                [
-                  { opacity: 0, transform: "translate3d(0, 22px, 0)" },
-                  { opacity: 1, transform: "translate3d(0, 0, 0)" },
-                ],
-                { duration: 320, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-              ),
-            );
-          }
-          // Reveal the real hero artwork right before ghost unmounts to avoid any frame gap
-          anims.push(
-            heroEl.animate(
-              [
-                { opacity: 0, offset: 0 },
-                { opacity: 0, offset: 0.72 },
-                { opacity: 1, offset: 1 },
-              ],
-              { duration: 380, easing: "linear", fill: "forwards" },
-            ),
-          );
-          morphWaapiRefs.current = anims;
-          ghostAnim.onfinish = () => {
-            if (morphWaapiRefs.current === anims) {
-              morphWaapiRefs.current = [];
-            }
-            for (const a of anims) {
-              try {
-                a.cancel();
-              } catch {}
-            }
-            if (morphGhostRef.current) morphGhostRef.current.style.display = "none";
-            if (heroArtContainerRef.current) heroArtContainerRef.current.style.opacity = "";
-            if (backdropStageRef.current) backdropStageRef.current.style.opacity = "";
-            if (contentStageRef.current) {
-              contentStageRef.current.style.opacity = "";
-              contentStageRef.current.style.transform = "";
-            }
-          };
-        } catch {
-          ghostEl.style.display = "none";
-          heroEl.style.opacity = "";
-        }
-      } else {
-        // Fallback smooth slide if target rect isn't ready yet
-        try {
-          const anim = dialog.animate(
-            [
-              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.96 },
-              { transform: "translate3d(0, 0, 0)", opacity: 1 },
-            ],
-            { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-          );
-          sheetWaapiRef.current = anim;
-          anim.onfinish = () => {
-            if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
-            try {
-              anim.cancel();
-            } catch {}
-            paintSheetY(0);
-          };
-        } catch {
-          sheetPosRef.current = travel;
-          paintSheetY(travel);
-          runSheetSpring(0, 0);
-        }
+      const fromClip = computePillClipInset(pillOrigin, window.innerWidth, window.innerHeight);
+      try {
+        const anim = dialog.animate(
+          [
+            {
+              clipPath: fromClip,
+              transform: "translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1)",
+              opacity: 0.86,
+            },
+            {
+              clipPath: "inset(0px 0px 0px 0px round 0px)",
+              transform: "translate3d(0, 0, 0) scale3d(1, 1, 1)",
+              opacity: 1,
+            },
+          ],
+          { duration: 340, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+        );
+        sheetWaapiRef.current = anim;
+        anim.onfinish = () => {
+          if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
+          try {
+            anim.cancel();
+          } catch {}
+          paintSheetY(0);
+        };
+      } catch {
+        sheetPosRef.current = travel;
+        paintSheetY(travel);
+        runSheetSpring(0, 0);
       }
     } else if (typeof dialog.animate === "function") {
       stopSheetSpring();
@@ -1053,94 +944,48 @@ export function LiquidGlassNowPlaying() {
       if (!reducedMotion && initialVelPxPerSec === 0 && dlg && typeof dlg.animate === "function") {
         stopSheetSpring();
         const startY = Math.max(0, sheetPosRef.current);
-        const dest = !isDesktop && mobileTab === "hero" && startY < 12 ? getMiniPlayerCoverRect() : null;
-        const heroEl = heroArtContainerRef.current;
-        const ghostEl = morphGhostRef.current;
-        const ghostImg = morphGhostImgRef.current;
-        const backdropEl = backdropStageRef.current;
-        const contentEl = contentStageRef.current;
+        const destPill = !isDesktop && startY < 12 ? getMiniPlayerPillRect() : null;
 
-        // Reverse FLIP shared-element collapse back into the Mini-Player cover
-        if (dest && heroEl && ghostEl && ghostImg) {
-          const srcRect = heroEl.getBoundingClientRect();
-          const liveHeroImg = heroEl.querySelector("img");
-          const morphSrc = liveHeroImg?.currentSrc || liveHeroImg?.getAttribute("src") || dest.coverSrc;
-          if (srcRect.width >= 80 && srcRect.height >= 80 && morphSrc) {
-            const flip = computeFlipCoverTransform(dest, srcRect);
-            ghostImg.src = morphSrc;
-            ghostEl.style.left = `${srcRect.left}px`;
-            ghostEl.style.top = `${srcRect.top}px`;
-            ghostEl.style.width = `${srcRect.width}px`;
-            ghostEl.style.height = `${srcRect.height}px`;
-            ghostEl.style.borderRadius = "0px";
-            ghostEl.style.display = "block";
-            ghostEl.style.opacity = "1";
-            heroEl.style.opacity = "0";
-            try {
-              const exitMs = 270;
-              const ghostAnim = ghostEl.animate(
-                [
-                  { transform: flip.toTransform, borderRadius: "0px", opacity: 1 },
-                  {
-                    transform: flip.fromTransform,
-                    borderRadius: `${dest.borderRadius * (1 / Math.max(0.1, flip.sx))}px`,
-                    opacity: 0.92,
-                  },
-                ],
-                { duration: exitMs, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-              );
-              const anims: Animation[] = [ghostAnim];
-              if (backdropEl) {
-                anims.push(
-                  backdropEl.animate([{ opacity: 1 }, { opacity: 0 }], {
-                    duration: exitMs - 30,
-                    easing: "cubic-bezier(0.23, 1, 0.32, 1)",
-                    fill: "both",
-                  }),
-                );
+        // Unified single-surface collapse back into the Mini-Player pill (no detached ghost)
+        if (destPill) {
+          const toClip = computePillClipInset(destPill, window.innerWidth, window.innerHeight);
+          try {
+            const anim = dlg.animate(
+              [
+                {
+                  clipPath: "inset(0px 0px 0px 0px round 0px)",
+                  transform: "translate3d(0, 0, 0) scale3d(1, 1, 1)",
+                  opacity: 1,
+                },
+                {
+                  clipPath: toClip,
+                  transform: "translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1)",
+                  opacity: 0,
+                },
+              ],
+              { duration: 235, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+            );
+            sheetWaapiRef.current = anim;
+            const finishClose = () => {
+              if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
+              isClosingRef.current = false;
+              setIsLyricsFullscreen(false);
+              setExpanded(false);
+              setIsClosing(false);
+              lastDragYRef.current = 0;
+            };
+            const fallbackTimer = window.setTimeout(() => {
+              if (isClosingRef.current) {
+                try { anim.cancel(); } catch {}
+                finishClose();
               }
-              if (contentEl) {
-                anims.push(
-                  contentEl.animate(
-                    [
-                      { opacity: 1, transform: "translate3d(0, 0, 0)" },
-                      { opacity: 0, transform: "translate3d(0, 18px, 0)" },
-                    ],
-                    { duration: exitMs - 40, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-                  ),
-                );
-              }
-              morphWaapiRefs.current = anims;
-              const finishMorphClose = () => {
-                if (morphWaapiRefs.current === anims) {
-                  morphWaapiRefs.current = [];
-                }
-                for (const a of anims) {
-                  try {
-                    a.cancel();
-                  } catch {}
-                }
-                if (morphGhostRef.current) morphGhostRef.current.style.display = "none";
-                if (heroArtContainerRef.current) heroArtContainerRef.current.style.opacity = "";
-                isClosingRef.current = false;
-                setIsLyricsFullscreen(false);
-                setExpanded(false);
-                setIsClosing(false);
-                lastDragYRef.current = 0;
-              };
-              const fallbackTimer = window.setTimeout(() => {
-                if (isClosingRef.current) finishMorphClose();
-              }, exitMs + 90);
-              ghostAnim.onfinish = () => {
-                window.clearTimeout(fallbackTimer);
-                finishMorphClose();
-              };
-              return;
-            } catch {
-              ghostEl.style.display = "none";
-              heroEl.style.opacity = "";
-            }
-          }
+            }, 320);
+            anim.onfinish = () => {
+              window.clearTimeout(fallbackTimer);
+              finishClose();
+            };
+            return;
+          } catch {}
         }
 
         try {
@@ -1181,7 +1026,7 @@ export function LiquidGlassNowPlaying() {
         lastDragYRef.current = 0;
       });
     },
-    [isDesktop, mobileTab, reducedMotion, runSheetSpring, setExpanded, stopSheetSpring],
+    [isDesktop, reducedMotion, runSheetSpring, setExpanded, stopSheetSpring],
   );
 
   useEffect(() => {
@@ -1522,24 +1367,8 @@ export function LiquidGlassNowPlaying() {
         isClosing ? "pointer-events-none" : ""
       }`}
     >
-      {/* Shared-element FLIP morph ghost overlay (active only during ~380ms open / ~270ms close) */}
-      <div
-        ref={morphGhostRef}
-        aria-hidden="true"
-        data-testid="player-cover-morph-ghost"
-        className="sf-lg-cover-morph-ghost"
-      >
-        <img
-          ref={morphGhostImgRef}
-          alt=""
-          className="h-full w-full object-cover object-center"
-          decoding="async"
-        />
-      </div>
-
       {/* Dynamic Atmospheric Artwork Backdrop (offline-safe via OptimizedTrackImage) */}
       <div
-        ref={backdropStageRef}
         className="pointer-events-none absolute inset-0 overflow-hidden z-0 select-none [&>div]:!aspect-auto [&>div]:!bg-transparent"
         aria-hidden="true"
       >
@@ -1564,7 +1393,7 @@ export function LiquidGlassNowPlaying() {
         <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/25 to-black/62" />
       </div>
 
-      <div ref={contentStageRef} className="relative z-10 flex flex-col h-full w-full overflow-hidden">
+      <div className="relative z-10 flex flex-col h-full w-full overflow-hidden">
         {isDesktop ? (
           /* =================================================================
              DESKTOP LIQUID GLASS 2-COLUMN IMMERSIVE PLAYER
@@ -2123,7 +1952,6 @@ export function LiquidGlassNowPlaying() {
                     )}
 
                     <div
-                      ref={heroArtContainerRef}
                       style={{
                         transform: isScrubbing ? "scale3d(0.97, 0.97, 1)" : "scale3d(1, 1, 1)",
                         transition: "transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)",

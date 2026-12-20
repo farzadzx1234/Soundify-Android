@@ -2,11 +2,27 @@ import { describe, expect, it } from "vitest";
 import {
   clearMiniPlayerCoverOrigin,
   computeFlipCoverTransform,
+  computePillClipInset,
   consumeMiniPlayerCoverOrigin,
   peekMiniPlayerCoverOrigin,
 } from "@/liquidglass/playerTransitionOrigin";
 
-describe("Phase 2 — FLIP cover morph math", () => {
+describe("Phase 2 — Unified pill clip-path & FLIP morph math", () => {
+  it("computes clamped rounded clip-path inset matching the Mini-Player pill", () => {
+    const clip = computePillClipInset(
+      { left: 16, top: 680, right: 396, bottom: 740, borderRadius: 30 },
+      412,
+      915,
+    );
+    expect(clip).toBe("inset(680px 16px 175px 16px round 30px)");
+
+    const clamped = computePillClipInset(
+      { left: -20, top: -10, right: 999, bottom: 999, borderRadius: 99 },
+      400,
+      800,
+    );
+    expect(clamped).toBe("inset(0px 0px 0px 0px round 48px)");
+  });
   it("computes accurate translate3d + scale3d from mini cover rect to hero rect", () => {
     const from = { left: 280, top: 760, width: 40, height: 40 };
     const to = { left: 0, top: 0, width: 400, height: 500 };

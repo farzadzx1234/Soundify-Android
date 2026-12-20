@@ -4,10 +4,13 @@ import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore 
 import { createPortal } from "react-dom";
 import {
   ArrowClockwiseIcon,
+  ArrowSquareOutIcon,
   BroomIcon,
   CaretLeftIcon,
+  CheckCircleIcon,
   CloudCheckIcon,
   DeviceMobileIcon,
+  DownloadSimpleIcon,
   FadersIcon,
   FolderSimpleIcon,
   GlobeHemisphereWestIcon,
@@ -18,6 +21,7 @@ import {
   MagnifyingGlassIcon,
   PaintBrushIcon,
   PencilSimpleIcon,
+  ShieldCheckIcon,
   SignOutIcon,
   SoundcloudLogoIcon,
   SparkleIcon,
@@ -25,6 +29,7 @@ import {
   TrashIcon,
   TrophyIcon,
   UserCircleIcon,
+  WarningCircleIcon,
   WaveformIcon,
   XIcon,
 } from "@phosphor-icons/react";
@@ -51,10 +56,12 @@ import {
   openInstallPermissionSettings,
   startInAppApkDownload,
   subscribeAppUpdateDownload,
+  subscribeAvailableRelease,
   GITHUB_RELEASES_LATEST_PAGE,
   type AppReleaseUpdateInfo,
   type AppUpdateDownloadState,
 } from "@/lib/appVersion";
+import { openAppUpdateSheet, parseReleaseNotesLines } from "@/components/AppUpdateDialog";
 import { getBackendUrl } from "@/lib/mobileBackend";
 import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
@@ -188,9 +195,18 @@ export default function SettingsPage() {
   const [updateDownloadState, setUpdateDownloadState] = useState<AppUpdateDownloadState>(() => getAppUpdateDownloadState());
 
   useEffect(() => {
-    return subscribeAppUpdateDownload((next) => {
+    const unsubDownload = subscribeAppUpdateDownload((next) => {
       setUpdateDownloadState(next);
     });
+    const unsubRelease = subscribeAvailableRelease((next) => {
+      if (!next) return;
+      setReleaseUpdateInfo(next);
+      setUpdateCheckStatus(next.hasUpdate ? "available" : "up-to-date");
+    });
+    return () => {
+      unsubDownload();
+      unsubRelease();
+    };
   }, []);
 
   const handleCheckUpdate = async () => {
@@ -1341,182 +1357,424 @@ export default function SettingsPage() {
         </section>
       )}
 
-      {/* Group 5: About & App Version */}
-      {showAbout && <section aria-label={lang === "fa" ? "درباره برنامه" : "About"} className="space-y-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
-          {lang === "fa" ? "درباره برنامه" : "About"}
-        </h2>
-        <div className={cardGroupClass}>
-          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-600 text-white shadow-sm shrink-0">
-                <InfoIcon size={17} weight="bold" aria-hidden="true" />
-              </span>
-              <span className="font-semibold text-sm truncate text-[var(--sf-text)]">
-                {lang === "fa" ? "نسخه برنامه" : "Version"}
-              </span>
-            </div>
-            <span dir="ltr" className="text-sm font-medium text-[var(--sf-muted)] tabular-nums shrink-0">
-              {APP_VERSION} ({APP_BUILD_NUMBER})
-            </span>
-          </div>
+      {/* Group 5: Software Update & About */}
+      {showAbout && (
+        <section aria-label={lang === "fa" ? "به‌روزرسانی و درباره برنامه" : "Software Update & About"} className="space-y-4">
+          {/* Dedicated iOS-style Software Update Hero Card */}
+          <div className="space-y-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
+              {lang === "fa" ? "به‌روزرسانی نرم‌افزار" : "Software Update"}
+            </h2>
+            {(() => {
+              const isDlActive =
+                updateDownloadState.phase === "connecting" ||
+                updateDownloadState.phase === "downloading" ||
+                updateDownloadState.phase === "verifying" ||
+                updateDownloadState.phase === "installing";
+              const isDlIndeterminate =
+                updateDownloadState.phase === "connecting" || updateDownloadState.percent < 0;
+              const dlPercent =
+                updateDownloadState.percent >= 0
+                  ? Math.min(100, Math.max(0, updateDownloadState.percent))
+                  : 0;
+              const dlSpeed =
+                updateDownloadState.bytesPerSecond > 0
+                  ? updateDownloadState.bytesPerSecond < 1024 * 1024
+                    ? `${Math.max(1, Math.round(updateDownloadState.bytesPerSecond / 1024))} KB/s`
+                    : `${(updateDownloadState.bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`
+                  : "";
+              const hasUpdate = Boolean(releaseUpdateInfo?.hasUpdate);
+              const previewNotes = parseReleaseNotesLines(releaseUpdateInfo?.releaseNotes || "").slice(0, 3);
 
-          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-600 text-white shadow-sm shrink-0">
-                <DeviceMobileIcon size={17} weight="bold" aria-hidden="true" />
-              </span>
-              <span className="font-semibold text-sm truncate text-[var(--sf-text)]">
-                {lang === "fa" ? "موتور پخش" : "Playback Engine"}
-              </span>
-            </div>
-            <span dir="ltr" className="text-xs font-semibold text-[var(--sf-muted)] shrink-0">
-              {isNativeAudioAvailable()
-                ? lang === "fa"
-                  ? "پخش بومی اندروید (ExoPlayer)"
-                  : "Android Native (ExoPlayer)"
-                : isAndroidNative()
-                  ? `${APP_CHANNEL} App`
-                  : "Web"}
-            </span>
-          </div>
+              const handlePrimaryUpdateAction = () => {
+                void triggerHapticFeedback("selection");
+                if (isDlActive) {
+                  void cancelInAppApkDownload();
+                  return;
+                }
+                if (updateDownloadState.phase === "permission_required") {
+                  void openInstallPermissionSettings();
+                  return;
+                }
+                if (updateDownloadState.phase === "ready") {
+                  void installReadyApk();
+                  return;
+                }
+                if (hasUpdate && releaseUpdateInfo) {
+                  const target = isTrustedReleaseUrl(releaseUpdateInfo.apkUrl)
+                    ? releaseUpdateInfo.apkUrl
+                    : GITHUB_RELEASES_LATEST_PAGE;
+                  void startInAppApkDownload({
+                    apkUrl: target,
+                    releasePageUrl: releaseUpdateInfo.releasePageUrl,
+                    assetName: releaseUpdateInfo.assetName,
+                    assetSize: releaseUpdateInfo.assetSize,
+                    assetSha256: releaseUpdateInfo.assetSha256,
+                    latestVersion: releaseUpdateInfo.latestVersion,
+                  });
+                  return;
+                }
+                void handleCheckUpdate();
+              };
 
-          <div className="px-4 py-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
-                  <ArrowClockwiseIcon size={17} weight="bold" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-sm text-[var(--sf-text)]">
-                      {lang === "fa" ? "به‌روزرسانی برنامه (GitHub)" : "App Updates (GitHub)"}
-                    </span>
-                    {releaseUpdateInfo?.hasUpdate && (
-                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                        v{releaseUpdateInfo.latestVersion}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[var(--sf-muted)] truncate">
-                    {updateCheckStatus === "available" && releaseUpdateInfo
-                      ? lang === "fa"
-                        ? `نسخه جدید v${releaseUpdateInfo.latestVersion} برای دانلود آماده است`
-                        : `Version v${releaseUpdateInfo.latestVersion} is ready to download`
-                      : updateCheckStatus === "up-to-date"
-                        ? lang === "fa"
-                          ? "شما از آخرین نسخه استفاده می‌کنید ✓"
-                          : "You are on the latest version ✓"
-                        : updateCheckStatus === "error"
-                          ? lang === "fa"
-                            ? "خطا در ارتباط با گیت‌هاب"
-                            : "Could not check GitHub Releases"
-                          : lang === "fa"
-                            ? "دریافت خودکار جدیدترین نسخه از گیت‌هاب"
-                            : "Check latest Android APK from GitHub Releases"}
-                  </p>
-                </div>
-              </div>
-
-              <Button
-                type="button"
-                variant={releaseUpdateInfo?.hasUpdate ? "filled" : "glass"}
-                disabled={checkingUpdate}
-                onClick={() => {
-                  if (updateDownloadState.phase === "downloading" || updateDownloadState.phase === "connecting" || updateDownloadState.phase === "verifying") {
-                    void cancelInAppApkDownload();
-                    return;
-                  }
-                  if (updateDownloadState.phase === "permission_required") {
-                    void openInstallPermissionSettings();
-                    return;
-                  }
-                  if (updateDownloadState.phase === "ready") {
-                    void installReadyApk();
-                    return;
-                  }
-                  if (releaseUpdateInfo?.hasUpdate) {
-                    const target = isTrustedReleaseUrl(releaseUpdateInfo.apkUrl)
-                      ? releaseUpdateInfo.apkUrl
-                      : GITHUB_RELEASES_LATEST_PAGE;
-                    void startInAppApkDownload({
-                      apkUrl: target,
-                      releasePageUrl: releaseUpdateInfo.releasePageUrl,
-                      assetName: releaseUpdateInfo.assetName,
-                      assetSize: releaseUpdateInfo.assetSize,
-                      latestVersion: releaseUpdateInfo.latestVersion,
-                    });
-                  } else {
-                    void handleCheckUpdate();
-                  }
-                }}
-                className="!min-h-[36px] !px-3.5 !text-xs font-bold shrink-0"
-              >
-                {updateDownloadState.phase === "downloading" || updateDownloadState.phase === "connecting" || updateDownloadState.phase === "verifying"
-                  ? lang === "fa"
-                    ? `لغو (${Math.max(0, updateDownloadState.percent)}%)`
-                    : `Cancel (${Math.max(0, updateDownloadState.percent)}%)`
-                  : updateDownloadState.phase === "permission_required"
-                    ? lang === "fa"
-                      ? "اجازه نصب"
-                      : "Allow Install"
-                    : updateDownloadState.phase === "ready"
-                      ? lang === "fa"
-                        ? "نصب نسخه جدید"
-                        : "Install APK"
-                      : checkingUpdate
-                        ? lang === "fa"
-                          ? "در حال بررسی..."
-                          : "Checking..."
-                        : releaseUpdateInfo?.hasUpdate
-                          ? isInAppUpdaterSupported()
-                            ? lang === "fa"
-                              ? "دانلود مستقیم"
-                              : "Download & Install"
-                            : lang === "fa"
-                              ? "دانلود آپدیت"
-                              : "Download APK"
-                          : lang === "fa"
-                            ? "بررسی آپدیت"
-                            : "Check Update"}
-              </Button>
-            </div>
-            {(updateDownloadState.phase === "connecting" ||
-              updateDownloadState.phase === "downloading" ||
-              updateDownloadState.phase === "verifying") && (
-              <div className="space-y-1.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] px-3 py-2.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--sf-text)] tabular-nums">
-                  <span dir={updateDownloadState.phase === "downloading" ? "ltr" : undefined}>
-                    {updateDownloadState.phase === "verifying"
-                      ? lang === "fa"
-                        ? "تایید سلامت فایل APK..."
-                        : "Verifying APK..."
-                      : updateDownloadState.totalBytes > 0
-                        ? `${formatSize(updateDownloadState.downloadedBytes)} / ${formatSize(updateDownloadState.totalBytes)}`
-                        : formatSize(updateDownloadState.downloadedBytes)}
-                  </span>
-                  <span dir="ltr">{Math.max(0, updateDownloadState.percent)}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+              return (
+                <div className="relative overflow-hidden rounded-[24px] bg-white/94 dark:bg-white/[0.048] border border-black/[0.065] dark:border-white/[0.09] shadow-[0_6px_24px_rgba(15,23,42,0.05)] dark:shadow-[0_10px_30px_rgba(0,0,0,0.34)] p-4 space-y-3.5">
+                  {/* Subtle top ambient highlight */}
                   <div
-                    className="h-full rounded-full bg-slate-900 dark:bg-white transition-[width] duration-150"
-                    style={{ width: `${Math.min(100, Math.max(4, updateDownloadState.percent))}%` }}
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-x-0 top-0 h-20 ${
+                      hasUpdate
+                        ? "bg-gradient-to-b from-indigo-500/[0.1] via-sky-500/[0.02] to-transparent dark:from-indigo-400/[0.14]"
+                        : updateCheckStatus === "up-to-date"
+                          ? "bg-gradient-to-b from-emerald-500/[0.08] via-transparent to-transparent dark:from-emerald-400/[0.1]"
+                          : "bg-gradient-to-b from-slate-500/[0.05] via-transparent to-transparent dark:from-white/[0.045]"
+                    }`}
                   />
-                </div>
-              </div>
-            )}
-            {releaseUpdateInfo?.hasUpdate && releaseUpdateInfo.releaseNotes && (
-              <p className="text-[11px] text-[var(--sf-muted)] rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3 py-2 leading-relaxed whitespace-pre-line">
-                {releaseUpdateInfo.releaseNotes}
-              </p>
-            )}
-          </div>
-        </div>
 
-        <p dir="ltr" className="text-center text-[11px] font-medium text-[var(--sf-muted)]/75 pt-2 pb-1 tabular-nums">
-          Soundify • v{APP_VERSION} (Build {APP_BUILD_NUMBER})
-        </p>
-      </section>}
+                  {/* Top Row: App Icon + Title + Status Badge */}
+                  <div className="relative flex items-center gap-3.5 min-w-0">
+                    <div className="relative h-12 w-12 shrink-0">
+                      <div className="h-full w-full overflow-hidden rounded-[14px] border border-black/10 dark:border-white/15 bg-slate-950 shadow-[0_6px_18px_rgba(0,0,0,0.2)]">
+                        <img
+                          src="/icons/icon-192.png"
+                          alt="Soundify"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className={`absolute -bottom-1 -end-1 flex h-[18px] w-[18px] items-center justify-center rounded-full ring-2 ring-white dark:ring-[#151821] ${
+                          updateCheckStatus === "error" || updateDownloadState.phase === "error"
+                            ? "bg-rose-500 text-white"
+                            : updateDownloadState.phase === "permission_required"
+                              ? "bg-amber-500 text-white"
+                              : hasUpdate
+                                ? "bg-indigo-500 text-white"
+                                : updateCheckStatus === "up-to-date" || updateDownloadState.phase === "ready"
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-slate-600 dark:bg-slate-500 text-white"
+                        }`}
+                      >
+                        {updateCheckStatus === "error" || updateDownloadState.phase === "error" ? (
+                          <WarningCircleIcon size={11} weight="fill" />
+                        ) : updateDownloadState.phase === "permission_required" ? (
+                          <ShieldCheckIcon size={11} weight="fill" />
+                        ) : hasUpdate ? (
+                          <DownloadSimpleIcon size={10} weight="bold" />
+                        ) : updateCheckStatus === "up-to-date" || updateDownloadState.phase === "ready" ? (
+                          <CheckCircleIcon size={12} weight="fill" />
+                        ) : (
+                          <ArrowClockwiseIcon size={10} weight="bold" className={checkingUpdate ? "animate-spin" : ""} />
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-[15px] text-[var(--sf-text)]">
+                          {lang === "fa" ? "به‌روزرسانی برنامه" : "Software Update"}
+                        </span>
+                        {checkingUpdate ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[10.5px] font-bold text-slate-700 dark:text-white/80">
+                            <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-pulse" aria-hidden="true" />
+                            {lang === "fa" ? "در حال بررسی..." : "Checking..."}
+                          </span>
+                        ) : hasUpdate && releaseUpdateInfo ? (
+                          <span dir="ltr" className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10.5px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums">
+                            <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 animate-pulse" aria-hidden="true" />
+                            v{releaseUpdateInfo.latestVersion}
+                          </span>
+                        ) : updateCheckStatus === "up-to-date" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {lang === "fa" ? "به‌روز است" : "Up to date"}
+                          </span>
+                        ) : updateCheckStatus === "error" ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-2 py-0.5 text-[10.5px] font-bold text-rose-700 dark:text-rose-300">
+                            {lang === "fa" ? "خطای اتصال" : "Offline"}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <p className="text-xs text-[var(--sf-muted)] leading-snug">
+                        {hasUpdate && releaseUpdateInfo ? (
+                          <span className="inline-flex flex-wrap items-center gap-1.5">
+                            <span dir="ltr" className="font-semibold text-[var(--sf-text)]/80 tabular-nums">
+                              v{APP_VERSION} → v{releaseUpdateInfo.latestVersion}
+                            </span>
+                            {releaseUpdateInfo.assetSize > 0 && (
+                              <span dir="ltr" className="tabular-nums opacity-80">
+                                • {formatSize(releaseUpdateInfo.assetSize)}
+                              </span>
+                            )}
+                          </span>
+                        ) : updateCheckStatus === "error" ? (
+                          lang === "fa"
+                            ? "ارتباط با گیت‌هاب برقرار نشد؛ اتصال را بررسی کنید."
+                            : "Could not reach GitHub Releases."
+                        ) : (
+                          <span className="inline-flex flex-wrap items-center gap-1.5 tabular-nums">
+                            {lang === "fa" ? (
+                              <>
+                                <span>نسخه فعلی</span>
+                                <span dir="ltr" className="font-semibold text-[var(--sf-text)]/80">v{APP_VERSION}</span>
+                                <span aria-hidden="true">•</span>
+                                <span>بیلد <span dir="ltr">{APP_BUILD_NUMBER}</span></span>
+                              </>
+                            ) : (
+                              <span dir="ltr">
+                                Installed v{APP_VERSION} • Build {APP_BUILD_NUMBER}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Inline GPU Download Telemetry Panel */}
+                  {isDlActive && (
+                    <div className="relative space-y-2 rounded-[18px] border border-black/[0.06] dark:border-white/[0.08] bg-slate-900/[0.035] dark:bg-white/[0.05] px-3.5 py-3">
+                      <div className="flex items-center justify-between gap-2 text-[12px] font-semibold text-[var(--sf-text)] tabular-nums">
+                        <span dir={updateDownloadState.phase === "downloading" ? "ltr" : undefined}>
+                          {updateDownloadState.phase === "connecting"
+                            ? lang === "fa"
+                              ? "در حال اتصال امن به گیت‌هاب..."
+                              : "Connecting to GitHub..."
+                            : updateDownloadState.phase === "verifying"
+                              ? lang === "fa"
+                                ? "تایید سلامت فایل APK..."
+                                : "Verifying APK checksum..."
+                              : updateDownloadState.phase === "installing"
+                                ? lang === "fa"
+                                  ? "در حال باز کردن نصب‌کننده..."
+                                  : "Launching installer..."
+                                : updateDownloadState.totalBytes > 0
+                                  ? `${formatSize(updateDownloadState.downloadedBytes)} / ${formatSize(updateDownloadState.totalBytes)}`
+                                  : formatSize(updateDownloadState.downloadedBytes)}
+                        </span>
+                        <span dir="ltr" className="rounded-full bg-slate-900/[0.07] dark:bg-white/[0.12] px-2 py-0.5 text-[11px] font-bold">
+                          {!isDlIndeterminate ? `${dlPercent}%` : "..."}
+                        </span>
+                      </div>
+
+                      <div
+                        dir="ltr"
+                        role="progressbar"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={!isDlIndeterminate ? dlPercent : undefined}
+                        className="relative h-2 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
+                      >
+                        {!isDlIndeterminate ? (
+                          <div
+                            className="h-full w-full origin-left rounded-full bg-slate-900 dark:bg-white transition-transform duration-150 ease-out motion-reduce:transition-none will-change-transform"
+                            style={{ transform: `scaleX(${Math.max(0.02, dlPercent / 100)})` }}
+                          />
+                        ) : (
+                          <div className="sf-progress-indeterminate h-full rounded-full bg-slate-900 dark:bg-white" />
+                        )}
+                      </div>
+
+                      {dlSpeed && updateDownloadState.phase === "downloading" && (
+                        <div className="flex items-center justify-between text-[11px] text-[var(--sf-muted)]">
+                          <span>{lang === "fa" ? "دانلود مستقیم درون‌برنامه‌ای" : "In-app download"}</span>
+                          <span dir="ltr" className="tabular-nums font-semibold">
+                            {dlSpeed}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Inline Semantic Banners */}
+                  {!isDlActive && updateDownloadState.phase === "permission_required" && (
+                    <div className="relative flex items-start gap-2.5 rounded-[16px] border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-[12px] text-amber-900 dark:text-amber-200">
+                      <ShieldCheckIcon size={17} weight="fill" className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+                      <span>
+                        {lang === "fa"
+                          ? "فایل آپدیت آماده است؛ برای نصب، اجازه «نصب از منابع ناشناس» را فعال کنید."
+                          : "APK verified. Allow \"Install unknown apps\" once to continue."}
+                      </span>
+                    </div>
+                  )}
+
+                  {!isDlActive && updateDownloadState.phase === "ready" && (
+                    <div className="relative flex items-start gap-2.5 rounded-[16px] border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-[12px] text-emerald-900 dark:text-emerald-200">
+                      <CheckCircleIcon size={17} weight="fill" className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-300" aria-hidden="true" />
+                      <span>
+                        {lang === "fa"
+                          ? "فایل آپدیت دانلود و تایید شد؛ برای نصب دکمه زیر را لمس کنید."
+                          : "Update package is verified and ready to install."}
+                      </span>
+                    </div>
+                  )}
+
+                  {!isDlActive && updateDownloadState.phase === "error" && (
+                    <div className="relative flex items-start gap-2.5 rounded-[16px] border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-[12px] text-rose-900 dark:text-rose-200">
+                      <WarningCircleIcon size={17} weight="fill" className="mt-0.5 shrink-0 text-rose-600 dark:text-rose-300" aria-hidden="true" />
+                      <span dir="ltr" className="break-words">
+                        {updateDownloadState.errorMessage || (lang === "fa" ? "دانلود انجام نشد" : "Download failed")}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Structured Release Notes Preview */}
+                  {!isDlActive && previewNotes.length > 0 && (
+                    <div className="relative rounded-[18px] border border-black/[0.05] dark:border-white/[0.07] bg-slate-900/[0.03] dark:bg-white/[0.04] px-3.5 py-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--sf-muted)]">
+                          <SparkleIcon size={12} weight="fill" className="text-indigo-500 dark:text-indigo-300" aria-hidden="true" />
+                          {releaseUpdateInfo?.latestVersion
+                            ? hasUpdate
+                              ? lang === "fa"
+                                ? `تغییرات نسخه v${releaseUpdateInfo.latestVersion}`
+                                : `What's New in v${releaseUpdateInfo.latestVersion}`
+                              : lang === "fa"
+                                ? `آخرین تغییرات منتشرشده (v${releaseUpdateInfo.latestVersion})`
+                                : `Latest release notes (v${releaseUpdateInfo.latestVersion})`
+                            : lang === "fa"
+                              ? "تغییرات نسخه"
+                              : "What's New"}
+                        </span>
+                        {releaseUpdateInfo?.assetSha256 && (
+                          <span dir="ltr" className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                            <ShieldCheckIcon size={11} weight="fill" aria-hidden="true" />
+                            SHA-256
+                          </span>
+                        )}
+                      </div>
+                      <ul className="space-y-1.5 text-[12px] leading-relaxed text-[var(--sf-text)]/82">
+                        {previewNotes.map((line, idx) => (
+                          <li key={idx} className="flex items-start gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500/75 dark:bg-indigo-300/75"
+                            />
+                            <span className="line-clamp-2">{line}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* Tactile Action Row */}
+                  <div className="relative flex items-center gap-2 pt-0.5">
+                    <Button
+                      type="button"
+                      variant={hasUpdate || updateDownloadState.phase === "ready" ? "filled" : "glass"}
+                      disabled={checkingUpdate}
+                      onClick={handlePrimaryUpdateAction}
+                      className="flex-1 !min-h-[44px] !h-11 !rounded-[15px] !px-4 !text-[13px] font-bold active:scale-[0.98]"
+                    >
+                      <span className="inline-flex items-center justify-center gap-1.5">
+                        {isDlActive ? (
+                          <XIcon size={15} weight="bold" aria-hidden="true" />
+                        ) : hasUpdate && updateDownloadState.phase === "idle" ? (
+                          <DownloadSimpleIcon size={15} weight="bold" aria-hidden="true" />
+                        ) : (
+                          <ArrowClockwiseIcon
+                            size={15}
+                            weight="bold"
+                            className={checkingUpdate ? "animate-spin" : ""}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {isDlActive
+                            ? lang === "fa"
+                              ? `لغو دانلود (${Math.max(0, dlPercent)}%)`
+                              : `Cancel (${Math.max(0, dlPercent)}%)`
+                            : updateDownloadState.phase === "permission_required"
+                              ? lang === "fa"
+                                ? "اجازه نصب"
+                                : "Allow Install"
+                              : updateDownloadState.phase === "ready"
+                                ? lang === "fa"
+                                  ? "نصب نسخه جدید"
+                                  : "Install APK"
+                                : checkingUpdate
+                                  ? lang === "fa"
+                                    ? "در حال بررسی..."
+                                    : "Checking..."
+                                  : hasUpdate
+                                    ? isInAppUpdaterSupported()
+                                      ? lang === "fa"
+                                        ? "دانلود و نصب مستقیم"
+                                        : "Download & Install"
+                                      : lang === "fa"
+                                        ? "دانلود آپدیت"
+                                        : "Download APK"
+                                    : lang === "fa"
+                                      ? "بررسی به‌روزرسانی"
+                                      : "Check for Updates"}
+                        </span>
+                      </span>
+                    </Button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void triggerHapticFeedback("selection");
+                        openAppUpdateSheet(releaseUpdateInfo);
+                      }}
+                      className="inline-flex h-11 min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[15px] border border-black/[0.08] dark:border-white/[0.12] bg-black/[0.045] dark:bg-white/[0.07] px-3.5 text-[12.5px] font-semibold text-[var(--sf-text)] transition active:scale-[0.97] hover:bg-black/[0.08] dark:hover:bg-white/[0.12] cursor-pointer"
+                    >
+                      <ArrowSquareOutIcon size={15} weight="bold" aria-hidden="true" />
+                      <span>{lang === "fa" ? "جزئیات" : "Details"}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Compact About Info Card */}
+          <div className="space-y-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
+              {lang === "fa" ? "درباره برنامه" : "About"}
+            </h2>
+            <div className={cardGroupClass}>
+              <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-600 text-white shadow-sm shrink-0">
+                    <InfoIcon size={17} weight="bold" aria-hidden="true" />
+                  </span>
+                  <span className="font-semibold text-sm truncate text-[var(--sf-text)]">
+                    {lang === "fa" ? "نسخه برنامه" : "Version"}
+                  </span>
+                </div>
+                <span dir="ltr" className="text-sm font-medium text-[var(--sf-muted)] tabular-nums shrink-0">
+                  {APP_VERSION} ({APP_BUILD_NUMBER})
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-600 text-white shadow-sm shrink-0">
+                    <DeviceMobileIcon size={17} weight="bold" aria-hidden="true" />
+                  </span>
+                  <span className="font-semibold text-sm truncate text-[var(--sf-text)]">
+                    {lang === "fa" ? "موتور پخش" : "Playback Engine"}
+                  </span>
+                </div>
+                <span dir="ltr" className="text-xs font-semibold text-[var(--sf-muted)] shrink-0">
+                  {isNativeAudioAvailable()
+                    ? lang === "fa"
+                      ? "پخش بومی اندروید (ExoPlayer)"
+                      : "Android Native (ExoPlayer)"
+                    : isAndroidNative()
+                      ? `${APP_CHANNEL} App`
+                      : "Web"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <p dir="ltr" className="text-center text-[11px] font-medium text-[var(--sf-muted)]/75 pt-1 pb-1 tabular-nums">
+            Soundify • v{APP_VERSION} (Build {APP_BUILD_NUMBER})
+          </p>
+        </section>
+      )}
 
       {!showAccount && !showGeneral && !showLiquidCard && !showPlayback && !showStorage && !showAdmin && !showAbout && (
         <div className="rounded-[24px] bg-white/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] p-8 text-center space-y-2">

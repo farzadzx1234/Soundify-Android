@@ -540,6 +540,29 @@ dialog.sf-artist-picker-dialog::backdrop {
   background: transparent;
 }
 
+dialog.sf-update-dialog {
+  inset: 0;
+  max-width: none;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: none;
+}
+
+dialog.sf-update-dialog[open] {
+  display: flex;
+}
+
+dialog.sf-update-dialog::backdrop {
+  background: transparent;
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   dialog.sf-dialog {
     -webkit-backdrop-filter: none;

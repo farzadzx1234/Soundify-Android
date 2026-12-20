@@ -4,6 +4,7 @@ import { isOfflineDecryptionPermitted } from "./mobileSecurityIntegrity";
 import { clearCoverCache, getCoverCacheStats } from "./coverCacheManager";
 import { api, getApiToken } from "./api";
 import { getLocalDeviceLyrics, saveLocalDeviceLyrics } from "./mediaExport";
+import { isPlaceholderLyrics } from "./lyricsCleaner";
 
 export interface DownloadedLyrics {
   lines: LyricLine[];
@@ -948,7 +949,7 @@ export async function getDownloadedCoverBlobUrl(trackId: string): Promise<string
 }
 
 const PERSISTED_LYRICS_LS_KEY = "soundify_offline_lyrics_v1";
-const MAX_PERSISTED_LYRICS_ENTRIES = 250;
+const MAX_PERSISTED_LYRICS_ENTRIES = 600;
 
 function readPersistedLyricsMap(): Record<string, DownloadedLyrics & { savedAt: number }> {
   if (typeof window === "undefined") return {};
@@ -1039,6 +1040,7 @@ export async function savePersistedOfflineLyrics(
   lyrics: DownloadedLyrics,
 ): Promise<void> {
   if (!lyrics || !Array.isArray(lyrics.lines) || lyrics.lines.length === 0) return;
+  if (isPlaceholderLyrics(lyrics)) return;
   const normalized: DownloadedLyrics & { savedAt: number } = {
     lines: lyrics.lines,
     source: lyrics.source || "offline",
@@ -1066,7 +1068,7 @@ export async function getPersistedOfflineLyrics(
   const hit =
     (keys.trackId ? map[keys.trackId] : undefined) ||
     (keys.fingerprint ? map[`fp:${keys.fingerprint}`] : undefined);
-  if (hit && Array.isArray(hit.lines) && hit.lines.length > 0) {
+  if (hit && Array.isArray(hit.lines) && hit.lines.length > 0 && !isPlaceholderLyrics(hit)) {
     return {
       lines: hit.lines,
       source: hit.source || "offline",
@@ -1076,7 +1078,12 @@ export async function getPersistedOfflineLyrics(
 
   if (keys.trackId) {
     const nativeLyrics = await getLocalDeviceLyrics<DownloadedLyrics>(keys.trackId).catch(() => null);
-    if (nativeLyrics && Array.isArray(nativeLyrics.lines) && nativeLyrics.lines.length > 0) {
+    if (
+      nativeLyrics &&
+      Array.isArray(nativeLyrics.lines) &&
+      nativeLyrics.lines.length > 0 &&
+      !isPlaceholderLyrics(nativeLyrics)
+    ) {
       map[keys.trackId] = { ...nativeLyrics, savedAt: Date.now() };
       if (keys.fingerprint) {
         map[`fp:${keys.fingerprint}`] = { ...nativeLyrics, savedAt: Date.now() };

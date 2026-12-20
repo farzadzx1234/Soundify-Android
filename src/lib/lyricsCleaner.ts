@@ -169,15 +169,54 @@ function normalizeLyricMatchTokens(raw: string): string {
     .trim();
 }
 
+const GENERIC_ARTIST_TOKENS_CLIENT = new Set([
+  "the", "and", "feat", "ft", "with", "music", "official", "records", "record",
+  "entertainment", "media", "studio", "studios", "channel", "vevo", "topic",
+  "production", "productions", "audio", "video", "lyrics", "lyric", "live",
+  "remix", "radio", "club", "band", "sound", "sounds", "persian", "rap", "hiphop",
+  "tv", "hd", "hq", "pm", "avang", "javan", "bia2", "nex1", "taraneh", "moltafet",
+  "label", "distribution", "network", "presents", "original",
+]);
+
+/**
+ * Detects Soundify's generic bundled placeholder lines so they are never treated
+ * as real song lyrics, never persisted over real offline lyrics, and never block auto-fetch.
+ */
+export function isPlaceholderLyrics(
+  lyrics?: { lines?: Array<{ text?: string; timeMs?: number } | null>; source?: string; lrcContent?: string } | null,
+): boolean {
+  if (!lyrics) return false;
+  const lines = Array.isArray(lyrics.lines) ? lyrics.lines : [];
+  if (lines.length === 0) return false;
+  const joined = lines
+    .map((l) => (l?.text || "").trim().toLowerCase())
+    .filter(Boolean)
+    .join(" ");
+  if (!joined) return true;
+  if (
+    joined.includes("soundify live lyrics") ||
+    joined.includes("موسیقی در حال پخش است")
+  ) {
+    return true;
+  }
+  if (lines.length <= 3 && /^[\s♫♪♬♩.…·-]+$/u.test(joined)) {
+    return true;
+  }
+  return false;
+}
+
 function isLyricsArtistMatchClient(targetArtist?: string, candArtist?: string): boolean {
   const nt = normalizeLyricMatchTokens(targetArtist || "");
   if (!nt) return true;
   const nc = normalizeLyricMatchTokens(candArtist || "");
   if (!nc) return false;
   if (nt === nc) return true;
-  const tToks = new Set(nt.split(" ").filter((t) => t.length >= 3));
-  const cToks = new Set(nc.split(" ").filter((t) => t.length >= 3));
+  const tToks = new Set(nt.split(" ").filter((t) => t.length >= 2 && !GENERIC_ARTIST_TOKENS_CLIENT.has(t)));
+  const cToks = new Set(nc.split(" ").filter((t) => t.length >= 2 && !GENERIC_ARTIST_TOKENS_CLIENT.has(t)));
   if (tToks.size === 0 || cToks.size === 0) return false;
+  for (const t of tToks) {
+    if (t.length >= 4 && cToks.has(t)) return true;
+  }
   let matched = 0;
   tToks.forEach((t) => {
     if (cToks.has(t)) matched++;
@@ -301,7 +340,7 @@ export async function fetchLrclibDirectly(
         for (const item of list) {
           if (!item.trackName) continue;
           const similarity = calculateTitleSimilarity(cleanTitle, item.trackName);
-          if (similarity < 0.58) continue;
+          if (similarity < 0.48) continue;
           if (!isLyricsArtistMatchClient(cleanArtist, item.artistName)) continue;
           if (!isLyricsDurationMatchClient(durationSec, item.duration)) continue;
           const durPenalty =
@@ -318,7 +357,7 @@ export async function fetchLrclibDirectly(
           }
           if (
             item.plainLyrics &&
-            similarity >= 0.65 &&
+            similarity >= 0.58 &&
             isLyricsScriptCompatibleClient(cleanTitle, cleanArtist, item.plainLyrics) &&
             (!bestPlain || score > bestPlain.score)
           ) {

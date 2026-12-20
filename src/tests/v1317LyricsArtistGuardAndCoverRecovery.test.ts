@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { isPlaceholderLyrics } from "@/lib/lyricsCleaner";
+
 describe("v1.3.17 Lyrics Artist/Duration Guard & Fallback Cover Recovery", () => {
   it("validates artist and duration in LRCLIB, LyricsPlus, Unison, KuGou, and NetEase to stop wrong-song lyrics", () => {
     const javaSrc = fs.readFileSync(
@@ -34,6 +36,36 @@ describe("v1.3.17 Lyrics Artist/Duration Guard & Fallback Cover Recovery", () =>
     expect(cleanerSrc).toContain("isLyricsDurationMatchClient");
     expect(cleanerSrc).toContain("isLyricsScriptCompatibleClient");
     expect(cleanerSrc).toContain("res?.ok && res?.found === false");
+    expect(javaSrc).toContain("extractEmbeddedArtistTitle");
+    expect(javaSrc).toContain("isCrossScriptArtistPair");
+  });
+
+  it("rejects bundled placeholder lyrics so downloaded tracks always persist real offline lyrics", () => {
+    expect(
+      isPlaceholderLyrics({
+        source: "bundled-offline",
+        lines: [
+          { timeMs: 0, text: "Soundify Live Lyrics" },
+          { timeMs: 5000, text: "موسیقی در حال پخش است..." },
+          { timeMs: 15000, text: "♫ ♫ ♫" },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isPlaceholderLyrics({
+        source: "lrclib",
+        lines: [
+          { timeMs: 1000, text: "Shine bright like a diamond" },
+          { timeMs: 6000, text: "Find light in the beautiful sea" },
+        ],
+      }),
+    ).toBe(false);
+    const dmSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/lib/downloadManager.ts"),
+      "utf8",
+    );
+    expect(dmSrc).toContain("isPlaceholderLyrics(");
+    expect(dmSrc).toContain("updateDownloadedLyrics(");
   });
 
   it("recovers missing or broken external covers once via resolveTrackCoversBatch in OptimizedTrackImage", () => {

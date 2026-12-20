@@ -58,7 +58,7 @@ import {
   resolveMediaUrl,
   resolveSpotifyTrackStream,
 } from "./api";
-import { extractCleanTitleAndArtist, normalizePersianChars } from "./lyricsCleaner";
+import { extractCleanTitleAndArtist, isPlaceholderLyrics, normalizePersianChars } from "./lyricsCleaner";
 import { cacheCoverImage } from "./coverCacheManager";
 import { resolveTrackCoversBatch } from "./motionArtwork";
 import {
@@ -83,6 +83,7 @@ import {
   removeDownloadedTrack,
   saveDownloadedTrack,
   savePersistedOfflineLyrics,
+  updateDownloadedLyrics,
   updateDownloadedTrackMetadata,
   type DownloadedLyrics,
   type DownloadedTrackRecord,
@@ -1753,15 +1754,34 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       } catch {}
     })();
 
+    let downloadCommitted = false;
+    const persistFetchedLyrics = (resolved: DownloadedLyrics) => {
+      if (!resolved || !Array.isArray(resolved.lines) || resolved.lines.length === 0) return;
+      if (isPlaceholderLyrics(resolved)) return;
+      lyricsData = resolved;
+      if (downloadCommitted) {
+        void updateDownloadedLyrics(trackId, resolved).catch(() => {});
+        void savePersistedOfflineLyrics(
+          { trackId, fingerprint: computeTrackDownloadFingerprint(track) },
+          resolved,
+        ).catch(() => {});
+      }
+    };
+
     const lyricsFetchPromise = (async () => {
       try {
         const lyricsRes = await api.getLyrics(trackId);
-        if (lyricsRes && Array.isArray(lyricsRes.lines) && lyricsRes.lines.length > 0) {
-          lyricsData = {
+        if (
+          lyricsRes &&
+          Array.isArray(lyricsRes.lines) &&
+          lyricsRes.lines.length > 0 &&
+          !isPlaceholderLyrics(lyricsRes)
+        ) {
+          persistFetchedLyrics({
             lines: lyricsRes.lines,
             source: lyricsRes.source || "lrclib",
             lyricsOffsetMs: lyricsRes.lyricsOffsetMs || 0,
-          };
+          });
           return;
         }
       } catch {}
@@ -1770,36 +1790,46 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       const inlineLyrics = (track as unknown as { lyrics?: string }).lyrics;
       if (typeof inlineLyrics === "string" && inlineLyrics.trim()) {
         const parsed = parseLrc(inlineLyrics);
-        if (parsed.length > 0) {
-          lyricsData = {
+        if (parsed.length > 0 && !isPlaceholderLyrics({ lines: parsed, source: "embedded" })) {
+          persistFetchedLyrics({
             lines: parsed,
             source: "embedded",
             lyricsOffsetMs: 0,
-          };
+          });
           return;
         }
       }
 
       try {
+        const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(
+          track.title || "",
+          track.artistName || "",
+        );
         const autoRes = await api.autoFetchLyrics(trackId, {
-          queryTitle: track.title,
-          queryArtist: track.artistName,
+          queryTitle: cleanTitle || track.title,
+          queryArtist: cleanArtist || track.artistName,
           durationSec: track.durationSec,
         });
-        if (autoRes && autoRes.found && Array.isArray(autoRes.lines) && autoRes.lines.length > 0) {
-          lyricsData = {
+        if (
+          autoRes &&
+          autoRes.found &&
+          Array.isArray(autoRes.lines) &&
+          autoRes.lines.length > 0 &&
+          !isPlaceholderLyrics(autoRes)
+        ) {
+          persistFetchedLyrics({
             lines: autoRes.lines,
             source: autoRes.source || "lrclib",
             lyricsOffsetMs: 0,
-          };
+          });
         } else if (autoRes?.lrcContent) {
           const parsed = parseLrc(autoRes.lrcContent);
-          if (parsed.length > 0) {
-            lyricsData = {
+          if (parsed.length > 0 && !isPlaceholderLyrics({ lines: parsed, source: autoRes.source })) {
+            persistFetchedLyrics({
               lines: parsed,
               source: autoRes.source || "lrclib",
               lyricsOffsetMs: 0,
-            };
+            });
           }
         }
       } catch {}
@@ -1831,11 +1861,18 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     if (coverBlob instanceof Blob && coverBlob.size > 0 && track.coverUrl && !track.coverUrl.startsWith("blob:")) {
       void cacheCoverImage(resolveMediaUrl(track.coverUrl), coverBlob).catch(() => {});
     }
-    if (lyricsData && Array.isArray(lyricsData.lines) && lyricsData.lines.length > 0) {
+    if (
+      lyricsData &&
+      Array.isArray(lyricsData.lines) &&
+      lyricsData.lines.length > 0 &&
+      !isPlaceholderLyrics(lyricsData)
+    ) {
       void savePersistedOfflineLyrics(
         { trackId, fingerprint: computeTrackDownloadFingerprint(track) },
         lyricsData,
       ).catch(() => {});
+    } else {
+      lyricsData = undefined;
     }
 
     let trackToSave = sanitizeTrackTitleAndArtist(track);
@@ -1861,6 +1898,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
 
     // Save record to IndexedDB (commits on tx.oncomplete)
     await saveDownloadedTrack(trackToSave, audioBlob, lyricsData, coverBlob, license);
+    downloadCommitted = true;
     activeDownloads.delete(trackId);
     registerDownloadedTrackIndex(trackToSave);
     persistDownloadedIndexToLocalStorage();

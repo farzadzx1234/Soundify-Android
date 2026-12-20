@@ -30,7 +30,11 @@ import {
   triggerImmediateNetworkProbe,
 } from "@/lib/networkResilience";
 import { findActiveLyricIndex, parseLrc } from "@/lib/lrc";
-import { convertPlainLyricsToLines, extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
+import {
+  convertPlainLyricsToLines,
+  extractCleanTitleAndArtist,
+  isPlaceholderLyrics,
+} from "@/lib/lyricsCleaner";
 import {
   hasUnofficialMirrorNoise,
   isMatchingExternalFallback,
@@ -2010,7 +2014,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               (await getDownloadedTrack(offlineStorageId)) ||
               (offlineStorageId !== trackId ? await getDownloadedTrack(trackId) : null);
             if (isStaleRequest()) return { found: false, source: "none" };
-            if (offlineRecord?.lyrics?.lines && offlineRecord.lyrics.lines.length > 0) {
+            if (
+              offlineRecord?.lyrics?.lines &&
+              offlineRecord.lyrics.lines.length > 0 &&
+              !isPlaceholderLyrics(offlineRecord.lyrics)
+            ) {
               const lns = offlineRecord.lyrics.lines;
               const src = offlineRecord.lyrics.source || "offline";
               lyricsTrackIdRef.current = trackId;
@@ -2034,7 +2042,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 ? await getPersistedOfflineLyrics({ trackId, fingerprint: trackFingerprint })
                 : null);
             if (isStaleRequest()) return { found: false, source: "none" };
-            if (persistedLyrics?.lines && persistedLyrics.lines.length > 0) {
+            if (
+              persistedLyrics?.lines &&
+              persistedLyrics.lines.length > 0 &&
+              !isPlaceholderLyrics(persistedLyrics)
+            ) {
               const lns = persistedLyrics.lines;
               const src = persistedLyrics.source || "offline";
               lyricsTrackIdRef.current = trackId;
@@ -2096,8 +2108,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         const res = await api.getLyrics(trackId);
         if (isStaleRequest()) return { found: false, source: "none" };
-        let lns = res.lines ?? [];
-        let src = res.source ?? "none";
+        let lns = isPlaceholderLyrics(res) ? [] : (res.lines ?? []);
+        let src = isPlaceholderLyrics(res) ? "none" : (res.source ?? "none");
 
         // Cascading discovery: If catalog track has no lyrics in DB, automatically cascade to autoFetchLyrics with title & artist
         if (lns.length === 0 && !checkIsOffline()) {

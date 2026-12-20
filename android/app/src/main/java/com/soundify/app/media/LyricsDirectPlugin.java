@@ -65,6 +65,16 @@ public class LyricsDirectPlugin extends Plugin {
     private static final Pattern FOREIGN_SCRIPT_PATTERN = Pattern.compile(
         "[\\u0900-\\u09FF\\u0B00-\\u0BFF\\u0C00-\\u0C7F\\u0E00-\\u0E7F\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]"
     );
+    private static final Pattern PERSIAN_ARABIC_SCRIPT_PATTERN = Pattern.compile("[\\u0600-\\u06FF]");
+    private static final Pattern LATIN_SCRIPT_PATTERN = Pattern.compile("[a-zA-Z]");
+    private static final Set<String> GENERIC_ARTIST_TOKENS = new HashSet<>(java.util.Arrays.asList(
+        "the", "and", "feat", "ft", "with", "music", "official", "records", "record",
+        "entertainment", "media", "studio", "studios", "channel", "vevo", "topic",
+        "production", "productions", "audio", "video", "lyrics", "lyric", "live",
+        "remix", "radio", "club", "band", "sound", "sounds", "persian", "rap", "hiphop",
+        "tv", "hd", "hq", "pm", "avang", "javan", "bia2", "nex1", "taraneh", "moltafet",
+        "label", "distribution", "network", "presents", "original"
+    ));
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
     private static final Map<String, Long> MISS_CACHE_TIMESTAMPS = new ConcurrentHashMap<>();
 
@@ -213,34 +223,85 @@ public class LyricsDirectPlugin extends Plugin {
         return (2.0 * inter) / (setA.size() + setB.size());
     }
 
+    private static boolean isChannelOrLabelArtist(String artist) {
+        String na = normalizeTokens(artist);
+        if (na.isEmpty()) return true;
+        String[] parts = na.split("\\s+");
+        for (String p : parts) {
+            if (p.length() >= 3 && !GENERIC_ARTIST_TOKENS.contains(p)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Extracts real artist & title when tracks from YouTube/SoundCloud have format
+     * "Habib - Bezan Baran" under an uploader channel like "Lyra Entertainment" or "Moltafet".
+     */
+    private static String[] extractEmbeddedArtistTitle(String rawTitle, String rawArtist) {
+        String cleanArtist = cleanTitleNoise(rawArtist);
+        String stripped = cleanTitleNoise(stripLeadingArtist(rawTitle, cleanArtist));
+        Matcher sep = Pattern.compile("^([^\\-–—]{2,48})\\s*[\\-–—]\\s+(.+)$").matcher(stripped);
+        if (sep.matches()) {
+            String embeddedArtist = cleanTitleNoise(sep.group(1));
+            String embeddedTitle = cleanTitleNoise(sep.group(2));
+            String normRight = normalizeTokens(embeddedTitle);
+            boolean rightIsVersionTag = normRight.isEmpty()
+                || normRight.matches("^(?:remix|live|acoustic|instrumental|slowed|reverb|sped up|extended|radio edit|explicit|clean|demo|edit|version|remaster(?:ed)?|official|audio|video|part\\s*\\d+|pt\\s*\\d+)$");
+            if (!rightIsVersionTag
+                && !embeddedArtist.isEmpty()
+                && embeddedTitle.length() >= 2
+                && embeddedArtist.split("\\s+").length <= 4
+                && !isChannelOrLabelArtist(embeddedArtist)) {
+                return new String[] { embeddedTitle, embeddedArtist };
+            }
+        }
+        return new String[] { stripped, cleanArtist };
+    }
+
     private static boolean isValidLyricsArtistMatch(String targetArtist, String candArtist) {
         String nt = normalizeTokens(targetArtist);
         if (nt.isEmpty()) return true;
         String nc = normalizeTokens(candArtist);
         if (nc.isEmpty()) return false;
         if (nt.equals(nc)) return true;
-        if (computeSimilarity(nt, nc) >= 0.55) return true;
+        if (computeSimilarity(nt, nc) >= 0.45) return true;
 
-        // Require whole-token overlap (prevents "ali" matching "alireza", "reza" matching "reza pishro")
+        // Whole-token distinctive overlap: allows "Pooria Putak" <-> "Putak & Alkonoiz",
+        // "Reza Pishro" <-> "Pishro", "MiyaGi & Эндшпиль" <-> "Miyagi", while blocking "ali" <-> "alireza".
         Set<String> targetToks = new HashSet<>();
         for (String tok : nt.split("\\s+")) {
-            if (tok.length() >= 3) targetToks.add(tok);
+            if (tok.length() >= 2 && !GENERIC_ARTIST_TOKENS.contains(tok)) targetToks.add(tok);
         }
         Set<String> candToks = new HashSet<>();
         for (String tok : nc.split("\\s+")) {
-            if (tok.length() >= 3) candToks.add(tok);
+            if (tok.length() >= 2 && !GENERIC_ARTIST_TOKENS.contains(tok)) candToks.add(tok);
         }
         if (targetToks.isEmpty() || candToks.isEmpty()) return false;
+        for (String t : targetToks) {
+            if (t.length() >= 4 && candToks.contains(t)) {
+                return true;
+            }
+        }
         int matched = 0;
         for (String t : targetToks) {
             if (candToks.contains(t)) matched++;
         }
-        // Single-word target artist (e.g. "PutaK") must appear as a whole word in candidate ("Pooria PutaK")
         if (targetToks.size() == 1) {
             return matched == 1;
         }
         return matched >= Math.min(2, targetToks.size())
             || (matched == 1 && candToks.size() == 1);
+    }
+
+    private static boolean isCrossScriptArtistPair(String a, String b) {
+        if (a == null || b == null || a.trim().isEmpty() || b.trim().isEmpty()) return false;
+        boolean aFa = PERSIAN_ARABIC_SCRIPT_PATTERN.matcher(a).find();
+        boolean bFa = PERSIAN_ARABIC_SCRIPT_PATTERN.matcher(b).find();
+        boolean aLat = LATIN_SCRIPT_PATTERN.matcher(a).find();
+        boolean bLat = LATIN_SCRIPT_PATTERN.matcher(b).find();
+        return (aFa && !aLat && bLat && !bFa) || (bFa && !bLat && aLat && !aFa);
     }
 
     private static boolean isScriptCompatible(String title, String artist, String lyricsText) {
@@ -314,6 +375,30 @@ public class LyricsDirectPlugin extends Plugin {
             return false;
         }
         return true;
+    }
+
+    private static boolean isValidLyricsMatchWithTitle(
+        String targetArtist,
+        String candArtist,
+        String targetTitle,
+        String candTitle,
+        int targetDurationSec,
+        double candDurationSec
+    ) {
+        if (targetDurationSec > 20 && candDurationSec > 20.0 && Math.abs(targetDurationSec - candDurationSec) > 22.0) {
+            return false;
+        }
+        if (isValidLyricsArtistMatch(targetArtist, candArtist)) {
+            return true;
+        }
+        // Allow Persian <-> Finglish artist transliteration when title matches tightly and duration matches closely
+        if (isCrossScriptArtistPair(targetArtist, candArtist)
+            && computeSimilarity(targetTitle, candTitle) >= 0.85
+            && targetDurationSec > 20 && candDurationSec > 20.0
+            && Math.abs(targetDurationSec - candDurationSec) <= 12.0) {
+            return true;
+        }
+        return false;
     }
 
     private static int countSyncedLines(String lrc) {
@@ -563,7 +648,7 @@ public class LyricsDirectPlugin extends Plugin {
                 headers,
                 null
             );
-            LyricsCandidate fromCombo = parseLrclibSearchArray(searchBody, title, artist, durationSec, 0.58, responded);
+            LyricsCandidate fromCombo = parseLrclibSearchArray(searchBody, title, artist, durationSec, 0.48, responded);
             if (fromCombo != null && fromCombo.isSynced) return fromCombo;
 
             // Title-only fallback when artist + title returned nothing (strictly gated by artist & duration)
@@ -574,7 +659,7 @@ public class LyricsDirectPlugin extends Plugin {
                     headers,
                     null
                 );
-                LyricsCandidate fromTitle = parseLrclibSearchArray(titleOnlyBody, title, artist, durationSec, 0.72, responded);
+                LyricsCandidate fromTitle = parseLrclibSearchArray(titleOnlyBody, title, artist, durationSec, 0.58, responded);
                 if (fromTitle != null && fromTitle.isSynced) return fromTitle;
                 return fromCombo != null ? fromCombo : fromTitle;
             }
@@ -607,7 +692,8 @@ public class LyricsDirectPlugin extends Plugin {
                 double titleSim = computeSimilarity(title, tn);
                 if (titleSim < minSim) continue;
                 double candDur = item.optDouble("duration", 0.0);
-                if (!isValidLyricsMatch(artist, an, durationSec, candDur)) continue;
+                if (!isValidLyricsMatch(artist, an, durationSec, candDur)
+                    && !isValidLyricsMatchWithTitle(artist, an, title, tn, durationSec, candDur)) continue;
                 double artistSim = artist.isEmpty() ? 1.0 : computeSimilarity(artist, an);
                 double durPenalty = (durationSec > 20 && candDur > 20.0) ? Math.abs(durationSec - candDur) * 0.8 : 4.0;
                 double score = titleSim * 40.0 + artistSim * 30.0 - durPenalty;
@@ -779,9 +865,10 @@ public class LyricsDirectPlugin extends Plugin {
                 String tn = item.optString("track_name", item.optString("title", ""));
                 String an = item.optString("artist_name", item.optString("artist", ""));
                 double titleSim = computeSimilarity(title, tn);
-                if (titleSim < 0.5) continue;
+                if (titleSim < 0.45) continue;
                 double artistSim = artist.isEmpty() ? 1.0 : computeSimilarity(artist, an);
-                if (!artist.isEmpty() && artistSim < 0.35 && !an.toLowerCase(Locale.ROOT).contains(artist.toLowerCase(Locale.ROOT))) {
+                if (!artist.isEmpty() && !isValidLyricsArtistMatch(artist, an)
+                    && !(isCrossScriptArtistPair(artist, an) && titleSim >= 0.85)) {
                     continue;
                 }
                 int itemDur = item.optInt("duration", 0);
@@ -1225,8 +1312,9 @@ public class LyricsDirectPlugin extends Plugin {
         final String videoId = call.getString("videoId", "").trim();
         final boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
 
-        final String artist = cleanTitleNoise(rawArtist);
-        final String title = cleanTitleNoise(stripLeadingArtist(rawTitle, artist));
+        String[] resolvedMeta = extractEmbeddedArtistTitle(rawTitle, rawArtist);
+        final String title = resolvedMeta[0];
+        final String artist = resolvedMeta[1];
 
         if (title.isEmpty() || title.length() < 2) {
             JSObject miss = new JSObject();
@@ -1403,8 +1491,9 @@ public class LyricsDirectPlugin extends Plugin {
         final String videoId = call.getString("videoId", "").trim();
         final String preferredSource = call.getString("preferredSource", "all").trim().toLowerCase(Locale.ROOT);
 
-        final String artist = cleanTitleNoise(rawArtist);
-        final String title = cleanTitleNoise(stripLeadingArtist(rawTitle, artist));
+        String[] resolvedMeta = extractEmbeddedArtistTitle(rawTitle, rawArtist);
+        final String title = resolvedMeta[0];
+        final String artist = resolvedMeta[1];
 
         if (title.isEmpty() || title.length() < 2) {
             JSObject empty = new JSObject();

@@ -115,8 +115,42 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
       const isSysDark = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)").matches : systemDark;
-      applyThemeToDom(next, isSysDark);
-      window.dispatchEvent(new Event(THEME_EVENT));
+      const commit = () => {
+        applyThemeToDom(next, isSysDark);
+        window.dispatchEvent(new Event(THEME_EVENT));
+      };
+
+      if (typeof document === "undefined") {
+        commit();
+        return;
+      }
+
+      const prefersReduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (prefersReduced) {
+        commit();
+        return;
+      }
+
+      const docWithVt = document as Document & {
+        startViewTransition?: (cb: () => void) => unknown;
+      };
+      if (typeof docWithVt.startViewTransition === "function") {
+        try {
+          docWithVt.startViewTransition(commit);
+          return;
+        } catch {
+          // Fall through to CSS transition fallback
+        }
+      }
+
+      const root = document.documentElement;
+      root.classList.add("sf-theme-fading");
+      commit();
+      window.setTimeout(() => {
+        root.classList.remove("sf-theme-fading");
+      }, 340);
     },
     [systemDark],
   );

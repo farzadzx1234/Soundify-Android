@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowClockwiseIcon,
   BroadcastIcon,
@@ -22,6 +22,7 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { getDeviceTypeLabel, localizeDeviceName } from "@/lib/deviceFormatter";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import type { Track } from "@/lib/types";
 
@@ -108,28 +109,15 @@ export function DevicePickerPopover() {
   const { t, pickText, dir, lang } = useI18n();
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const sheetRef = useRef<HTMLDivElement | null>(null);
-  const closeTimerRef = useRef<number | null>(null);
-  const isClosingRef = useRef(false);
-  const dragRef = useRef<{
-    pointerId: number;
-    startY: number;
-    startTime: number;
-    active: boolean;
-  } | null>(null);
 
   const [prevOpen, setPrevOpen] = useState(devicePickerOpen);
   const [prevVolume, setPrevVolume] = useState<number | undefined>(syncState?.volume);
-  const [isClosing, setIsClosing] = useState(false);
-  const [sheetVisible, setSheetVisible] = useState(false);
   const [transferringId, setTransferringId] = useState<string | null>(null);
   const [localVolume, setLocalVolume] = useState<number | null>(null);
 
   if (devicePickerOpen !== prevOpen) {
     setPrevOpen(devicePickerOpen);
     if (devicePickerOpen) {
-      setIsClosing(false);
-      setSheetVisible(false);
       setLocalVolume(null);
     }
   }
@@ -139,69 +127,27 @@ export function DevicePickerPopover() {
     setLocalVolume(null);
   }
 
-  const prefersReducedMotion = useCallback(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    [],
-  );
+  const handleDismissComplete = useCallback(() => {
+    setDevicePickerOpen(false);
+  }, [setDevicePickerOpen]);
 
-  // Smooth interruptible rAF-driven entrance
-  useEffect(() => {
-    if (!devicePickerOpen) return;
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = "";
-      sheetRef.current.style.transform = "";
-    }
-    let raf1 = 0;
-    let raf2 = 0;
-    raf1 = window.requestAnimationFrame(() => {
-      raf2 = window.requestAnimationFrame(() => {
-        setSheetVisible(true);
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-    };
-  }, [devicePickerOpen]);
+  const {
+    sheetRef,
+    backdropRef,
+    isClosing,
+    requestClose,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: devicePickerOpen,
+    onDismissComplete: handleDismissComplete,
+    scrollSelector: ".sf-device-list-scroll",
+    dialogRef,
+  });
 
   const dismissSheet = useCallback(() => {
-    if (isClosingRef.current) return;
-    isClosingRef.current = true;
     void triggerHapticFeedback("dismiss");
-    setIsClosing(true);
-    setSheetVisible(false);
-    const reduced = prefersReducedMotion();
-    const exitMs = reduced ? 150 : 220;
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = reduced
-        ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
-        : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`;
-      sheetRef.current.style.transform = reduced
-        ? "translate3d(0, 0, 0)"
-        : "translate3d(0, 100%, 0)";
-      if (reduced) sheetRef.current.style.opacity = "0";
-    }
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current);
-    }
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      isClosingRef.current = false;
-      setIsClosing(false);
-      setDevicePickerOpen(false);
-    }, exitMs);
-  }, [prefersReducedMotion, setDevicePickerOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current) {
-        window.clearTimeout(closeTimerRef.current);
-      }
-    };
-  }, []);
+    requestClose();
+  }, [requestClose]);
 
   useEffect(() => {
     if (devicePickerOpen) {
@@ -209,63 +155,11 @@ export function DevicePickerPopover() {
     }
   }, [devicePickerOpen, refreshDevices]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isClosingRef.current || e.button !== 0 || dragRef.current) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('input[type="range"], button, a, [data-prevent-sheet-drag]')) return;
-    const scrollBox = target?.closest(".sf-device-list-scroll");
-    if (scrollBox && scrollBox.scrollTop > 2) return;
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startY: e.clientY,
-      startTime: performance.now(),
-      active: true,
-    };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {}
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = "none";
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || !drag.active || e.pointerId !== drag.pointerId) return;
-    const rawDy = e.clientY - drag.startY;
-    // Rubber-band damping on upward pull
-    const dy = rawDy < 0 ? -(Math.abs(rawDy) * 0.25) / (1 + Math.abs(rawDy) / 180) : rawDy;
-    if (sheetRef.current) {
-      sheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
-    }
-  };
-
-  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    dragRef.current = null;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {}
-    const elapsed = Math.max(1, performance.now() - drag.startTime);
-    const rawDy = e.clientY - drag.startY;
-    const velocity = rawDy > 0 ? rawDy / elapsed : 0;
-    if (rawDy > 72 || (rawDy > 24 && velocity > 0.11)) {
-      dismissSheet();
-      return;
-    }
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = "transform 300ms cubic-bezier(0.32, 0.72, 0, 1)";
-      sheetRef.current.style.transform = "translate3d(0, 0, 0)";
-    }
-  };
-
   // Sync open/close state with HTML5 dialog.showModal()
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dlg = dialogRef.current;
     if (!dlg) return;
     if (devicePickerOpen) {
-      isClosingRef.current = false;
       if (!dlg.open) {
         try {
           dlg.showModal();
@@ -273,7 +167,7 @@ export function DevicePickerPopover() {
           dlg.setAttribute("open", "");
         }
       }
-    } else if (!devicePickerOpen && dlg.open) {
+    } else if (dlg.open) {
       try {
         dlg.close();
       } catch {
@@ -292,17 +186,9 @@ export function DevicePickerPopover() {
       dismissSheet();
     };
 
-    const handleBackdropClick = (e: MouseEvent) => {
-      if (e.target === dlg) {
-        dismissSheet();
-      }
-    };
-
     dlg.addEventListener("cancel", handleCancel);
-    dlg.addEventListener("click", handleBackdropClick);
     return () => {
       dlg.removeEventListener("cancel", handleCancel);
-      dlg.removeEventListener("click", handleBackdropClick);
     };
   }, [devicePickerOpen, dismissSheet]);
 
@@ -392,35 +278,32 @@ export function DevicePickerPopover() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="device-picker-title"
+      data-custom-backdrop="true"
       data-closing={isClosing ? "true" : undefined}
       onClose={() => {
-        if (!isClosingRef.current) setDevicePickerOpen(false);
+        if (!isClosing) setDevicePickerOpen(false);
       }}
       className="dark sf-device-picker-dialog fixed inset-0 z-[120] m-auto bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
     >
+      {/* Inner 60fps dimmed scrim (tracks drag opacity smoothly) */}
+      <div
+        ref={backdropRef}
+        data-sheet-backdrop="true"
+        onClick={dismissSheet}
+        aria-hidden="true"
+        className="fixed inset-0 bg-black/64"
+      />
       <div
         ref={sheetRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
-        style={{
-          transition: isClosing
-            ? undefined
-            : "transform 280ms cubic-bezier(0.32, 0.72, 0, 1)",
-        }}
-        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#12141c]/95 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-md overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-pan-x will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] ${
+        {...dragHandlers}
+        className={`relative z-10 w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#12141c]/97 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-none will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] ${
           isClosing ? "pointer-events-none" : ""
-        } ${
-          sheetVisible
-            ? "translate-y-0 sm:scale-100 opacity-100"
-            : "translate-y-full sm:translate-y-3 sm:scale-[0.97] opacity-100 sm:opacity-0"
         }`}
       >
-        {/* Subtle Ambient Cover Glow (Apple AirPlay polish) */}
+        {/* Subtle Ambient Cover Glow (pure radial gradient — zero GPU blur filter cost) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 inset-x-0 h-56 opacity-35 blur-3xl"
+          className="pointer-events-none absolute -top-20 inset-x-0 h-52 opacity-40"
           style={{
             background: displayedIsPlaying
               ? "radial-gradient(ellipse 80% 70% at 50% 25%, rgba(52,211,153,0.45), rgba(56,189,248,0.18) 55%, transparent 80%)"
@@ -647,12 +530,7 @@ export function DevicePickerPopover() {
                     disabled={!isSyncEnabled || Boolean(transferringId)}
                     aria-disabled={!isSyncEnabled}
                     onClick={() => void handleSelectDevice(dev.id)}
-                    style={{
-                      transitionDelay: sheetVisible ? `${Math.min(idx, 5) * 35}ms` : "0ms",
-                    }}
-                    className={`w-full min-h-[62px] flex items-center justify-between gap-3 px-4 py-3 text-start hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.985] transition-[transform,opacity,background-color] duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
-                      sheetVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1.5"
-                    }`}
+                    className="w-full min-h-[62px] flex items-center justify-between gap-3 px-4 py-3 text-start hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.985] transition-[transform,opacity,background-color] duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 opacity-100 translate-y-0"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div

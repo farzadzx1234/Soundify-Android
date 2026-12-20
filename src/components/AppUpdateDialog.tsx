@@ -38,6 +38,7 @@ import {
 import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { getBackendUrl } from "@/lib/mobileBackend";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { useI18n } from "@/context/I18nContext";
 
 const OPEN_APP_UPDATE_SHEET_EVENT = "soundify-open-app-update-sheet";
@@ -109,16 +110,6 @@ export function AppUpdateDialog() {
   const isFa = lang === "fa";
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const backdropRef = useRef<HTMLDivElement | null>(null);
-  const sheetRef = useRef<HTMLDivElement | null>(null);
-  const closeTimerRef = useRef<number | null>(null);
-  const isClosingRef = useRef(false);
-  const dragRef = useRef<{
-    pointerId: number;
-    startY: number;
-    startTime: number;
-    active: boolean;
-  } | null>(null);
 
   const [requiredInfo, setRequiredInfo] = useState<AppUpdateRequiredInfo | null>(null);
   const [releaseInfo, setReleaseInfo] = useState<AppReleaseUpdateInfo | null>(null);
@@ -148,11 +139,6 @@ export function AppUpdateDialog() {
   useEffect(() => {
     const onOpenSheet = (e: Event) => {
       const detail = (e as CustomEvent<AppReleaseUpdateInfo | null>).detail;
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-      isClosingRef.current = false;
       if (detail) {
         setReleaseInfo(detail);
       }
@@ -170,15 +156,6 @@ export function AppUpdateDialog() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    };
-  }, []);
-
   const isForced = Boolean(requiredInfo);
   const showOptional = Boolean(
     !isForced &&
@@ -188,19 +165,6 @@ export function AppUpdateDialog() {
   );
   const isOpen = isForced || showOptional || manualOpen;
   const hasUpdate = Boolean(isForced || releaseInfo?.hasUpdate);
-
-  const isMobileViewport = useCallback(
-    () => typeof window !== "undefined" && window.innerWidth < 640,
-    [],
-  );
-
-  const prefersReducedMotion = useCallback(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    [],
-  );
 
   const isDownloading =
     dlState.phase === "connecting" ||
@@ -228,69 +192,27 @@ export function AppUpdateDialog() {
     resetAppUpdateDownload();
   }, [isDownloading, isForced, releaseInfo]);
 
+  const {
+    sheetRef,
+    backdropRef,
+    requestClose: closeSheet,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen,
+    canDismiss: !isForced && !isDownloading,
+    onDismissComplete: finalizeDismiss,
+    dialogRef,
+  });
+
   const requestClose = useCallback(() => {
-    if (isClosingRef.current) return;
-    isClosingRef.current = true;
     void triggerHapticFeedback("light");
-
-    const reduced = prefersReducedMotion();
-    const exitMs = reduced ? 140 : 210;
-    const mobile = isMobileViewport();
-
-    if (sheetRef.current) {
-      sheetRef.current.style.animation = "none";
-      sheetRef.current.style.transition = reduced
-        ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
-        : mobile
-          ? `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`
-          : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
-      sheetRef.current.style.transform = reduced
-        ? "translate3d(0, 0, 0)"
-        : mobile
-          ? "translate3d(0, 100%, 0)"
-          : "translate3d(0, 14px, 0) scale(0.97)";
-      if (reduced || !mobile) {
-        sheetRef.current.style.opacity = "0";
-      }
-    }
-
-    if (backdropRef.current) {
-      backdropRef.current.style.animation = "none";
-      backdropRef.current.style.transition = `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
-      backdropRef.current.style.opacity = "0";
-    }
-
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-    }
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      isClosingRef.current = false;
-      const dlg = dialogRef.current;
-      if (dlg?.open) {
-        try {
-          dlg.close();
-        } catch {}
-      }
-      finalizeDismiss();
-    }, exitMs);
-  }, [finalizeDismiss, isMobileViewport, prefersReducedMotion]);
+    closeSheet();
+  }, [closeSheet]);
 
   // Promote sheet into Browser Top Layer via showModal() so it sits above Now Playing <dialog>
   useLayoutEffect(() => {
     const dlg = dialogRef.current;
     if (!isOpen || !dlg) return;
-    if (sheetRef.current) {
-      sheetRef.current.style.animation = "";
-      sheetRef.current.style.transition = "";
-      sheetRef.current.style.transform = "";
-      sheetRef.current.style.opacity = "";
-    }
-    if (backdropRef.current) {
-      backdropRef.current.style.animation = "sf-backdrop-in 0.24s cubic-bezier(0.23, 1, 0.32, 1) both";
-      backdropRef.current.style.transition = "";
-      backdropRef.current.style.opacity = "";
-    }
     if (!dlg.open) {
       try {
         dlg.showModal();
@@ -319,70 +241,6 @@ export function AppUpdateDialog() {
       return true;
     });
   }, [isOpen, isForced, isDownloading, requestClose]);
-
-  const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isForced || isDownloading || !isMobileViewport() || isClosingRef.current) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest("button, a, input")) return;
-    if (e.button !== 0 && e.pointerType === "mouse") return;
-    dragRef.current = {
-      pointerId: e.pointerId,
-      startY: e.clientY,
-      startTime: performance.now(),
-      active: true,
-    };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {}
-    if (sheetRef.current) {
-      sheetRef.current.style.animation = "none";
-      sheetRef.current.style.transition = "none";
-    }
-    if (backdropRef.current) {
-      backdropRef.current.style.animation = "none";
-      backdropRef.current.style.transition = "none";
-    }
-  };
-
-  const handleDragPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = dragRef.current;
-    if (!st || !st.active || st.pointerId !== e.pointerId) return;
-    const rawDy = e.clientY - st.startY;
-    const dy = rawDy < 0 ? rawDy * 0.2 : rawDy;
-    if (sheetRef.current) {
-      sheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
-    }
-    if (backdropRef.current) {
-      const progress = Math.max(0, Math.min(1, rawDy / 320));
-      backdropRef.current.style.opacity = `${1 - progress * 0.85}`;
-    }
-  };
-
-  const handleDragPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = dragRef.current;
-    if (!st || !st.active || st.pointerId !== e.pointerId) return;
-    dragRef.current = null;
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {}
-    const dy = e.clientY - st.startY;
-    const elapsed = Math.max(16, performance.now() - st.startTime);
-    const velocity = dy / elapsed;
-    if (dy > 90 || (dy > 32 && velocity > 0.55)) {
-      requestClose();
-      return;
-    }
-    if (sheetRef.current) {
-      sheetRef.current.style.transition = "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)";
-      sheetRef.current.style.transform = "translate3d(0, 0, 0)";
-    }
-    if (backdropRef.current) {
-      backdropRef.current.style.transition = "opacity 220ms cubic-bezier(0.23, 1, 0.32, 1)";
-      backdropRef.current.style.opacity = "1";
-    }
-  };
 
   const targetVersion =
     releaseInfo?.latestVersion || requiredInfo?.minSupportedVersion || MIN_SERVER_SUPPORTED_VERSION;
@@ -574,11 +432,8 @@ export function AppUpdateDialog() {
 
         {/* Interactive Drag Handle + Hero Header */}
         <div
-          onPointerDown={handleDragPointerDown}
-          onPointerMove={handleDragPointerMove}
-          onPointerUp={handleDragPointerEnd}
-          onPointerCancel={handleDragPointerEnd}
-          className="relative touch-pan-y select-none"
+          {...dragHandlers}
+          className="relative touch-none select-none"
         >
           {/* Mobile sheet grabber handle */}
           <div

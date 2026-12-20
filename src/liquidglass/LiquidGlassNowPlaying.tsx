@@ -636,6 +636,11 @@ export function LiquidGlassNowPlaying() {
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
+  const [ambientLayers, setAmbientLayers] = useState<{
+    currentBg: string;
+    prevBg: string | null;
+    key: number;
+  } | null>(null);
 
   const containerRef = useRef<HTMLDialogElement>(null);
   const isClosingRef = useRef(false);
@@ -643,6 +648,8 @@ export function LiquidGlassNowPlaying() {
   const sheetPosRef = useRef(0);
   const sheetVelRef = useRef(0);
   const sheetRafRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragYRef = useRef(0);
   const sheetWaapiRef = useRef<Animation | null>(null);
   const lastDragYRef = useRef(0);
   const shareTimerRef = useRef<number | null>(null);
@@ -869,7 +876,7 @@ export function LiquidGlassNowPlaying() {
               opacity: 1,
             },
           ],
-          { duration: 340, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+          { duration: 440, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
         );
         sheetWaapiRef.current = anim;
         anim.onfinish = () => {
@@ -895,7 +902,7 @@ export function LiquidGlassNowPlaying() {
             { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.96 },
             { transform: "translate3d(0, 0, 0)", opacity: 1 },
           ],
-          { duration: 420, easing: "cubic-bezier(0.16, 1, 0.3, 1)", fill: "both" },
+          { duration: 460, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
         );
         sheetWaapiRef.current = anim;
         anim.onfinish = () => {
@@ -963,7 +970,7 @@ export function LiquidGlassNowPlaying() {
                   opacity: 0,
                 },
               ],
-              { duration: 235, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+              { duration: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
             );
             sheetWaapiRef.current = anim;
             const finishClose = () => {
@@ -979,7 +986,7 @@ export function LiquidGlassNowPlaying() {
                 try { anim.cancel(); } catch {}
                 finishClose();
               }
-            }, 320);
+            }, 440);
             anim.onfinish = () => {
               window.clearTimeout(fallbackTimer);
               finishClose();
@@ -994,7 +1001,7 @@ export function LiquidGlassNowPlaying() {
               { transform: `translate3d(0, ${startY}px, 0)`, opacity: 1 },
               { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.94 },
             ],
-            { duration: 290, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+            { duration: 370, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
           );
           sheetWaapiRef.current = anim;
           const finishClose = () => {
@@ -1010,7 +1017,7 @@ export function LiquidGlassNowPlaying() {
               try { anim.cancel(); } catch {}
               finishClose();
             }
-          }, 380);
+          }, 460);
           anim.onfinish = () => {
             window.clearTimeout(fallbackTimer);
             finishClose();
@@ -1089,18 +1096,34 @@ export function LiquidGlassNowPlaying() {
       handleDraggedRef.current = true;
       const followY = Math.max(0, deltaY);
       lastDragYRef.current = followY;
-      sheetPosRef.current = followY;
-      paintSheetY(followY);
+      pendingDragYRef.current = followY;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          sheetPosRef.current = pendingDragYRef.current;
+          paintSheetY(pendingDragYRef.current);
+        });
+      }
     } else if (deltaY <= 0) {
       lastDragYRef.current = 0;
-      sheetPosRef.current = 0;
-      paintSheetY(0);
+      pendingDragYRef.current = 0;
+      if (dragRafRef.current === null) {
+        dragRafRef.current = window.requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          sheetPosRef.current = 0;
+          paintSheetY(0);
+        });
+      }
     }
   };
 
   const handleTouchEnd = () => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
     if (containerRef.current) delete containerRef.current.dataset.sheetDragging;
     const currentDrag = lastDragYRef.current;
     const dt = Math.max(1, Date.now() - touchStartTimeRef.current);
@@ -1203,6 +1226,16 @@ export function LiquidGlassNowPlaying() {
     sampledPalette && sampledPalette.url === currentTrack.coverUrl
       ? sampledPalette.palette
       : buildPaletteFromHex(currentTrack.accentColor);
+  const ambientBg = `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`;
+  if (!ambientLayers) {
+    setAmbientLayers({ currentBg: ambientBg, prevBg: null, key: 0 });
+  } else if (ambientLayers.currentBg !== ambientBg) {
+    setAmbientLayers({
+      currentBg: ambientBg,
+      prevBg: ambientLayers.currentBg,
+      key: ambientLayers.key + 1,
+    });
+  }
   const isExplicit = detectTrackExplicit(currentTrack, lyrics);
   const isYtLetterboxCover = /\/vi\/[^/]+\/(?:hqdefault|sddefault)\.jpg/i.test(currentTrack.coverUrl || "");
 
@@ -1384,10 +1417,17 @@ export function LiquidGlassNowPlaying() {
             className="sf-lg-ambient-cover h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
           />
         </div>
+        {ambientLayers?.prevBg && (
+          <div
+            className="md:sf-lg-ambient-breathe absolute inset-0"
+            style={{ backgroundImage: ambientLayers.prevBg }}
+          />
+        )}
         <div
-          className="md:sf-lg-ambient-breathe absolute inset-0 transition-opacity duration-500"
+          key={ambientLayers?.key ?? 0}
+          className="md:sf-lg-ambient-breathe sf-ambient-fade-in absolute inset-0"
           style={{
-            backgroundImage: `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`,
+            backgroundImage: ambientLayers?.currentBg ?? ambientBg,
           }}
         />
         <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/25 to-black/62" />

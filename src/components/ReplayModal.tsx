@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ClockIcon,
   FlameIcon,
@@ -12,6 +12,7 @@ import {
 import { useI18n } from "@/context/I18nContext";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import {
   getAvailableReplayMonths,
   getReplaySummary,
@@ -68,7 +69,22 @@ export function ReplayModal() {
     return () => window.removeEventListener(REPLAY_OPEN_EVENT, onOpen);
   }, []);
 
-  useEffect(() => {
+  const handleCloseComplete = useCallback(() => {
+    setOpen(false);
+  }, []);
+
+  const {
+    sheetRef,
+    backdropRef,
+    requestClose,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: open,
+    onDismissComplete: handleCloseComplete,
+    dialogRef,
+  });
+
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open) {
@@ -91,10 +107,10 @@ export function ReplayModal() {
   useEffect(() => {
     if (!open) return;
     return registerBackButtonHandler(() => {
-      setOpen(false);
+      requestClose();
       return true;
     });
-  }, [open]);
+  }, [open, requestClose]);
 
   const summary = useMemo(() => {
     void refreshTick;
@@ -111,24 +127,32 @@ export function ReplayModal() {
     <dialog
       ref={dialogRef}
       dir={dir}
+      data-custom-backdrop="true"
       className="sf-picker-dialog"
       aria-label="Soundify Replay"
       onCancel={(e) => {
         e.preventDefault();
-        setOpen(false);
-      }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) setOpen(false);
+        requestClose();
       }}
     >
       {open && (
         <div
-          className="sf-picker-sheet w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-white/88 dark:bg-[#11131a]/90 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
+          ref={backdropRef}
+          data-sheet-backdrop="true"
+          onClick={() => requestClose()}
+          aria-hidden="true"
+          className="fixed inset-0 bg-black/64"
+        />
+      )}
+      {open && (
+        <div
+          ref={sheetRef}
+          className="sf-picker-sheet relative z-10 w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-white/95 dark:bg-[#11131a]/96 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Fixed Header */}
-          <div className="shrink-0 px-5 pt-3 pb-2">
-            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
+          {/* Fixed Header (touch-none 1:1 vertical drag handle) */}
+          <div {...dragHandlers} className="shrink-0 px-5 pt-3 pb-2 touch-none select-none">
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-black/18 dark:bg-white/25 sm:hidden" />
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="h-9 w-9 rounded-2xl bg-black/[0.06] dark:bg-white/[0.1] border border-black/[0.06] dark:border-white/[0.12] text-[var(--sf-text)] flex items-center justify-center shrink-0">
@@ -146,7 +170,7 @@ export function ReplayModal() {
               <Button
                 variant="ghost"
                 icon={<XIcon size={18} weight="bold" />}
-                onClick={() => setOpen(false)}
+                onClick={() => requestClose()}
                 aria-label={isFa ? "بستن" : "Close"}
               />
             </div>

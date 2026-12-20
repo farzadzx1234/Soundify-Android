@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useCallback, useSyncExternalStore, useRef, useState } from "react";
+import React, { useEffect, useCallback, useSyncExternalStore, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CheckCircleIcon,
@@ -12,7 +12,7 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { exportTrackToDeviceStorage, isTrackExported } from "@/lib/mediaExport";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import { calculateDampedDrag, calculateVelocity } from "@/lib/touchGestures";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { OptimizedTrackImage } from "./OptimizedTrackImage";
 import type { Track } from "@/lib/types";
 
@@ -41,9 +41,6 @@ export function DownloadActionSheet({
     () => false,
   );
 
-  const [dragY, setDragY] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
-  const [isClosing, setIsClosing] = useState(false);
   const [hasEntered, setHasEntered] = useState(false);
   const [exportStatusMsg, setExportStatusMsg] = useState<string | null>(null);
   const [prevOpenKey, setPrevOpenKey] = useState<string | null>(null);
@@ -52,55 +49,31 @@ export function DownloadActionSheet({
   if (openKey !== prevOpenKey) {
     setPrevOpenKey(openKey);
     if (openKey !== null) {
-      setIsClosing(false);
       setHasEntered(false);
-      setDragY(0);
       setExportStatusMsg(null);
     }
   }
 
-  const touchStartY = useRef(0);
-  const touchStartX = useRef(0);
-  const touchStartTime = useRef(0);
-  const isTrackingRef = useRef(false);
-  const isClosingRef = useRef(false);
-  const closeTimerRef = useRef<number | null>(null);
-
-  const handleDismissWithPhysics = useCallback(() => {
-    if (isClosingRef.current) return;
-    isClosingRef.current = true;
-    setIsClosing(true);
-    void triggerHapticFeedback("dismiss");
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      isClosingRef.current = false;
-      setIsClosing(false);
-      setHasEntered(false);
-      setDragY(0);
-      onClose();
-    }, 220);
+  const handleCloseComplete = useCallback(() => {
+    setHasEntered(false);
+    onClose();
   }, [onClose]);
 
-  // Clear any stale dismissal timer and ref lock whenever the sheet opens
-  useEffect(() => {
-    if (!isOpen) return;
-    if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-    isClosingRef.current = false;
-  }, [isOpen, track?.id]);
+  const {
+    sheetRef,
+    backdropRef,
+    isClosing,
+    requestClose,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: Boolean(isOpen && track),
+    onDismissComplete: handleCloseComplete,
+  });
 
-  // Clear pending dismissal timeout only on full component unmount
-  useEffect(() => {
-    return () => {
-      if (closeTimerRef.current) {
-        clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-    };
-  }, []);
+  const handleDismissWithPhysics = useCallback(() => {
+    void triggerHapticFeedback("dismiss");
+    requestClose();
+  }, [requestClose]);
 
   // Escape key handler
   const handleKeyDown = useCallback(
@@ -166,96 +139,35 @@ export function DownloadActionSheet({
     onClose();
   };
 
-  // Touch gesture handlers for the top drag area (grabber + header)
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    touchStartY.current = touch.clientY;
-    touchStartX.current = touch.clientX;
-    touchStartTime.current = Date.now();
-    isTrackingRef.current = true;
-    setIsDragging(true);
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isTrackingRef.current || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    const deltaY = touch.clientY - touchStartY.current;
-    const deltaX = touch.clientX - touchStartX.current;
-
-    // Reject primarily horizontal swipes
-    if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 12) {
-      return;
-    }
-
-    if (deltaY > 0) {
-      setDragY(calculateDampedDrag(deltaY, 0.95));
-    } else {
-      // Rubber-band resistance on upward drag
-      setDragY(Math.max(-20, deltaY * 0.15));
-    }
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (!isTrackingRef.current) return;
-    isTrackingRef.current = false;
-    setIsDragging(false);
-
-    const touch = e.changedTouches[0];
-    const deltaY = touch ? touch.clientY - touchStartY.current : dragY;
-    const dt = Math.max(1, Date.now() - touchStartTime.current);
-    const vY = calculateVelocity(Math.max(0, deltaY), dt);
-
-    // Dismiss if pulled down > 65px or flicked downwards at velocity > 0.32 px/ms
-    if (dragY > 65 || (dragY > 25 && vY > 0.32)) {
-      handleDismissWithPhysics();
-    } else {
-      setDragY(0);
-    }
-  };
-
-  const handleTouchCancel = () => {
-    isTrackingRef.current = false;
-    setIsDragging(false);
-    setDragY(0);
-  };
-
   const sheetContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="download-sheet-title"
-      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/68 backdrop-blur-md transition-opacity duration-200 ${
-        isClosing ? "opacity-0 pointer-events-none" : "sf-backdrop-in opacity-100"
+      className={`fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 ${
+        isClosing ? "pointer-events-none" : ""
       }`}
-      style={!isClosing ? { animation: "sf-backdrop-in 0.24s cubic-bezier(0.23, 1, 0.32, 1) both" } : undefined}
-      onClick={handleDismissWithPhysics}
     >
+      {/* Inner 60fps dimmed scrim (no full-screen backdrop-blur) */}
       <div
+        ref={backdropRef}
+        aria-hidden="true"
+        onClick={handleDismissWithPhysics}
+        className="sf-backdrop-in fixed inset-0 bg-black/68"
+      />
+      <div
+        ref={sheetRef}
         onAnimationEnd={(e) => {
           if (e.currentTarget === e.target && e.animationName === "sf-sheet-up") {
             setHasEntered(true);
           }
         }}
-        className={`w-full max-w-sm sm:max-w-md bg-white/90 dark:bg-[#11131a]/92 text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.85)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] backdrop-blur-3xl space-y-4 ${
-          isClosing
-            ? "transition-transform duration-220 ease-in translate-y-full"
-            : isDragging
-            ? "transition-none"
-            : !hasEntered && dragY === 0
-            ? "sf-sheet-up"
-            : "transition-transform duration-300 ease-out"
+        className={`relative z-10 w-full max-w-sm sm:max-w-md bg-white/97 dark:bg-[#11131a]/97 text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.85)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] backdrop-blur-3xl space-y-4 ${
+          !hasEntered ? "sf-sheet-up" : ""
         }`}
-        style={
-          !isClosing
-            ? {
-                transform: dragY !== 0 ? `translate3d(0, ${dragY}px, 0)` : "translate3d(0, 0, 0)",
-              }
-            : undefined
-        }
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Apple HIG Drag Handle Zone (Touch Target ≥44px, dedicated gesture target) */}
+        {/* Apple HIG Drag Handle Zone (Touch Target ≥44px, rAF-coalesced 1:1 drag) */}
         <div
           role="button"
           tabIndex={0}
@@ -270,10 +182,7 @@ export function DownloadActionSheet({
               handleDismissWithPhysics();
             }
           }}
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchCancel}
+          {...dragHandlers}
           className="w-full py-3 -mt-3 mb-1 flex items-center justify-center cursor-pointer select-none group touch-none"
         >
           <div className="w-12 h-1.5 rounded-full bg-black/25 dark:bg-white/35 group-hover:bg-black/45 dark:group-hover:bg-white/60 group-active:scale-95 transition-all shadow-sm" />
@@ -281,10 +190,7 @@ export function DownloadActionSheet({
 
         {/* Track Info Header (Apple Music HIG Presentation, also pullable) */}
         <div
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchCancel}
+          {...dragHandlers}
           className="flex items-center gap-3.5 pb-3.5 border-b border-black/[0.06] dark:border-white/[0.08] touch-none select-none"
         >
           <div className="h-14 w-14 rounded-2xl overflow-hidden bg-black/5 dark:bg-white/5 ring-1 ring-black/10 dark:ring-white/15 shadow-md shrink-0">

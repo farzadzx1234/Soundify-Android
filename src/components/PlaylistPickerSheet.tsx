@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BroadcastIcon,
   CheckCircleIcon,
@@ -31,6 +31,7 @@ import {
 } from "@/lib/customPlaylists";
 import { isDeviceLocalOnlyTrack } from "@/lib/trackIdentity";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import type { Playlist, Track } from "@/lib/types";
 
 const OPEN_PLAYLIST_PICKER_EVENT = "soundify-open-playlist-picker";
@@ -145,7 +146,22 @@ export function PlaylistPickerSheet() {
     return () => window.removeEventListener(OPEN_PLAYLIST_PICKER_EVENT, onOpen);
   }, []);
 
-  useEffect(() => {
+  const handleCloseComplete = useCallback(() => {
+    setTargetTrack(null);
+  }, []);
+
+  const {
+    sheetRef,
+    backdropRef,
+    requestClose,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: Boolean(targetTrack),
+    onDismissComplete: handleCloseComplete,
+    dialogRef,
+  });
+
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (targetTrack) {
@@ -168,10 +184,10 @@ export function PlaylistPickerSheet() {
   useEffect(() => {
     if (!targetTrack) return;
     return registerBackButtonHandler(() => {
-      setTargetTrack(null);
+      requestClose();
       return true;
     });
-  }, [targetTrack]);
+  }, [targetTrack, requestClose]);
 
   const trackTitle = targetTrack ? pickText(targetTrack.title, targetTrack.titleFa) : "";
   const trackArtist = targetTrack ? pickText(targetTrack.artistName, targetTrack.artistNameFa) : "";
@@ -257,15 +273,11 @@ export function PlaylistPickerSheet() {
     <dialog
       ref={dialogRef}
       aria-labelledby="playlist-picker-title"
+      data-custom-backdrop="true"
       className="sf-picker-dialog"
       onCancel={(e) => {
         e.preventDefault();
-        setTargetTrack(null);
-      }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) {
-          setTargetTrack(null);
-        }
+        requestClose();
       }}
     >
       <input
@@ -278,14 +290,26 @@ export function PlaylistPickerSheet() {
 
       {targetTrack && (
         <div
-          onClick={(e) => e.stopPropagation()}
-          className="sf-picker-sheet w-full max-w-md bg-white/95 dark:bg-[#141620]/96 backdrop-blur-sm text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-4 sm:p-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] shadow-[0_20px_60px_rgba(0,0,0,0.52)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.12] space-y-3.5 max-h-[84dvh] flex flex-col"
-        >
-          {/* Drag Handle */}
-          <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20 mx-auto -mt-0.5 sm:hidden shrink-0" />
+          ref={backdropRef}
+          data-sheet-backdrop="true"
+          onClick={() => requestClose()}
+          aria-hidden="true"
+          className="fixed inset-0 bg-black/64"
+        />
+      )}
 
-          {/* Redesigned Track Preview Header */}
-          <div className="flex items-center justify-between gap-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.07] p-2.5 shrink-0">
+      {targetTrack && (
+        <div
+          ref={sheetRef}
+          onClick={(e) => e.stopPropagation()}
+          className="sf-picker-sheet relative z-10 w-full max-w-md bg-white/97 dark:bg-[#141620]/97 backdrop-blur-sm text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-4 sm:p-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] shadow-[0_20px_60px_rgba(0,0,0,0.52)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.12] space-y-3.5 max-h-[84dvh] flex flex-col"
+        >
+          {/* Drag Handle + Header (touch-none so 1:1 vertical drag never fights scroll) */}
+          <div {...dragHandlers} className="touch-none select-none space-y-3 shrink-0">
+            <div className="w-10 h-1 rounded-full bg-black/18 dark:bg-white/25 mx-auto -mt-0.5 sm:hidden shrink-0" />
+
+            {/* Redesigned Track Preview Header */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.07] p-2.5 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-11 w-11 rounded-xl overflow-hidden bg-black/15 dark:bg-white/10 shrink-0 shadow-sm">
                 <OptimizedTrackImage
@@ -313,12 +337,13 @@ export function PlaylistPickerSheet() {
 
             <button
               type="button"
-              onClick={() => setTargetTrack(null)}
+              onClick={() => requestClose()}
               aria-label={t("close")}
               className="sf-press h-10 w-10 min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center bg-black/[0.05] dark:bg-white/[0.08] text-[var(--sf-muted)] hover:text-[var(--sf-text)] cursor-pointer shrink-0"
             >
               <XIcon size={17} weight="bold" aria-hidden="true" />
             </button>
+          </div>
           </div>
 
           {playerCtx && (

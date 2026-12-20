@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowCounterClockwiseIcon,
   FadersIcon,
@@ -10,6 +10,7 @@ import {
 import { useI18n } from "@/context/I18nContext";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import {
   AUDIO_EFFECTS_OPEN_EVENT,
   DEFAULT_AUDIO_EFFECTS,
@@ -112,7 +113,22 @@ export function AudioEffectsSheet() {
     };
   }, []);
 
-  useEffect(() => {
+  const handleCloseComplete = useCallback(() => {
+    setOpen(false);
+  }, []);
+
+  const {
+    sheetRef,
+    backdropRef,
+    requestClose,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: open,
+    onDismissComplete: handleCloseComplete,
+    dialogRef,
+  });
+
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open) {
@@ -135,10 +151,10 @@ export function AudioEffectsSheet() {
   useEffect(() => {
     if (!open) return;
     return registerBackButtonHandler(() => {
-      setOpen(false);
+      requestClose();
       return true;
     });
-  }, [open]);
+  }, [open, requestClose]);
 
   const applyUpdate = useCallback((next: AudioEffectsSettings) => {
     setSettings(next);
@@ -208,22 +224,31 @@ export function AudioEffectsSheet() {
     <dialog
       ref={dialogRef}
       dir={dir}
+      data-custom-backdrop="true"
       className="sf-picker-dialog"
       aria-label={isFa ? "اکولایزر و تنظیم صدا" : "Equalizer & Loudness"}
       onCancel={(e) => {
         e.preventDefault();
-        setOpen(false);
-      }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) setOpen(false);
+        requestClose();
       }}
     >
       {open && (
         <div
-          className="sf-picker-sheet w-full max-w-[460px] max-h-[84dvh] overflow-y-auto overscroll-contain rounded-t-[32px] sm:rounded-[28px] bg-white/88 dark:bg-[#11131a]/90 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-3.5 pb-[max(3.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+2.1rem))] text-[var(--sf-text)]"
+          ref={backdropRef}
+          data-sheet-backdrop="true"
+          onClick={() => requestClose()}
+          aria-hidden="true"
+          className="fixed inset-0 bg-black/64"
+        />
+      )}
+      {open && (
+        <div
+          ref={sheetRef}
+          className="sf-picker-sheet relative z-10 w-full max-w-[460px] max-h-[84dvh] overflow-y-auto overscroll-contain rounded-t-[32px] sm:rounded-[28px] bg-white/95 dark:bg-[#11131a]/96 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-3.5 pb-[max(3.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+2.1rem))] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
+        <div {...dragHandlers} className="touch-none select-none">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/18 dark:bg-white/25 sm:hidden" />
 
         <div className="flex items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -244,9 +269,10 @@ export function AudioEffectsSheet() {
           <Button
             variant="ghost"
             icon={<XIcon size={18} weight="bold" />}
-            onClick={() => setOpen(false)}
+            onClick={() => requestClose()}
             aria-label={isFa ? "بستن" : "Close"}
           />
+        </div>
         </div>
 
         {/* Loudness Normalization Card */}

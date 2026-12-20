@@ -5272,13 +5272,16 @@ public class YouTubeDirectPlugin extends Plugin {
     // -------------------------------------------------------------------------
 
     private static final long YT_CANVAS_CLIP_DURATION_US = 15_000_000L;
-    private static final long YT_CANVAS_MAX_OUTPUT_BYTES = 5L * 1024L * 1024L;
+    private static final long YT_CANVAS_MAX_OUTPUT_BYTES = 2560L * 1024L;
     private static final long YT_CANVAS_MIN_OUTPUT_BYTES = 16L * 1024L;
     private static final long YT_CANVAS_MAX_WALL_MS = 14_000L;
     private static final long YT_CANVAS_MISS_TTL_MS = 10L * 60L * 1000L;
     private static final long YT_CANVAS_TRANSIENT_COOLDOWN_MS = 20L * 1000L;
     private static final long YT_CANVAS_PROFILE_BOT_COOLDOWN_MS = 5L * 60L * 1000L;
-    private static final int YT_CANVAS_MAX_FILES = 18;
+    private static final int YT_CANVAS_MAX_FILES = 5;
+    private static final long YT_CANVAS_MAX_TOTAL_BYTES = 8L * 1024L * 1024L;
+    private static final int YT_CANVAS_MAX_MAP_ENTRIES = 64;
+    private static final int YT_CANVAS_MAX_INDEX_ENTRIES = 32;
     private static final ExecutorService YT_CANVAS_CACHE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "SoundifyYtCanvasCache");
         t.setDaemon(true);
@@ -5462,15 +5465,71 @@ public class YouTubeDirectPlugin extends Plugin {
         return dir;
     }
 
-    private static void pruneYtCanvasCacheDir(File dir) {
-        File[] files = dir.listFiles((d, name) -> name.endsWith(".mp4"));
-        if (files == null || files.length <= YT_CANVAS_MAX_FILES) return;
-        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
-        int toDelete = files.length - YT_CANVAS_MAX_FILES;
-        for (int i = 0; i < toDelete; i++) {
-            //noinspection ResultOfMethodCallIgnored
-            files[i].delete();
+    private static void putBoundedYtCanvasTimestamp(Map<String, Long> map, String key, long ts) {
+        if (map.size() >= YT_CANVAS_MAX_MAP_ENTRIES) {
+            long now = System.currentTimeMillis();
+            map.entrySet().removeIf(e -> now - e.getValue() > YT_CANVAS_MISS_TTL_MS);
+            if (map.size() >= YT_CANVAS_MAX_MAP_ENTRIES) {
+                map.clear();
+            }
         }
+        map.put(key, ts);
+    }
+
+    private static void pruneYtCanvasCacheDir(File dir) {
+        // Always clean abandoned .tmp fragments from interrupted cuts
+        File[] tmps = dir.listFiles((d, name) -> name.endsWith(".tmp"));
+        if (tmps != null) {
+            for (File t : tmps) {
+                if (System.currentTimeMillis() - t.lastModified() > 60_000L) {
+                    //noinspection ResultOfMethodCallIgnored
+                    t.delete();
+                }
+            }
+        }
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".mp4"));
+        if (files == null || files.length == 0) return;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+        long totalBytes = 0L;
+        for (File f : files) totalBytes += f.length();
+        int idx = 0;
+        int remaining = files.length;
+        while (idx < files.length && (remaining > YT_CANVAS_MAX_FILES || totalBytes > YT_CANVAS_MAX_TOTAL_BYTES)) {
+            long sz = files[idx].length();
+            if (files[idx].delete()) {
+                totalBytes -= sz;
+                remaining--;
+            }
+            idx++;
+        }
+    }
+
+    private static void pruneOrphanYtCanvasIndex(Context ctx, File cacheDir) {
+        if (ctx == null || cacheDir == null) return;
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(YT_CANVAS_INDEX_PREFS, Context.MODE_PRIVATE);
+            Map<String, ?> all = prefs.getAll();
+            if (all == null || all.isEmpty()) return;
+            SharedPreferences.Editor editor = prefs.edit();
+            boolean changed = false;
+            int kept = 0;
+            for (Map.Entry<String, ?> entry : all.entrySet()) {
+                Object v = entry.getValue();
+                if (!(v instanceof String)) {
+                    editor.remove(entry.getKey());
+                    changed = true;
+                    continue;
+                }
+                File f = new File(cacheDir, "ytcanvas_" + v + ".mp4");
+                if (!f.exists() || f.length() < YT_CANVAS_MIN_OUTPUT_BYTES || kept >= YT_CANVAS_MAX_INDEX_ENTRIES) {
+                    editor.remove(entry.getKey());
+                    changed = true;
+                } else {
+                    kept++;
+                }
+            }
+            if (changed) editor.apply();
+        } catch (Throwable ignored) {}
     }
 
     private static boolean isEligibleYouTubeMusicVideo(JSONObject videoDetails, String hintTitle, String hintArtist) {
@@ -6130,6 +6189,7 @@ public class YouTubeDirectPlugin extends Plugin {
                             Log.i("SoundifyYTCanvas", "trying cut profile=" + profile.clientName + " itag=" + itag);
                             if (extractVideoClipToMp4(videoUrl, effectiveUa, durSec, outFile)) {
                                 pruneYtCanvasCacheDir(cacheDir);
+                                pruneOrphanYtCanvasIndex(ctx, cacheDir);
                                 saveYtCanvasIndex(ctx, videoId, hintArtist, hintTitle);
                                 saveYtCanvasIndex(ctx, videoId, mvAuthor, mvTitle);
                                 String localUrl = buildYtCanvasLoopbackUrl(cacheDir, outFile);
@@ -6145,9 +6205,9 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
                 if (sawTransientFailure) {
-                    YT_CANVAS_TRANSIENT_CACHE.put(videoId, System.currentTimeMillis());
+                    putBoundedYtCanvasTimestamp(YT_CANVAS_TRANSIENT_CACHE, videoId, System.currentTimeMillis());
                 } else {
-                    YT_CANVAS_MISS_CACHE.put(videoId, System.currentTimeMillis());
+                    putBoundedYtCanvasTimestamp(YT_CANVAS_MISS_CACHE, videoId, System.currentTimeMillis());
                 }
                 return new YtCanvasResolveResult(null, sawTransientFailure);
             } finally {
@@ -6230,7 +6290,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         targetVideoId = findYouTubeMusicVideoIdForCanvas(title, artist, durationSec);
                     } catch (Throwable ex) {
                         Log.w("SoundifyYTCanvas", "search mv failed: " + ex.getMessage());
-                        YT_CANVAS_TRANSIENT_CACHE.put(metaKey, System.currentTimeMillis());
+                        putBoundedYtCanvasTimestamp(YT_CANVAS_TRANSIENT_CACHE, metaKey, System.currentTimeMillis());
                         JSObject ret = new JSObject();
                         ret.put("ok", true);
                         ret.put("found", false);
@@ -6240,7 +6300,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                     if (targetVideoId == null || !targetVideoId.matches("^[a-zA-Z0-9_-]{11}$")) {
                         Log.i("SoundifyYTCanvas", "search mv miss for=" + artist + " - " + title);
-                        YT_CANVAS_MISS_CACHE.put(metaKey, System.currentTimeMillis());
+                        putBoundedYtCanvasTimestamp(YT_CANVAS_MISS_CACHE, metaKey, System.currentTimeMillis());
                         JSObject ret = new JSObject();
                         ret.put("ok", true);
                         ret.put("found", false);

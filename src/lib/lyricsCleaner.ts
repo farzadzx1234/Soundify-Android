@@ -155,6 +155,50 @@ export function convertPlainLyricsToLines(
  * Direct client-side LRCLIB fetcher with strict title verification.
  * Serves as resilient fallback when backend endpoint is unreachable or misses.
  */
+const FOREIGN_SCRIPT_DETECT_RE =
+  /[\u0900-\u09FF\u0B00-\u0BFF\u0C00-\u0C7F\u0E00-\u0E7F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+const FOREIGN_SCRIPT_RE =
+  /[\u0900-\u09FF\u0B00-\u0BFF\u0C00-\u0C7F\u0E00-\u0E7F\u0400-\u04FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/g;
+
+function normalizeLyricMatchTokens(raw: string): string {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/\u200c/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isLyricsArtistMatchClient(targetArtist?: string, candArtist?: string): boolean {
+  const nt = normalizeLyricMatchTokens(targetArtist || "");
+  if (!nt) return true;
+  const nc = normalizeLyricMatchTokens(candArtist || "");
+  if (!nc) return false;
+  if (nt === nc) return true;
+  const tToks = new Set(nt.split(" ").filter((t) => t.length >= 3));
+  const cToks = new Set(nc.split(" ").filter((t) => t.length >= 3));
+  if (tToks.size === 0 || cToks.size === 0) return false;
+  let matched = 0;
+  tToks.forEach((t) => {
+    if (cToks.has(t)) matched++;
+  });
+  if (tToks.size === 1) return matched === 1;
+  return matched >= Math.min(2, tToks.size) || (matched === 1 && cToks.size === 1);
+}
+
+function isLyricsDurationMatchClient(targetSec?: number, candSec?: number): boolean {
+  if (!targetSec || targetSec <= 20 || !candSec || candSec <= 20) return true;
+  return Math.abs(targetSec - candSec) <= 22;
+}
+
+function isLyricsScriptCompatibleClient(title: string, artist: string | undefined, text: string): boolean {
+  if (!text) return true;
+  const meta = `${title || ""} ${artist || ""}`;
+  if (FOREIGN_SCRIPT_DETECT_RE.test(meta)) return true;
+  const matches = text.slice(0, 800).match(FOREIGN_SCRIPT_RE);
+  return !matches || matches.length < 4;
+}
+
 export async function fetchLrclibDirectly(
   title: string,
   artist?: string,
@@ -188,9 +232,14 @@ export async function fetchLrclibDirectly(
           plainLyrics?: string;
           trackName?: string;
           artistName?: string;
+          duration?: number;
         };
+        const metaOk =
+          isLyricsArtistMatchClient(cleanArtist, data.artistName) &&
+          isLyricsDurationMatchClient(durationSec, data.duration) &&
+          (!data.trackName || calculateTitleSimilarity(cleanTitle, data.trackName) >= 0.5);
         const lrc = data.syncedLyrics || "";
-        if (lrc && lrc.trim().length > 0) {
+        if (metaOk && lrc && lrc.trim().length > 0 && isLyricsScriptCompatibleClient(cleanTitle, cleanArtist, lrc)) {
           const lines = parseLrc(lrc);
           if (lines.length > 0) {
             return {
@@ -204,7 +253,12 @@ export async function fetchLrclibDirectly(
           }
         }
         // Fallback to plain lyrics if synced is absent
-        if (data.plainLyrics && data.plainLyrics.trim().length > 0) {
+        if (
+          metaOk &&
+          data.plainLyrics &&
+          data.plainLyrics.trim().length > 0 &&
+          isLyricsScriptCompatibleClient(cleanTitle, cleanArtist, data.plainLyrics)
+        ) {
           const { lrcContent: plainLrc, lines: plainLines } = convertPlainLyricsToLines(data.plainLyrics, durationSec);
           if (plainLines.length > 0) {
             return {
@@ -242,41 +296,59 @@ export async function fetchLrclibDirectly(
       }>;
 
       if (Array.isArray(list) && list.length > 0) {
-        // Pass 1: candidate with synced lyrics and STRICT title similarity >= 0.5
+        let bestSynced: { item: (typeof list)[number]; score: number; lines: ReturnType<typeof parseLrc> } | null = null;
+        let bestPlain: { item: (typeof list)[number]; score: number } | null = null;
         for (const item of list) {
-          if (!item.syncedLyrics || !item.trackName) continue;
+          if (!item.trackName) continue;
           const similarity = calculateTitleSimilarity(cleanTitle, item.trackName);
-          if (similarity >= 0.5) {
+          if (similarity < 0.58) continue;
+          if (!isLyricsArtistMatchClient(cleanArtist, item.artistName)) continue;
+          if (!isLyricsDurationMatchClient(durationSec, item.duration)) continue;
+          const durPenalty =
+            durationSec && durationSec > 20 && item.duration && item.duration > 20
+              ? Math.abs(durationSec - item.duration) * 0.8
+              : 4;
+          const score = similarity * 50 - durPenalty;
+          if (item.syncedLyrics && isLyricsScriptCompatibleClient(cleanTitle, cleanArtist, item.syncedLyrics)) {
             const lines = parseLrc(item.syncedLyrics);
-            if (lines.length > 0) {
-              return {
-                found: true,
-                source: "lrclib-direct",
-                lrcContent: item.syncedLyrics,
-                lines,
-                providerTrackName: item.trackName,
-                providerArtistName: item.artistName,
-              };
+            if (lines.length > 0 && (!bestSynced || score > bestSynced.score)) {
+              bestSynced = { item, score, lines };
             }
+            continue;
+          }
+          if (
+            item.plainLyrics &&
+            similarity >= 0.65 &&
+            isLyricsScriptCompatibleClient(cleanTitle, cleanArtist, item.plainLyrics) &&
+            (!bestPlain || score > bestPlain.score)
+          ) {
+            bestPlain = { item, score };
           }
         }
-
-        // Pass 2: candidate with plain lyrics and STRICT title similarity >= 0.6
-        for (const item of list) {
-          if (!item.plainLyrics || !item.trackName) continue;
-          const similarity = calculateTitleSimilarity(cleanTitle, item.trackName);
-          if (similarity >= 0.6) {
-            const { lrcContent: plainLrc, lines: plainLines } = convertPlainLyricsToLines(item.plainLyrics, durationSec);
-            if (plainLines.length > 0) {
-              return {
-                found: true,
-                source: "lrclib-plain",
-                lrcContent: plainLrc,
-                lines: plainLines,
-                providerTrackName: item.trackName,
-                providerArtistName: item.artistName,
-              };
-            }
+        if (bestSynced?.item.syncedLyrics) {
+          return {
+            found: true,
+            source: "lrclib-direct",
+            lrcContent: bestSynced.item.syncedLyrics,
+            lines: bestSynced.lines,
+            providerTrackName: bestSynced.item.trackName,
+            providerArtistName: bestSynced.item.artistName,
+          };
+        }
+        if (bestPlain?.item.plainLyrics) {
+          const { lrcContent: plainLrc, lines: plainLines } = convertPlainLyricsToLines(
+            bestPlain.item.plainLyrics,
+            durationSec,
+          );
+          if (plainLines.length > 0) {
+            return {
+              found: true,
+              source: "lrclib-plain",
+              lrcContent: plainLrc,
+              lines: plainLines,
+              providerTrackName: bestPlain.item.trackName,
+              providerArtistName: bestPlain.item.artistName,
+            };
           }
         }
       }
@@ -430,6 +502,10 @@ export async function fetchMultiSourceLyricsDirectly(
             };
           }
         }
+      }
+      if (res?.ok && res?.found === false) {
+        // Native 11-source engine already ran strict LRCLIB/LRC.RED/etc. checks; do not override with a lax fallback.
+        return { found: false, source: "none", lrcContent: "", lines: [] };
       }
     } catch {
       // fall through to direct LRCLIB

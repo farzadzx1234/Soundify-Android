@@ -22,6 +22,18 @@ describe("v1.3.17 Lyrics Artist/Duration Guard & Fallback Cover Recovery", () =>
     expect(javaSrc).toContain("isValidLyricsArtistMatch(artist, an)");
     expect(javaSrc).toContain("isValidLyricsMatch(artist, singer, durationSec, candDur)");
     expect(javaSrc).toContain("isValidLyricsMatch(artist, candArtist, durationSec, candDur)");
+    expect(javaSrc).toContain("private static boolean isScriptCompatible");
+    expect(javaSrc).toContain("private static double scoreLyricsCandidate");
+    expect(javaSrc).toContain("SYNCED_CONSENSUS_WINDOW_MS");
+
+    const cleanerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/lib/lyricsCleaner.ts"),
+      "utf8",
+    );
+    expect(cleanerSrc).toContain("isLyricsArtistMatchClient");
+    expect(cleanerSrc).toContain("isLyricsDurationMatchClient");
+    expect(cleanerSrc).toContain("isLyricsScriptCompatibleClient");
+    expect(cleanerSrc).toContain("res?.ok && res?.found === false");
   });
 
   it("recovers missing or broken external covers once via resolveTrackCoversBatch in OptimizedTrackImage", () => {

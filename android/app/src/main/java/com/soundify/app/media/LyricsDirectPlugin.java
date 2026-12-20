@@ -61,6 +61,10 @@ public class LyricsDirectPlugin extends Plugin {
     private static final int TRANSLATE_CACHE_CAPACITY = 96;
     private static final long MISS_CACHE_TTL_MS = 90_000L; // Never trap a track on "none" forever
     private static final long FAST_SYNCED_BUDGET_MS = 8_000L;
+    private static final long SYNCED_CONSENSUS_WINDOW_MS = 2_400L;
+    private static final Pattern FOREIGN_SCRIPT_PATTERN = Pattern.compile(
+        "[\\u0900-\\u09FF\\u0B00-\\u0BFF\\u0C00-\\u0C7F\\u0E00-\\u0E7F\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]"
+    );
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
     private static final Map<String, Long> MISS_CACHE_TIMESTAMPS = new ConcurrentHashMap<>();
 
@@ -214,13 +218,87 @@ public class LyricsDirectPlugin extends Plugin {
         if (nt.isEmpty()) return true;
         String nc = normalizeTokens(candArtist);
         if (nc.isEmpty()) return false;
-        if (computeSimilarity(nt, nc) >= 0.42) return true;
-        String ct = nt.replace(" ", "");
-        String cc = nc.replace(" ", "");
-        if (ct.length() >= 3 && cc.length() >= 3 && (cc.contains(ct) || ct.contains(cc))) {
+        if (nt.equals(nc)) return true;
+        if (computeSimilarity(nt, nc) >= 0.55) return true;
+
+        // Require whole-token overlap (prevents "ali" matching "alireza", "reza" matching "reza pishro")
+        Set<String> targetToks = new HashSet<>();
+        for (String tok : nt.split("\\s+")) {
+            if (tok.length() >= 3) targetToks.add(tok);
+        }
+        Set<String> candToks = new HashSet<>();
+        for (String tok : nc.split("\\s+")) {
+            if (tok.length() >= 3) candToks.add(tok);
+        }
+        if (targetToks.isEmpty() || candToks.isEmpty()) return false;
+        int matched = 0;
+        for (String t : targetToks) {
+            if (candToks.contains(t)) matched++;
+        }
+        // Single-word target artist (e.g. "PutaK") must appear as a whole word in candidate ("Pooria PutaK")
+        if (targetToks.size() == 1) {
+            return matched == 1;
+        }
+        return matched >= Math.min(2, targetToks.size())
+            || (matched == 1 && candToks.size() == 1);
+    }
+
+    private static boolean isScriptCompatible(String title, String artist, String lyricsText) {
+        if (lyricsText == null || lyricsText.isEmpty()) return true;
+        String meta = (title != null ? title : "") + " " + (artist != null ? artist : "");
+        if (FOREIGN_SCRIPT_PATTERN.matcher(meta).find()) {
             return true;
         }
-        return false;
+        int foreignChars = 0;
+        int sampleLen = Math.min(lyricsText.length(), 800);
+        for (int i = 0; i < sampleLen; i++) {
+            char ch = lyricsText.charAt(i);
+            if ((ch >= '\u0900' && ch <= '\u09FF')
+                || (ch >= '\u0B00' && ch <= '\u0BFF')
+                || (ch >= '\u0C00' && ch <= '\u0C7F')
+                || (ch >= '\u0E00' && ch <= '\u0E7F')
+                || (ch >= '\u0400' && ch <= '\u04FF')
+                || (ch >= '\u3040' && ch <= '\u30FF')
+                || (ch >= '\u4E00' && ch <= '\u9FFF')
+                || (ch >= '\uAC00' && ch <= '\uD7AF')) {
+                foreignChars++;
+                if (foreignChars >= 4) return false;
+            }
+        }
+        return true;
+    }
+
+    private static double scoreLyricsCandidate(LyricsCandidate c, String title, String artist) {
+        double titleSim = computeSimilarity(title, c.providerTrackName != null && !c.providerTrackName.isEmpty() ? c.providerTrackName : title);
+        String nt = normalizeTokens(title);
+        String ncTitle = normalizeTokens(c.providerTrackName);
+        double titleScore = (!ncTitle.isEmpty() && nt.equals(ncTitle)) ? 50.0 : (titleSim * 36.0);
+
+        double artistScore = 20.0;
+        if (artist != null && !artist.trim().isEmpty()) {
+            String na = normalizeTokens(artist);
+            String ncArtist = normalizeTokens(c.providerArtistName);
+            if (!ncArtist.isEmpty() && na.equals(ncArtist)) {
+                artistScore = 36.0;
+            } else if (isValidLyricsArtistMatch(artist, c.providerArtistName)) {
+                artistScore = 24.0;
+            } else {
+                artistScore = -40.0;
+            }
+        }
+
+        double sourceBonus = 4.0;
+        if ("lrc-red".equals(c.source)) sourceBonus = 20.0;
+        else if ("unison".equals(c.source)) sourceBonus = 16.0;
+        else if ("lrclib".equals(c.source)) sourceBonus = 14.0;
+        else if ("betterlyrics".equals(c.source)) sourceBonus = 11.0;
+        else if ("lyricsplus".equals(c.source)) sourceBonus = 10.0;
+        else if ("qq-music".equals(c.source)) sourceBonus = 8.0;
+        else if ("netease".equals(c.source)) sourceBonus = 7.0;
+        else if ("kugou".equals(c.source)) sourceBonus = 6.0;
+        else if ("youtube-captions".equals(c.source)) sourceBonus = 5.0;
+
+        return titleScore + artistScore + sourceBonus + (c.isSynced ? 15.0 : 0.0);
     }
 
     private static boolean isValidLyricsMatch(
@@ -485,7 +563,7 @@ public class LyricsDirectPlugin extends Plugin {
                 headers,
                 null
             );
-            LyricsCandidate fromCombo = parseLrclibSearchArray(searchBody, title, artist, durationSec, 0.5, responded);
+            LyricsCandidate fromCombo = parseLrclibSearchArray(searchBody, title, artist, durationSec, 0.58, responded);
             if (fromCombo != null && fromCombo.isSynced) return fromCombo;
 
             // Title-only fallback when artist + title returned nothing (strictly gated by artist & duration)
@@ -496,7 +574,7 @@ public class LyricsDirectPlugin extends Plugin {
                     headers,
                     null
                 );
-                LyricsCandidate fromTitle = parseLrclibSearchArray(titleOnlyBody, title, artist, durationSec, 0.65, responded);
+                LyricsCandidate fromTitle = parseLrclibSearchArray(titleOnlyBody, title, artist, durationSec, 0.72, responded);
                 if (fromTitle != null && fromTitle.isSynced) return fromTitle;
                 return fromCombo != null ? fromCombo : fromTitle;
             }
@@ -535,14 +613,14 @@ public class LyricsDirectPlugin extends Plugin {
                 double score = titleSim * 40.0 + artistSim * 30.0 - durPenalty;
                 String synced = item.optString("syncedLyrics", "").trim();
                 String plain = item.optString("plainLyrics", "").trim();
-                if (countSyncedLines(synced) >= 3 && isValidSyncedLrc(synced, durationSec)) {
+                if (countSyncedLines(synced) >= 3 && isValidSyncedLrc(synced, durationSec) && isScriptCompatible(title, artist, synced)) {
                     if (score > bestSyncedScore) {
                         bestSyncedScore = score;
                         bestSynced = new LyricsCandidate("lrclib", true, synced, plain, tn, an, countSyncedLines(synced), 1);
                     }
                     continue;
                 }
-                if (!plain.isEmpty() && plain.split("\\r?\\n").length >= 3 && score > bestPlainScore) {
+                if (!plain.isEmpty() && plain.split("\\r?\\n").length >= 3 && isScriptCompatible(title, artist, plain) && score > bestPlainScore) {
                     bestPlainScore = score;
                     bestPlain = new LyricsCandidate("lrclib-plain", false, "", plain, tn, an, plain.split("\\r?\\n").length, 10);
                 }
@@ -657,17 +735,17 @@ public class LyricsDirectPlugin extends Plugin {
             String lrc = root.optString("lrc", root.optString("lyrics", "")).trim();
             if (lrc.startsWith("<tt") || lrc.contains("<p ")) {
                 String fromTtml = parseTtmlToLrc(lrc, durationSec);
-                if (fromTtml != null) {
+                if (fromTtml != null && isScriptCompatible(title, artist, fromTtml)) {
                     return new LyricsCandidate("betterlyrics", true, fromTtml, "", title, artist, countSyncedLines(fromTtml), 3);
                 }
             }
-            if (countSyncedLines(lrc) >= 3 && isValidSyncedLrc(lrc, durationSec)) {
+            if (countSyncedLines(lrc) >= 3 && isValidSyncedLrc(lrc, durationSec) && isScriptCompatible(title, artist, lrc)) {
                 return new LyricsCandidate("betterlyrics", true, lrc, "", title, artist, countSyncedLines(lrc), 3);
             }
             String ttml = root.optString("ttml", "").trim();
             if (!ttml.isEmpty()) {
                 String fromTtml = parseTtmlToLrc(ttml, durationSec);
-                if (fromTtml != null) {
+                if (fromTtml != null && isScriptCompatible(title, artist, fromTtml)) {
                     return new LyricsCandidate("betterlyrics", true, fromTtml, "", title, artist, countSyncedLines(fromTtml), 3);
                 }
             }
@@ -833,7 +911,7 @@ public class LyricsDirectPlugin extends Plugin {
                 }
             }
             String lrc = buildSortedLrcFromTimedLines(timed, durationSec);
-            if (lrc != null) {
+            if (lrc != null && isScriptCompatible(title, artist, lrc)) {
                 return new LyricsCandidate("qq-music", true, lrc, "", title, artist, timed.size(), 5);
             }
         } catch (Throwable ignored) {}
@@ -1158,7 +1236,8 @@ public class LyricsDirectPlugin extends Plugin {
             return;
         }
 
-        final String cacheKey = normalizeTokens(title) + "|" + normalizeTokens(artist) + "|" + videoId;
+        int durBucket = durationSec > 0 ? (durationSec / 10) : 0;
+        final String cacheKey = normalizeTokens(title) + "|" + normalizeTokens(artist) + "|" + videoId + "|" + durBucket;
         if (!forceRefresh) {
             synchronized (LRU_CACHE) {
                 LyricsCandidate cached = LRU_CACHE.get(cacheKey);
@@ -1210,27 +1289,41 @@ public class LyricsDirectPlugin extends Plugin {
             }
 
             LyricsCandidate bestSynced = null;
+            double bestSyncedScore = -1.0;
             LyricsCandidate bestPlain = null;
+            double bestPlainScore = -1.0;
             long deadlineMs = System.currentTimeMillis() + FAST_SYNCED_BUDGET_MS;
+            long consensusDeadlineMs = -1L;
             for (int i = 0; i < futures.size(); i++) {
-                long remainingMs = deadlineMs - System.currentTimeMillis();
+                long now = System.currentTimeMillis();
+                long effectiveDeadline = (consensusDeadlineMs > 0L) ? Math.min(deadlineMs, consensusDeadlineMs) : deadlineMs;
+                long remainingMs = effectiveDeadline - now;
                 if (remainingMs <= 0L) break;
                 try {
                     Future<LyricsCandidate> done = ecs.poll(remainingMs, TimeUnit.MILLISECONDS);
                     if (done == null) break;
                     LyricsCandidate cand = done.get();
                     if (cand == null) continue;
+                    String checkBody = cand.isSynced ? cand.lrcContent : cand.plainLyrics;
+                    if (!isScriptCompatible(title, artist, checkBody)) continue;
+                    double candScore = scoreLyricsCandidate(cand, title, artist);
+                    if (candScore < 10.0) continue;
                     if (cand.isSynced && !cand.lrcContent.isEmpty()) {
-                        if (bestSynced == null || cand.priorityRank < bestSynced.priorityRank) {
+                        if (bestSynced == null || candScore > bestSyncedScore) {
                             bestSynced = cand;
+                            bestSyncedScore = candScore;
                         }
-                        // Return immediately once a top-tier synced match arrives (rank <= 3)
-                        if (bestSynced.priorityRank <= 3) {
+                        if (consensusDeadlineMs < 0L) {
+                            consensusDeadlineMs = System.currentTimeMillis() + SYNCED_CONSENSUS_WINDOW_MS;
+                        }
+                        // Early-exit only on an exact top-tier Apple-grade LRC.RED match
+                        if ("lrc-red".equals(bestSynced.source) && bestSyncedScore >= 115.0) {
                             break;
                         }
                     } else if (!cand.plainLyrics.isEmpty()) {
-                        if (bestPlain == null || cand.priorityRank < bestPlain.priorityRank) {
+                        if (bestPlain == null || candScore > bestPlainScore) {
                             bestPlain = cand;
+                            bestPlainScore = candScore;
                         }
                     }
                 } catch (Throwable ignored) {}

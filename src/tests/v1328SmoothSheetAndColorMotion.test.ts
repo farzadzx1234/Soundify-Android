@@ -50,6 +50,27 @@ describe("v1.3.28 unified smooth sheet motion, drag physics & color cross-fades"
       "utf8",
     );
     expect(dlSrc).not.toContain("setDragY");
+
+    // Regression: backdropRef MUST be a sibling scrim, never wrapping sheetRef
+    for (const rel of [
+      "../components/ConnectedPlaylistDetailModal.tsx",
+      "../liquidglass/LiquidGlassArtistPickerSheet.tsx",
+    ]) {
+      const src = fs.readFileSync(path.resolve(__dirname, rel), "utf8");
+      const bdCloseIdx = src.indexOf('data-sheet-backdrop="true"');
+      expect(bdCloseIdx, rel).toBeGreaterThan(-1);
+      const sheetIdx = src.indexOf("ref={sheetRef}", bdCloseIdx);
+      expect(sheetIdx, rel).toBeGreaterThan(bdCloseIdx);
+    }
+
+    // Playlist sheet should avoid live blur-xl image filter and progressively mount track rows
+    const plSrc = fs.readFileSync(
+      path.resolve(__dirname, "../components/ConnectedPlaylistDetailModal.tsx"),
+      "utf8",
+    );
+    expect(plSrc).not.toContain("blur-xl");
+    expect(plSrc).toContain("visibleTracks");
+    expect(plSrc).toContain("contentVisibility: \"auto\"");
   });
 
   it("enables silky theme View Transition cross-fade and 2-layer Now Playing ambient cross-fade", () => {

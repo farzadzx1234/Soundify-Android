@@ -267,20 +267,20 @@ export function LiquidGlassArtistPickerSheet({
       }}
       className="sf-artist-picker-dialog fixed inset-0 z-[170] m-0 h-dvh w-screen max-w-none max-h-none border-0 bg-transparent p-0 outline-none overflow-hidden"
     >
-      <div
-        ref={backdropRef}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            requestClose();
-          }
-        }}
-        className="flex h-full w-full items-end sm:items-center justify-center bg-black/62 p-0 sm:p-4"
-      >
+      <div className="flex h-full w-full items-end sm:items-center justify-center p-0 sm:p-4">
+        {/* Dedicated SIBLING dim scrim — NEVER wrap sheetRef inside backdropRef! */}
+        <div
+          ref={backdropRef}
+          data-sheet-backdrop="true"
+          aria-hidden="true"
+          onClick={() => requestClose()}
+          className="fixed inset-0 bg-black/62"
+        />
         <div
           ref={sheetRef}
           onClick={(e) => e.stopPropagation()}
           {...dragHandlers}
-          className="relative w-full max-w-md overflow-hidden rounded-t-[30px] sm:rounded-[28px] bg-[#f8f9fc]/98 dark:bg-[#141620]/97 text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] touch-none select-none pb-[max(2.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] sm:pb-5"
+          className="relative z-10 w-full max-w-md overflow-hidden rounded-t-[30px] sm:rounded-[28px] bg-[#f8f9fc]/98 dark:bg-[#141620]/97 text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] [backface-visibility:hidden] touch-none select-none pb-[max(2.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] sm:pb-5"
         >
           <div className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/25 mx-auto mt-2.5 sm:hidden" />
 

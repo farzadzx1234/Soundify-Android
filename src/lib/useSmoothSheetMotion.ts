@@ -5,24 +5,29 @@ import { rubberBand } from "@/liquidglass/motion";
 
 /**
  * Unified 60/120fps Bottom Sheet Physics & Timing Constants.
- * Weighted, unhurried iOS-grade curves with a brief paint-settle delay so Frame 0
- * mount/layout completes before GPU motion begins (zero frame drops or "snap open").
+ * Driven via Web Animations API (WAAPI) on the compositor thread so sheet glides
+ * stay buttery smooth even if React or network callbacks touch the main thread.
+ *
+ * CRITICAL CONTRACT: `backdropRef` MUST be a SIBLING behind `sheetRef`, NEVER a
+ * parent wrapping `sheetRef`. Fading opacity on a parent wrapping a tall sheet
+ * causes a ghost double-exposure AND forces Android WebView to allocate a full-screen
+ * GPU saveLayer alpha buffer on every single frame (15fps stutter).
  */
-export const SHEET_OPEN_DELAY_MS = 28;
-export const SHEET_OPEN_DURATION_MS = 460;
-export const SHEET_CLOSE_DURATION_MS = 350;
-export const SHEET_BACKDROP_OPEN_MS = 340;
-export const SHEET_BACKDROP_CLOSE_MS = 320;
-export const SHEET_SNAPBACK_DURATION_MS = 400;
+export const SHEET_OPEN_DELAY_MS = 20;
+export const SHEET_OPEN_DURATION_MS = 420;
+export const SHEET_CLOSE_DURATION_MS = 320;
+export const SHEET_BACKDROP_OPEN_MS = 300;
+export const SHEET_BACKDROP_CLOSE_MS = 260;
+export const SHEET_SNAPBACK_DURATION_MS = 360;
 
-export const SHEET_OPEN_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+export const SHEET_OPEN_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
 export const SHEET_CLOSE_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
-export const SHEET_BACKDROP_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+export const SHEET_BACKDROP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 
-const VELOCITY_WINDOW_MS = 55;
-const DISMISS_DISTANCE_PX = 88;
-const DISMISS_FLICK_MIN_PX = 26;
-const DISMISS_FLICK_VELOCITY = 0.42; // px/ms
+const VELOCITY_WINDOW_MS = 60;
+const DISMISS_DISTANCE_PX = 84;
+const DISMISS_FLICK_MIN_PX = 24;
+const DISMISS_FLICK_VELOCITY = 0.36; // px/ms
 
 export interface UseSmoothSheetMotionOptions {
   isOpen: boolean;
@@ -62,6 +67,7 @@ interface DragState {
   active: boolean;
   samples: VelocitySample[];
   pendingRawDy: number;
+  lastAppliedDy: number;
   rafId: number | null;
 }
 
@@ -90,6 +96,17 @@ function computeRecentVelocity(samples: VelocitySample[]): number {
   return (last.y - first.y) / dt;
 }
 
+function cancelAnim(ref: React.MutableRefObject<Animation | null>) {
+  const anim = ref.current;
+  if (!anim) return;
+  ref.current = null;
+  try {
+    anim.cancel();
+  } catch {
+    // Ignore already finished animations
+  }
+}
+
 export function useSmoothSheetMotion({
   isOpen,
   canDismiss = true,
@@ -100,12 +117,12 @@ export function useSmoothSheetMotion({
 }: UseSmoothSheetMotionOptions): UseSmoothSheetMotionResult {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
+  const sheetAnimRef = useRef<Animation | null>(null);
+  const backdropAnimRef = useRef<Animation | null>(null);
   const isClosingRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
   const enterDelayTimerRef = useRef<number | null>(null);
-  const enterSettleTimerRef = useRef<number | null>(null);
-  const raf1Ref = useRef<number | null>(null);
-  const raf2Ref = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
   const [isClosing, setIsClosing] = useState(false);
@@ -126,21 +143,13 @@ export function useSmoothSheetMotion({
   );
 
   const clearScheduledWork = useCallback(() => {
-    if (raf1Ref.current !== null) {
-      window.cancelAnimationFrame(raf1Ref.current);
-      raf1Ref.current = null;
-    }
-    if (raf2Ref.current !== null) {
-      window.cancelAnimationFrame(raf2Ref.current);
-      raf2Ref.current = null;
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
     if (enterDelayTimerRef.current !== null) {
       window.clearTimeout(enterDelayTimerRef.current);
       enterDelayTimerRef.current = null;
-    }
-    if (enterSettleTimerRef.current !== null) {
-      window.clearTimeout(enterSettleTimerRef.current);
-      enterSettleTimerRef.current = null;
     }
     if (dragRef.current?.rafId !== null && dragRef.current?.rafId !== undefined) {
       window.cancelAnimationFrame(dragRef.current.rafId);
@@ -148,12 +157,14 @@ export function useSmoothSheetMotion({
     }
   }, []);
 
-  // Zero-drop entrance: position offscreen synchronously before first paint, then
-  // wait for double-rAF + SHEET_OPEN_DELAY_MS so mount/layout settles before gliding in.
+  // Compositor-driven WAAPI entrance: keeps sheetRef fully opaque on mobile
+  // and glides off the main thread so Frame 0 never stutters or ghosts.
   useLayoutEffect(() => {
     if (!isOpen) return;
 
     clearScheduledWork();
+    cancelAnim(sheetAnimRef);
+    cancelAnim(backdropAnimRef);
     isClosingRef.current = false;
 
     const sheet = sheetRef.current;
@@ -165,12 +176,12 @@ export function useSmoothSheetMotion({
       sheet.dataset.sheetMoving = "true";
       sheet.style.animation = "none";
       sheet.style.transition = "none";
+      sheet.style.opacity = reduced || !mobile ? "0" : "1";
       sheet.style.transform = reduced
         ? "translate3d(0, 0, 0)"
         : mobile
           ? "translate3d(0, 100%, 0)"
           : "translate3d(0, 18px, 0) scale(0.97)";
-      sheet.style.opacity = reduced || !mobile ? "0" : "1";
     }
 
     if (backdrop) {
@@ -182,52 +193,88 @@ export function useSmoothSheetMotion({
     const startEntrance = () => {
       const s = sheetRef.current;
       const b = backdropRef.current;
-      if (isClosingRef.current) return;
+      if (isClosingRef.current || !s) return;
 
       const openMs = reduced ? 160 : SHEET_OPEN_DURATION_MS;
       const bgMs = reduced ? 140 : SHEET_BACKDROP_OPEN_MS;
 
-      if (s) {
-        s.style.transition = reduced
-          ? `opacity ${openMs}ms ${SHEET_BACKDROP_EASING}`
+      if (typeof s.animate === "function") {
+        const fromFrame: Keyframe = reduced
+          ? { transform: "translate3d(0, 0, 0)", opacity: 0 }
           : mobile
-            ? `transform ${openMs}ms ${SHEET_OPEN_EASING}`
-            : `transform ${openMs}ms ${SHEET_OPEN_EASING}, opacity ${bgMs}ms ${SHEET_BACKDROP_EASING}`;
+            ? { transform: "translate3d(0, 100%, 0)", opacity: 1 }
+            : { transform: "translate3d(0, 18px, 0) scale(0.97)", opacity: 0 };
+        const toFrame: Keyframe = { transform: "translate3d(0, 0, 0)", opacity: 1 };
+
+        // Base resting style underneath WAAPI so cancelling never flashes offscreen
+        s.style.transform = "translate3d(0, 0, 0)";
+        s.style.opacity = "1";
+
+        const anim = s.animate([fromFrame, toFrame], {
+          duration: openMs,
+          easing: reduced ? SHEET_BACKDROP_EASING : SHEET_OPEN_EASING,
+          fill: "both",
+        });
+        sheetAnimRef.current = anim;
+        anim.onfinish = () => {
+          if (sheetAnimRef.current === anim) sheetAnimRef.current = null;
+          s.style.transform = "translate3d(0, 0, 0)";
+          s.style.opacity = "1";
+          try {
+            anim.cancel();
+          } catch {}
+          if (!isClosingRef.current && !dragRef.current) {
+            delete s.dataset.sheetMoving;
+          }
+        };
+      } else {
+        s.style.transition = mobile
+          ? `transform ${openMs}ms ${SHEET_OPEN_EASING}`
+          : `transform ${openMs}ms ${SHEET_OPEN_EASING}, opacity ${bgMs}ms ${SHEET_BACKDROP_EASING}`;
         s.style.transform = "translate3d(0, 0, 0)";
         s.style.opacity = "1";
       }
 
       if (b) {
-        b.style.transition = `opacity ${bgMs}ms ${SHEET_BACKDROP_EASING}`;
-        b.style.opacity = "1";
-      }
-
-      enterSettleTimerRef.current = window.setTimeout(() => {
-        enterSettleTimerRef.current = null;
-        if (!isClosingRef.current && !dragRef.current && sheetRef.current) {
-          delete sheetRef.current.dataset.sheetMoving;
+        if (typeof b.animate === "function") {
+          b.style.opacity = "1";
+          const bgAnim = b.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: bgMs,
+            easing: SHEET_BACKDROP_EASING,
+            fill: "both",
+          });
+          backdropAnimRef.current = bgAnim;
+          bgAnim.onfinish = () => {
+            if (backdropAnimRef.current === bgAnim) backdropAnimRef.current = null;
+            b.style.opacity = "1";
+            try {
+              bgAnim.cancel();
+            } catch {}
+          };
+        } else {
+          b.style.transition = `opacity ${bgMs}ms ${SHEET_BACKDROP_EASING}`;
+          b.style.opacity = "1";
         }
-      }, openMs + 40);
+      }
     };
 
     const delayMs = reduced ? 0 : SHEET_OPEN_DELAY_MS;
-    raf1Ref.current = window.requestAnimationFrame(() => {
-      raf1Ref.current = null;
-      raf2Ref.current = window.requestAnimationFrame(() => {
-        raf2Ref.current = null;
-        if (delayMs > 0) {
-          enterDelayTimerRef.current = window.setTimeout(() => {
-            enterDelayTimerRef.current = null;
-            startEntrance();
-          }, delayMs);
-        } else {
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      if (delayMs > 0) {
+        enterDelayTimerRef.current = window.setTimeout(() => {
+          enterDelayTimerRef.current = null;
           startEntrance();
-        }
-      });
+        }, delayMs);
+      } else {
+        startEntrance();
+      }
     });
 
     return () => {
       clearScheduledWork();
+      cancelAnim(sheetAnimRef);
+      cancelAnim(backdropAnimRef);
     };
   }, [clearScheduledWork, isMobileViewport, isOpen]);
 
@@ -235,6 +282,8 @@ export function useSmoothSheetMotion({
   useEffect(() => {
     return () => {
       clearScheduledWork();
+      cancelAnim(sheetAnimRef);
+      cancelAnim(backdropAnimRef);
       if (closeTimerRef.current !== null) {
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
@@ -254,37 +303,89 @@ export function useSmoothSheetMotion({
       const reduced = getPrefersReducedMotion();
       const mobile = isMobileViewport();
 
+      let currentDy = opts?.startDy ?? 0;
+      let currentBgOpacity = 1;
+
+      // Capture exact live position if interrupting an entrance/snapback animation
+      if (sheet && !opts?.startDy && sheetAnimRef.current) {
+        try {
+          const mat = new DOMMatrixReadOnly(window.getComputedStyle(sheet).transform);
+          if (Number.isFinite(mat.m42) && mat.m42 > 0) currentDy = mat.m42;
+        } catch {}
+      }
+      if (backdrop) {
+        try {
+          const op = parseFloat(window.getComputedStyle(backdrop).opacity);
+          if (Number.isFinite(op)) currentBgOpacity = Math.max(0, Math.min(1, op));
+        } catch {}
+      }
+
+      cancelAnim(sheetAnimRef);
+      cancelAnim(backdropAnimRef);
+
       let exitMs = reduced ? 140 : SHEET_CLOSE_DURATION_MS;
-      if (!reduced && opts?.velocityPxPerMs && opts.velocityPxPerMs > 0.4 && sheet) {
+      if (!reduced && sheet) {
         const height = Math.max(240, sheet.getBoundingClientRect().height || 420);
-        const remaining = Math.max(40, height - (opts.startDy ?? 0));
-        const estimated = Math.round((remaining / opts.velocityPxPerMs) * 1.15);
-        exitMs = Math.max(260, Math.min(360, estimated));
+        const remaining = Math.max(40, height - currentDy);
+        if (opts?.velocityPxPerMs && opts.velocityPxPerMs > 0.35) {
+          const estimated = Math.round((remaining / opts.velocityPxPerMs) * 1.1);
+          exitMs = Math.max(190, Math.min(310, estimated));
+        } else if (currentDy > 4) {
+          const ratio = Math.max(0.35, Math.min(1, remaining / height));
+          exitMs = Math.round(SHEET_CLOSE_DURATION_MS * ratio);
+        }
       }
       const bgExitMs = reduced ? 120 : Math.min(SHEET_BACKDROP_CLOSE_MS, exitMs);
 
       if (sheet) {
         sheet.dataset.sheetMoving = "true";
         sheet.style.animation = "none";
-        sheet.style.transition = reduced
-          ? `opacity ${exitMs}ms ${SHEET_BACKDROP_EASING}`
-          : mobile
+        sheet.style.transition = "none";
+
+        if (typeof sheet.animate === "function") {
+          const fromFrame: Keyframe = reduced
+            ? { transform: "translate3d(0, 0, 0)", opacity: 1 }
+            : { transform: `translate3d(0, ${currentDy}px, 0)`, opacity: 1 };
+          const toFrame: Keyframe = reduced
+            ? { transform: "translate3d(0, 0, 0)", opacity: 0 }
+            : mobile
+              ? { transform: "translate3d(0, 100%, 0)", opacity: 1 }
+              : { transform: "translate3d(0, 16px, 0) scale(0.97)", opacity: 0 };
+          sheet.style.transform = String(toFrame.transform);
+          sheet.style.opacity = String(toFrame.opacity);
+          sheetAnimRef.current = sheet.animate([fromFrame, toFrame], {
+            duration: exitMs,
+            easing: reduced ? SHEET_BACKDROP_EASING : SHEET_CLOSE_EASING,
+            fill: "both",
+          });
+        } else {
+          sheet.style.transition = mobile
             ? `transform ${exitMs}ms ${SHEET_CLOSE_EASING}`
             : `transform ${exitMs}ms ${SHEET_CLOSE_EASING}, opacity ${bgExitMs}ms ${SHEET_BACKDROP_EASING}`;
-        sheet.style.transform = reduced
-          ? "translate3d(0, 0, 0)"
-          : mobile
+          sheet.style.transform = mobile
             ? "translate3d(0, 100%, 0)"
             : "translate3d(0, 16px, 0) scale(0.97)";
-        if (reduced || !mobile) {
-          sheet.style.opacity = "0";
+          if (!mobile) sheet.style.opacity = "0";
         }
       }
 
       if (backdrop) {
         backdrop.style.animation = "none";
-        backdrop.style.transition = `opacity ${bgExitMs}ms ${SHEET_BACKDROP_EASING}`;
-        backdrop.style.opacity = "0";
+        backdrop.style.transition = "none";
+        if (typeof backdrop.animate === "function") {
+          backdrop.style.opacity = "0";
+          backdropAnimRef.current = backdrop.animate(
+            [{ opacity: currentBgOpacity }, { opacity: 0 }],
+            {
+              duration: bgExitMs,
+              easing: SHEET_BACKDROP_EASING,
+              fill: "both",
+            },
+          );
+        } else {
+          backdrop.style.transition = `opacity ${bgExitMs}ms ${SHEET_BACKDROP_EASING}`;
+          backdrop.style.opacity = "0";
+        }
       }
 
       if (closeTimerRef.current !== null) {
@@ -303,7 +404,7 @@ export function useSmoothSheetMotion({
         }
         onDismissRef.current();
         afterClose?.();
-      }, exitMs + 16);
+      }, exitMs + 20);
     },
     [clearScheduledWork, dialogRef, isMobileViewport],
   );
@@ -324,16 +425,27 @@ export function useSmoothSheetMotion({
         if (scrollBox && scrollBox.scrollTop > 1) return;
       }
 
-      // Cancel any pending entrance timers so drag responds instantaneously
+      // Cancel any running entrance/snapback animation cleanly and grab current offset
       clearScheduledWork();
+      let baseDy = 0;
+      const sheet = sheetRef.current;
+      if (sheet && sheetAnimRef.current) {
+        try {
+          const mat = new DOMMatrixReadOnly(window.getComputedStyle(sheet).transform);
+          if (Number.isFinite(mat.m42)) baseDy = Math.max(0, mat.m42);
+        } catch {}
+      }
+      cancelAnim(sheetAnimRef);
+      cancelAnim(backdropAnimRef);
 
       const now = performance.now();
       dragRef.current = {
         pointerId: e.pointerId,
-        startY: e.clientY,
+        startY: e.clientY - baseDy,
         active: true,
         samples: [{ y: e.clientY, t: now }],
-        pendingRawDy: 0,
+        pendingRawDy: baseDy,
+        lastAppliedDy: baseDy,
         rafId: null,
       };
 
@@ -341,10 +453,12 @@ export function useSmoothSheetMotion({
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {}
 
-      if (sheetRef.current) {
-        sheetRef.current.dataset.sheetMoving = "true";
-        sheetRef.current.style.animation = "none";
-        sheetRef.current.style.transition = "none";
+      if (sheet) {
+        sheet.dataset.sheetMoving = "true";
+        sheet.style.animation = "none";
+        sheet.style.transition = "none";
+        sheet.style.opacity = "1";
+        sheet.style.transform = `translate3d(0, ${baseDy}px, 0)`;
       }
       if (backdropRef.current) {
         backdropRef.current.style.animation = "none";
@@ -361,13 +475,14 @@ export function useSmoothSheetMotion({
 
     const rawDy = drag.pendingRawDy;
     const dy = rawDy < 0 ? rubberBand(rawDy, 360) : rawDy;
+    drag.lastAppliedDy = dy;
 
     if (sheetRef.current) {
       sheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
     }
     if (backdropRef.current) {
-      const progress = rawDy > 0 ? Math.min(1, rawDy / 340) : 0;
-      backdropRef.current.style.opacity = String(Math.max(0.15, 1 - progress * 0.8));
+      const progress = rawDy > 0 ? Math.min(1, rawDy / 360) : 0;
+      backdropRef.current.style.opacity = String(Math.max(0.12, 1 - progress * 0.85));
     }
   }, []);
 
@@ -407,6 +522,7 @@ export function useSmoothSheetMotion({
       } catch {}
 
       const rawDy = e.clientY - drag.startY;
+      const appliedDy = rawDy < 0 ? rubberBand(rawDy, 360) : rawDy;
       const now = performance.now();
       drag.samples.push({ y: e.clientY, t: now });
       const velocity = computeRecentVelocity(drag.samples);
@@ -420,20 +536,58 @@ export function useSmoothSheetMotion({
       const sheet = sheetRef.current;
       const backdrop = backdropRef.current;
       if (sheet) {
-        sheet.style.transition = `transform ${SHEET_SNAPBACK_DURATION_MS}ms ${SHEET_OPEN_EASING}`;
         sheet.style.transform = "translate3d(0, 0, 0)";
-      }
-      if (backdrop) {
-        backdrop.style.transition = `opacity 300ms ${SHEET_BACKDROP_EASING}`;
-        backdrop.style.opacity = "1";
+        if (typeof sheet.animate === "function") {
+          const snapAnim = sheet.animate(
+            [
+              { transform: `translate3d(0, ${appliedDy}px, 0)` },
+              { transform: "translate3d(0, 0, 0)" },
+            ],
+            {
+              duration: SHEET_SNAPBACK_DURATION_MS,
+              easing: SHEET_OPEN_EASING,
+              fill: "both",
+            },
+          );
+          sheetAnimRef.current = snapAnim;
+          snapAnim.onfinish = () => {
+            if (sheetAnimRef.current === snapAnim) sheetAnimRef.current = null;
+            sheet.style.transform = "translate3d(0, 0, 0)";
+            try {
+              snapAnim.cancel();
+            } catch {}
+            if (!isClosingRef.current && !dragRef.current) {
+              delete sheet.dataset.sheetMoving;
+            }
+          };
+        } else {
+          sheet.style.transition = `transform ${SHEET_SNAPBACK_DURATION_MS}ms ${SHEET_OPEN_EASING}`;
+        }
       }
 
-      enterSettleTimerRef.current = window.setTimeout(() => {
-        enterSettleTimerRef.current = null;
-        if (!isClosingRef.current && !dragRef.current && sheetRef.current) {
-          delete sheetRef.current.dataset.sheetMoving;
+      if (backdrop) {
+        let startOpacity = 1;
+        try {
+          const op = parseFloat(window.getComputedStyle(backdrop).opacity);
+          if (Number.isFinite(op)) startOpacity = Math.max(0, Math.min(1, op));
+        } catch {}
+        backdrop.style.opacity = "1";
+        if (typeof backdrop.animate === "function" && startOpacity < 0.99) {
+          const bgAnim = backdrop.animate([{ opacity: startOpacity }, { opacity: 1 }], {
+            duration: 280,
+            easing: SHEET_BACKDROP_EASING,
+            fill: "both",
+          });
+          backdropAnimRef.current = bgAnim;
+          bgAnim.onfinish = () => {
+            if (backdropAnimRef.current === bgAnim) backdropAnimRef.current = null;
+            backdrop.style.opacity = "1";
+            try {
+              bgAnim.cancel();
+            } catch {}
+          };
         }
-      }, SHEET_SNAPBACK_DURATION_MS + 30);
+      }
     },
     [requestClose],
   );

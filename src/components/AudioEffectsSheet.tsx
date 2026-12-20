@@ -244,7 +244,7 @@ export function AudioEffectsSheet() {
       {open && (
         <div
           ref={sheetRef}
-          className="sf-picker-sheet relative z-10 w-full max-w-[460px] max-h-[84dvh] overflow-y-auto overscroll-contain rounded-t-[32px] sm:rounded-[28px] bg-white/95 dark:bg-[#11131a]/96 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-3.5 pb-[max(3.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+2.1rem))] text-[var(--sf-text)]"
+          className="sf-picker-sheet relative z-10 w-full max-w-[460px] max-h-[84dvh] overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[32px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#12141c] backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-3.5 pb-[max(3.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+2.1rem))] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
         <div {...dragHandlers} className="touch-none select-none">

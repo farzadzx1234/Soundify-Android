@@ -1920,6 +1920,11 @@ dialog.sf-picker-dialog[data-custom-backdrop="true"]::backdrop {
   backface-visibility: hidden;
 }
 
+[data-sheet-moving="true"] {
+  will-change: transform;
+  contain: layout style paint;
+}
+
 @keyframes sf-ambient-fade-in {
   from {
     opacity: 0;

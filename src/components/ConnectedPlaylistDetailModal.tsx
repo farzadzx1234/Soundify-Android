@@ -31,7 +31,6 @@ import {
   type ConnectedPlatformId,
   type ConnectedPlatformPlaylist,
 } from "@/lib/connectedAccounts";
-import { optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { createCustomPlaylist, isTrackInCustomPlaylist, useCustomPlaylists } from "@/lib/customPlaylists";
 import {
   batchDownloadTracks,
@@ -97,9 +96,11 @@ export function ConnectedPlaylistDetailModal({
   const [savedForId, setSavedForId] = useState<string | null>(null);
   const [batchQueuedForId, setBatchQueuedForId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ text: string; tone: "info" | "success" } | null>(null);
+  const [listExpandedForId, setListExpandedForId] = useState<string | null>(null);
   const statusTimerRef = useRef<number | null>(null);
   const savedNotice = Boolean(playlist && savedForId === playlist.id);
   const batchQueued = Boolean(playlist && batchQueuedForId === playlist.id);
+  const isListExpanded = Boolean(playlist && listExpandedForId === playlist.id);
 
   const {
     sheetRef,
@@ -194,22 +195,49 @@ export function ConnectedPlaylistDetailModal({
   useEffect(() => {
     if (!playlist) return;
     let cancelled = false;
+    const cached = getCachedConnectedPlaylistTracks(playlist.id);
+    // Defer initial tracklist mount/fetch slightly so the opening glide stays locked at 60/120fps
+    const listExpandTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setListExpandedForId(playlist.id);
+      }
+    }, 460);
+    const loadDelayMs = cached.length > 0 ? 340 : 60;
     const timer = window.setTimeout(() => {
       if (!cancelled) {
         void loadTracks(playlist, () => cancelled);
       }
-    }, 0);
+    }, loadDelayMs);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      window.clearTimeout(listExpandTimer);
     };
   }, [loadTracks, playlist]);
+
+  // Seed instant first-paint rows synchronously via render-phase helper when cached tracks exist
+  const [prevModalPlaylistId, setPrevModalPlaylistId] = useState<string | null>(playlist?.id ?? null);
+  if ((playlist?.id ?? null) !== prevModalPlaylistId) {
+    setPrevModalPlaylistId(playlist?.id ?? null);
+    if (playlist) {
+      const fastCached = getCachedConnectedPlaylistTracks(playlist.id);
+      setTracks(fastCached);
+      setLoading(fastCached.length === 0);
+      setErrorMsg(null);
+      setListExpandedForId(null);
+    } else {
+      setTracks([]);
+      setLoading(false);
+      setErrorMsg(null);
+      setListExpandedForId(null);
+    }
+  }
 
   useEffect(() => {
     if (!playlist || tracks.length === 0) return;
     const timer = window.setTimeout(() => {
       warmTracksForInstantPlay?.(tracks, 3);
-    }, 120);
+    }, 520);
     return () => window.clearTimeout(timer);
   }, [playlist, tracks, warmTracksForInstantPlay]);
 
@@ -294,6 +322,11 @@ export function ConnectedPlaylistDetailModal({
   const totalDurationSec = useMemo(
     () => tracks.reduce((sum, tr) => sum + (tr.durationSec || 0), 0),
     [tracks],
+  );
+
+  const visibleTracks = useMemo(
+    () => (isListExpanded || tracks.length <= 12 ? tracks : tracks.slice(0, 12)),
+    [isListExpanded, tracks],
   );
 
   const downloadedIdSet = useMemo(() => {
@@ -433,46 +466,39 @@ export function ConnectedPlaylistDetailModal({
 
   const modalNode = (
     <div
-      ref={backdropRef}
       role="dialog"
       aria-modal="true"
       aria-label={playlist.title}
       data-testid="connected-playlist-detail-modal"
       data-state={isClosing ? "closing" : "open"}
-      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/62 p-0 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          requestAnimatedClose();
-        }
-      }}
+      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
+      {/* Dedicated SIBLING dim scrim — NEVER wrap sheetRef inside backdropRef! */}
+      <div
+        ref={backdropRef}
+        data-sheet-backdrop="true"
+        aria-hidden="true"
+        onClick={() => requestAnimatedClose()}
+        className="fixed inset-0 bg-black/62"
+      />
+
       <div
         ref={sheetRef}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] will-change-transform [contain:layout_style_paint] [backface-visibility:hidden]"
+        className="relative z-10 w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] [backface-visibility:hidden]"
       >
-        {/* Top Hero Banner with Blurred Artwork Backdrop + Scrim + rAF-coalesced 1:1 Pointer Drag */}
+        {/* Top Hero Banner with Zero-Cost Tinted Accent Wash + 1:1 Pointer Drag */}
         <div
           {...sheetDragHandlers}
           className="relative overflow-hidden shrink-0 px-4 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] touch-none select-none"
         >
-          {playlist.coverUrl && (
-            <>
-              <img
-                data-glisse-backdrop=""
-                src={optimizeCoverUrlForDisplay(playlist.coverUrl, "thumb")}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                decoding="async"
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover scale-125 blur-xl transform-gpu opacity-30 dark:opacity-35"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/55 via-white/75 to-[#f8f9fc] dark:from-black/35 dark:via-[#11131b]/75 dark:to-[#11131b]"
-              />
-            </>
-          )}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: `radial-gradient(ellipse 85% 95% at 50% 0%, ${meta.accent}30, transparent 72%)`,
+            }}
+          />
 
           {/* Drag indicator on mobile */}
           <div
@@ -643,8 +669,8 @@ export function ConnectedPlaylistDetailModal({
           )}
         </div>
 
-        {/* Tracklist Content Layer (Clean Standard Rows — zero glass-on-glass) */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 pt-3 pb-[max(2.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.75rem))] space-y-1">
+        {/* Tracklist Content Layer (Clean Standard Rows — progressive mount + zero glass-on-glass) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 pt-3 pb-[max(2.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.75rem))] space-y-1">
           {loading && tracks.length === 0 ? (
             <div className="space-y-2 py-2" aria-busy="true">
               {[0, 1, 2, 3, 4].map((row) => (
@@ -691,7 +717,7 @@ export function ConnectedPlaylistDetailModal({
               </Button>
             </div>
           ) : (
-            tracks.map((tr, idx) => {
+            visibleTracks.map((tr, idx) => {
               const isCurrent = currentTrack?.id === tr.id;
               const isRowPlaying = isCurrent && isPlaying;
               const isDownloaded = downloadedIdSet.has(tr.id);
@@ -702,6 +728,7 @@ export function ConnectedPlaylistDetailModal({
               return (
                 <div
                   key={`${tr.id}-${idx}`}
+                  style={{ contentVisibility: "auto", containIntrinsicSize: "auto 58px" }}
                   className={`group flex items-center gap-3 min-h-[58px] px-2.5 py-1.5 rounded-2xl transition-colors ${
                     isCurrent
                       ? "bg-indigo-500/12 dark:bg-indigo-500/20"

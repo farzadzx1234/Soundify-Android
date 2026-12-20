@@ -658,7 +658,7 @@
     0 20px 54px rgba(15, 23, 42, 0.18) !important;
 }
 
-/* Eliminate expensive per-frame GPU blur re-rasterization on mobile & moving sheets */
+/* Eliminate expensive per-frame GPU blur re-rasterization & overdraw on mobile & moving sheets */
 @media (max-width: 768px), (pointer: coarse) {
   :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div:not([data-sheet-backdrop="true"]),
   :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
@@ -669,12 +669,16 @@
   }
 
   :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div:not([data-sheet-backdrop="true"]),
-  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]) {
-    background: rgba(18, 20, 28, 0.97) !important;
+  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]) {
+    background-color: #12141c !important;
+    background: #12141c !important;
   }
 
-  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark):not([data-sheet-backdrop="true"]) {
-    background: rgba(252, 253, 255, 0.98) !important;
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-update-dialog > div:not(.dark):not([data-sheet-backdrop="true"]) {
+    background-color: #f8f9fc !important;
+    background: #f8f9fc !important;
   }
 }
 

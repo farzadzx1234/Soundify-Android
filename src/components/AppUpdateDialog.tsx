@@ -410,7 +410,7 @@ export function AppUpdateDialog() {
       <div
         ref={sheetRef}
         style={{ backfaceVisibility: "hidden" }}
-        className="sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-white/[0.98] dark:bg-[#12141c]/[0.98] backdrop-blur-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
+        className="sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] backdrop-blur-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
       >
         {/* Whisper-soft ambient top sheen */}
         <div

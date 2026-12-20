@@ -5278,6 +5278,7 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final long YT_CANVAS_MISS_TTL_MS = 10L * 60L * 1000L;
     private static final long YT_CANVAS_TRANSIENT_COOLDOWN_MS = 20L * 1000L;
     private static final long YT_CANVAS_PROFILE_BOT_COOLDOWN_MS = 5L * 60L * 1000L;
+    private static final String YT_CANVAS_FILE_PREFIX = "ytcanvas_v2_";
     private static final int YT_CANVAS_MAX_FILES = 5;
     private static final long YT_CANVAS_MAX_TOTAL_BYTES = 8L * 1024L * 1024L;
     private static final int YT_CANVAS_MAX_MAP_ENTRIES = 64;
@@ -5476,18 +5477,24 @@ public class YouTubeDirectPlugin extends Plugin {
         map.put(key, ts);
     }
 
+    private static File getYtCanvasClipFile(File cacheDir, String videoId) {
+        return new File(cacheDir, YT_CANVAS_FILE_PREFIX + videoId + ".mp4");
+    }
+
     private static void pruneYtCanvasCacheDir(File dir) {
-        // Always clean abandoned .tmp fragments from interrupted cuts
-        File[] tmps = dir.listFiles((d, name) -> name.endsWith(".tmp"));
-        if (tmps != null) {
-            for (File t : tmps) {
-                if (System.currentTimeMillis() - t.lastModified() > 60_000L) {
+        // Always clean abandoned .tmp fragments and legacy v1 clips (which stripped B-frames)
+        File[] stale = dir.listFiles((d, name) ->
+            name.endsWith(".tmp") || (name.startsWith("ytcanvas_") && !name.startsWith(YT_CANVAS_FILE_PREFIX) && name.endsWith(".mp4"))
+        );
+        if (stale != null) {
+            for (File t : stale) {
+                if (t.getName().endsWith(".mp4") || System.currentTimeMillis() - t.lastModified() > 60_000L) {
                     //noinspection ResultOfMethodCallIgnored
                     t.delete();
                 }
             }
         }
-        File[] files = dir.listFiles((d, name) -> name.endsWith(".mp4"));
+        File[] files = dir.listFiles((d, name) -> name.startsWith(YT_CANVAS_FILE_PREFIX) && name.endsWith(".mp4"));
         if (files == null || files.length == 0) return;
         Arrays.sort(files, Comparator.comparingLong(File::lastModified));
         long totalBytes = 0L;
@@ -5520,7 +5527,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     changed = true;
                     continue;
                 }
-                File f = new File(cacheDir, "ytcanvas_" + v + ".mp4");
+                File f = getYtCanvasClipFile(cacheDir, (String) v);
                 if (!f.exists() || f.length() < YT_CANVAS_MIN_OUTPUT_BYTES || kept >= YT_CANVAS_MAX_INDEX_ENTRIES) {
                     editor.remove(entry.getKey());
                     changed = true;
@@ -5684,9 +5691,10 @@ public class YouTubeDirectPlugin extends Plugin {
             MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
 
             long firstSampleTimeUs = -1L;
-            long lastSampleTimeUs = -1L;
+            long maxSampleTimeUs = 0L;
             long totalBytesWritten = 0L;
             int sampleCount = 0;
+            int droppedFrames = 0;
 
             while (true) {
                 if (System.currentTimeMillis() - startedAtMs > YT_CANVAS_MAX_WALL_MS) {
@@ -5711,10 +5719,8 @@ public class YouTubeDirectPlugin extends Plugin {
                 if (relTimeUs > YT_CANVAS_CLIP_DURATION_US) {
                     break;
                 }
-                if (lastSampleTimeUs >= 0L && relTimeUs < lastSampleTimeUs) {
-                    if (!extractor.advance()) break;
-                    continue;
-                }
+                // Preserve H.264 B-frames in decode order so 24/30fps videos never drop to ~12-15fps.
+                // MediaMuxer writes ctts composition offsets natively on Android 8+.
                 bufferInfo.presentationTimeUs = relTimeUs;
                 int sampleFlags = extractor.getSampleFlags();
                 int codecFlags = 0;
@@ -5722,10 +5728,14 @@ public class YouTubeDirectPlugin extends Plugin {
                     codecFlags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
                 }
                 bufferInfo.flags = codecFlags;
-                muxer.writeSampleData(muxTrackIndex, buffer, bufferInfo);
-                lastSampleTimeUs = relTimeUs;
-                totalBytesWritten += bufferInfo.size;
-                sampleCount++;
+                try {
+                    muxer.writeSampleData(muxTrackIndex, buffer, bufferInfo);
+                    if (relTimeUs > maxSampleTimeUs) maxSampleTimeUs = relTimeUs;
+                    totalBytesWritten += bufferInfo.size;
+                    sampleCount++;
+                } catch (IllegalArgumentException bFrameEx) {
+                    droppedFrames++;
+                }
                 if (totalBytesWritten >= YT_CANVAS_MAX_OUTPUT_BYTES) {
                     break;
                 }
@@ -5752,7 +5762,8 @@ public class YouTubeDirectPlugin extends Plugin {
                     outFile.delete();
                 }
                 if (tmpFile.renameTo(outFile)) {
-                    Log.i("SoundifyYTCanvas", "cut ok samples=" + sampleCount + " bytes=" + outFile.length() + " startSec=" + startSec);
+                    double estFps = maxSampleTimeUs > 0L ? (sampleCount * 1_000_000.0) / maxSampleTimeUs : 0.0;
+                    Log.i("SoundifyYTCanvas", "cut ok samples=" + sampleCount + " dropped=" + droppedFrames + " fps=" + String.format(Locale.US, "%.1f", estFps) + " bytes=" + outFile.length() + " startSec=" + startSec);
                     return true;
                 }
             }
@@ -5814,7 +5825,7 @@ public class YouTubeDirectPlugin extends Plugin {
             return null;
         }
         File cacheDir = getYtCanvasCacheDir(ctx);
-        File outFile = new File(cacheDir, "ytcanvas_" + videoId + ".mp4");
+        File outFile = getYtCanvasClipFile(cacheDir, videoId);
         if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
             //noinspection ResultOfMethodCallIgnored
             outFile.setLastModified(System.currentTimeMillis());
@@ -5900,7 +5911,7 @@ public class YouTubeDirectPlugin extends Plugin {
             SharedPreferences prefs = ctx.getSharedPreferences(YT_CANVAS_INDEX_PREFS, Context.MODE_PRIVATE);
             String videoId = prefs.getString(key, null);
             if (videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) return null;
-            File outFile = new File(getYtCanvasCacheDir(ctx), "ytcanvas_" + videoId + ".mp4");
+            File outFile = getYtCanvasClipFile(getYtCanvasCacheDir(ctx), videoId);
             if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
                 return videoId;
             }
@@ -5999,7 +6010,7 @@ public class YouTubeDirectPlugin extends Plugin {
             return new YtCanvasResolveResult(null, false);
         }
         File cacheDir = getYtCanvasCacheDir(ctx);
-        String fileName = "ytcanvas_" + videoId + ".mp4";
+        String fileName = YT_CANVAS_FILE_PREFIX + videoId + ".mp4";
         File outFile = new File(cacheDir, fileName);
         if (forceRefresh) {
             if (outFile.exists()) {

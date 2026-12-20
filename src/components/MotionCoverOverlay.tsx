@@ -275,7 +275,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         setPlayingTrackId("");
         const isYtCanvasUrl = videoUrl.includes("127.0.0.1") && videoUrl.includes("ytcanvas_");
         if (isYtCanvasUrl) {
-          const urlIdMatch = /ytcanvas_([a-zA-Z0-9_-]{11})\.mp4/.exec(videoUrl);
+          const urlIdMatch = /ytcanvas_(?:v2_)?([a-zA-Z0-9_-]{11})\.mp4/.exec(videoUrl);
           const ytVideoId =
             extractYouTubeVideoIdForCanvas({
               id: trackId,

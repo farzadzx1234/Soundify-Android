@@ -449,7 +449,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       {showFallbackDisc && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 z-10 flex items-center justify-center bg-gradient-to-br from-zinc-800/95 via-zinc-900 to-black text-white/75 ring-1 ring-inset ring-white/15"
+          className="absolute inset-0 z-[1] flex items-center justify-center bg-gradient-to-br from-zinc-800/95 via-zinc-900 to-black text-white/75 ring-1 ring-inset ring-white/15"
           style={{
             backgroundImage: `radial-gradient(circle at 30% 25%, ${accentColor}36 0%, transparent 65%), linear-gradient(155deg, rgba(39,39,42,0.96), rgba(9,9,11,0.98))`,
           }}

@@ -102,5 +102,12 @@ describe("v1.3.11 YouTube Canvas stability & decoder release", () => {
     expect(javaSrc).toContain("YT_CANVAS_MAX_TOTAL_BYTES = 8L * 1024L * 1024L;");
     expect(javaSrc).toContain("pruneOrphanYtCanvasIndex");
     expect(javaSrc).toContain("putBoundedYtCanvasTimestamp");
+
+    const imgSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/OptimizedTrackImage.tsx"), "utf8");
+    expect(imgSrc).toContain("absolute inset-0 z-[1] flex items-center justify-center");
+    expect(imgSrc).not.toContain("absolute inset-0 z-10 flex items-center justify-center");
+
+    const npSrc = fs.readFileSync(path.resolve(process.cwd(), "src/liquidglass/LiquidGlassNowPlaying.tsx"), "utf8");
+    expect(npSrc).toContain("hidden md:block absolute inset-0");
   });
 });

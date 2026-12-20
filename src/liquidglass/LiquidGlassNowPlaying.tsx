@@ -1283,16 +1283,18 @@ export function LiquidGlassNowPlaying() {
         className="pointer-events-none absolute inset-0 overflow-hidden z-0 select-none [&>div]:!aspect-auto [&>div]:!bg-transparent"
         aria-hidden="true"
       >
-        <OptimizedTrackImage
-          src={currentTrack.coverUrl}
-          trackId={currentTrack.id}
-          trackTitle={currentTrack.title}
-          artistName={currentTrack.artistName}
-          pageUrl={currentTrack.pageUrl}
-          accentColor={currentTrack.accentColor}
-          alt=""
-          className="sf-lg-ambient-cover hidden md:block h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
-        />
+        <div className="hidden md:block absolute inset-0 [&>div]:!aspect-auto [&>div]:!bg-transparent">
+          <OptimizedTrackImage
+            src={currentTrack.coverUrl}
+            trackId={currentTrack.id}
+            trackTitle={currentTrack.title}
+            artistName={currentTrack.artistName}
+            pageUrl={currentTrack.pageUrl}
+            accentColor={currentTrack.accentColor}
+            alt=""
+            className="sf-lg-ambient-cover h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
+          />
+        </div>
         <div
           className="md:sf-lg-ambient-breathe absolute inset-0 transition-opacity duration-500"
           style={{

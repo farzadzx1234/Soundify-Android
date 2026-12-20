@@ -279,7 +279,7 @@ export function PlaylistPickerSheet() {
       {targetTrack && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="sf-picker-sheet w-full max-w-md bg-white/88 dark:bg-[#11131a]/90 backdrop-blur-3xl text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-4 sm:p-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] shadow-[0_20px_60px_rgba(0,0,0,0.52)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.12] space-y-3.5 max-h-[84dvh] flex flex-col"
+          className="sf-picker-sheet w-full max-w-md bg-white/95 dark:bg-[#141620]/96 backdrop-blur-sm text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-4 sm:p-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] shadow-[0_20px_60px_rgba(0,0,0,0.52)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.12] space-y-3.5 max-h-[84dvh] flex flex-col"
         >
           {/* Drag Handle */}
           <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/20 mx-auto -mt-0.5 sm:hidden shrink-0" />

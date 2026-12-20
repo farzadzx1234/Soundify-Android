@@ -180,13 +180,17 @@ export function ConnectedPlaylistDetailModal({
     if (sheetEl) {
       sheetEl.style.transition = reduced
         ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
-        : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+        : isMobileViewport()
+          ? `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`
+          : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
       sheetEl.style.transform = reduced
         ? "translate3d(0, 0, 0)"
         : isMobileViewport()
           ? "translate3d(0, 100%, 0)"
           : "translate3d(0, 16px, 0) scale(0.96)";
-      sheetEl.style.opacity = reduced ? "0" : isMobileViewport() ? "0.94" : "0";
+      if (reduced || !isMobileViewport()) {
+        sheetEl.style.opacity = "0";
+      }
     }
     if (backdropEl) {
       backdropEl.style.transition = `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
@@ -612,7 +616,7 @@ export function ConnectedPlaylistDetailModal({
           ? "opacity 225ms cubic-bezier(0.23, 1, 0.32, 1)"
           : "opacity 260ms cubic-bezier(0.23, 1, 0.32, 1)",
       }}
-      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-4"
+      className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/62 p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           requestAnimatedClose();
@@ -625,12 +629,12 @@ export function ConnectedPlaylistDetailModal({
         style={{
           transition: isClosing
             ? undefined
-            : "transform 340ms cubic-bezier(0.32, 0.72, 0, 1), opacity 260ms cubic-bezier(0.23, 1, 0.32, 1)",
+            : "transform 280ms cubic-bezier(0.32, 0.72, 0, 1)",
         }}
-        className={`relative w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] will-change-transform ${
+        className={`relative w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] ${
           sheetVisible
             ? "translate-y-0 sm:scale-100 opacity-100"
-            : "translate-y-full sm:translate-y-3 sm:scale-[0.96] opacity-95 sm:opacity-0"
+            : "translate-y-full sm:translate-y-3 sm:scale-[0.97] opacity-100 sm:opacity-0"
         }`}
       >
         {/* Top Hero Banner with Blurred Artwork Backdrop + Scrim + 1:1 Pointer Drag */}

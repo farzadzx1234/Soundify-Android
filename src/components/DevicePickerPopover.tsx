@@ -178,11 +178,11 @@ export function DevicePickerPopover() {
     if (sheetRef.current) {
       sheetRef.current.style.transition = reduced
         ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
-        : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+        : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`;
       sheetRef.current.style.transform = reduced
         ? "translate3d(0, 0, 0)"
         : "translate3d(0, 100%, 0)";
-      sheetRef.current.style.opacity = reduced ? "0" : "0.94";
+      if (reduced) sheetRef.current.style.opacity = "0";
     }
     if (closeTimerRef.current) {
       window.clearTimeout(closeTimerRef.current);
@@ -407,14 +407,14 @@ export function DevicePickerPopover() {
         style={{
           transition: isClosing
             ? undefined
-            : "transform 330ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms cubic-bezier(0.23, 1, 0.32, 1)",
+            : "transform 280ms cubic-bezier(0.32, 0.72, 0, 1)",
         }}
-        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/92 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.85] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-pan-x will-change-transform ${
+        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#12141c]/95 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-md overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-pan-x will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] ${
           isClosing ? "pointer-events-none" : ""
         } ${
           sheetVisible
             ? "translate-y-0 sm:scale-100 opacity-100"
-            : "translate-y-full sm:translate-y-3 sm:scale-[0.96] opacity-94 sm:opacity-0"
+            : "translate-y-full sm:translate-y-3 sm:scale-[0.97] opacity-100 sm:opacity-0"
         }`}
       >
         {/* Subtle Ambient Cover Glow (Apple AirPlay polish) */}

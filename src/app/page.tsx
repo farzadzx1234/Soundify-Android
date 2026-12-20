@@ -521,7 +521,7 @@ export default function HomePage() {
                 </span>
               </div>
 
-              <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 sm:scroll-px-0 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {personalizedMixes.map((mix) => {
                   const isMixPlaying = isPlaylistContextPlaying({
                     isPlaying,
@@ -601,7 +601,7 @@ export default function HomePage() {
                   {getStyleLabel(userTasteProfile?.topStyle, lang)}
                 </span>
               </div>
-              <div className="flex items-stretch gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex items-stretch gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 sm:scroll-px-0 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {hybridTasteShelfTracks.slice(0, 8).map((tr) => {
                   const isRowCurrent = currentTrack?.id === tr.id;
                   const isRowPlaying = isRowCurrent && isPlaying;

@@ -3,9 +3,133 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CaretLeftIcon, CaretRightIcon, UserIcon, UsersThreeIcon, XIcon } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
+import { getCachedCatalogTracks } from "@/lib/api";
 import { registerBackButtonHandler } from "@/lib/androidBridge";
+import { canonicalizeArtistString } from "@/lib/artistResolver";
+import { optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { lookupArtistProfile } from "@/lib/motionArtwork";
+import { searchSoundCloudDirect, searchYouTubeArtistTracks } from "@/lib/youtubeDirect";
 import type { Track } from "@/lib/types";
+
+const MAX_AVATAR_CACHE = 100;
+const AVATAR_STORAGE_KEY = "soundify_artist_avatars_v1";
+const artistAvatarCache = new Map<string, string>();
+let avatarCacheHydrated = false;
+
+function hydrateAvatarCache() {
+  if (avatarCacheHydrated || typeof window === "undefined") return;
+  avatarCacheHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(AVATAR_STORAGE_KEY);
+    if (!raw) return;
+    const obj = JSON.parse(raw) as Record<string, string>;
+    for (const [k, v] of Object.entries(obj)) {
+      if (k && typeof v === "string" && /^https?:\/\//i.test(v)) {
+        artistAvatarCache.set(k, v);
+      }
+    }
+  } catch {}
+}
+
+function setCachedAvatar(key: string, url: string) {
+  if (!key || !url) return;
+  if (artistAvatarCache.size >= MAX_AVATAR_CACHE) {
+    const oldest = artistAvatarCache.keys().next().value;
+    if (oldest !== undefined) artistAvatarCache.delete(oldest);
+  }
+  artistAvatarCache.set(key, url);
+  if (typeof window !== "undefined") {
+    try {
+      const obj: Record<string, string> = {};
+      for (const [k, v] of artistAvatarCache.entries()) obj[k] = v;
+      window.localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(obj));
+    } catch {}
+  }
+}
+
+function isUsableAvatarUrl(raw: string | undefined | null): string {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  if (s.includes("default_avatar") || s.includes("/artist//")) return "";
+  if (!/^https?:\/\//i.test(s) && !s.startsWith("/api/")) return "";
+  return optimizeCoverUrlForDisplay(s, "thumb") || s;
+}
+
+/**
+ * Races multiple lightweight sources and resolves with whichever valid artist avatar/cover loads FIRST.
+ */
+function fetchFastestArtistAvatar(artistName: string, onFound: (url: string) => void): () => void {
+  let settled = false;
+  const emit = (rawUrl: string | undefined | null) => {
+    if (settled) return;
+    const clean = isUsableAvatarUrl(rawUrl);
+    if (!clean) return;
+    settled = true;
+    onFound(clean);
+  };
+
+  // 1. Direct lightweight Deezer artist/track image lookup (fastest when reachable)
+  const q = encodeURIComponent(artistName.trim());
+  fetch(`https://api.deezer.com/search/artist?q=${q}&limit=1`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      const item = data?.data?.[0];
+      emit(item?.picture_medium || item?.picture_big || item?.picture);
+    })
+    .catch(() => {});
+
+  // 2. Native full artist profile lookup (Deezer + Spotify portrait/album fallback)
+  lookupArtistProfile(artistName)
+    .then((res) => {
+      emit(res?.heroImageUrl || res?.albums?.[0]?.coverUrl || res?.tracks?.[0]?.coverUrl);
+    })
+    .catch(() => {});
+
+  // 3. Fast native YouTube Music artist track cover fallback
+  searchYouTubeArtistTracks(artistName, 1)
+    .then((tracks) => {
+      emit(tracks?.[0]?.coverUrl);
+    })
+    .catch(() => {});
+
+  // 4. Fast native SoundCloud track cover fallback
+  searchSoundCloudDirect(artistName, 1)
+    .then((tracks) => {
+      emit(tracks?.[0]?.coverUrl);
+    })
+    .catch(() => {});
+
+  return () => {
+    settled = true;
+  };
+}
+
+function ArtistPickerAvatar({ name, url }: { name: string; url?: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const showImg = Boolean(url && url !== failedUrl);
+  const isLoaded = Boolean(url && url === loadedUrl);
+
+  return (
+    <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-full bg-gradient-to-br from-indigo-500/20 to-emerald-500/20 dark:from-white/[0.14] dark:to-white/[0.06] ring-1 ring-black/[0.08] dark:ring-white/[0.16] inline-flex items-center justify-center text-[var(--sf-text)]">
+      <UserIcon size={18} weight="fill" aria-hidden="true" className={isLoaded ? "opacity-0" : "opacity-90"} />
+      {showImg && (
+        <img
+          src={url}
+          alt={name}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoadedUrl(url!)}
+          onError={() => setFailedUrl(url!)}
+          className={`absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-200 ${
+            isLoaded ? "opacity-100" : "opacity-0"
+          }`}
+        />
+      )}
+    </span>
+  );
+}
 
 interface LiquidGlassArtistPickerSheetProps {
   artists: string[] | null;
@@ -30,6 +154,7 @@ export function LiquidGlassArtistPickerSheet({
 
   const [sheetVisible, setSheetVisible] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [avatarMap, setAvatarMap] = useState<Record<string, string>>({});
   const artistsKey = artists && artists.length > 0 ? artists.join("\u0001") : "";
   const [prevArtistsKey, setPrevArtistsKey] = useState(artistsKey);
 
@@ -77,6 +202,63 @@ export function LiquidGlassArtistPickerSheet({
     };
   }, [isOpen]);
 
+  // Race multiple fast platform sources in parallel so whichever artist image arrives FIRST renders immediately
+  useEffect(() => {
+    if (!artistsKey) return;
+    hydrateAvatarCache();
+    const names = artistsKey.split("\u0001").filter(Boolean);
+    let cancelled = false;
+    const cancelFns: Array<() => void> = [];
+
+    const initialHits: Record<string, string> = {};
+    const toFetch: string[] = [];
+    const catalog = getCachedCatalogTracks() || [];
+
+    for (const name of names) {
+      const k = canonicalizeArtistString(name) || name.toLowerCase();
+      const cached = artistAvatarCache.get(k);
+      if (cached) {
+        initialHits[name] = cached;
+        continue;
+      }
+      // Instant 0ms local catalog match before hitting network
+      const localMatch = catalog.find((tr) => {
+        const a = canonicalizeArtistString(tr.artistName || "");
+        const aFa = canonicalizeArtistString(tr.artistNameFa || "");
+        return Boolean(tr.coverUrl && (a === k || aFa === k || a.includes(k)));
+      });
+      if (localMatch?.coverUrl) {
+        const clean = isUsableAvatarUrl(localMatch.coverUrl);
+        if (clean) {
+          initialHits[name] = clean;
+        }
+      }
+      toFetch.push(name);
+    }
+
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      if (Object.keys(initialHits).length > 0) {
+        setAvatarMap((prev) => ({ ...prev, ...initialHits }));
+      }
+      for (const name of toFetch) {
+        const k = canonicalizeArtistString(name) || name.toLowerCase();
+        const cancelOne = fetchFastestArtistAvatar(name, (url) => {
+          if (cancelled) return;
+          setCachedAvatar(k, url);
+          setAvatarMap((prev) => (prev[name] === url ? prev : { ...prev, [name]: url }));
+        });
+        cancelFns.push(cancelOne);
+      }
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      for (const fn of cancelFns) fn();
+    };
+  }, [artistsKey]);
+
   useEffect(() => {
     if (!artistsKey) {
       isClosingRef.current = false;
@@ -111,18 +293,22 @@ export function LiquidGlassArtistPickerSheet({
       setIsClosing(true);
       setSheetVisible(false);
       const reduced = prefersReducedMotion();
-      const exitMs = reduced ? 140 : 210;
+      const exitMs = reduced ? 140 : 200;
       const mobile = isMobileViewport();
       if (sheetRef.current) {
         sheetRef.current.style.transition = reduced
           ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
-          : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+          : mobile
+            ? `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1)`
+            : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
         sheetRef.current.style.transform = reduced
           ? "translate3d(0, 0, 0)"
           : mobile
             ? "translate3d(0, 100%, 0)"
-            : "translate3d(0, 14px, 0) scale(0.96)";
-        sheetRef.current.style.opacity = reduced ? "0" : mobile ? "0.94" : "0";
+            : "translate3d(0, 14px, 0) scale(0.97)";
+        if (reduced || !mobile) {
+          sheetRef.current.style.opacity = "0";
+        }
       }
       if (backdropRef.current) {
         backdropRef.current.style.transition = `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
@@ -209,11 +395,11 @@ export function LiquidGlassArtistPickerSheet({
       return;
     }
     if (sheetRef.current) {
-      sheetRef.current.style.transition = "transform 300ms cubic-bezier(0.32, 0.72, 0, 1)";
+      sheetRef.current.style.transition = "transform 280ms cubic-bezier(0.32, 0.72, 0, 1)";
       sheetRef.current.style.transform = "translate3d(0, 0, 0)";
     }
     if (backdropRef.current) {
-      backdropRef.current.style.transition = "opacity 220ms cubic-bezier(0.23, 1, 0.32, 1)";
+      backdropRef.current.style.transition = "opacity 200ms cubic-bezier(0.23, 1, 0.32, 1)";
       backdropRef.current.style.opacity = "1";
     }
   };
@@ -239,15 +425,15 @@ export function LiquidGlassArtistPickerSheet({
         style={{
           opacity: sheetVisible ? 1 : 0,
           transition: isClosing
-            ? "opacity 210ms cubic-bezier(0.23, 1, 0.32, 1)"
-            : "opacity 240ms cubic-bezier(0.23, 1, 0.32, 1)",
+            ? "opacity 200ms cubic-bezier(0.23, 1, 0.32, 1)"
+            : "opacity 220ms cubic-bezier(0.23, 1, 0.32, 1)",
         }}
         onClick={(e) => {
           if (e.target === e.currentTarget) {
             requestClose();
           }
         }}
-        className="flex h-full w-full items-end sm:items-center justify-center bg-black/58 backdrop-blur-md p-0 sm:p-4"
+        className="flex h-full w-full items-end sm:items-center justify-center bg-black/62 p-0 sm:p-4"
       >
         <div
           ref={sheetRef}
@@ -259,12 +445,12 @@ export function LiquidGlassArtistPickerSheet({
           style={{
             transition: isClosing
               ? undefined
-              : "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 240ms cubic-bezier(0.23, 1, 0.32, 1)",
+              : "transform 280ms cubic-bezier(0.32, 0.72, 0, 1)",
           }}
-          className={`relative w-full max-w-md overflow-hidden rounded-t-[30px] sm:rounded-[28px] bg-[#f8f9fc]/96 dark:bg-[#13151f]/92 text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] backdrop-blur-2xl will-change-transform touch-pan-x select-none pb-[max(2.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] sm:pb-5 ${
+          className={`relative w-full max-w-md overflow-hidden rounded-t-[30px] sm:rounded-[28px] bg-[#f8f9fc]/98 dark:bg-[#141620]/96 text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] touch-pan-x select-none pb-[max(2.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] sm:pb-5 ${
             sheetVisible
               ? "translate-y-0 sm:scale-100 opacity-100"
-              : "translate-y-full sm:translate-y-3 sm:scale-[0.96] opacity-94 sm:opacity-0"
+              : "translate-y-full sm:translate-y-3 sm:scale-[0.97] opacity-100 sm:opacity-0"
           }`}
         >
           <div className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/25 mx-auto mt-2.5 sm:hidden" />
@@ -302,22 +488,15 @@ export function LiquidGlassArtistPickerSheet({
                 key={`${name}-${idx}`}
                 type="button"
                 data-testid={`artist-picker-option-${idx}`}
-                style={{
-                  transitionDelay: sheetVisible ? `${Math.min(idx, 6) * 35}ms` : "0ms",
-                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   void triggerHapticFeedback("selection");
                   requestClose(() => onSelectArtist(name, seedTrack));
                 }}
-                className={`w-full min-h-[54px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-black/[0.03] hover:bg-black/[0.06] dark:bg-white/[0.055] dark:hover:bg-white/[0.11] border border-black/[0.04] dark:border-white/[0.07] text-start transition-[transform,opacity,background-color] duration-200 active:scale-[0.97] cursor-pointer ${
-                  sheetVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"
-                }`}
+                className="w-full min-h-[58px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-black/[0.03] hover:bg-black/[0.06] dark:bg-white/[0.055] dark:hover:bg-white/[0.11] border border-black/[0.04] dark:border-white/[0.07] text-start transition-[transform,background-color] duration-150 active:scale-[0.97] cursor-pointer"
               >
                 <span className="flex items-center gap-3 min-w-0">
-                  <span className="h-10 w-10 shrink-0 rounded-full bg-gradient-to-br from-indigo-500/20 to-emerald-500/20 dark:from-white/[0.14] dark:to-white/[0.06] ring-1 ring-black/[0.08] dark:ring-white/[0.14] inline-flex items-center justify-center text-[var(--sf-text)]">
-                    <UserIcon size={18} weight="fill" aria-hidden="true" />
-                  </span>
+                  <ArtistPickerAvatar name={name} url={avatarMap[name]} />
                   <span className="text-[14px] font-bold text-[var(--sf-text)] truncate">
                     <bdi>{name}</bdi>
                   </span>

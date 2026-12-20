@@ -5712,37 +5712,60 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const adjustLyricsOffset = useCallback((deltaMs: number) => {
-    setLyricsOffsetMs((prev) => prev + deltaMs);
-    setLyrics((prevLines) => {
-      const updated = prevLines.map((l) => ({
-        ...l,
-        timeMs: Math.max(0, l.timeMs + deltaMs),
-      }));
-      lyricsRef.current = updated;
-      return updated;
-    });
+    if (!Number.isFinite(deltaMs) || deltaMs === 0) return;
+    // Keep lyric line timestamps immutable; offset is applied ONCE during matching
+    // (findActiveLyricIndex & Android native car lyrics) to avoid double-shifting or clamping lines to 0.
+    setLyricsOffsetMs((prev) => Math.max(-30_000, Math.min(30_000, prev + deltaMs)));
   }, []);
 
   const saveLyricsOffset = useCallback(
     async (targetOffsetMs?: number): Promise<boolean> => {
       const curr = currentTrackRef.current;
       if (!curr) return false;
-      const finalOffset = targetOffsetMs ?? lyricsOffsetMs;
-      try {
-        const res = await api.updateLyricsOffset(curr.id, finalOffset);
-        setLyricsOffsetMs(res.lyricsOffsetMs);
-        setLyrics(res.lines);
-        lyricsRef.current = res.lines;
-        broadcastLeaderState();
-        void updateDownloadedLyrics(curr.id, {
-          lines: res.lines,
-          source: lyricsSourceRef.current || "synced",
-          lyricsOffsetMs: res.lyricsOffsetMs,
-        }).catch(() => {});
-        return true;
-      } catch {
-        return false;
+      const finalOffset = Math.max(-30_000, Math.min(30_000, targetOffsetMs ?? lyricsOffsetMs));
+      const offlineStorageId = resolveDownloadedTrackId(curr) || curr.id;
+      const trackFingerprint = computeTrackDownloadFingerprint(curr);
+      const currentLines = lyricsRef.current;
+      const currentSource = lyricsSourceRef.current || "synced";
+
+      setLyricsOffsetMs(finalOffset);
+      broadcastLeaderState();
+
+      // Always persist offset locally (works offline and for external/downloaded tracks)
+      let savedLocally = false;
+      if (Array.isArray(currentLines) && currentLines.length > 0) {
+        const payload = {
+          lines: currentLines,
+          source: currentSource,
+          lyricsOffsetMs: finalOffset,
+        };
+        try {
+          await updateDownloadedLyrics(offlineStorageId, payload);
+          await savePersistedOfflineLyrics(
+            { trackId: offlineStorageId, fingerprint: trackFingerprint },
+            payload,
+          );
+          if (offlineStorageId !== curr.id) {
+            await savePersistedOfflineLyrics(
+              { trackId: curr.id, fingerprint: trackFingerprint },
+              payload,
+            );
+          }
+          savedLocally = true;
+        } catch {}
       }
+
+      if (!curr.id.startsWith("ext-") && !curr.id.startsWith("device-") && !curr.id.startsWith("local-")) {
+        try {
+          const res = await api.updateLyricsOffset(curr.id, finalOffset);
+          setLyricsOffsetMs(res.lyricsOffsetMs);
+          broadcastLeaderState();
+          return true;
+        } catch {
+          return savedLocally;
+        }
+      }
+      return savedLocally;
     },
     [broadcastLeaderState, lyricsOffsetMs],
   );

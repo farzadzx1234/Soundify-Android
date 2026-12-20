@@ -68,6 +68,21 @@ describe("v1.3.17 Lyrics Artist/Duration Guard & Fallback Cover Recovery", () =>
     expect(dmSrc).toContain("updateDownloadedLyrics(");
   });
 
+  it("keeps lyric timestamps immutable inside adjustLyricsOffset to prevent double-offset and collapse", () => {
+    const playerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/context/PlayerContext.tsx"),
+      "utf8",
+    );
+    const start = playerSrc.indexOf("const adjustLyricsOffset = useCallback(");
+    const end = playerSrc.indexOf("const saveLyricsOffset = useCallback(", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = playerSrc.slice(start, end);
+    expect(body).toContain("setLyricsOffsetMs(");
+    expect(body).not.toContain("setLyrics(");
+    expect(body).not.toContain("timeMs: Math.max(0,");
+  });
+
   it("recovers missing or broken external covers once via resolveTrackCoversBatch in OptimizedTrackImage", () => {
     const imgSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/OptimizedTrackImage.tsx"),

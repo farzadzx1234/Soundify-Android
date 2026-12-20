@@ -1,0 +1,35 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+describe("v1.3.17 Lyrics Artist/Duration Guard & Fallback Cover Recovery", () => {
+  it("validates artist and duration in LRCLIB, LyricsPlus, Unison, KuGou, and NetEase to stop wrong-song lyrics", () => {
+    const javaSrc = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "android/app/src/main/java/com/soundify/app/media/LyricsDirectPlugin.java",
+      ),
+      "utf8",
+    );
+    expect(javaSrc).toContain("private static boolean isValidLyricsArtistMatch");
+    expect(javaSrc).toContain("private static boolean isValidLyricsMatch");
+    expect(javaSrc).toContain("Math.abs(targetDurationSec - candDurationSec) > 22.0");
+    expect(javaSrc).toMatch(
+      /parseLrclibSearchArray\(\s*String searchBody,\s*String title,\s*String artist,\s*int durationSec,/,
+    );
+    expect(javaSrc).toContain("isValidLyricsMatch(artist, an, durationSec, candDur)");
+    expect(javaSrc).toContain("isValidLyricsMatch(artist, metaArtist, durationSec, selDur)");
+    expect(javaSrc).toContain("isValidLyricsArtistMatch(artist, an)");
+    expect(javaSrc).toContain("isValidLyricsMatch(artist, singer, durationSec, candDur)");
+    expect(javaSrc).toContain("isValidLyricsMatch(artist, candArtist, durationSec, candDur)");
+  });
+
+  it("recovers missing or broken external covers once via resolveTrackCoversBatch in OptimizedTrackImage", () => {
+    const imgSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/OptimizedTrackImage.tsx"),
+      "utf8",
+    );
+    expect(imgSrc).toContain("resolveTrackCoversBatch");
+    expect(imgSrc).toContain("coverMetaLookupAttemptedRef");
+  });
+});

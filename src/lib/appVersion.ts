@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.3.16";
-export const APP_BUILD_NUMBER = 167;
+export const APP_VERSION = "1.3.17";
+export const APP_BUILD_NUMBER = 168;
 export const APP_CHANNEL = "Android";
 
 /**

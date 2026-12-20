@@ -32,6 +32,7 @@ import {
   updateDownloadedCover,
 } from "@/lib/offlineAudioStorage";
 import { isDeviceLocalOnlyTrack } from "@/lib/trackIdentity";
+import { resolveTrackCoversBatch } from "@/lib/motionArtwork";
 
 interface OptimizedTrackImageProps {
   src?: string;
@@ -124,6 +125,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   const [coverShapeMode, setCoverShapeMode] = useState<"normal" | "small" | "wide" | "letterboxed">("normal");
   const imgRef = useRef<HTMLImageElement>(null);
   const coverBlobRecoveryAttemptedRef = useRef<string>("");
+  const coverMetaLookupAttemptedRef = useRef<string>("");
 
   // Resolve downloaded offline covers (IDB blob / native file / CacheStorage) strictly before network fallback
   useEffect(() => {
@@ -406,6 +408,36 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     !currentSrc ||
     currentSrc === FALLBACK_PLACEHOLDER ||
     currentSrc === FALLBACK_SVG;
+
+  // Recover missing/broken track covers (e.g., SoundCloud tracks with missing or 404 artwork_url)
+  // via one-shot native Apple/Deezer batch lookup (cached in 256-entry LRU).
+  useEffect(() => {
+    if (!showFallbackDisc) return;
+    const cleanTitle = (trackTitle || alt || "").trim();
+    const cleanArtist = (artistName || "").trim();
+    if (!cleanTitle || !cleanArtist) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    const lookupKey = `${trackId || cleanTitle}|${cleanArtist}`.toLowerCase();
+    if (coverMetaLookupAttemptedRef.current === lookupKey) return;
+    coverMetaLookupAttemptedRef.current = lookupKey;
+    let alive = true;
+    void resolveTrackCoversBatch([
+      { id: trackId || lookupKey, title: cleanTitle, artistName: cleanArtist },
+    ])
+      .then((map) => {
+        if (!alive) return;
+        const found = map[trackId || lookupKey];
+        if (found && found.startsWith("http")) {
+          setCurrentSrc(optimizeCoverUrlForDisplay(found, size));
+          setHasError(false);
+          setIsLoaded(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [showFallbackDisc, trackId, trackTitle, alt, artistName, size]);
 
   return (
     <div

@@ -1261,8 +1261,24 @@ export function isLikelyYouTubeMusicVideo(track: {
   return true;
 }
 
+export function canLookupCrossSourceYouTubeCanvas(track: {
+  title?: string;
+  artistName?: string;
+} | null | undefined): boolean {
+  if (!track) return false;
+  const title = (track.title || "").trim();
+  const artist = (track.artistName || "").trim();
+  if (!title || !artist) return false;
+  if (/-\s*topic$/i.test(artist)) return false;
+  if (YT_CANVAS_STATIC_AUDIO_RE.test(title)) return false;
+  if (/\b(?:reaction|podcast|interview|review|karaoke|instrumental)\b|ری\s*اکشن|پادکست|مصاحبه/i.test(title)) {
+    return false;
+  }
+  return true;
+}
+
 export async function resolveYouTubeVideoCanvas(options: {
-  videoId: string;
+  videoId?: string;
   title?: string;
   artist?: string;
   durationSec?: number;
@@ -1270,15 +1286,21 @@ export async function resolveYouTubeVideoCanvas(options: {
   cacheOnly?: boolean;
 }): Promise<{ found: boolean; url?: string }> {
   const cleanId = (options.videoId || "").trim();
-  if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) {
+  const hasDirectId = /^[a-zA-Z0-9_-]{11}$/.test(cleanId);
+  const cleanTitle = (options.title || "").trim();
+  const cleanArtist = (options.artist || "").trim();
+  if (!hasDirectId && (!cleanTitle || !cleanArtist)) {
     return { found: false };
   }
+  const cacheKey = hasDirectId
+    ? cleanId
+    : `q:${cleanArtist.toLowerCase()}|${cleanTitle.toLowerCase()}`;
   const forceRefresh = Boolean(options.forceRefresh);
   const cacheOnly = Boolean(options.cacheOnly);
   if (forceRefresh) {
-    ytCanvasCache.delete(cleanId);
+    ytCanvasCache.delete(cacheKey);
   } else {
-    const cached = ytCanvasCache.get(cleanId);
+    const cached = ytCanvasCache.get(cacheKey);
     if (cached) {
       if (cached.found && Date.now() - cached.cachedAt < YT_CANVAS_CACHE_TTL_HIT_MS) {
         return { found: true, url: cached.url };
@@ -1287,11 +1309,11 @@ export async function resolveYouTubeVideoCanvas(options: {
         return { found: false };
       }
       if (Date.now() - cached.cachedAt >= (cached.found ? YT_CANVAS_CACHE_TTL_HIT_MS : YT_CANVAS_CACHE_TTL_MISS_MS)) {
-        ytCanvasCache.delete(cleanId);
+        ytCanvasCache.delete(cacheKey);
       }
     }
     if (!cacheOnly) {
-      const existing = ytCanvasInFlight.get(cleanId);
+      const existing = ytCanvasInFlight.get(cacheKey);
       if (existing) {
         return existing;
       }
@@ -1306,9 +1328,9 @@ export async function resolveYouTubeVideoCanvas(options: {
     try {
       const res = await Promise.race([
         plugin.resolveVideoCanvas!({
-          videoId: cleanId,
-          title: options.title || "",
-          artist: options.artist || "",
+          videoId: hasDirectId ? cleanId : "",
+          title: cleanTitle,
+          artist: cleanArtist,
           durationSec:
             typeof options.durationSec === "number" && options.durationSec > 0
               ? Math.round(options.durationSec)
@@ -1323,12 +1345,12 @@ export async function resolveYouTubeVideoCanvas(options: {
           const oldest = ytCanvasCache.keys().next().value;
           if (oldest) ytCanvasCache.delete(oldest);
         }
-        ytCanvasCache.set(cleanId, { found: true, url: res.url, cachedAt: Date.now() });
+        ytCanvasCache.set(cacheKey, { found: true, url: res.url, cachedAt: Date.now() });
         return { found: true, url: res.url };
       }
       // Only cache explicit non-MV misses; never poison timeouts, cacheOnly checks, or transient failures.
       if (!cacheOnly && res?.ok && res?.found === false && !res?.transient && !res?.cacheMiss) {
-        ytCanvasCache.set(cleanId, { found: false, cachedAt: Date.now() });
+        ytCanvasCache.set(cacheKey, { found: false, cachedAt: Date.now() });
       }
       return { found: false };
     } catch {
@@ -1336,10 +1358,10 @@ export async function resolveYouTubeVideoCanvas(options: {
     }
   })();
   if (!forceRefresh && !cacheOnly) {
-    ytCanvasInFlight.set(cleanId, promise);
+    ytCanvasInFlight.set(cacheKey, promise);
     void promise.finally(() => {
-      if (ytCanvasInFlight.get(cleanId) === promise) {
-        ytCanvasInFlight.delete(cleanId);
+      if (ytCanvasInFlight.get(cacheKey) === promise) {
+        ytCanvasInFlight.delete(cacheKey);
       }
     });
   }

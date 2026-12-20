@@ -8,6 +8,7 @@ import {
   useMotionArtworkEnabled,
 } from "@/lib/motionArtwork";
 import {
+  canLookupCrossSourceYouTubeCanvas,
   extractYouTubeVideoIdForCanvas,
   invalidateYouTubeVideoCanvasCache,
   isLikelyYouTubeMusicVideo,
@@ -134,15 +135,19 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       audioUrl: trackAudioUrl,
     };
     const ytVideoId = extractYouTubeVideoIdForCanvas(ytCandidate);
-    const eligibleYtMv = Boolean(ytVideoId && isLikelyYouTubeMusicVideo(ytCandidate));
+    const eligibleYtMv = Boolean(
+      ytVideoId
+        ? isLikelyYouTubeMusicVideo(ytCandidate)
+        : canLookupCrossSourceYouTubeCanvas(ytCandidate),
+    );
     let showedCachedYt = false;
 
     const timer = setTimeout(() => {
-      // Fast path: if a 15s YouTube MV clip is already cached on disk, display it immediately (<50ms)
-      // instead of blocking for 5–8s on Apple/Tidal negative lookups.
-      if (eligibleYtMv && ytVideoId) {
+      // Fast path: if a 15s YouTube MV clip is already cached on disk (by videoId or artist+title index),
+      // display it immediately (<50ms) instead of blocking for 5–8s on Apple/Tidal negative lookups.
+      if (eligibleYtMv) {
         void resolveYouTubeVideoCanvas({
-          videoId: ytVideoId,
+          videoId: ytVideoId || "",
           title: trackTitle,
           artist: trackArtist,
           durationSec: trackDurationRef.current,
@@ -178,11 +183,11 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             return;
           }
         }
-        // Fallback: for YouTube Music Videos without Apple/Tidal official motion canvas,
-        // cut & loop a lightweight 15-second clip from the music video itself.
-        if (eligibleYtMv && ytVideoId && !showedCachedYt) {
+        // Fallback: for YouTube MVs and cross-source tracks (SoundCloud/Spotify/Deezer/offline)
+        // without Apple/Tidal official motion canvas, resolve & loop the 15-second MV clip.
+        if (eligibleYtMv && !showedCachedYt) {
           const ytCanvas = await resolveYouTubeVideoCanvas({
-            videoId: ytVideoId,
+            videoId: ytVideoId || "",
             title: trackTitle,
             artist: trackArtist,
             durationSec: trackDurationRef.current,
@@ -270,11 +275,13 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         setPlayingTrackId("");
         const isYtCanvasUrl = videoUrl.includes("127.0.0.1") && videoUrl.includes("ytcanvas_");
         if (isYtCanvasUrl) {
-          const ytVideoId = extractYouTubeVideoIdForCanvas({
-            id: trackId,
-            pageUrl: trackPageUrl,
-            audioUrl: trackAudioUrl,
-          });
+          const urlIdMatch = /ytcanvas_([a-zA-Z0-9_-]{11})\.mp4/.exec(videoUrl);
+          const ytVideoId =
+            extractYouTubeVideoIdForCanvas({
+              id: trackId,
+              pageUrl: trackPageUrl,
+              audioUrl: trackAudioUrl,
+            }) || urlIdMatch?.[1] || "";
           if (ytVideoId) {
             invalidateYouTubeVideoCanvasCache(ytVideoId);
             if (!ytRetriedRef.current.has(ytVideoId)) {
@@ -313,10 +320,13 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             audioUrl: trackAudioUrl,
           };
           const ytVideoId = extractYouTubeVideoIdForCanvas(ytCandidate);
-          if (ytVideoId && isLikelyYouTubeMusicVideo(ytCandidate)) {
+          const canFallback = ytVideoId
+            ? isLikelyYouTubeMusicVideo(ytCandidate)
+            : canLookupCrossSourceYouTubeCanvas(ytCandidate);
+          if (canFallback) {
             ytFallbackTriedRef.current.add(trackId);
             void resolveYouTubeVideoCanvas({
-              videoId: ytVideoId,
+              videoId: ytVideoId || "",
               title: trackTitle,
               artist: trackArtist,
               durationSec: trackDurationRef.current,

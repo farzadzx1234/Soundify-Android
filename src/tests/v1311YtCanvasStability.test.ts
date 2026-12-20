@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  canLookupCrossSourceYouTubeCanvas,
   extractYouTubeVideoIdForCanvas,
   invalidateYouTubeVideoCanvasCache,
   resolveYouTubeVideoCanvas,
@@ -86,5 +87,16 @@ describe("v1.3.11 YouTube Canvas stability & decoder release", () => {
     expect(overlaySrc).toContain('e.currentTarget.getAttribute("src")');
     expect(overlaySrc).toContain("ytRetriedRef.current.delete(ytId)");
     expect(overlaySrc).toContain("ytFallbackTriedRef");
+    expect(overlaySrc).toContain("canLookupCrossSourceYouTubeCanvas");
+
+    expect(canLookupCrossSourceYouTubeCanvas({ title: "Badi", artistName: "PutaK" })).toBe(true);
+    expect(canLookupCrossSourceYouTubeCanvas({ title: "Badi (Official Audio)", artistName: "PutaK" })).toBe(false);
+    expect(canLookupCrossSourceYouTubeCanvas({ title: "Badi", artistName: "PutaK - Topic" })).toBe(false);
+    expect(canLookupCrossSourceYouTubeCanvas({ title: "PUTAK BADI REACTION", artistName: "Reviewer" })).toBe(false);
+
+    expect(javaSrc).toContain("lookupYtCanvasIndex");
+    expect(javaSrc).toContain("saveYtCanvasIndex");
+    expect(javaSrc).toContain("findYouTubeMusicVideoIdForCanvas");
+    expect(javaSrc).toContain("isStrictCanvasSearchMatch");
   });
 });

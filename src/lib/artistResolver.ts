@@ -77,53 +77,110 @@ const AGGREGATOR_CHANNEL_SET = new Set([
   "پاپ موزیک",
 ]);
 
+export type ArtistStyleFamily =
+  | "persian-rap"
+  | "persian-pop"
+  | "persian-traditional"
+  | "hiphop"
+  | "pop"
+  | "rock"
+  | "electronic"
+  | "rnb"
+  | "acoustic"
+  | "classical"
+  | "turkish-pop"
+  | "unknown";
+
 interface KnownArtistEntry {
   key: string;
   en: string;
   fa: string;
   aliases: string[];
+  styleFamily: ArtistStyleFamily;
 }
 
 const KNOWN_ARTIST_DICTIONARY: KnownArtistEntry[] = [
-  { key: "shayan_yo", en: "Shayan Yo", fa: "شایان یو", aliases: ["shayan yo", "shayanyo", "شایان یو"] },
-  { key: "ho3ein", en: "Ho3ein", fa: "حصین", aliases: ["ho3ein", "hosein", "hossein", "حصین", "حسین"] },
-  { key: "shayea", en: "Shayea", fa: "شایع", aliases: ["shayea", "mohammadreza shayea", "شایع", "محمدرضا شایع"] },
-  { key: "yas", en: "Yas", fa: "یاس", aliases: ["yas", "yastunes", "یاس"] },
-  { key: "reza_pishro", en: "Reza Pishro", fa: "رضا پیشرو", aliases: ["reza pishro", "pishro", "رضا پیشرو", "پیشرو"] },
-  { key: "dorcci", en: "Dorcci", fa: "دورچی", aliases: ["dorcci", "dorci", "دورچی"] },
-  { key: "mehrad_hidden", en: "Mehrad Hidden", fa: "مهراد هیدن", aliases: ["mehrad hidden", "hidden", "مهراد هیدن"] },
-  { key: "homayoun_shajarian", en: "Homayoun Shajarian", fa: "همایون شجریان", aliases: ["homayoun shajarian", "homayoun", "همایون شجریان"] },
-  { key: "sajad_shahi", en: "Sajad Shahi", fa: "سجاد شاهی", aliases: ["sajad shahi", "sajjad shahi", "سجاد شاهی"] },
-  { key: "amir_tataloo", en: "Amir Tataloo", fa: "امیر تتلو", aliases: ["amir tataloo", "tataloo", "امیر تتلو", "تتلو"] },
-  { key: "ali_sorena", en: "Ali Sorena", fa: "علی سورنا", aliases: ["ali sorena", "sorena", "علی سورنا", "سورنا"] },
-  { key: "bahram", en: "Bahram", fa: "بهرام", aliases: ["bahram", "bahram nouraei", "بهرام", "بهرام نورایی"] },
-  { key: "putak", en: "Pooria Putak", fa: "پوریا پوتک", aliases: ["putak", "pooria putak", "پوتک", "پوریا پوتک"] },
-  { key: "hichkas", en: "Hichkas", fa: "هیچکس", aliases: ["hichkas", "soroush lashkari", "هیچکس"] },
-  { key: "mohsen_chavoshi", en: "Mohsen Chavoshi", fa: "محسن چاوشی", aliases: ["mohsen chavoshi", "chavoshi", "محسن چاوشی", "چاوشی"] },
-  { key: "mohsen_yeganeh", en: "Mohsen Yeganeh", fa: "محسن یگانه", aliases: ["mohsen yeganeh", "محسن یگانه"] },
-  { key: "mohsen_ebrahimzadeh", en: "Mohsen Ebrahimzadeh", fa: "محسن ابراهیم‌زاده", aliases: ["mohsen ebrahimzadeh", "محسن ابراهیم زاده"] },
-  { key: "haamim", en: "Haamim", fa: "حامیم", aliases: ["haamim", "hamim", "حامیم"] },
-  { key: "siavash_ghomayshi", en: "Siavash Ghomayshi", fa: "سیاوش قمیشی", aliases: ["siavash ghomayshi", "ghomayshi", "سیاوش قمیشی", "قمیشی"] },
-  { key: "shadmehr", en: "Shadmehr Aghili", fa: "شادمهر عقیلی", aliases: ["shadmehr", "shadmehr aghili", "شادمهر", "شادمهر عقیلی"] },
-  { key: "ebi", en: "Ebi", fa: "ابی", aliases: ["ebi", "ebrahim hamedi", "ابی"] },
-  { key: "moein", en: "Moein", fa: "معین", aliases: ["moein", "nasrollah moein", "معین"] },
-  { key: "dariush", en: "Dariush", fa: "داریوش", aliases: ["dariush", "dariush eghbali", "داریوش"] },
-  { key: "hayedeh", en: "Hayedeh", fa: "هایده", aliases: ["hayedeh", "haydeh", "هایده"] },
-  { key: "mahasti", en: "Mahasti", fa: "مهستی", aliases: ["mahasti", "مهستی"] },
-  { key: "googoosh", en: "Googoosh", fa: "گوگوش", aliases: ["googoosh", "گوگوش"] },
-  { key: "chaartaar", en: "Chaartaar", fa: "چارتار", aliases: ["chaartaar", "chartar", "چارتار"] },
-  { key: "macan_band", en: "Macan Band", fa: "ماکان بند", aliases: ["macan band", "macan", "ماکان بند"] },
-  { key: "garsha_rezaei", en: "Garsha Rezaei", fa: "گرشا رضایی", aliases: ["garsha rezaei", "گرشا رضایی"] },
-  { key: "sirvan_khosravi", en: "Sirvan Khosravi", fa: "سیروان خسروی", aliases: ["sirvan khosravi", "sirvan", "سیروان خسروی", "سیروان"] },
-  { key: "alireza_talischi", en: "Alireza Talischi", fa: "علیرضا طلیسچی", aliases: ["alireza talischi", "talischi", "علیرضا طلیسچی", "طلیسچی"] },
-  { key: "khalse", en: "Sepehr Khalse", fa: "سپهر خلسه", aliases: ["khalse", "sepehr khalse", "خلسه", "سپهر خلسه"] },
-  { key: "behzad_leito", en: "Behzad Leito", fa: "بهزاد لیتو", aliases: ["behzad leito", "leito", "بهزاد لیتو", "لیتو"] },
-  { key: "sohrab_mj", en: "Sohrab MJ", fa: "سهراب ام‌جی", aliases: ["sohrab mj", "mj", "سهراب ام جی"] },
-  { key: "sijal", en: "Sijal", fa: "سیجل", aliases: ["sijal", "سیجل"] },
-  { key: "alireza_jj", en: "Alireza JJ", fa: "علیرضا جی‌جی", aliases: ["alireza jj", "jj", "علیرضا جی جی"] },
-  { key: "wantons", en: "The Wantons", fa: "وانتونز", aliases: ["wantons", "the wantons", "وانتونز"] },
-  { key: "zedbazi", en: "Zedbazi", fa: "زدبازی", aliases: ["zedbazi", "زدبازی"] },
-  { key: "blok3", en: "BLOK3", fa: "BLOK3", aliases: ["blok3", "blok 3", "بلوک ۳", "بلوک 3"] },
+  // Persian Rap / Hip-Hop
+  { key: "shayan_yo", en: "Shayan Yo", fa: "شایان یو", aliases: ["shayan yo", "shayanyo", "شایان یو"], styleFamily: "persian-rap" },
+  { key: "ho3ein", en: "Ho3ein", fa: "حصین", aliases: ["ho3ein", "hosein", "hossein", "حصین", "حسین"], styleFamily: "persian-rap" },
+  { key: "shayea", en: "Shayea", fa: "شایع", aliases: ["shayea", "mohammadreza shayea", "شایع", "محمدرضا شایع"], styleFamily: "persian-rap" },
+  { key: "yas", en: "Yas", fa: "یاس", aliases: ["yas", "yastunes", "یاس"], styleFamily: "persian-rap" },
+  { key: "reza_pishro", en: "Reza Pishro", fa: "رضا پیشرو", aliases: ["reza pishro", "pishro", "رضا پیشرو", "پیشرو"], styleFamily: "persian-rap" },
+  { key: "dorcci", en: "Dorcci", fa: "دورچی", aliases: ["dorcci", "dorci", "دورچی"], styleFamily: "persian-rap" },
+  { key: "mehrad_hidden", en: "Mehrad Hidden", fa: "مهراد هیدن", aliases: ["mehrad hidden", "hidden", "مهراد هیدن"], styleFamily: "persian-rap" },
+  { key: "sajad_shahi", en: "Sajad Shahi", fa: "سجاد شاهی", aliases: ["sajad shahi", "sajjad shahi", "سجاد شاهی"], styleFamily: "persian-rap" },
+  { key: "ali_sorena", en: "Ali Sorena", fa: "علی سورنا", aliases: ["ali sorena", "sorena", "علی سورنا", "سورنا"], styleFamily: "persian-rap" },
+  { key: "bahram", en: "Bahram", fa: "بهرام", aliases: ["bahram", "bahram nouraei", "بهرام", "بهرام نورایی"], styleFamily: "persian-rap" },
+  { key: "putak", en: "Pooria Putak", fa: "پوریا پوتک", aliases: ["putak", "pooria putak", "پوتک", "پوریا پوتک"], styleFamily: "persian-rap" },
+  { key: "hichkas", en: "Hichkas", fa: "هیچکس", aliases: ["hichkas", "soroush lashkari", "هیچکس"], styleFamily: "persian-rap" },
+  { key: "khalse", en: "Sepehr Khalse", fa: "سپهر خلسه", aliases: ["khalse", "sepehr khalse", "خلسه", "سپهر خلسه"], styleFamily: "persian-rap" },
+  { key: "behzad_leito", en: "Behzad Leito", fa: "بهزاد لیتو", aliases: ["behzad leito", "leito", "بهزاد لیتو", "لیتو"], styleFamily: "persian-rap" },
+  { key: "sohrab_mj", en: "Sohrab MJ", fa: "سهراب ام‌جی", aliases: ["sohrab mj", "mj", "سهراب ام جی"], styleFamily: "persian-rap" },
+  { key: "sijal", en: "Sijal", fa: "سیجل", aliases: ["sijal", "سیجل"], styleFamily: "persian-rap" },
+  { key: "alireza_jj", en: "Alireza JJ", fa: "علیرضا جی‌جی", aliases: ["alireza jj", "jj", "علیرضا جی جی"], styleFamily: "persian-rap" },
+  { key: "wantons", en: "The Wantons", fa: "وانتونز", aliases: ["wantons", "the wantons", "وانتونز"], styleFamily: "persian-rap" },
+  { key: "zedbazi", en: "Zedbazi", fa: "زدبازی", aliases: ["zedbazi", "زدبازی"], styleFamily: "persian-rap" },
+  { key: "arta", en: "Arta", fa: "آرتا", aliases: ["arta", "آرتا"], styleFamily: "persian-rap" },
+  { key: "koorosh", en: "Koorosh", fa: "کوروش", aliases: ["koorosh", "koorosh wantons", "کوروش"], styleFamily: "persian-rap" },
+  { key: "erfan", en: "Erfan", fa: "عرفان", aliases: ["erfan", "erfan paydar", "عرفان", "عرفان پایدار"], styleFamily: "persian-rap" },
+  { key: "fadaei", en: "Fadaei", fa: "فدایی", aliases: ["fadaei", "ashkan fadaei", "فدایی"], styleFamily: "persian-rap" },
+  { key: "qaf", en: "Qaf", fa: "قاف", aliases: ["qaf", "ghaf", "قاف"], styleFamily: "persian-rap" },
+  { key: "amir_tataloo", en: "Amir Tataloo", fa: "امیر تتلو", aliases: ["amir tataloo", "tataloo", "امیر تتلو", "تتلو"], styleFamily: "persian-rap" },
+  { key: "blok3", en: "BLOK3", fa: "BLOK3", aliases: ["blok3", "blok 3", "بلوک ۳", "بلوک 3"], styleFamily: "hiphop" },
+
+  // Persian Traditional / Classical
+  { key: "homayoun_shajarian", en: "Homayoun Shajarian", fa: "همایون شجریان", aliases: ["homayoun shajarian", "homayoun", "همایون شجریان"], styleFamily: "persian-traditional" },
+  { key: "m_r_shajarian", en: "Mohammad Reza Shajarian", fa: "محمدرضا شجریان", aliases: ["mohammad reza shajarian", "shajarian", "محمدرضا شجریان", "شجریان"], styleFamily: "persian-traditional" },
+  { key: "alireza_ghorbani", en: "Alireza Ghorbani", fa: "علیرضا قربانی", aliases: ["alireza ghorbani", "علیرضا قربانی"], styleFamily: "persian-traditional" },
+  { key: "salar_aghili", en: "Salar Aghili", fa: "سالار عقیلی", aliases: ["salar aghili", "سالار عقیلی"], styleFamily: "persian-traditional" },
+  { key: "chaartaar", en: "Chaartaar", fa: "چارتار", aliases: ["chaartaar", "chartar", "چارتار"], styleFamily: "persian-traditional" },
+
+  // Persian Pop
+  { key: "mohsen_chavoshi", en: "Mohsen Chavoshi", fa: "محسن چاوشی", aliases: ["mohsen chavoshi", "chavoshi", "محسن چاوشی", "چاوشی"], styleFamily: "persian-pop" },
+  { key: "mohsen_yeganeh", en: "Mohsen Yeganeh", fa: "محسن یگانه", aliases: ["mohsen yeganeh", "محسن یگانه"], styleFamily: "persian-pop" },
+  { key: "mohsen_ebrahimzadeh", en: "Mohsen Ebrahimzadeh", fa: "محسن ابراهیم‌زاده", aliases: ["mohsen ebrahimzadeh", "محسن ابراهیم زاده"], styleFamily: "persian-pop" },
+  { key: "haamim", en: "Haamim", fa: "حامیم", aliases: ["haamim", "hamim", "حامیم"], styleFamily: "persian-pop" },
+  { key: "siavash_ghomayshi", en: "Siavash Ghomayshi", fa: "سیاوش قمیشی", aliases: ["siavash ghomayshi", "ghomayshi", "سیاوش قمیشی", "قمیشی"], styleFamily: "persian-pop" },
+  { key: "shadmehr", en: "Shadmehr Aghili", fa: "شادمهر عقیلی", aliases: ["shadmehr", "shadmehr aghili", "شادمهر", "شادمهر عقیلی"], styleFamily: "persian-pop" },
+  { key: "ebi", en: "Ebi", fa: "ابی", aliases: ["ebi", "ebrahim hamedi", "ابی"], styleFamily: "persian-pop" },
+  { key: "moein", en: "Moein", fa: "معین", aliases: ["moein", "nasrollah moein", "معین"], styleFamily: "persian-pop" },
+  { key: "dariush", en: "Dariush", fa: "داریوش", aliases: ["dariush", "dariush eghbali", "داریوش"], styleFamily: "persian-pop" },
+  { key: "hayedeh", en: "Hayedeh", fa: "هایده", aliases: ["hayedeh", "haydeh", "هایده"], styleFamily: "persian-pop" },
+  { key: "mahasti", en: "Mahasti", fa: "مهستی", aliases: ["mahasti", "مهستی"], styleFamily: "persian-pop" },
+  { key: "googoosh", en: "Googoosh", fa: "گوگوش", aliases: ["googoosh", "گوگوش"], styleFamily: "persian-pop" },
+  { key: "macan_band", en: "Macan Band", fa: "ماکان بند", aliases: ["macan band", "macan", "ماکان بند"], styleFamily: "persian-pop" },
+  { key: "garsha_rezaei", en: "Garsha Rezaei", fa: "گرشا رضایی", aliases: ["garsha rezaei", "گرشا رضایی"], styleFamily: "persian-pop" },
+  { key: "sirvan_khosravi", en: "Sirvan Khosravi", fa: "سیروان خسروی", aliases: ["sirvan khosravi", "sirvan", "سیروان خسروی", "سیروان"], styleFamily: "persian-pop" },
+  { key: "alireza_talischi", en: "Alireza Talischi", fa: "علیرضا طلیسچی", aliases: ["alireza talischi", "talischi", "علیرضا طلیسچی", "طلیسچی"], styleFamily: "persian-pop" },
+  { key: "ali_yasini", en: "Ali Yasini", fa: "علی یاسینی", aliases: ["ali yasini", "علی یاسینی"], styleFamily: "persian-pop" },
+  { key: "behnam_bani", en: "Behnam Bani", fa: "بهنام بانی", aliases: ["behnam bani", "بهنام بانی"], styleFamily: "persian-pop" },
+  { key: "majid_razavi", en: "Majid Razavi", fa: "مجید رضوی", aliases: ["majid razavi", "مجید رضوی"], styleFamily: "persian-pop" },
+  { key: "aron_afshar", en: "Aron Afshar", fa: "آرون افشار", aliases: ["aron afshar", "آرون افشار"], styleFamily: "persian-pop" },
+  { key: "shervin_hajipour", en: "Shervin Hajipour", fa: "شروین حاجی‌پور", aliases: ["shervin hajipour", "shervin", "شروین حاجی پور", "شروین"], styleFamily: "persian-pop" },
+  { key: "sasy", en: "Sasy", fa: "ساسی", aliases: ["sasy", "sasy mankan", "ساسی"], styleFamily: "persian-pop" },
+
+  // Turkish Pop / Rap
+  { key: "berkay_acar", en: "Berkay ACAR", fa: "Berkay ACAR", aliases: ["berkay acar"], styleFamily: "turkish-pop" },
+  { key: "semicenk", en: "Semicenk", fa: "Semicenk", aliases: ["semicenk"], styleFamily: "turkish-pop" },
+
+  // International Hip-Hop / Pop / Rock / Electronic / R&B
+  { key: "eminem", en: "Eminem", fa: "Eminem", aliases: ["eminem", "slim shady"], styleFamily: "hiphop" },
+  { key: "drake", en: "Drake", fa: "Drake", aliases: ["drake"], styleFamily: "hiphop" },
+  { key: "kendrick_lamar", en: "Kendrick Lamar", fa: "Kendrick Lamar", aliases: ["kendrick lamar", "k.dot"], styleFamily: "hiphop" },
+  { key: "travis_scott", en: "Travis Scott", fa: "Travis Scott", aliases: ["travis scott"], styleFamily: "hiphop" },
+  { key: "post_malone", en: "Post Malone", fa: "Post Malone", aliases: ["post malone"], styleFamily: "hiphop" },
+  { key: "dr_dre", en: "Dr. Dre", fa: "Dr. Dre", aliases: ["dr. dre", "dr dre"], styleFamily: "hiphop" },
+  { key: "j_cole", en: "J. Cole", fa: "J. Cole", aliases: ["j. cole", "j cole"], styleFamily: "hiphop" },
+  { key: "the_weeknd", en: "The Weeknd", fa: "The Weeknd", aliases: ["the weeknd", "weeknd"], styleFamily: "rnb" },
+  { key: "billie_eilish", en: "Billie Eilish", fa: "Billie Eilish", aliases: ["billie eilish"], styleFamily: "pop" },
+  { key: "taylor_swift", en: "Taylor Swift", fa: "Taylor Swift", aliases: ["taylor swift"], styleFamily: "pop" },
+  { key: "dua_lipa", en: "Dua Lipa", fa: "Dua Lipa", aliases: ["dua lipa"], styleFamily: "pop" },
+  { key: "adele", en: "Adele", fa: "Adele", aliases: ["adele"], styleFamily: "pop" },
+  { key: "lana_del_rey", en: "Lana Del Rey", fa: "Lana Del Rey", aliases: ["lana del rey"], styleFamily: "pop" },
+  { key: "bad_bunny", en: "Bad Bunny", fa: "Bad Bunny", aliases: ["bad bunny"], styleFamily: "pop" },
+  { key: "coldplay", en: "Coldplay", fa: "Coldplay", aliases: ["coldplay"], styleFamily: "rock" },
+  { key: "linkin_park", en: "Linkin Park", fa: "Linkin Park", aliases: ["linkin park"], styleFamily: "rock" },
+  { key: "daft_punk", en: "Daft Punk", fa: "Daft Punk", aliases: ["daft punk"], styleFamily: "electronic" },
 ];
 
 const ALIAS_LOOKUP = new Map<string, KnownArtistEntry>();
@@ -371,4 +428,132 @@ export function clusterTracksByArtist(tracks: Track[]): ArtistCluster[] {
   }
 
   return clusters;
+}
+
+const PROTECTED_DOT_ABBR_RE = /\b(dr|mr|mrs|ms|st|jr|sr|dj|vol|pt|no|b\.o\.b|m\.i\.a|n\.w\.a|a\.r|k\.dot)\./gi;
+const DOT_TOKEN_PLACEHOLDER = "\uE000";
+
+function protectDottedArtistNames(input: string): string {
+  let out = input;
+  // Protect well-known dotted stage names / acronyms (multi-dot like M.I.A., A.R., B.o.B, N.W.A, S.H.)
+  out = out.replace(/\b(?:[A-Za-z]\.){2,}[A-Za-z]?/g, (m) => m.replace(/\./g, DOT_TOKEN_PLACEHOLDER));
+  // Protect titles/prefixes like Dr. Dre, Mr. Probz, St. Vincent, Jr., Sr.
+  out = out.replace(PROTECTED_DOT_ABBR_RE, (m) => m.replace(/\./g, DOT_TOKEN_PLACEHOLDER));
+  // Protect single-letter initials followed by dot + space + name (e.g., "J. Cole", "R. Kelly", "A. B.")
+  out = out.replace(/(^|[\s,&/;|(])([A-Za-z])\.(?=\s|$)/g, `$1$2${DOT_TOKEN_PLACEHOLDER}`);
+  // Protect dotted initials like "K.Dot" / "B.o.B" (single letter dot letter)
+  out = out.replace(/(^|[\s,&/;|(])([A-Za-z])\.(?=[A-Za-z])/g, (full, pre, ch, offset, str) => {
+    const rest = str.slice(offset + full.length);
+    const nextWord = rest.match(/^[A-Za-z]+/)?.[0] || "";
+    // If right side is short (e.g. "o", "R", "Dot") or preceded by single letter, keep the dot protected
+    if (nextWord.length <= 3) {
+      return `${pre}${ch}${DOT_TOKEN_PLACEHOLDER}`;
+    }
+    return full;
+  });
+  return out;
+}
+
+function restoreDottedArtistNames(input: string): string {
+  return input.replaceAll(DOT_TOKEN_PLACEHOLDER, ".");
+}
+
+function stripArtistNoiseForSplit(raw: string): string {
+  const cleaned = raw
+    .replace(/\s*-\s*topic$/i, "")
+    .replace(/\s*vevo$/i, "")
+    .replace(/\b(?:official\s*(?:channel|music|audio|video)?|channel|records|music\s*group|رسمی)\b/giu, " ")
+    .replace(/[®™©]/g, "")
+    .replace(/^[\s.,،&·•×x/+;|—–-]+|[\s,،&·•×x/+;|—–-]+$/giu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Preserve trailing dot on dotted acronyms/initials like "M.I.A.", "T.I.", "Jr.", "Sr."
+  if (/(?:^|[\s.])(?:[A-Za-z]|[Jj]r|[Ss]r|[Dd]r|[Mm]r)\.$/.test(cleaned)) {
+    return cleaned;
+  }
+  return cleaned.replace(/\.+$/, "").trim();
+}
+
+function extractFeaturedSegmentsFromTitle(rawTitle: string): string[] {
+  if (!rawTitle) return [];
+  const results: string[] = [];
+  // Match "(feat. A & B)", "[ft. A, B]", "(with A)", or trailing "feat. A & B"
+  const parenRe = /[([](?:feat\.?|ft\.?|featuring|with|prod\.?\s*by)\s+([^)\]]+)[)\]]/giu;
+  let m: RegExpExecArray | null;
+  while ((m = parenRe.exec(rawTitle)) !== null) {
+    if (m[1]) results.push(m[1].trim());
+  }
+  const tailMatch = rawTitle.match(/\s+(?:feat\.?|ft\.?|featuring)\s+([^([|—–-]+?)(?:\s*[([|]|$)/iu);
+  if (tailMatch?.[1]) {
+    results.push(tailMatch[1].trim());
+  }
+  return results;
+}
+
+/**
+ * Splits multi-artist strings (and optional title featured credits) into clean, deduplicated artist names
+ * while protecting dotted names/initials like "Dr. Dre", "A.R. Rahman", "J. Cole", "M.I.A.", "B.o.B".
+ */
+export function splitTrackArtists(rawArtist: string, rawTitle?: string): string[] {
+  const sources: string[] = [];
+  if (rawArtist && rawArtist.trim()) {
+    sources.push(rawArtist.trim());
+  }
+  if (rawTitle && rawTitle.trim()) {
+    for (const seg of extractFeaturedSegmentsFromTitle(rawTitle)) {
+      sources.push(seg);
+    }
+  }
+  if (sources.length === 0) return [];
+
+  const splitRe =
+    /\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|x|و)\s+|\s*(?:[,،&·•×/+;|]|\s+\.\s+)\s*|\s*\.\s*(?=[A-Za-z0-9\u0600-\u06FF]{3,})/giu;
+
+  const collected: string[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushCandidate = (rawToken: string) => {
+    const restored = restoreDottedArtistNames(rawToken);
+    const cleaned = stripArtistNoiseForSplit(restored);
+    if (!cleaned || cleaned.length < 2) return;
+    if (/^\d+$/.test(cleaned)) return;
+    const normKey = canonicalizeArtistString(cleaned);
+    if (!normKey || normKey === "unknown") return;
+    const known = ALIAS_LOOKUP.get(normKey);
+    const dedupeKey = known ? known.key : normKey;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+    collected.push(cleaned);
+  };
+
+  for (const src of sources) {
+    const safeSrc = protectDottedArtistNames(src);
+    const parts = safeSrc.split(splitRe);
+    for (const part of parts) {
+      pushCandidate(part);
+    }
+  }
+
+  // Filter out pure aggregator channels when real artists are present
+  const nonAggregators = collected.filter((name) => !isAggregatorOrGenericChannel(name));
+  const finalList = nonAggregators.length > 0 ? nonAggregators : collected;
+  return finalList.slice(0, 8);
+}
+
+/**
+ * Infers the musical style family from known artist taxonomy across Persian & international artists.
+ * Used as a fallback when external streams (YouTube/SoundCloud/Spotify) lack reliable genre metadata.
+ */
+export function inferArtistStyleFamily(rawArtist: string, rawTitle?: string): ArtistStyleFamily {
+  const candidates = splitTrackArtists(rawArtist || "", rawTitle);
+  for (const name of candidates) {
+    const norm = canonicalizeArtistString(name);
+    const known = ALIAS_LOOKUP.get(norm);
+    if (known?.styleFamily && known.styleFamily !== "unknown") {
+      return known.styleFamily;
+    }
+  }
+  const direct = ALIAS_LOOKUP.get(canonicalizeArtistString(rawArtist || ""));
+  if (direct?.styleFamily) return direct.styleFamily;
+  return "unknown";
 }

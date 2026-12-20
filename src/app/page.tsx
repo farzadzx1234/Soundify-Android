@@ -28,11 +28,26 @@ import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
+import { useDownloadedTracks } from "@/lib/downloadManager";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import { buildPersonalizedMixes, getListeningProfile } from "@/lib/listeningPersonalization";
+import {
+  buildPersonalizedMixes,
+  classifyTasteStyleFromTrack,
+  computeUserTasteProfile,
+  getListeningProfile,
+  getReplayLogStore,
+  getStyleDiscoveryQuery,
+  getStyleLabel,
+  pickPersonalizedHeroTrack,
+  scoreTrackForUserTaste,
+} from "@/lib/listeningPersonalization";
 import { isServerCatalogTrack } from "@/lib/smartMetadataResolver";
 import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
+import { isYouTubeDirectAvailable, searchYouTubeDirect } from "@/lib/youtubeDirect";
 import type { Playlist, Track } from "@/lib/types";
+
+const HYBRID_RECS_CACHE_KEY = "soundify_hybrid_recs_v1";
+const HYBRID_RECS_TTL_MS = 30 * 60 * 1000;
 
 function getDailyPlaysScore(tr: Track): number {
   return tr.dailyPlaysCount ?? tr.playsToday ?? tr.todayPlays ?? tr.playsCount ?? 0;
@@ -65,10 +80,12 @@ export default function HomePage() {
   const { user } = useAuth();
   const { t, pickText, formatNum, lang } = useI18n();
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
+  const { downloadedTracks } = useDownloadedTracks();
 
   // Initialize from cached live server catalog immediately so real tracks & artwork paint instantaneously
   const [tracks, setTracks] = useState<Track[]>(() => (getCachedCatalogTracks() ?? FALLBACK_TRACKS).filter(isServerCatalogTrack));
   const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
+  const [hybridRecs, setHybridRecs] = useState<Track[]>([]);
   const [genre, setGenre] = useState("all");
   const [homePageTab, setHomePageTab] = useState(0);
   const HOME_TRACKS_PER_TAB = 16;
@@ -135,7 +152,19 @@ export default function HomePage() {
     return safeTracks.filter((tr) => (typeof tr.genre === "string" ? tr.genre : "").toLowerCase() === genre.toLowerCase());
   }, [genre, safeTracks]);
 
-  const featured = useMemo(() => {
+  const currentTrackId = currentTrack?.id ?? null;
+
+  const userTasteProfile = useMemo(() => {
+    if (!user) return null;
+    try {
+      return computeUserTasteProfile(getListeningProfile(), getReplayLogStore());
+    } catch {
+      return null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, currentTrackId]);
+
+  const fallbackFeatured = useMemo(() => {
     if (!safeTracks.length) return null;
     return (
       [...safeTracks].sort((a, b) => {
@@ -145,10 +174,96 @@ export default function HomePage() {
       })[0] ?? safeTracks[0]
     );
   }, [safeTracks]);
+
+  const featured = useMemo(() => {
+    if (!safeTracks.length) return null;
+    if (user && userTasteProfile) {
+      return pickPersonalizedHeroTrack(safeTracks, userTasteProfile, fallbackFeatured);
+    }
+    return fallbackFeatured;
+  }, [safeTracks, user, userTasteProfile, fallbackFeatured]);
   const featuredPlaying = featured && currentTrack?.id === featured.id && isPlaying;
 
+  // Smart Hybrid recommendations: prioritize server catalog tracks matching user's style/volume,
+  // and backfill online discoveries (30-min cache) when server coverage is sparse (< 8 tracks).
+  const styleMatchedCatalogRecs = useMemo(() => {
+    if (!user || !userTasteProfile || userTasteProfile.totalListens < 2) return [];
+    const topStyle = userTasteProfile.topStyle;
+    const matches = safeTracks
+      .filter((tr) => {
+        if (!topStyle || topStyle === "unknown") return true;
+        return classifyTasteStyleFromTrack(tr) === topStyle;
+      })
+      .map((tr) => ({ tr, score: scoreTrackForUserTaste(tr, userTasteProfile) }))
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.tr);
+    return matches.slice(0, 12);
+  }, [safeTracks, user, userTasteProfile]);
+
+  useEffect(() => {
+    if (!user || !userTasteProfile || userTasteProfile.totalListens < 2) {
+      return;
+    }
+    const topStyle = userTasteProfile.topStyle;
+    if (!topStyle || styleMatchedCatalogRecs.length >= 8) {
+      return;
+    }
+    const topArtistName = userTasteProfile.topArtists[0]?.displayName;
+    const cacheSignature = `${user.id}:${topStyle}:${topArtistName || ""}`;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      try {
+        const rawCache = window.localStorage.getItem(HYBRID_RECS_CACHE_KEY);
+        if (rawCache) {
+          const parsed = JSON.parse(rawCache) as { key?: string; ts?: number; tracks?: Track[] };
+          if (parsed?.key === cacheSignature && parsed.ts && Date.now() - parsed.ts < HYBRID_RECS_TTL_MS && Array.isArray(parsed.tracks) && parsed.tracks.length > 0) {
+            if (!cancelled) setHybridRecs(parsed.tracks);
+            return;
+          }
+        }
+      } catch {}
+
+      const q = getStyleDiscoveryQuery(topStyle, topArtistName);
+      void (async () => {
+        try {
+          const online: Track[] = isYouTubeDirectAvailable()
+            ? (await searchYouTubeDirect(q, 8).catch(() => [])) || []
+            : ((await api.searchExternal(q, "youtube", 8).catch(() => ({ results: [] }))) as { results?: Track[] }).results || [];
+          if (cancelled) return;
+          const filtered = online.filter((t) => Boolean(t && t.id && !styleMatchedCatalogRecs.some((s) => s.id === t.id))).slice(0, 8);
+          setHybridRecs(filtered);
+          if (filtered.length > 0) {
+            try {
+              window.localStorage.setItem(HYBRID_RECS_CACHE_KEY, JSON.stringify({ key: cacheSignature, ts: Date.now(), tracks: filtered }));
+            } catch {}
+          }
+        } catch {
+          // Non-blocking background discovery
+        }
+      })();
+    }, 650);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [user, userTasteProfile, styleMatchedCatalogRecs]);
+
+  const hybridTasteShelfTracks = useMemo(() => {
+    if (!user || !userTasteProfile || userTasteProfile.totalListens < 2) return [];
+    const seen = new Set<string>();
+    const combined: Track[] = [];
+    const allowOnlineBackfill = Boolean(userTasteProfile.topStyle) && styleMatchedCatalogRecs.length < 8;
+    const sourceList = allowOnlineBackfill ? [...styleMatchedCatalogRecs, ...hybridRecs] : styleMatchedCatalogRecs;
+    for (const tr of sourceList) {
+      if (!tr || !tr.id || seen.has(tr.id)) continue;
+      seen.add(tr.id);
+      combined.push(tr);
+      if (combined.length >= 12) break;
+    }
+    return combined;
+  }, [user, userTasteProfile, styleMatchedCatalogRecs, hybridRecs]);
+
   // Real Recently Played (2x2 Quick Resume grid): local listening history first, cleanly backfilled from catalog
-  const currentTrackId = currentTrack?.id ?? null;
   const quickResumeTracks = useMemo(() => {
     const byId = new Map(safeTracks.map((tr) => [tr.id, tr]));
     const picked: Track[] = [];
@@ -190,14 +305,22 @@ export default function HomePage() {
     return picked.slice(0, 4);
   }, [safeTracks, featured, currentTrackId]);
 
+  const downloadedTrackItems = useMemo(
+    () => downloadedTracks.map((d) => d.track).filter((tr): tr is Track => Boolean(tr && tr.id)),
+    [downloadedTracks],
+  );
+
   const personalizedMixes = useMemo(() => {
     try {
       const likedOnly = safeTracks.filter((tr) => Boolean(tr.likedByMe));
+      if (user) {
+        return buildPersonalizedMixes(safeTracks, downloadedTrackItems, likedOnly, lang, undefined, { serverOnly: false });
+      }
       return buildPersonalizedMixes(safeTracks, [], likedOnly, lang, undefined, { serverOnly: true });
     } catch {
       return [];
     }
-  }, [lang, safeTracks]);
+  }, [lang, safeTracks, downloadedTrackItems, user]);
 
   const handleRefresh = async () => {
     try {
@@ -456,6 +579,71 @@ export default function HomePage() {
                         </p>
                       </Link>
                     </div>
+                  );
+                })}
+              </div>
+            </section>
+          </HomeSectionErrorBoundary>
+        )}
+
+        {/* 3.5 Smart Hybrid Taste Shelf (Logged-in users with listening history) */}
+        {hybridTasteShelfTracks.length > 0 && (
+          <HomeSectionErrorBoundary>
+            <section
+              aria-label={pickText("Recommended For Your Taste", "پیشنهاد ویژه سلیقه شما")}
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="text-[19px] sm:text-[21px] font-black tracking-tight text-slate-950 dark:text-white">
+                  {pickText("Recommended For Your Taste", "پیشنهاد ویژه سلیقه شما")}
+                </h2>
+                <span className="text-[11.5px] font-semibold text-emerald-600 dark:text-emerald-300 truncate max-w-[44%]">
+                  {getStyleLabel(userTasteProfile?.topStyle, lang)}
+                </span>
+              </div>
+              <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {hybridTasteShelfTracks.slice(0, 8).map((tr) => {
+                  const isRowCurrent = currentTrack?.id === tr.id;
+                  const isRowPlaying = isRowCurrent && isPlaying;
+                  const trTitle = pickText(tr.title, tr.titleFa);
+                  const trArtist = pickText(tr.artistName, tr.artistNameFa);
+                  return (
+                    <button
+                      key={`hybrid-${tr.id}`}
+                      type="button"
+                      onClick={() => {
+                        void triggerHapticFeedback("playPause");
+                        if (isRowCurrent) {
+                          togglePlay();
+                        } else {
+                          playTrack(tr, hybridTasteShelfTracks, 0, true, "home:taste-hybrid");
+                        }
+                      }}
+                      className="sf-scroll-card sf-press group w-[148px] sm:w-auto shrink-0 snap-start rounded-[20px] p-2 flex flex-col gap-2 text-start bg-white/88 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_rgba(0,0,0,0.28)] cursor-pointer transition-[transform,background-color] duration-150 active:scale-[0.97]"
+                    >
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-black/20">
+                        <OptimizedTrackImage
+                          src={tr.coverUrl}
+                          alt={trTitle}
+                          trackId={tr.id}
+                          trackTitle={tr.title}
+                          artistName={tr.artistName}
+                          pageUrl={tr.pageUrl}
+                          size="thumb"
+                          className="h-full w-full object-cover"
+                        />
+                        <span
+                          className="absolute bottom-2 end-2 flex h-8 w-8 items-center justify-center rounded-full text-slate-950 shadow-md"
+                          style={{ backgroundColor: isRowPlaying ? "#10b981" : "rgba(255,255,255,0.95)" }}
+                        >
+                          {isRowPlaying ? <PauseIcon size={13} weight="fill" /> : <PlayIcon size={13} weight="fill" className="translate-x-[0.5px]" />}
+                        </span>
+                      </div>
+                      <div className="min-w-0 px-0.5 space-y-0.5">
+                        <p className="text-[12.5px] font-bold truncate text-slate-950 dark:text-white"><bdi>{trTitle}</bdi></p>
+                        <p className="text-[11px] truncate text-[var(--sf-muted)] dark:text-zinc-400"><bdi>{trArtist}</bdi></p>
+                      </div>
+                    </button>
                   );
                 })}
               </div>

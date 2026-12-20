@@ -108,25 +108,28 @@ export function DevicePickerPopover() {
   const { t, pickText, dir, lang } = useI18n();
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startTime: number;
+    active: boolean;
+  } | null>(null);
 
   const [prevOpen, setPrevOpen] = useState(devicePickerOpen);
   const [prevVolume, setPrevVolume] = useState<number | undefined>(syncState?.volume);
-  const [dragY, setDragY] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
-  const [hasEntered, setHasEntered] = useState(false);
+  const [sheetVisible, setSheetVisible] = useState(false);
   const [transferringId, setTransferringId] = useState<string | null>(null);
   const [localVolume, setLocalVolume] = useState<number | null>(null);
-  const touchStartY = useRef(0);
 
   if (devicePickerOpen !== prevOpen) {
     setPrevOpen(devicePickerOpen);
     if (devicePickerOpen) {
       setIsClosing(false);
-      setHasEntered(false);
-      setDragY(0);
+      setSheetVisible(false);
       setLocalVolume(null);
     }
   }
@@ -136,12 +139,51 @@ export function DevicePickerPopover() {
     setLocalVolume(null);
   }
 
+  const prefersReducedMotion = useCallback(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    [],
+  );
+
+  // Smooth interruptible rAF-driven entrance
+  useEffect(() => {
+    if (!devicePickerOpen) return;
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = "";
+      sheetRef.current.style.transform = "";
+    }
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setSheetVisible(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [devicePickerOpen]);
+
   const dismissSheet = useCallback(() => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
     void triggerHapticFeedback("dismiss");
-    setIsDragging(false);
     setIsClosing(true);
+    setSheetVisible(false);
+    const reduced = prefersReducedMotion();
+    const exitMs = reduced ? 150 : 220;
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = reduced
+        ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
+        : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+      sheetRef.current.style.transform = reduced
+        ? "translate3d(0, 0, 0)"
+        : "translate3d(0, 100%, 0)";
+      sheetRef.current.style.opacity = reduced ? "0" : "0.94";
+    }
     if (closeTimerRef.current) {
       window.clearTimeout(closeTimerRef.current);
     }
@@ -149,10 +191,9 @@ export function DevicePickerPopover() {
       closeTimerRef.current = null;
       isClosingRef.current = false;
       setIsClosing(false);
-      setDragY(0);
       setDevicePickerOpen(false);
-    }, 235);
-  }, [setDevicePickerOpen]);
+    }, exitMs);
+  }, [prefersReducedMotion, setDevicePickerOpen]);
 
   useEffect(() => {
     return () => {
@@ -168,33 +209,54 @@ export function DevicePickerPopover() {
     }
   }, [devicePickerOpen, refreshDevices]);
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isClosingRef.current || e.button !== 0 || dragRef.current) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('input[type="range"], [data-prevent-sheet-drag]')) return;
+    if (target?.closest('input[type="range"], button, a, [data-prevent-sheet-drag]')) return;
     const scrollBox = target?.closest(".sf-device-list-scroll");
     if (scrollBox && scrollBox.scrollTop > 2) return;
-    touchStartY.current = e.touches[0].clientY;
-    setIsDragging(true);
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDragging || e.touches.length !== 1) return;
-    const deltaY = e.touches[0].clientY - touchStartY.current;
-    if (deltaY > 0) {
-      setDragY(deltaY * 0.78);
-    } else {
-      setDragY(0);
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startTime: performance.now(),
+      active: true,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = "none";
     }
   };
 
-  const handleTouchEnd = () => {
-    if (!isDragging) return;
-    setIsDragging(false);
-    if (dragY > 68) {
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || !drag.active || e.pointerId !== drag.pointerId) return;
+    const rawDy = e.clientY - drag.startY;
+    // Rubber-band damping on upward pull
+    const dy = rawDy < 0 ? -(Math.abs(rawDy) * 0.25) / (1 + Math.abs(rawDy) / 180) : rawDy;
+    if (sheetRef.current) {
+      sheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
+    }
+  };
+
+  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    const elapsed = Math.max(1, performance.now() - drag.startTime);
+    const rawDy = e.clientY - drag.startY;
+    const velocity = rawDy > 0 ? rawDy / elapsed : 0;
+    if (rawDy > 72 || (rawDy > 24 && velocity > 0.11)) {
       dismissSheet();
-    } else {
-      setDragY(0);
+      return;
+    }
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = "transform 300ms cubic-bezier(0.32, 0.72, 0, 1)";
+      sheetRef.current.style.transform = "translate3d(0, 0, 0)";
     }
   };
 
@@ -337,32 +399,22 @@ export function DevicePickerPopover() {
       className="dark sf-device-picker-dialog fixed inset-0 z-[120] m-auto bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
     >
       <div
-        onAnimationEnd={(e) => {
-          if (e.currentTarget === e.target && e.animationName === "sf-sheet-up") {
-            setHasEntered(true);
-          }
-        }}
+        ref={sheetRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
         style={{
-          "--sf-drag-y": `${dragY}px`,
-          transform: isClosing
+          transition: isClosing
             ? undefined
-            : dragY > 0
-            ? `translate3d(0, ${dragY}px, 0)`
-            : undefined,
-          transition:
-            isDragging || isClosing
-              ? "none"
-              : "transform 0.28s cubic-bezier(0.32, 0.72, 0, 1)",
-        } as React.CSSProperties}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/92 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.85] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-pan-y ${
-          isClosing
-            ? "sf-sheet-down pointer-events-none"
-            : !hasEntered && !isDragging && dragY === 0
-            ? "sf-sheet-up"
-            : ""
+            : "transform 330ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms cubic-bezier(0.23, 1, 0.32, 1)",
+        }}
+        className={`relative w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/92 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.85] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-pan-x will-change-transform ${
+          isClosing ? "pointer-events-none" : ""
+        } ${
+          sheetVisible
+            ? "translate-y-0 sm:scale-100 opacity-100"
+            : "translate-y-full sm:translate-y-3 sm:scale-[0.96] opacity-94 sm:opacity-0"
         }`}
       >
         {/* Subtle Ambient Cover Glow (Apple AirPlay polish) */}
@@ -408,6 +460,23 @@ export function DevicePickerPopover() {
             <h2 id="device-picker-title" className="text-[16px] font-extrabold text-white tracking-tight truncate">
               {t("devicesTitle")}
             </h2>
+            <p className="mt-0.5 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold text-white/55">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  isSyncEnabled ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]" : "bg-amber-400/80"
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {isSyncEnabled
+                  ? lang === "fa"
+                    ? "همگام‌سازی زنده فعال"
+                    : "Live sync active"
+                  : lang === "fa"
+                    ? "حالت مستقل (همگام‌سازی خاموش)"
+                    : "Standalone (sync off)"}
+              </span>
+            </p>
           </div>
 
           <button
@@ -564,7 +633,7 @@ export function DevicePickerPopover() {
                 !isSyncEnabled ? "opacity-35 pointer-events-none select-none" : ""
               }`}
             >
-              {devices.map((dev) => {
+              {devices.map((dev, idx) => {
                 const isCurrent = dev.id === deviceId;
                 const isTargetActive = dev.id === effectiveActiveDeviceId;
                 const isSwitching = transferringId === dev.id;
@@ -578,7 +647,12 @@ export function DevicePickerPopover() {
                     disabled={!isSyncEnabled || Boolean(transferringId)}
                     aria-disabled={!isSyncEnabled}
                     onClick={() => void handleSelectDevice(dev.id)}
-                    className="w-full min-h-[62px] flex items-center justify-between gap-3 px-4 py-3 text-start hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.985] transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                    style={{
+                      transitionDelay: sheetVisible ? `${Math.min(idx, 5) * 35}ms` : "0ms",
+                    }}
+                    className={`w-full min-h-[62px] flex items-center justify-between gap-3 px-4 py-3 text-start hover:bg-white/[0.06] active:bg-white/[0.1] active:scale-[0.985] transition-[transform,opacity,background-color] duration-200 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+                      sheetVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1.5"
+                    }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div

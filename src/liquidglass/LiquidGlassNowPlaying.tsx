@@ -54,6 +54,7 @@ import { useDeviceSync } from "@/context/DeviceSyncContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { api, getTrackDetailHref, getTrackShareUrl, isExternalTrack } from "@/lib/api";
+import { splitTrackArtists } from "@/lib/artistResolver";
 import { buildPaletteFromHex, extractCoverPalette, type CoverPalette } from "@/lib/coverPalette";
 import { getCustomPlaylists } from "@/lib/customPlaylists";
 import { cancelTrackDownload, startTrackDownload, useTrackDownload } from "@/lib/downloadManager";
@@ -85,6 +86,11 @@ import {
   useSleepTimer,
 } from "./sleepTimer";
 import { computeBestPartSeconds } from "./bestPart";
+import {
+  computeFlipCoverTransform,
+  consumeMiniPlayerCoverOrigin,
+  getMiniPlayerCoverRect,
+} from "./playerTransitionOrigin";
 
 const DESKTOP_MEDIA_QUERY = "(min-width: 900px)";
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
@@ -484,7 +490,7 @@ function LiquidGlassQueueList({
   }, [queue.length, currentTrackId]);
 
   return (
-    <ul className="sf-lg-queue-fade flex-1 min-h-0 overflow-y-auto space-y-1.5 py-2 pe-1 sf-queue-scroll">
+    <ul className="sf-lg-queue-fade flex-1 min-h-0 overflow-y-auto space-y-1.5 pt-2 pb-10 pe-1 sf-queue-scroll">
       {queue.map((item) => {
         const active = item.id === currentTrackId;
         return (
@@ -632,6 +638,12 @@ export function LiquidGlassNowPlaying() {
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
 
   const containerRef = useRef<HTMLDialogElement>(null);
+  const backdropStageRef = useRef<HTMLDivElement>(null);
+  const contentStageRef = useRef<HTMLDivElement>(null);
+  const heroArtContainerRef = useRef<HTMLDivElement>(null);
+  const morphGhostRef = useRef<HTMLDivElement>(null);
+  const morphGhostImgRef = useRef<HTMLImageElement>(null);
+  const morphWaapiRefs = useRef<Animation[]>([]);
   const isClosingRef = useRef(false);
   const isDraggingRef = useRef(false);
   const sheetPosRef = useRef(0);
@@ -657,6 +669,27 @@ export function LiquidGlassNowPlaying() {
         sheetWaapiRef.current.cancel();
       } catch {}
       sheetWaapiRef.current = null;
+    }
+    if (morphWaapiRefs.current.length > 0) {
+      for (const a of morphWaapiRefs.current) {
+        try {
+          a.cancel();
+        } catch {}
+      }
+      morphWaapiRefs.current = [];
+    }
+    if (morphGhostRef.current) {
+      morphGhostRef.current.style.display = "none";
+    }
+    if (heroArtContainerRef.current) {
+      heroArtContainerRef.current.style.opacity = "";
+    }
+    if (backdropStageRef.current) {
+      backdropStageRef.current.style.opacity = "";
+    }
+    if (contentStageRef.current) {
+      contentStageRef.current.style.opacity = "";
+      contentStageRef.current.style.transform = "";
     }
   }, []);
 
@@ -836,9 +869,130 @@ export function LiquidGlassNowPlaying() {
       } catch {}
     }
     const travel = typeof window !== "undefined" ? Math.max(window.innerHeight, 640) : 800;
+    const origin = !isDesktop && !reducedMotion ? consumeMiniPlayerCoverOrigin() : null;
+    const heroEl = heroArtContainerRef.current;
+    const ghostEl = morphGhostRef.current;
+    const ghostImg = morphGhostImgRef.current;
+    const backdropEl = backdropStageRef.current;
+    const contentEl = contentStageRef.current;
+
     if (reducedMotion) {
       sheetPosRef.current = 0;
       paintSheetY(0);
+    } else if (
+      origin &&
+      heroEl &&
+      ghostEl &&
+      ghostImg &&
+      typeof ghostEl.animate === "function"
+    ) {
+      stopSheetSpring();
+      sheetPosRef.current = 0;
+      sheetVelRef.current = 0;
+      paintSheetY(0);
+
+      const targetRect = heroEl.getBoundingClientRect();
+      const liveHeroImg = heroEl.querySelector("img");
+      const morphSrc = origin.coverSrc || liveHeroImg?.currentSrc || liveHeroImg?.getAttribute("src") || "";
+      if (targetRect.width >= 80 && targetRect.height >= 80 && morphSrc) {
+        const flip = computeFlipCoverTransform(origin, targetRect);
+        ghostImg.src = morphSrc;
+        ghostEl.style.left = `${targetRect.left}px`;
+        ghostEl.style.top = `${targetRect.top}px`;
+        ghostEl.style.width = `${targetRect.width}px`;
+        ghostEl.style.height = `${targetRect.height}px`;
+        ghostEl.style.borderRadius = "0px";
+        ghostEl.style.display = "block";
+        ghostEl.style.opacity = "1";
+        heroEl.style.opacity = "0";
+
+        const anims: Animation[] = [];
+        try {
+          const ghostAnim = ghostEl.animate(
+            [
+              { transform: flip.fromTransform, borderRadius: `${origin.borderRadius * (1 / Math.max(0.1, flip.sx))}px`, opacity: 1 },
+              { transform: flip.toTransform, borderRadius: "0px", opacity: 1 },
+            ],
+            { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+          );
+          anims.push(ghostAnim);
+          if (backdropEl) {
+            anims.push(
+              backdropEl.animate([{ opacity: 0 }, { opacity: 1 }], {
+                duration: 300,
+                easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+                fill: "both",
+              }),
+            );
+          }
+          if (contentEl) {
+            anims.push(
+              contentEl.animate(
+                [
+                  { opacity: 0, transform: "translate3d(0, 22px, 0)" },
+                  { opacity: 1, transform: "translate3d(0, 0, 0)" },
+                ],
+                { duration: 320, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+              ),
+            );
+          }
+          // Reveal the real hero artwork right before ghost unmounts to avoid any frame gap
+          anims.push(
+            heroEl.animate(
+              [
+                { opacity: 0, offset: 0 },
+                { opacity: 0, offset: 0.72 },
+                { opacity: 1, offset: 1 },
+              ],
+              { duration: 380, easing: "linear", fill: "forwards" },
+            ),
+          );
+          morphWaapiRefs.current = anims;
+          ghostAnim.onfinish = () => {
+            if (morphWaapiRefs.current === anims) {
+              morphWaapiRefs.current = [];
+            }
+            for (const a of anims) {
+              try {
+                a.cancel();
+              } catch {}
+            }
+            if (morphGhostRef.current) morphGhostRef.current.style.display = "none";
+            if (heroArtContainerRef.current) heroArtContainerRef.current.style.opacity = "";
+            if (backdropStageRef.current) backdropStageRef.current.style.opacity = "";
+            if (contentStageRef.current) {
+              contentStageRef.current.style.opacity = "";
+              contentStageRef.current.style.transform = "";
+            }
+          };
+        } catch {
+          ghostEl.style.display = "none";
+          heroEl.style.opacity = "";
+        }
+      } else {
+        // Fallback smooth slide if target rect isn't ready yet
+        try {
+          const anim = dialog.animate(
+            [
+              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.96 },
+              { transform: "translate3d(0, 0, 0)", opacity: 1 },
+            ],
+            { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+          );
+          sheetWaapiRef.current = anim;
+          anim.onfinish = () => {
+            if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
+            try {
+              anim.cancel();
+            } catch {}
+            paintSheetY(0);
+          };
+        } catch {
+          sheetPosRef.current = travel;
+          paintSheetY(travel);
+          runSheetSpring(0, 0);
+        }
+      }
     } else if (typeof dialog.animate === "function") {
       stopSheetSpring();
       sheetPosRef.current = 0;
@@ -880,7 +1034,7 @@ export function LiquidGlassNowPlaying() {
         }
       }
     };
-  }, [expanded, hasCurrentTrack, paintSheetY, reducedMotion, runSheetSpring, stopSheetSpring]);
+  }, [expanded, hasCurrentTrack, isDesktop, paintSheetY, reducedMotion, runSheetSpring, stopSheetSpring]);
 
   const dismissWithPhysics = useCallback(
     (initialVelOrEvent?: number | unknown) => {
@@ -898,8 +1052,98 @@ export function LiquidGlassNowPlaying() {
       const dlg = containerRef.current;
       if (!reducedMotion && initialVelPxPerSec === 0 && dlg && typeof dlg.animate === "function") {
         stopSheetSpring();
+        const startY = Math.max(0, sheetPosRef.current);
+        const dest = !isDesktop && mobileTab === "hero" && startY < 12 ? getMiniPlayerCoverRect() : null;
+        const heroEl = heroArtContainerRef.current;
+        const ghostEl = morphGhostRef.current;
+        const ghostImg = morphGhostImgRef.current;
+        const backdropEl = backdropStageRef.current;
+        const contentEl = contentStageRef.current;
+
+        // Reverse FLIP shared-element collapse back into the Mini-Player cover
+        if (dest && heroEl && ghostEl && ghostImg) {
+          const srcRect = heroEl.getBoundingClientRect();
+          const liveHeroImg = heroEl.querySelector("img");
+          const morphSrc = liveHeroImg?.currentSrc || liveHeroImg?.getAttribute("src") || dest.coverSrc;
+          if (srcRect.width >= 80 && srcRect.height >= 80 && morphSrc) {
+            const flip = computeFlipCoverTransform(dest, srcRect);
+            ghostImg.src = morphSrc;
+            ghostEl.style.left = `${srcRect.left}px`;
+            ghostEl.style.top = `${srcRect.top}px`;
+            ghostEl.style.width = `${srcRect.width}px`;
+            ghostEl.style.height = `${srcRect.height}px`;
+            ghostEl.style.borderRadius = "0px";
+            ghostEl.style.display = "block";
+            ghostEl.style.opacity = "1";
+            heroEl.style.opacity = "0";
+            try {
+              const exitMs = 270;
+              const ghostAnim = ghostEl.animate(
+                [
+                  { transform: flip.toTransform, borderRadius: "0px", opacity: 1 },
+                  {
+                    transform: flip.fromTransform,
+                    borderRadius: `${dest.borderRadius * (1 / Math.max(0.1, flip.sx))}px`,
+                    opacity: 0.92,
+                  },
+                ],
+                { duration: exitMs, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+              );
+              const anims: Animation[] = [ghostAnim];
+              if (backdropEl) {
+                anims.push(
+                  backdropEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+                    duration: exitMs - 30,
+                    easing: "cubic-bezier(0.23, 1, 0.32, 1)",
+                    fill: "both",
+                  }),
+                );
+              }
+              if (contentEl) {
+                anims.push(
+                  contentEl.animate(
+                    [
+                      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+                      { opacity: 0, transform: "translate3d(0, 18px, 0)" },
+                    ],
+                    { duration: exitMs - 40, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+                  ),
+                );
+              }
+              morphWaapiRefs.current = anims;
+              const finishMorphClose = () => {
+                if (morphWaapiRefs.current === anims) {
+                  morphWaapiRefs.current = [];
+                }
+                for (const a of anims) {
+                  try {
+                    a.cancel();
+                  } catch {}
+                }
+                if (morphGhostRef.current) morphGhostRef.current.style.display = "none";
+                if (heroArtContainerRef.current) heroArtContainerRef.current.style.opacity = "";
+                isClosingRef.current = false;
+                setIsLyricsFullscreen(false);
+                setExpanded(false);
+                setIsClosing(false);
+                lastDragYRef.current = 0;
+              };
+              const fallbackTimer = window.setTimeout(() => {
+                if (isClosingRef.current) finishMorphClose();
+              }, exitMs + 90);
+              ghostAnim.onfinish = () => {
+                window.clearTimeout(fallbackTimer);
+                finishMorphClose();
+              };
+              return;
+            } catch {
+              ghostEl.style.display = "none";
+              heroEl.style.opacity = "";
+            }
+          }
+        }
+
         try {
-          const startY = Math.max(0, sheetPosRef.current);
           const anim = dlg.animate(
             [
               { transform: `translate3d(0, ${startY}px, 0)`, opacity: 1 },
@@ -937,7 +1181,7 @@ export function LiquidGlassNowPlaying() {
         lastDragYRef.current = 0;
       });
     },
-    [reducedMotion, runSheetSpring, setExpanded, stopSheetSpring],
+    [isDesktop, mobileTab, reducedMotion, runSheetSpring, setExpanded, stopSheetSpring],
   );
 
   useEffect(() => {
@@ -1278,8 +1522,24 @@ export function LiquidGlassNowPlaying() {
         isClosing ? "pointer-events-none" : ""
       }`}
     >
+      {/* Shared-element FLIP morph ghost overlay (active only during ~380ms open / ~270ms close) */}
+      <div
+        ref={morphGhostRef}
+        aria-hidden="true"
+        data-testid="player-cover-morph-ghost"
+        className="sf-lg-cover-morph-ghost"
+      >
+        <img
+          ref={morphGhostImgRef}
+          alt=""
+          className="h-full w-full object-cover object-center"
+          decoding="async"
+        />
+      </div>
+
       {/* Dynamic Atmospheric Artwork Backdrop (offline-safe via OptimizedTrackImage) */}
       <div
+        ref={backdropStageRef}
         className="pointer-events-none absolute inset-0 overflow-hidden z-0 select-none [&>div]:!aspect-auto [&>div]:!bg-transparent"
         aria-hidden="true"
       >
@@ -1304,7 +1564,7 @@ export function LiquidGlassNowPlaying() {
         <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/25 to-black/62" />
       </div>
 
-      <div className="relative z-10 flex flex-col h-full w-full overflow-hidden">
+      <div ref={contentStageRef} className="relative z-10 flex flex-col h-full w-full overflow-hidden">
         {isDesktop ? (
           /* =================================================================
              DESKTOP LIQUID GLASS 2-COLUMN IMMERSIVE PLAYER
@@ -1863,6 +2123,7 @@ export function LiquidGlassNowPlaying() {
                     )}
 
                     <div
+                      ref={heroArtContainerRef}
                       style={{
                         transform: isScrubbing ? "scale3d(0.97, 0.97, 1)" : "scale3d(1, 1, 1)",
                         transition: "transform 0.36s cubic-bezier(0.22, 1, 0.36, 1)",
@@ -2416,7 +2677,7 @@ export function LiquidGlassNowPlaying() {
                       role="group"
                       aria-label={lang === "fa" ? "کنترل‌های صف پخش" : "Queue playback controls"}
                       data-testid="queue-mode-split-pill"
-                      className="inline-flex items-center rounded-full bg-white/[0.12] border border-white/[0.16] backdrop-blur-xl h-11 overflow-hidden shadow-[0_6px_20px_rgba(0,0,0,0.22),inset_0_1px_0_rgba(255,255,255,0.22)]"
+                      className="inline-flex items-center gap-1 p-1 rounded-full bg-black/30 border border-white/[0.15] backdrop-blur-xl h-11 shadow-[0_6px_22px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.18)]"
                     >
                       <button
                         type="button"
@@ -2426,19 +2687,19 @@ export function LiquidGlassNowPlaying() {
                         }}
                         aria-label={t("shuffle")}
                         aria-pressed={shuffle}
-                        className={`h-11 min-w-[48px] px-3.5 rounded-s-full flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
+                        className={`h-9 min-w-[46px] px-3 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-[0.94] ${
                           shuffle
-                            ? "bg-white/[0.22] text-emerald-300"
-                            : "text-white/75 hover:text-white hover:bg-white/[0.08]"
+                            ? "bg-emerald-400/24 text-emerald-200 ring-1 ring-emerald-300/45 shadow-[0_2px_10px_rgba(16,185,129,0.28)]"
+                            : "bg-white/[0.06] text-white/75 hover:text-white hover:bg-white/[0.14]"
                         }`}
                       >
-                        <ShuffleIcon size={18} weight="bold" aria-hidden="true" />
+                        <ShuffleIcon size={17} weight="bold" aria-hidden="true" />
                       </button>
 
                       <span
                         aria-hidden="true"
                         data-testid="queue-mode-divider-1"
-                        className="h-[18px] w-px shrink-0 bg-white/22"
+                        className="h-4 w-px shrink-0 bg-white/18 rounded-full"
                       />
 
                       <button
@@ -2449,23 +2710,23 @@ export function LiquidGlassNowPlaying() {
                         }}
                         aria-label={`${t("repeat")}: ${repeat}`}
                         aria-pressed={repeat !== "off"}
-                        className={`h-11 min-w-[48px] px-3.5 flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
+                        className={`h-9 min-w-[46px] px-3 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-[0.94] ${
                           repeat !== "off"
-                            ? "bg-white/[0.22] text-emerald-300"
-                            : "text-white/75 hover:text-white hover:bg-white/[0.08]"
+                            ? "bg-emerald-400/24 text-emerald-200 ring-1 ring-emerald-300/45 shadow-[0_2px_10px_rgba(16,185,129,0.28)]"
+                            : "bg-white/[0.06] text-white/75 hover:text-white hover:bg-white/[0.14]"
                         }`}
                       >
                         {repeat === "one" ? (
-                          <RepeatOnceIcon size={18} weight="bold" aria-hidden="true" />
+                          <RepeatOnceIcon size={17} weight="bold" aria-hidden="true" />
                         ) : (
-                          <RepeatIcon size={18} weight="bold" aria-hidden="true" />
+                          <RepeatIcon size={17} weight="bold" aria-hidden="true" />
                         )}
                       </button>
 
                       <span
                         aria-hidden="true"
                         data-testid="queue-mode-divider-2"
-                        className="h-[18px] w-px shrink-0 bg-white/22"
+                        className="h-4 w-px shrink-0 bg-white/18 rounded-full"
                       />
 
                       <button
@@ -2476,13 +2737,13 @@ export function LiquidGlassNowPlaying() {
                         }}
                         aria-label={lang === "fa" ? "ساندیفای میکس" : "Soundify Mix"}
                         aria-pressed={autoMixEnabled}
-                        className={`h-11 min-w-[48px] px-3.5 rounded-e-full flex items-center justify-center transition-colors duration-200 cursor-pointer active:scale-95 ${
+                        className={`h-9 min-w-[46px] px-3 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-[0.94] ${
                           autoMixEnabled
-                            ? "bg-white/[0.22] text-emerald-300"
-                            : "text-white/75 hover:text-white hover:bg-white/[0.08]"
+                            ? "bg-emerald-400/24 text-emerald-200 ring-1 ring-emerald-300/45 shadow-[0_2px_10px_rgba(16,185,129,0.28)]"
+                            : "bg-white/[0.06] text-white/75 hover:text-white hover:bg-white/[0.14]"
                         }`}
                       >
-                        <InfinityIcon size={18} weight="bold" aria-hidden="true" />
+                        <InfinityIcon size={17} weight="bold" aria-hidden="true" />
                       </button>
                     </div>
                   ) : (
@@ -2738,14 +2999,15 @@ export function LiquidGlassNowPlaying() {
               </>
             ) : (
               <>
-                {/* Top Share Row */}
-                <div className="flex items-center justify-between px-4 py-3">
+                {/* Top Share Row — truly centered relative to menu box */}
+                <div className="relative flex items-center justify-center px-12 py-3">
                   <button
                     type="button"
+                    data-testid="now-playing-menu-share-btn"
                     onClick={() => {
                       void handleShare();
                     }}
-                    className="flex-1 flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl hover:bg-white/10 transition-colors cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1 px-6 py-1.5 rounded-2xl hover:bg-white/10 transition-[transform,background-color] duration-150 active:scale-[0.96] cursor-pointer"
                   >
                     {copiedShare ? (
                       <CheckIcon size={20} weight="bold" className="text-emerald-400" aria-hidden="true" />
@@ -2760,7 +3022,7 @@ export function LiquidGlassNowPlaying() {
                     type="button"
                     onClick={() => setContextMenuOpen(false)}
                     aria-label={t("close")}
-                    className="h-8 w-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-[transform,background-color,color] duration-150 active:scale-[0.93] cursor-pointer"
                   >
                     <XIcon size={16} weight="bold" aria-hidden="true" />
                   </button>
@@ -2828,17 +3090,34 @@ export function LiquidGlassNowPlaying() {
                     onClick={() => {
                       setContextMenuOpen(false);
                       void triggerHapticFeedback("selection");
-                      openNewUiArtistProfile(artist, currentTrack);
+                      const detected = splitTrackArtists(artist, title);
+                      openNewUiArtistProfile(artist, currentTrack, { artists: detected });
                     }}
                     className="w-full flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium hover:bg-white/10 transition-colors cursor-pointer text-start"
                   >
-                    <span className="flex items-center gap-3 min-w-0">
-                      <UserIcon size={19} className="shrink-0" aria-hidden="true" />
-                      <span className="min-w-0">
-                        <span className="block">{lang === "fa" ? "صفحه خواننده" : "Open Artist"}</span>
-                        <span className="block truncate text-[11px] text-white/55">{artist}</span>
-                      </span>
-                    </span>
+                    {(() => {
+                      const detected = splitTrackArtists(artist, title);
+                      const isMulti = detected.length >= 2;
+                      return (
+                        <span className="flex items-center gap-3 min-w-0">
+                          <UserIcon size={19} className="shrink-0" aria-hidden="true" />
+                          <span className="min-w-0">
+                            <span className="block">
+                              {isMulti
+                                ? lang === "fa"
+                                  ? `انتخاب خواننده (${detected.length} نفر)`
+                                  : `Select Artist (${detected.length})`
+                                : lang === "fa"
+                                  ? "صفحه خواننده"
+                                  : "Open Artist"}
+                            </span>
+                            <span className="block truncate text-[11px] text-white/55">
+                              {isMulti ? detected.join(" • ") : artist}
+                            </span>
+                          </span>
+                        </span>
+                      );
+                    })()}
                   </button>
 
                   <button

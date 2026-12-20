@@ -1,4 +1,10 @@
 import { api, isExternalTrack, normalizeTrack } from "./api";
+import {
+  canonicalizeArtistString,
+  inferArtistStyleFamily,
+  splitTrackArtists,
+  type ArtistStyleFamily,
+} from "./artistResolver";
 import { hasMismatchedVersionQualifier } from "./externalFallbackMatcher";
 import { extractCleanTitleAndArtist } from "./lyricsCleaner";
 import { areTracksSameIdentity } from "./trackIdentity";
@@ -14,20 +20,13 @@ const GENERIC_GENRE_RE = /^(?:local|other|unknown|music|general|youtube|youtube 
 const GENERIC_ARTIST_RE = /^(?:spotify|spotify\s*artist|artist|youtube|soundcloud|apple\s*music|deezer|local\s*audio|فایل\s*صوتی)$/i;
 const PERSIAN_SCRIPT_RE = /[\u0600-\u06FF]/;
 
-type RadioStyleFamily =
-  | "persian-rap"
-  | "persian-pop"
-  | "persian-traditional"
-  | "hiphop"
-  | "pop"
-  | "rock"
-  | "electronic"
-  | "rnb"
-  | "acoustic"
-  | "classical"
-  | "unknown";
+type RadioStyleFamily = ArtistStyleFamily;
 
 function cleanArtistKey(track: Partial<Track>): string {
+  const split = splitTrackArtists(track.artistName || "", track.title || "");
+  if (split.length > 0) {
+    return canonicalizeArtistString(split[0]);
+  }
   const raw = (track.artistName || "").toLowerCase().replace(/\b(?:feat\.?|ft\.?|featuring|with)\b.*$/i, "");
   return raw
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
@@ -35,7 +34,7 @@ function cleanArtistKey(track: Partial<Track>): string {
     .trim();
 }
 
-function classifyTrackStyleFamily(track: Partial<Track>): RadioStyleFamily {
+export function classifyTrackStyleFamily(track: Partial<Track>): RadioStyleFamily {
   const g = (track.genre || "").toLowerCase().trim();
   const m = (track.mood || "").toLowerCase().trim();
   const meta = `${g} ${m} ${(track.album || "").toLowerCase()} ${(track.title || "").toLowerCase()}`;
@@ -43,26 +42,41 @@ function classifyTrackStyleFamily(track: Partial<Track>): RadioStyleFamily {
     PERSIAN_SCRIPT_RE.test(`${track.title || ""} ${track.titleFa || ""} ${track.artistName || ""} ${track.artistNameFa || ""}`) ||
     /persian|iran|farsi|فارسی|ایرانی/.test(meta);
 
-  if (/(?:rap|hip[\s/-]?hop|trap|drill|grime|رپ|هیپ\s*هاپ|ترپ)/i.test(g) || /(?:persian rap|french rap|رپ فارسی)/i.test(meta)) {
-    return isPersian ? "persian-rap" : "hiphop";
+  if (!GENERIC_GENRE_RE.test(g)) {
+    if (/(?:rap|hip[\s/-]?hop|trap|drill|grime|رپ|هیپ\s*هاپ|ترپ)/i.test(g) || /(?:persian rap|french rap|رپ فارسی)/i.test(meta)) {
+      return isPersian ? "persian-rap" : "hiphop";
+    }
+    if (/(?:traditional|sonati|classical|dastgah|سنتی|کلاسیک|دستگاه|موسیقی اصیل)/i.test(g)) {
+      return isPersian ? "persian-traditional" : "classical";
+    }
+    if (/(?:rock|metal|punk|grunge|alternative|indie rock|راک|متال)/i.test(g)) {
+      return "rock";
+    }
+    if (/(?:edm|electronic|house|techno|trance|dubstep|synth|الکترونیک|هاوس|تکنو)/i.test(g)) {
+      return "electronic";
+    }
+    if (/(?:r&b|rnb|soul|funk|jazz|blues|سول|جز)/i.test(g)) {
+      return "rnb";
+    }
+    if (/(?:acoustic|folk|country|ballad|آکوستیک|فولک)/i.test(g)) {
+      return "acoustic";
+    }
+    if (/(?:turkish|türkçe|ترکی)/i.test(g)) {
+      return "turkish-pop";
+    }
+    if (/(?:persian pop|pop|dance|پاپ)/i.test(g)) {
+      return isPersian ? "persian-pop" : "pop";
+    }
   }
-  if (/(?:traditional|sonati|classical|dastgah|سنتی|کلاسیک|دستگاه|موسیقی اصیل)/i.test(g)) {
-    return isPersian ? "persian-traditional" : "classical";
+
+  // Fallback to known artist taxonomy when external tracks lack genre tags
+  const inferred = inferArtistStyleFamily(track.artistName || "", track.title);
+  if (inferred !== "unknown") {
+    return inferred;
   }
-  if (/(?:rock|metal|punk|grunge|alternative|indie rock|راک|متال)/i.test(g)) {
-    return "rock";
-  }
-  if (/(?:edm|electronic|house|techno|trance|dubstep|synth|الکترونیک|هاوس|تکنو)/i.test(g)) {
-    return "electronic";
-  }
-  if (/(?:r&b|rnb|soul|funk|jazz|blues|سول|جز)/i.test(g)) {
-    return "rnb";
-  }
-  if (/(?:acoustic|folk|country|ballad|آکوستیک|فولک)/i.test(g)) {
-    return "acoustic";
-  }
-  if (/(?:persian pop|pop|dance|پاپ)/i.test(g)) {
-    return isPersian ? "persian-pop" : "pop";
+
+  if (/(?:persian rap|رپ فارسی)/i.test(meta)) {
+    return "persian-rap";
   }
   if (isPersian && /(?:pop|sad|romantic|love|عاشقانه|شاد|غمگین)/i.test(meta)) {
     return "persian-pop";
@@ -85,10 +99,10 @@ function isGenreCompatible(seed: Track, seedFamily: RadioStyleFamily, cand: Trac
   if (areRadioArtistsRelated(seed, cand)) return true;
 
   const candFamily = classifyTrackStyleFamily(cand);
+  const seedPersian = PERSIAN_SCRIPT_RE.test(`${seed.title || ""} ${seed.titleFa || ""} ${seed.artistNameFa || ""}`) || seedFamily.startsWith("persian-");
+  const candPersian = PERSIAN_SCRIPT_RE.test(`${cand.title || ""} ${cand.titleFa || ""} ${cand.artistNameFa || ""}`) || candFamily.startsWith("persian-");
+
   if (seedFamily === "unknown" || candFamily === "unknown") {
-    // When genre is unknown on an external stream, prevent mixing Western English rock/hiphop with Persian tracks
-    const seedPersian = PERSIAN_SCRIPT_RE.test(`${seed.title || ""} ${seed.titleFa || ""} ${seed.artistNameFa || ""}`);
-    const candPersian = PERSIAN_SCRIPT_RE.test(`${cand.title || ""} ${cand.titleFa || ""} ${cand.artistNameFa || ""}`);
     const seedGenre = (seed.genre || "").toLowerCase();
     if (seedFamily === "persian-traditional" && !candPersian) return false;
     if (seedFamily === "persian-rap" && candFamily !== "hiphop" && !candPersian) return false;
@@ -98,10 +112,16 @@ function isGenreCompatible(seed: Track, seedFamily: RadioStyleFamily, cand: Trac
   }
 
   if (seedFamily === candFamily) return true;
-  if ((seedFamily === "persian-pop" && candFamily === "pop") || (seedFamily === "pop" && candFamily === "persian-pop")) {
+  if (
+    ((seedFamily === "persian-pop" && candFamily === "pop") || (seedFamily === "pop" && candFamily === "persian-pop")) &&
+    seedPersian === candPersian
+  ) {
     return true;
   }
-  if ((seedFamily === "persian-rap" && candFamily === "hiphop") || (seedFamily === "hiphop" && candFamily === "persian-rap")) {
+  if (
+    ((seedFamily === "persian-rap" && candFamily === "hiphop") || (seedFamily === "hiphop" && candFamily === "persian-rap")) &&
+    seedPersian === candPersian
+  ) {
     return true;
   }
   return false;
@@ -269,15 +289,14 @@ export async function buildSongRadioQueue(
     }
   }
 
-  const collected: Track[] = [];
-  const deferredArtistOverflow: Track[] = [];
-  const artistCounts = new Map<string, number>();
-
-  const pushUnique = (
-    items: Track[] | null | undefined,
-    requireStrictGenre = false,
-    maxPerArtist = 2,
-  ) => {
+  // True artist-diverse round-robin interleaver:
+  // 1) Group deduplicated acceptable candidates by canonical primary artist.
+  // 2) Shuffle artist bucket order with light entropy so repeated Radio sessions vary.
+  // 3) Pass 1 picks MAX 1 track per artist (prioritizing non-seed artists).
+  // 4) Pass 2 (only if still below limit) adds a 2nd track per artist with zero consecutive same-artist tracks.
+  // 5) Pass 3 (only when pool is tiny / single-artist) appends remaining deduplicated style-matched tracks.
+  const dedupedValid: Track[] = [];
+  const registerValid = (items: Track[] | null | undefined, requireStrictGenre = false) => {
     if (!Array.isArray(items)) return;
     for (const raw of items) {
       if (!raw) continue;
@@ -293,53 +312,94 @@ export async function buildSongRadioQueue(
           if (candFamily !== "unknown" || seedPersian !== candPersian) continue;
         }
       }
-      const dupIdx = collected.findIndex((x) => x.id === cand.id || areTracksSameIdentity(x, cand));
+      const dupIdx = dedupedValid.findIndex((x) => x.id === cand.id || areTracksSameIdentity(x, cand));
       if (dupIdx >= 0) {
-        if (isExternalTrack(collected[dupIdx]) && !isExternalTrack(cand)) {
-          collected[dupIdx] = cand;
+        if (isExternalTrack(dedupedValid[dupIdx]) && !isExternalTrack(cand)) {
+          dedupedValid[dupIdx] = cand;
         }
         continue;
       }
-      const aKey = cleanArtistKey(cand);
-      if (maxPerArtist > 0 && aKey) {
-        const count = artistCounts.get(aKey) || 0;
-        if (count >= maxPerArtist) {
-          if (!deferredArtistOverflow.some((x) => x.id === cand.id || areTracksSameIdentity(x, cand))) {
-            deferredArtistOverflow.push(cand);
-          }
-          continue;
-        }
-        artistCounts.set(aKey, count + 1);
-      }
-      collected.push(cand);
+      dedupedValid.push(cand);
     }
   };
 
-  // Prioritize genuine multi-artist radio discovery ahead of same-artist catalog fill,
-  // capping any single artist (including the seed artist) to 2 tracks in primary pass.
   const combinedVibe: Track[] = [];
   const maxVibeLen = Math.max(multiArtistBucket.length, vibeBucket.length);
   for (let i = 0; i < maxVibeLen; i++) {
     if (i < multiArtistBucket.length) combinedVibe.push(multiArtistBucket[i]);
     if (i < vibeBucket.length) combinedVibe.push(vibeBucket[i]);
   }
-  const combinedVibeDifferentArtist = combinedVibe.filter((t) => !areRadioArtistsRelated(effectiveSeed, t));
-  const combinedVibeSameArtist = combinedVibe.filter((t) => areRadioArtistsRelated(effectiveSeed, t));
 
-  pushUnique(combinedVibeDifferentArtist, false, 2);
-  pushUnique(combinedVibeSameArtist, false, 2);
-  pushUnique(artistBucket, false, 2);
-
-  // Relax per-artist cap only if diverse tracks were insufficient to fill requested queue length
-  if (collected.length < limit && deferredArtistOverflow.length > 0) {
-    pushUnique(deferredArtistOverflow, false, 0);
+  registerValid(combinedVibe.filter((t) => !areRadioArtistsRelated(effectiveSeed, t)), false);
+  registerValid(combinedVibe.filter((t) => areRadioArtistsRelated(effectiveSeed, t)), false);
+  registerValid(artistBucket, false);
+  if (dedupedValid.length < limit && existingPool.length > 0) {
+    registerValid(existingPool, true);
   }
 
-  // Only top up from existing queue pool with tracks that strictly match the seed's style/artist
-  if (collected.length < limit && existingPool.length > 0) {
-    pushUnique(existingPool, true, 2);
-    if (collected.length < limit) {
-      pushUnique(existingPool, true, 0);
+  const buckets = new Map<string, Track[]>();
+  const seedKey = cleanArtistKey(effectiveSeed);
+  for (const tr of dedupedValid) {
+    const key = cleanArtistKey(tr) || tr.id;
+    const list = buckets.get(key) || [];
+    list.push(tr);
+    buckets.set(key, list);
+  }
+
+  const shuffleInPlace = <T,>(arr: T[]) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  };
+
+  const nonSeedKeys = Array.from(buckets.keys()).filter((k) => k !== seedKey);
+  shuffleInPlace(nonSeedKeys);
+  const orderedKeys = seedKey && buckets.has(seedKey) ? [...nonSeedKeys, seedKey] : nonSeedKeys;
+
+  const collected: Track[] = [];
+  const usedIds = new Set<string>();
+  const artistPickedCount = new Map<string, number>();
+
+  const tryPickFromBucket = (key: string, maxForArtist: number, allowConsecutive: boolean): boolean => {
+    const list = buckets.get(key);
+    if (!list || list.length === 0) return false;
+    if (maxForArtist > 0 && (artistPickedCount.get(key) || 0) >= maxForArtist) return false;
+    const lastArtist = collected.length > 0 ? cleanArtistKey(collected[collected.length - 1]) : seedKey;
+    if (!allowConsecutive && key === lastArtist) return false;
+    const next = list.find((t) => !usedIds.has(t.id));
+    if (!next) return false;
+    usedIds.add(next.id);
+    artistPickedCount.set(key, (artistPickedCount.get(key) || 0) + 1);
+    collected.push(next);
+    return true;
+  };
+
+  // Pass 1: Max 1 track per artist, zero consecutive same-artist tracks
+  for (const key of orderedKeys) {
+    if (collected.length >= limit) break;
+    tryPickFromBucket(key, 1, false);
+  }
+  // Pass 2: Max 2 tracks per artist, zero consecutive same-artist tracks
+  if (collected.length < limit) {
+    let progressed = true;
+    while (collected.length < limit && progressed) {
+      progressed = false;
+      for (const key of orderedKeys) {
+        if (collected.length >= limit) break;
+        if (tryPickFromBucket(key, 2, false)) progressed = true;
+      }
+    }
+  }
+  // Pass 3: Fallback when pool has very few artists (keeps same-artist tracks like unit test pools)
+  if (collected.length < limit) {
+    let progressed = true;
+    while (collected.length < limit && progressed) {
+      progressed = false;
+      for (const key of orderedKeys) {
+        if (collected.length >= limit) break;
+        if (tryPickFromBucket(key, 0, true)) progressed = true;
+      }
     }
   }
 

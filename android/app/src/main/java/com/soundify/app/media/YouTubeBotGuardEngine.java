@@ -105,6 +105,43 @@ public final class YouTubeBotGuardEngine {
     private static final ConcurrentHashMap<String, String> SOLVED_N_CACHE = new ConcurrentHashMap<>();
     private static final AtomicBoolean PREWARM_STARTED = new AtomicBoolean(false);
     private static final java.util.concurrent.Semaphore STEALTH_SEMAPHORE = new java.util.concurrent.Semaphore(1);
+    private static final long IDLE_TEARDOWN_MS = 90_000L;
+    private static volatile long lastMinterUseAtMs = 0L;
+    private static volatile long lastSolverUseAtMs = 0L;
+    private static final Runnable IDLE_TEARDOWN_RUNNABLE = () -> ENGINE_EXECUTOR.execute(() -> {
+        long now = System.currentTimeMillis();
+        boolean stillActive = false;
+        synchronized (INIT_LOCK) {
+            MinterInstance m = activeMinter;
+            if (m != null) {
+                if ((now - lastMinterUseAtMs) >= IDLE_TEARDOWN_MS) {
+                    activeMinter = null;
+                    try { m.close(); } catch (Throwable ignored) {}
+                } else {
+                    stillActive = true;
+                }
+            }
+        }
+        synchronized (SOLVER_LOCK) {
+            PlayerJsSolver s = activePlayerSolver;
+            if (s != null) {
+                if ((now - lastSolverUseAtMs) >= IDLE_TEARDOWN_MS) {
+                    activePlayerSolver = null;
+                    try { s.close(); } catch (Throwable ignored) {}
+                } else {
+                    stillActive = true;
+                }
+            }
+        }
+        if (stillActive) {
+            scheduleIdleTeardown();
+        }
+    });
+
+    private static void scheduleIdleTeardown() {
+        MAIN_HANDLER.removeCallbacks(IDLE_TEARDOWN_RUNNABLE);
+        MAIN_HANDLER.postDelayed(IDLE_TEARDOWN_RUNNABLE, IDLE_TEARDOWN_MS + 1000L);
+    }
 
     private static final class CachedPoToken {
         final String token;
@@ -342,19 +379,15 @@ public final class YouTubeBotGuardEngine {
     public static void prewarmAsync(final Context ctx) {
         if (ctx == null) return;
         if (!PREWARM_STARTED.compareAndSet(false, true)) return;
-        final Context appCtx = ctx.getApplicationContext();
+        // Keep cold launch RAM ultra-low: only prefetch tiny HTTP metadata here.
+        // Hidden BotGuard / PlayerJsSolver WebViews spin up strictly lazily on first YouTube challenge
+        // and auto-teardown after 90s idle while keeping PO_TOKEN_CACHE & SOLVED_N_CACHE warm in RAM.
         MAIN_HANDLER.postDelayed(() -> ENGINE_EXECUTOR.execute(() -> {
             try {
                 ensurePlayerJsUrlFromIframeApi();
             } catch (Throwable ignored) {}
             try {
-                ensurePlayerSolverReady(appCtx);
-            } catch (Throwable ignored) {}
-            try {
                 ensureWatchPageMeta(null);
-            } catch (Throwable ignored) {}
-            try {
-                ensureMinterReady(appCtx);
             } catch (Throwable ignored) {}
         }), 300L);
     }
@@ -380,6 +413,8 @@ public final class YouTubeBotGuardEngine {
             }
             return "";
         }
+        lastMinterUseAtMs = now;
+        scheduleIdleTeardown();
         try {
             String tok = m.generate(key, 1200L);
             if (tok != null && !tok.isEmpty()) {
@@ -401,6 +436,8 @@ public final class YouTubeBotGuardEngine {
         try {
             MinterInstance minter = ensureMinterReady(ctx.getApplicationContext());
             if (minter != null && minter.isUsable()) {
+                lastMinterUseAtMs = System.currentTimeMillis();
+                scheduleIdleTeardown();
                 String tok = minter.generate(key, MINTER_GENERATE_TIMEOUT_MS);
                 if (tok != null && !tok.isEmpty()) {
                     cacheToken(key, tok);
@@ -441,6 +478,8 @@ public final class YouTubeBotGuardEngine {
             MinterInstance created = MinterInstance.createSync(ctx);
             if (created != null && created.isUsable()) {
                 activeMinter = created;
+                lastMinterUseAtMs = System.currentTimeMillis();
+                scheduleIdleTeardown();
                 return created;
             }
             if (created != null) {
@@ -1374,6 +1413,8 @@ public final class YouTubeBotGuardEngine {
                 PlayerJsSolver created = PlayerJsSolver.createSync(ctx.getApplicationContext(), jsUrl);
                 if (created != null && created.isUsable(jsUrl)) {
                     activePlayerSolver = created;
+                    lastSolverUseAtMs = System.currentTimeMillis();
+                    scheduleIdleTeardown();
                     return created;
                 }
                 if (created != null) {
@@ -1428,6 +1469,10 @@ public final class YouTubeBotGuardEngine {
             String solvedSig = "";
             if ((!rawN.isEmpty() && solvedN.isEmpty()) || !sigValue.isEmpty()) {
                 PlayerJsSolver solver = ensurePlayerSolverReady(ctx);
+                if (solver != null) {
+                    lastSolverUseAtMs = System.currentTimeMillis();
+                    scheduleIdleTeardown();
+                }
                 if (solver != null) {
                     String jsonRes = solver.solve(rawN, sigValue);
                     if (jsonRes != null && !jsonRes.isEmpty()) {

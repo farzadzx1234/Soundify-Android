@@ -90,15 +90,16 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
         className={`grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-4 ${className}`}
       >
         {tracks.map((track, idx) => (
-          <TrackCard
-            key={track.id}
-            track={track}
-            queue={queue || tracks}
-            playlists={playlists}
-            priorityImage={idx < 4}
-            onTrackUpdated={onTrackUpdated}
-            autoExpand={autoExpand}
-          />
+          <div key={track.id} className="sf-lg-track-grid-item min-w-0">
+            <TrackCard
+              track={track}
+              queue={queue || tracks}
+              playlists={playlists}
+              priorityImage={idx < 4}
+              onTrackUpdated={onTrackUpdated}
+              autoExpand={autoExpand}
+            />
+          </div>
         ))}
       </div>
     );
@@ -131,15 +132,16 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
         {visibleTracks.map((track, index) => {
           const globalIndex = startIndex + index;
           return (
-            <TrackCard
-              key={track.id}
-              track={track}
-              queue={queue || tracks}
-              playlists={playlists}
-              priorityImage={globalIndex < 4}
-              onTrackUpdated={onTrackUpdated}
-              autoExpand={autoExpand}
-            />
+            <div key={track.id} className="sf-lg-track-grid-item min-w-0">
+              <TrackCard
+                track={track}
+                queue={queue || tracks}
+                playlists={playlists}
+                priorityImage={globalIndex < 4}
+                onTrackUpdated={onTrackUpdated}
+                autoExpand={autoExpand}
+              />
+            </div>
           );
         })}
       </div>

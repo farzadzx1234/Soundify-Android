@@ -161,6 +161,7 @@ export const TrackCard = memo(function TrackCard({
           alt={title}
           accentColor={activeTrack.accentColor}
           priority={priorityImage}
+          size="thumb"
           pageUrl={activeTrack.pageUrl}
           trackId={activeTrack.id}
           trackTitle={activeTrack.title}

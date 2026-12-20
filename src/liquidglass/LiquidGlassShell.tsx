@@ -50,7 +50,9 @@ import {
 } from "@/lib/networkResilience";
 import { LiquidGlassBackdrop } from "./LiquidGlassBackdrop";
 import { LiquidGlassMiniPlayer } from "./LiquidGlassMiniPlayer";
+import { splitTrackArtists } from "@/lib/artistResolver";
 import { LiquidGlassArtistSheet } from "./LiquidGlassArtistSheet";
+import { LiquidGlassArtistPickerSheet } from "./LiquidGlassArtistPickerSheet";
 import { OPEN_ARTIST_PROFILE_EVENT, type OpenArtistDetail } from "./artistNavigation";
 import { notifySleepTimerTrackChanged, registerSleepTimerExpireHandler } from "./sleepTimer";
 import { LG_MOTION, PillSquashModel, stepSpring, usePrefersReducedMotion } from "./motion";
@@ -558,6 +560,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   }, [isDarkTheme, setThemeChoice]);
   const [quickQuery, setQuickQuery] = useState("");
   const [artistView, setArtistView] = useState<{ name: string; seedTrack: Track | null } | null>(null);
+  const [artistPicker, setArtistPicker] = useState<{ artists: string[]; seedTrack: Track | null } | null>(null);
   const [backendOnline, setBackendOnline] = useState<boolean>(true);
   const [connectivityStatus, setConnectivityStatus] = useState<ServerConnectivityStatus>("online");
   const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
@@ -588,13 +591,23 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
     };
   }, [pathname]);
 
-  // Wire global Artist Profile overlay for New UI
+  // Wire global Artist Profile overlay for New UI (shows smooth picker when multiple artists collaborate)
   useEffect(() => {
     const onOpenArtist = (e: Event) => {
       const detail = (e as CustomEvent<OpenArtistDetail>).detail;
-      if (detail?.artistName) {
-        setArtistView({ name: detail.artistName, seedTrack: detail.seedTrack ?? null });
+      if (!detail?.artistName) return;
+      if (!detail.forceDirect) {
+        const candidates =
+          detail.artists && detail.artists.length >= 2
+            ? detail.artists
+            : splitTrackArtists(detail.artistName, detail.seedTrack?.title);
+        if (candidates.length >= 2) {
+          setArtistPicker({ artists: candidates, seedTrack: detail.seedTrack ?? null });
+          return;
+        }
       }
+      setArtistPicker(null);
+      setArtistView({ name: detail.artistName, seedTrack: detail.seedTrack ?? null });
     };
     window.addEventListener(OPEN_ARTIST_PROFILE_EVENT, onOpenArtist);
     return () => window.removeEventListener(OPEN_ARTIST_PROFILE_EVENT, onOpenArtist);
@@ -1359,6 +1372,14 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         artistName={artistView?.name ?? null}
         seedTrack={artistView?.seedTrack ?? null}
         onClose={() => setArtistView(null)}
+      />
+      <LiquidGlassArtistPickerSheet
+        artists={artistPicker?.artists ?? null}
+        seedTrack={artistPicker?.seedTrack ?? null}
+        onSelectArtist={(name, seed) => {
+          setArtistView({ name, seedTrack: seed });
+        }}
+        onClose={() => setArtistPicker(null)}
       />
       <LazyAuthDialog />
       <DevicePickerPopover />

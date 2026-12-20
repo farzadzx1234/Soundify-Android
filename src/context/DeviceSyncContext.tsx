@@ -62,6 +62,30 @@ export interface DeviceSyncContextValue {
   registerCommandHandler: (handler: (command: string, payload: unknown) => void) => () => void;
 }
 
+export function buildDeviceRegistrationActiveFlag(
+  isSyncEnabled: boolean,
+  isLocalActive: boolean,
+): boolean | undefined {
+  if (!isSyncEnabled) return false;
+  return isLocalActive ? true : undefined;
+}
+
+export function buildHeartbeatPayload(params: {
+  deviceId: string;
+  isSyncEnabled: boolean;
+  isLocalActive: boolean;
+  state: PlaybackStateSync | null;
+}) {
+  const active = params.isSyncEnabled && params.isLocalActive;
+  return {
+    deviceId: params.deviceId,
+    trackId: active ? (params.state?.trackId ?? null) : null,
+    track: active ? (params.state?.track ?? null) : null,
+    isPlaying: active ? Boolean(params.state?.isPlaying) : false,
+    currentTime: active ? (params.state?.currentTime ?? 0) : 0,
+  };
+}
+
 const DeviceSyncContext = createContext<DeviceSyncContextValue | null>(null);
 
 function detectDeviceName(): string {
@@ -167,10 +191,15 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
   const toggleSyncEnabled = useCallback(() => {
     setIsSyncEnabled((prev) => {
       const next = !prev;
+      isSyncEnabledRef.current = next;
       try {
         localStorage.setItem(STORAGE_KEY_SYNC_ENABLED, String(next));
       } catch {}
       if (!next) {
+        localOwnershipPinnedRef.current = false;
+        localOwnershipUntilRef.current = 0;
+        remoteOwnershipTargetRef.current = null;
+        remoteOwnershipUntilRef.current = 0;
         setSyncState(null);
         syncStateRef.current = null;
         if (deviceId) {
@@ -181,10 +210,26 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           eventSourceRef.current.close();
           eventSourceRef.current = null;
         }
+        // Release active playback ownership on the server so other devices stop showing ghost-playing state
+        if (user && deviceId) {
+          void api.registerDevice({
+            deviceId,
+            name: deviceName,
+            type: deviceType,
+            isActive: false,
+          }).catch(() => {});
+          void api.mobileHeartbeat({
+            deviceId,
+            trackId: null,
+            track: null,
+            isPlaying: false,
+            currentTime: 0,
+          }).catch(() => {});
+        }
       }
       return next;
     });
-  }, [deviceId]);
+  }, [deviceId, deviceName, deviceType, user]);
 
   const applyServerSnapshot = useCallback(
     (patch: {
@@ -302,7 +347,10 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         deviceId,
         name: deviceName,
         type: deviceType,
-        isActive: activeDeviceIdRef.current === deviceId ? true : undefined,
+        isActive: buildDeviceRegistrationActiveFlag(
+          isSyncEnabledRef.current,
+          activeDeviceIdRef.current === deviceId,
+        ),
         ...meta,
       });
       applyServerSnapshot({
@@ -340,7 +388,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           deviceId,
           name: deviceName,
           type: deviceType,
-          isActive: isLocallyActive ? true : undefined,
+          isActive: buildDeviceRegistrationActiveFlag(isSyncEnabledRef.current, isLocallyActive),
           ...meta,
         });
         if (!isDisposed) {
@@ -366,26 +414,30 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     // Fast initial registration
     void doRegister();
 
-    // Periodic heartbeat every 18s (continues in background while this device is the active playing device
-    // so ExoPlayer foreground playback doesn't expire last_active after 3 minutes)
+    // Fast 6s heartbeat when foreground & sync enabled (keeps live state snappy without draining battery);
+    // drops back to every 3rd tick (~18s) when backgrounded while actively playing.
     let heartbeatTick = 0;
     const doHeartbeat = async () => {
-      const isLocalActive = activeDeviceIdRef.current === deviceId;
+      const syncOn = isSyncEnabledRef.current;
+      const isLocalActive = syncOn && activeDeviceIdRef.current === deviceId;
       const curState = syncStateRef.current;
       const isHidden = typeof document !== "undefined" && document.hidden;
-      if (isHidden && !(isLocalActive && curState?.isPlaying)) return;
       heartbeatTick++;
-      if (!isHidden && heartbeatTick % 2 === 0) {
+      if (isHidden && !(isLocalActive && curState?.isPlaying)) return;
+      if (isHidden && heartbeatTick % 3 !== 0) return;
+      if (!syncOn && heartbeatTick % 3 !== 0) return;
+      if (!isHidden && syncOn && heartbeatTick % 4 === 0) {
         void doRegister();
       }
       try {
-        const res = await api.mobileHeartbeat({
-          deviceId,
-          trackId: isLocalActive ? (curState?.trackId ?? null) : null,
-          track: isLocalActive ? (curState?.track ?? null) : null,
-          isPlaying: isLocalActive ? Boolean(curState?.isPlaying) : false,
-          currentTime: isLocalActive ? (curState?.currentTime ?? 0) : 0,
-        }).catch(() => null);
+        const res = await api.mobileHeartbeat(
+          buildHeartbeatPayload({
+            deviceId,
+            isSyncEnabled: syncOn,
+            isLocalActive,
+            state: curState,
+          }),
+        ).catch(() => null);
 
         if (isDisposed) return;
 
@@ -415,7 +467,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       }
     };
 
-    const cancelSchedule = scheduleDeferredInterval(doHeartbeat, 18_000, 2000);
+    const cancelSchedule = scheduleDeferredInterval(doHeartbeat, 6_000, 1500);
 
     const onVisibilityChange = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -641,6 +693,38 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       }
     };
   }, [user, deviceId, applyServerSnapshot, isSyncEnabled, refreshDevices]);
+
+  // Force an immediate fresh snapshot & reconnect closed SSE when opening the Connect picker
+  useEffect(() => {
+    if (!devicePickerOpen || !user || !deviceId || !isSyncEnabled) return;
+    if (!eventSourceRef.current || eventSourceRef.current.readyState === EventSource.CLOSED) {
+      const token = getApiToken();
+      const qs = new URLSearchParams({
+        deviceId,
+        ...(token ? { token } : {}),
+      });
+      try {
+        const es = new EventSource(resolveApiUrl(`/api/devices/events?${qs.toString()}`));
+        eventSourceRef.current = es;
+        es.addEventListener("initial", (e: MessageEvent) => {
+          try {
+            const data = JSON.parse(e.data);
+            applyServerSnapshot({
+              devices: Array.isArray(data?.devices) ? data.devices : undefined,
+              activeDeviceId: data?.activeDeviceId !== undefined ? data.activeDeviceId : undefined,
+              state: typeof data?.state === "object" && data?.state !== null ? data.state : undefined,
+            });
+          } catch {}
+        });
+      } catch {}
+    }
+    const timer = window.setTimeout(() => {
+      void refreshDevices();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [devicePickerOpen, user, deviceId, isSyncEnabled, applyServerSnapshot, refreshDevices]);
 
   // Transfer playback to specified device (Soundify Connect handover)
   const transferToDevice = useCallback(
@@ -868,10 +952,22 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     [deviceId, transferToDevice],
   );
 
-  // Send control command (either remote or local)
+  // Send control command (with instant optimistic state update for snappy remote feel)
   const sendRemoteCommand = useCallback(
     async (command: string, payload?: unknown) => {
       if (!deviceId || !isSyncEnabled) return;
+      // Optimistic local feedback before round-trip completes
+      setSyncState((prev) => {
+        if (!prev) return prev;
+        if (command === "TOGGLE_PLAY") return { ...prev, isPlaying: !prev.isPlaying, updatedAt: Date.now() };
+        if (command === "PLAY") return { ...prev, isPlaying: true, updatedAt: Date.now() };
+        if (command === "PAUSE") return { ...prev, isPlaying: false, updatedAt: Date.now() };
+        if (command === "SET_VOLUME" && payload && typeof payload === "object" && "volume" in payload) {
+          const nextVol = Number((payload as { volume?: unknown }).volume);
+          if (Number.isFinite(nextVol)) return { ...prev, volume: Math.max(0, Math.min(1, nextVol)), updatedAt: Date.now() };
+        }
+        return prev;
+      });
       try {
         const res = await api.sendDeviceCommand({
           command,
@@ -883,10 +979,11 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           setSyncState(res.state);
         }
       } catch {
-        // handled gracefully
+        // Refresh actual server state if command failed
+        void refreshDevices();
       }
     },
-    [deviceId, isSyncEnabled],
+    [deviceId, isSyncEnabled, refreshDevices],
   );
 
   // Broadcast state from the active player device

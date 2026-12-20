@@ -4435,6 +4435,61 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
 
                     if (dzArtistId > 0L) {
+                        // Fetch Deezer related-artists graph first for genuine multi-artist same-style diversity
+                        try {
+                            String rawRelated = getText("https://api.deezer.com/artist/" + dzArtistId + "/related?limit=8", WEB_USER_AGENT, null, 1500, 1900);
+                            JSONArray relArr = new JSONObject(rawRelated).optJSONArray("data");
+                            if (relArr != null && relArr.length() > 0) {
+                                List<Long> relIds = new ArrayList<>();
+                                for (int i = 0; i < relArr.length(); i++) {
+                                    JSONObject ra = relArr.optJSONObject(i);
+                                    if (ra != null) {
+                                        long rid = ra.optLong("id", 0L);
+                                        if (rid > 0L && rid != dzArtistId) relIds.add(rid);
+                                    }
+                                }
+                                Collections.shuffle(relIds);
+                                int maxRel = Math.min(5, relIds.size());
+                                for (int ri = 0; ri < maxRel; ri++) {
+                                    try {
+                                        String rawTop = getText("https://api.deezer.com/artist/" + relIds.get(ri) + "/top?limit=3", WEB_USER_AGENT, null, 1400, 1800);
+                                        JSONArray topArr = new JSONObject(rawTop).optJSONArray("data");
+                                        if (topArr != null && topArr.length() > 0) {
+                                            int pickIdx = (int) (Math.random() * Math.min(3, topArr.length()));
+                                            JSONObject r = topArr.optJSONObject(pickIdx);
+                                            if (r == null) r = topArr.optJSONObject(0);
+                                            if (r != null) {
+                                                long tid = r.optLong("id", 0L);
+                                                String rTitle = r.optString("title", "").trim();
+                                                if (tid > 0L && !rTitle.isEmpty()) {
+                                                    JSONObject aObj = r.optJSONObject("artist");
+                                                    JSONObject alObj = r.optJSONObject("album");
+                                                    String rArtist = aObj != null ? aObj.optString("name", "Artist").trim() : "Artist";
+                                                    String rAlbum = alObj != null ? alObj.optString("title", "Deezer").trim() : "Deezer";
+                                                    String rCover = alObj != null ? alObj.optString("cover_big", alObj.optString("cover_medium", "")).trim() : "";
+                                                    int durSec = Math.max(1, r.optInt("duration", 180));
+                                                    JSObject item = new JSObject();
+                                                    item.put("id", "ext-deezer-" + tid);
+                                                    item.put("title", rTitle);
+                                                    item.put("artistName", rArtist);
+                                                    item.put("album", rAlbum);
+                                                    item.put("durationSec", durSec);
+                                                    item.put("coverUrl", rCover);
+                                                    item.put("pageUrl", r.optString("link", "https://www.deezer.com/track/" + tid).trim());
+                                                    item.put("source", "deezer");
+                                                    item.put("provider", "deezer-related");
+                                                    if (!inferredGenreHolder[0].isEmpty()) {
+                                                        item.put("genre", inferredGenreHolder[0]);
+                                                    }
+                                                    deezerTracks.add(item);
+                                                }
+                                            }
+                                        }
+                                    } catch (Throwable ignored) {}
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+
                         String rawRadio = getText("https://api.deezer.com/artist/" + dzArtistId + "/radio?limit=" + limit, WEB_USER_AGENT, null, 2000, 2500);
                         JSONArray radioData = new JSONObject(rawRadio).optJSONArray("data");
                         if (radioData != null) {

@@ -96,10 +96,185 @@ export function ConnectedPlaylistDetailModal({
   const [savedForId, setSavedForId] = useState<string | null>(null);
   const [batchQueuedForId, setBatchQueuedForId] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<{ text: string; tone: "info" | "success" } | null>(null);
-  const sheetSwipeStartYRef = useRef<number | null>(null);
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+  const [prevPlaylistId, setPrevPlaylistId] = useState<string | null>(playlist?.id ?? null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const isClosingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startTime: number;
+    lastY: number;
+    lastTime: number;
+    currentDy: number;
+    active: boolean;
+  } | null>(null);
   const statusTimerRef = useRef<number | null>(null);
   const savedNotice = Boolean(playlist && savedForId === playlist.id);
   const batchQueued = Boolean(playlist && batchQueuedForId === playlist.id);
+
+  const curPlaylistId = playlist?.id ?? null;
+  if (curPlaylistId !== prevPlaylistId) {
+    setPrevPlaylistId(curPlaylistId);
+    setIsClosing(false);
+    setSheetVisible(false);
+  }
+
+  const isMobileViewport = useCallback(
+    () => typeof window !== "undefined" && window.innerWidth < 640,
+    [],
+  );
+
+  const prefersReducedMotion = useCallback(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    [],
+  );
+
+  // Trigger smooth GPU entrance when a playlist sheet opens
+  useEffect(() => {
+    if (!playlist) {
+      isClosingRef.current = false;
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      return;
+    }
+    isClosingRef.current = false;
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = "";
+      sheetRef.current.style.transform = "";
+    }
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = "";
+      backdropRef.current.style.opacity = "";
+    }
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setSheetVisible(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [playlist]);
+
+  const requestAnimatedClose = useCallback(() => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    setIsClosing(true);
+    setSheetVisible(false);
+    const sheetEl = sheetRef.current;
+    const backdropEl = backdropRef.current;
+    const reduced = prefersReducedMotion();
+    const exitMs = reduced ? 160 : 225;
+    if (sheetEl) {
+      sheetEl.style.transition = reduced
+        ? `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`
+        : `transform ${exitMs}ms cubic-bezier(0.32, 0.72, 0, 1), opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+      sheetEl.style.transform = reduced
+        ? "translate3d(0, 0, 0)"
+        : isMobileViewport()
+          ? "translate3d(0, 100%, 0)"
+          : "translate3d(0, 16px, 0) scale(0.96)";
+      sheetEl.style.opacity = reduced ? "0" : isMobileViewport() ? "0.94" : "0";
+    }
+    if (backdropEl) {
+      backdropEl.style.transition = `opacity ${exitMs}ms cubic-bezier(0.23, 1, 0.32, 1)`;
+      backdropEl.style.opacity = "0";
+    }
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      isClosingRef.current = false;
+      onClose();
+    }, exitMs);
+  }, [isMobileViewport, onClose, prefersReducedMotion]);
+
+  const handleSheetPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (isClosingRef.current || e.button !== 0 || dragStateRef.current) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea, [role='button']")) return;
+    if (!isMobileViewport()) return;
+    const now = performance.now();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startTime: now,
+      lastY: e.clientY,
+      lastTime: now,
+      currentDy: 0,
+      active: true,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without active pointer
+    }
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = "none";
+    }
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = "none";
+    }
+  }, [isMobileViewport]);
+
+  const handleSheetPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || !drag.active || e.pointerId !== drag.pointerId) return;
+    const now = performance.now();
+    const rawDy = e.clientY - drag.startY;
+    drag.lastY = e.clientY;
+    drag.lastTime = now;
+    // Rubber-band friction when dragging upward past natural top edge
+    const dy = rawDy < 0 ? -(Math.abs(rawDy) * 0.28) / (1 + Math.abs(rawDy) / 220) : rawDy;
+    drag.currentDy = dy;
+    if (sheetRef.current) {
+      sheetRef.current.style.transform = `translate3d(0, ${dy}px, 0)`;
+    }
+    if (backdropRef.current && rawDy >= 0) {
+      const progress = Math.min(1, rawDy / 420);
+      backdropRef.current.style.opacity = String(Math.max(0.18, 1 - progress * 0.72));
+    }
+  }, []);
+
+  const handleSheetPointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    dragStateRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if capture already released
+    }
+    const elapsed = Math.max(1, performance.now() - drag.startTime);
+    const rawDy = e.clientY - drag.startY;
+    const velocity = rawDy > 0 ? rawDy / elapsed : 0;
+    if (rawDy > 110 || (rawDy > 24 && velocity > 0.11)) {
+      requestAnimatedClose();
+      return;
+    }
+    // Spring smoothly back to rest position
+    if (sheetRef.current) {
+      sheetRef.current.style.transition = "transform 320ms cubic-bezier(0.32, 0.72, 0, 1)";
+      sheetRef.current.style.transform = "translate3d(0, 0, 0)";
+    }
+    if (backdropRef.current) {
+      backdropRef.current.style.transition = "opacity 240ms cubic-bezier(0.23, 1, 0.32, 1)";
+      backdropRef.current.style.opacity = "1";
+    }
+  }, [requestAnimatedClose]);
 
   const showTransientNotice = useCallback((text: string, tone: "info" | "success" = "info", durationMs = 3800) => {
     setStatusNotice({ text, tone });
@@ -116,6 +291,9 @@ export function ConnectedPlaylistDetailModal({
     return () => {
       if (statusTimerRef.current !== null) {
         window.clearTimeout(statusTimerRef.current);
+      }
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
       }
     };
   }, []);
@@ -255,13 +433,13 @@ export function ConnectedPlaylistDetailModal({
   useEffect(() => {
     if (!playlist) return;
     const unregisterBack = registerBackButtonHandler(() => {
-      onClose();
+      requestAnimatedClose();
       return true;
     });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         e.preventDefault();
-        onClose();
+        requestAnimatedClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -269,7 +447,7 @@ export function ConnectedPlaylistDetailModal({
       unregisterBack();
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose, playlist]);
+  }, [requestAnimatedClose, playlist]);
 
   const contextId = playlist ? `extpl:${playlist.id}` : "";
   const isContextActive = Boolean(
@@ -422,35 +600,46 @@ export function ConnectedPlaylistDetailModal({
 
   const modalNode = (
     <div
+      ref={backdropRef}
       role="dialog"
       aria-modal="true"
       aria-label={playlist.title}
       data-testid="connected-playlist-detail-modal"
+      data-state={isClosing ? "closing" : sheetVisible ? "open" : "opening"}
+      style={{
+        opacity: sheetVisible ? 1 : 0,
+        transition: isClosing
+          ? "opacity 225ms cubic-bezier(0.23, 1, 0.32, 1)"
+          : "opacity 260ms cubic-bezier(0.23, 1, 0.32, 1)",
+      }}
       className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-md p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
-          onClose();
+          requestAnimatedClose();
         }
       }}
     >
       <div
+        ref={sheetRef}
         onClick={(e) => e.stopPropagation()}
-        className="sf-sheet-up sm:sf-modal-pop relative w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1]"
+        style={{
+          transition: isClosing
+            ? undefined
+            : "transform 340ms cubic-bezier(0.32, 0.72, 0, 1), opacity 260ms cubic-bezier(0.23, 1, 0.32, 1)",
+        }}
+        className={`relative w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] will-change-transform ${
+          sheetVisible
+            ? "translate-y-0 sm:scale-100 opacity-100"
+            : "translate-y-full sm:translate-y-3 sm:scale-[0.96] opacity-95 sm:opacity-0"
+        }`}
       >
-        {/* Top Hero Banner with Blurred Artwork Backdrop + Scrim */}
+        {/* Top Hero Banner with Blurred Artwork Backdrop + Scrim + 1:1 Pointer Drag */}
         <div
-          onTouchStart={(e) => {
-            sheetSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
-          }}
-          onTouchEnd={(e) => {
-            const startY = sheetSwipeStartYRef.current;
-            sheetSwipeStartYRef.current = null;
-            const endY = e.changedTouches[0]?.clientY ?? null;
-            if (startY !== null && endY !== null && endY - startY > 64) {
-              onClose();
-            }
-          }}
-          className="relative overflow-hidden shrink-0 px-4 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]"
+          onPointerDown={handleSheetPointerDown}
+          onPointerMove={handleSheetPointerMove}
+          onPointerUp={handleSheetPointerEnd}
+          onPointerCancel={handleSheetPointerEnd}
+          className="relative overflow-hidden shrink-0 px-4 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08] touch-pan-x select-none"
         >
           {playlist.coverUrl && (
             <>
@@ -471,7 +660,10 @@ export function ConnectedPlaylistDetailModal({
           )}
 
           {/* Drag indicator on mobile */}
-          <div className="relative z-10 w-10 h-1 rounded-full bg-black/20 dark:bg-white/25 mx-auto mb-3 sm:hidden" />
+          <div
+            data-testid="connected-playlist-drag-handle"
+            className="relative z-10 w-10 h-1 rounded-full bg-black/22 dark:bg-white/28 mx-auto mb-3 sm:hidden cursor-grab active:cursor-grabbing touch-none"
+          />
 
           <div className="relative z-10 flex items-start gap-3.5 sm:gap-4">
             <div className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl overflow-hidden shadow-lg ring-1 ring-black/10 dark:ring-white/15 shrink-0 bg-black/10 dark:bg-white/10">
@@ -506,9 +698,9 @@ export function ConnectedPlaylistDetailModal({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestAnimatedClose}
               aria-label={t("close")}
-              className="sf-press h-10 w-10 min-h-[44px] min-w-[44px] shrink-0 rounded-full inline-flex items-center justify-center bg-black/[0.06] hover:bg-black/[0.1] dark:bg-white/[0.1] dark:hover:bg-white/[0.16] text-[var(--sf-text)] cursor-pointer"
+              className="sf-press h-10 w-10 min-h-[44px] min-w-[44px] shrink-0 rounded-full inline-flex items-center justify-center bg-black/[0.06] hover:bg-black/[0.1] dark:bg-white/[0.1] dark:hover:bg-white/[0.16] text-[var(--sf-text)] cursor-pointer transition-[transform,background-color] duration-150 active:scale-[0.95]"
             >
               <XIcon size={18} weight="bold" aria-hidden="true" />
             </button>
@@ -637,7 +829,7 @@ export function ConnectedPlaylistDetailModal({
         </div>
 
         {/* Tracklist Content Layer (Clean Standard Rows — zero glass-on-glass) */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-3 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1rem))] space-y-1">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 pt-3 pb-[max(2.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.75rem))] space-y-1">
           {loading && tracks.length === 0 ? (
             <div className="space-y-2 py-2" aria-busy="true">
               {[0, 1, 2, 3, 4].map((row) => (

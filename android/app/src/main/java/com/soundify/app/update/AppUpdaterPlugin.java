@@ -99,6 +99,30 @@ public class AppUpdaterPlugin extends Plugin {
         return base;
     }
 
+    private static final long STALE_APK_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
+
+    @Override
+    public void load() {
+        super.load();
+        executor.execute(() -> {
+            if (downloadActive.get()) return;
+            try {
+                File dir = new File(getContext().getCacheDir(), "apk_updates");
+                File[] files = dir.listFiles();
+                if (files == null || files.length == 0) return;
+                long now = System.currentTimeMillis();
+                for (File f : files) {
+                    if (f != null && f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                        if ((now - f.lastModified()) > STALE_APK_MAX_AGE_MS) {
+                            //noinspection ResultOfMethodCallIgnored
+                            f.delete();
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
     private File getUpdatesCacheDir() {
         File dir = new File(getContext().getCacheDir(), "apk_updates");
         if (!dir.exists()) {

@@ -28,6 +28,7 @@ import {
   LiquidGlassTransportButton,
 } from "./LiquidGlassGlyphs";
 import { pullLift } from "./motion";
+import { captureMiniPlayerCoverOrigin } from "./playerTransitionOrigin";
 
 function MiniPlayerLyricOrArtist({ fallback }: { fallback: string }) {
   const { lyrics, isCrossfading } = usePlayer();
@@ -196,6 +197,7 @@ export function LiquidGlassMiniPlayer() {
   const [prevTapCount, setPrevTapCount] = useState(0);
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
   const prevTrackIdRef = useRef<string | null>(null);
+  const mobileCoverRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number; axis: "x" | "y" | null } | null>(null);
 
   useEffect(() => {
@@ -253,71 +255,69 @@ export function LiquidGlassMiniPlayer() {
     [dir, next, prev],
   );
 
-  const dockTouchHandlers = useMemo(
-    () => ({
-      onTouchStart: (e: React.TouchEvent) => {
-        if (e.touches.length !== 1) return;
-        const target = e.target as HTMLElement | null;
-        if (target?.closest('[role="slider"], input, select, textarea, [data-prevent-swipe]')) return;
-        setDockPressed(!target?.closest("button"));
-        touchStartRef.current = {
-          x: e.touches[0].clientX,
-          y: e.touches[0].clientY,
-          time: Date.now(),
-          axis: null,
-        };
-        horizontalHandlers.onTouchStart(e);
-      },
-      onTouchMove: (e: React.TouchEvent) => {
-        const start = touchStartRef.current;
-        if (!start || e.touches.length !== 1) return;
-        const dx = e.touches[0].clientX - start.x;
-        const dy = e.touches[0].clientY - start.y;
-        if (!start.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
-          start.axis = Math.abs(dy) > Math.abs(dx) * 1.1 && dy < 0 ? "y" : "x";
-        }
-        if (start.axis === "y") {
-          setSwipingDock(true);
-          setIsSwipingDock(true);
-          setDockPressed(false);
-          const upPull = Math.min(0, dy);
-          setDockTranslateY(-pullLift(-upPull));
-          setDockTranslateX(0);
-          return;
-        }
-        horizontalHandlers.onTouchMove(e);
-      },
-      onTouchEnd: (e: React.TouchEvent) => {
+  const dockTouchHandlers = {
+    onTouchStart: (e: React.TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="slider"], input, select, textarea, [data-prevent-swipe]')) return;
+      setDockPressed(!target?.closest("button"));
+      touchStartRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        time: Date.now(),
+        axis: null,
+      };
+      horizontalHandlers.onTouchStart(e);
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      const start = touchStartRef.current;
+      if (!start || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - start.x;
+      const dy = e.touches[0].clientY - start.y;
+      if (!start.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+        start.axis = Math.abs(dy) > Math.abs(dx) * 1.1 && dy < 0 ? "y" : "x";
+      }
+      if (start.axis === "y") {
+        setSwipingDock(true);
+        setIsSwipingDock(true);
         setDockPressed(false);
-        const start = touchStartRef.current;
-        touchStartRef.current = null;
-        if (start?.axis === "y") {
-          const endY = e.changedTouches[0]?.clientY ?? start.y;
-          const dy = endY - start.y;
-          const dt = Math.max(1, Date.now() - start.time);
-          const upVelocity = (-dy) / dt;
-          setIsSwipingDock(false);
-          setDockTranslateY(0);
-          window.setTimeout(() => setSwipingDock(false), 120);
-          if (dy < -24 || (dy < -12 && upVelocity > 0.25)) {
-            void triggerHapticFeedback("selection");
-            setExpanded(true);
-          }
-          return;
-        }
-        horizontalHandlers.onTouchEnd(e);
-      },
-      onTouchCancel: () => {
-        touchStartRef.current = null;
-        setDockPressed(false);
-        setIsSwipingDock(false);
+        const upPull = Math.min(0, dy);
+        setDockTranslateY(-pullLift(-upPull));
         setDockTranslateX(0);
+        return;
+      }
+      horizontalHandlers.onTouchMove(e);
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      setDockPressed(false);
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (start?.axis === "y") {
+        const endY = e.changedTouches[0]?.clientY ?? start.y;
+        const dy = endY - start.y;
+        const dt = Math.max(1, Date.now() - start.time);
+        const upVelocity = (-dy) / dt;
+        setIsSwipingDock(false);
         setDockTranslateY(0);
-        setSwipingDock(false);
-      },
-    }),
-    [horizontalHandlers, setExpanded],
-  );
+        window.setTimeout(() => setSwipingDock(false), 120);
+        if (dy < -24 || (dy < -12 && upVelocity > 0.25)) {
+          void triggerHapticFeedback("selection");
+          captureMiniPlayerCoverOrigin(mobileCoverRef.current, currentTrack?.coverUrl, 10);
+          setExpanded(true);
+        }
+        return;
+      }
+      horizontalHandlers.onTouchEnd(e);
+    },
+    onTouchCancel: () => {
+      touchStartRef.current = null;
+      setDockPressed(false);
+      setIsSwipingDock(false);
+      setDockTranslateX(0);
+      setDockTranslateY(0);
+      setSwipingDock(false);
+    },
+  };
 
   if (!currentTrack) return null;
 
@@ -397,6 +397,7 @@ export function LiquidGlassMiniPlayer() {
             type="button"
             onClick={() => {
               void triggerHapticFeedback("selection");
+              captureMiniPlayerCoverOrigin(mobileCoverRef.current, currentTrack.coverUrl, 10);
               setExpanded(true);
             }}
             aria-label={`${t("expandPlayer")}: ${title}`}
@@ -406,7 +407,11 @@ export function LiquidGlassMiniPlayer() {
               key={currentTrack.id}
               className={`${trackAnimDir === "prev" ? "sf-lg-track-prev" : "sf-lg-track-next"} flex items-center gap-2.5 min-w-0 flex-1`}
             >
-              <div className="relative h-10 w-10 rounded-[8px] overflow-hidden shadow-md ring-1 ring-black/10 dark:ring-white/15 shrink-0">
+              <div
+                ref={mobileCoverRef}
+                data-mini-player-cover="true"
+                className="relative h-10 w-10 rounded-[8px] overflow-hidden shadow-md ring-1 ring-black/10 dark:ring-white/15 shrink-0"
+              >
                 <div
                   key={currentTrack.id}
                   className={`h-full w-full ${isCrossfading && crossfadeFromTrack ? "sf-automix-artwork-in" : ""}`}

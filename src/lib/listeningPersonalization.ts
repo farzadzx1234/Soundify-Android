@@ -1,4 +1,9 @@
-import { clusterTracksByArtist, extractTrueArtist } from "./artistResolver";
+import {
+  clusterTracksByArtist,
+  extractTrueArtist,
+  inferArtistStyleFamily,
+  type ArtistStyleFamily,
+} from "./artistResolver";
 import type { Track } from "./types";
 
 const LISTENING_PROFILE_KEY = "soundify_listening_profile_v1";
@@ -753,5 +758,213 @@ export function getReplaySummary(
 export function openReplayModal(): void {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(REPLAY_OPEN_EVENT));
+}
+
+// ==================== Taste-Weighted Home Personalization ====================
+
+export interface UserTasteProfile {
+  artistScores: Record<string, number>;
+  styleScores: Record<string, number>;
+  moodScores: Record<string, number>;
+  topStyle: ArtistStyleFamily | null;
+  topArtists: Array<{ key: string; displayName: string; score: number }>;
+  playedTrackIds: Set<string>;
+  totalListens: number;
+}
+
+const STYLE_LABELS_MAP: Record<Exclude<ArtistStyleFamily, "unknown">, { en: string; fa: string; query: string }> = {
+  "persian-rap": { en: "Persian Rap", fa: "رپ فارسی", query: "رپ فارسی جدید" },
+  "persian-pop": { en: "Persian Pop", fa: "پاپ فارسی", query: "آهنگ پاپ فارسی جدید" },
+  "persian-traditional": { en: "Persian Traditional", fa: "موسیقی سنتی", query: "آهنگ سنتی ایرانی" },
+  hiphop: { en: "Hip-Hop & Rap", fa: "هیپ‌هاپ و رپ", query: "new hip hop rap hits" },
+  pop: { en: "Pop Hits", fa: "پاپ محبوب", query: "new pop hits" },
+  rock: { en: "Rock & Alternative", fa: "راک و آلترناتیو", query: "best rock alternative songs" },
+  electronic: { en: "Electronic", fa: "الکترونیک", query: "electronic house hits" },
+  rnb: { en: "R&B & Soul", fa: "آر اند بی", query: "rnb soul hits" },
+  acoustic: { en: "Acoustic & Chill", fa: "آکوستیک", query: "acoustic chill songs" },
+  classical: { en: "Classical", fa: "کلاسیک", query: "classical instrumental music" },
+  "turkish-pop": { en: "Turkish Pop", fa: "پاپ ترکی", query: "türkçe pop yeni" },
+};
+
+export function getStyleLabel(
+  style: ArtistStyleFamily | null | undefined,
+  lang: "fa" | "en",
+): string {
+  if (!style || style === "unknown") return lang === "fa" ? "پیشنهاد ویژه شما" : "Picked For You";
+  return lang === "fa" ? STYLE_LABELS_MAP[style].fa : STYLE_LABELS_MAP[style].en;
+}
+
+export function getStyleDiscoveryQuery(style: ArtistStyleFamily | null | undefined, topArtistName?: string): string {
+  if (topArtistName && topArtistName.trim().length >= 2) {
+    return `${topArtistName.trim()} similar artists mix`;
+  }
+  if (style && style !== "unknown") {
+    return STYLE_LABELS_MAP[style].query;
+  }
+  return "popular music hits";
+}
+
+export function classifyTasteStyleFromTrack(track: Partial<Track>): ArtistStyleFamily {
+  const artistFamily = inferArtistStyleFamily(track.artistName || "", track.title);
+  if (artistFamily !== "unknown") return artistFamily;
+
+  const g = (track.genre || "").toLowerCase().trim();
+  const isPersian = /[\u0600-\u06FF]/.test(`${track.title || ""} ${track.titleFa || ""} ${track.artistName || ""} ${track.artistNameFa || ""}`);
+  if (g && g !== "all" && g !== "external" && g !== "other" && g !== "unknown") {
+    if (/persian\s*rap|رپ\s*فارسی/i.test(g)) return "persian-rap";
+    if (/rap|hip[\s/-]?hop|trap|drill|رپ|هیپ/i.test(g)) return isPersian ? "persian-rap" : "hiphop";
+    if (/traditional|sonati|سنتی|اصیل/i.test(g)) return "persian-traditional";
+    if (/classical|کلاسیک/i.test(g)) return isPersian ? "persian-traditional" : "classical";
+    if (/rock|metal|alternative|راک|متال/i.test(g)) return "rock";
+    if (/edm|electronic|house|techno|الکترونیک/i.test(g)) return "electronic";
+    if (/r&b|rnb|soul|jazz|سول|جز/i.test(g)) return "rnb";
+    if (/acoustic|folk|آکوستیک/i.test(g)) return "acoustic";
+    if (/turkish|türkçe|ترکی/i.test(g)) return "turkish-pop";
+    if (/persian\s*pop|پاپ\s*فارسی/i.test(g)) return "persian-pop";
+    if (/pop|dance|پاپ/i.test(g)) return isPersian ? "persian-pop" : "pop";
+  }
+  return "unknown";
+}
+
+/**
+ * Computes a weighted taste profile from both play-count history and Replay listening duration.
+ */
+export function computeUserTasteProfile(
+  profile: ListeningProfile,
+  replayStore?: ReplayLogStore,
+): UserTasteProfile {
+  const artistScores: Record<string, number> = {};
+  const artistDisplay = new Map<string, string>();
+  const styleScores: Record<string, number> = {};
+  const moodScores: Record<string, number> = {};
+  const playedTrackIds = new Set<string>();
+  let totalListens = Math.max(0, profile.totalListens || 0);
+
+  for (const stat of Object.values(profile.tracks || {})) {
+    if (!stat || !stat.trackId) continue;
+    playedTrackIds.add(stat.trackId);
+    const weight = Math.max(1, stat.plays || 1);
+    const aKey = stat.canonicalArtistKey || extractTrueArtist({
+      title: stat.title || "",
+      titleFa: stat.titleFa || stat.title || "",
+      artistName: stat.artistName || "",
+      artistNameFa: stat.artistNameFa || stat.artistName || "",
+    }).canonicalKey;
+    if (aKey && aKey !== "unknown") {
+      artistScores[aKey] = (artistScores[aKey] || 0) + weight * 3;
+      if (!artistDisplay.has(aKey) && stat.artistName) {
+        artistDisplay.set(aKey, stat.artistName);
+      }
+    }
+    const style = classifyTasteStyleFromTrack({
+      title: stat.title,
+      titleFa: stat.titleFa,
+      artistName: stat.artistName,
+      artistNameFa: stat.artistNameFa,
+      genre: stat.genre,
+    });
+    if (style !== "unknown") {
+      styleScores[style] = (styleScores[style] || 0) + weight * 4;
+    }
+    const mKey = (stat.mood || "").trim().toLowerCase();
+    if (mKey && mKey !== "all" && mKey !== "external") {
+      moodScores[mKey] = (moodScores[mKey] || 0) + weight * 2;
+    }
+  }
+
+  // Boost from Replay listening seconds when available (1 play ~ 180s)
+  if (replayStore?.months) {
+    for (const bucket of Object.values(replayStore.months)) {
+      totalListens = Math.max(totalListens, bucket.playsCount || 0);
+      for (const tr of Object.values(bucket.tracks || {})) {
+        if (!tr?.trackId) continue;
+        playedTrackIds.add(tr.trackId);
+        const durationWeight = Math.min(8, Math.max(0.5, (tr.seconds || 0) / 180));
+        if (tr.canonicalArtistKey && tr.canonicalArtistKey !== "unknown") {
+          artistScores[tr.canonicalArtistKey] = (artistScores[tr.canonicalArtistKey] || 0) + durationWeight * 2;
+          if (!artistDisplay.has(tr.canonicalArtistKey) && tr.artistName) {
+            artistDisplay.set(tr.canonicalArtistKey, tr.artistName);
+          }
+        }
+        const style = classifyTasteStyleFromTrack({
+          title: tr.title,
+          titleFa: tr.titleFa,
+          artistName: tr.artistName,
+          artistNameFa: tr.artistNameFa,
+          genre: tr.genre,
+        });
+        if (style !== "unknown") {
+          styleScores[style] = (styleScores[style] || 0) + durationWeight * 3;
+        }
+      }
+    }
+  }
+
+  const topStyleEntry = Object.entries(styleScores).sort((a, b) => b[1] - a[1])[0];
+  const topStyle = topStyleEntry ? (topStyleEntry[0] as ArtistStyleFamily) : null;
+
+  const topArtists = Object.entries(artistScores)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([key, score]) => ({
+      key,
+      displayName: artistDisplay.get(key) || key,
+      score,
+    }));
+
+  return {
+    artistScores,
+    styleScores,
+    moodScores,
+    topStyle,
+    topArtists,
+    playedTrackIds,
+    totalListens,
+  };
+}
+
+/**
+ * Scores a candidate track against the user's weighted listening style, artist affinity, mood, and likes.
+ */
+export function scoreTrackForUserTaste(track: Track, taste: UserTasteProfile): number {
+  let score = 0;
+  const info = extractTrueArtist(track);
+  const style = classifyTasteStyleFromTrack(track);
+  const moodKey = (track.mood || "").trim().toLowerCase();
+
+  if (style !== "unknown" && taste.styleScores[style]) {
+    score += taste.styleScores[style] * 2.5;
+  }
+  if (info.canonicalKey && taste.artistScores[info.canonicalKey]) {
+    score += taste.artistScores[info.canonicalKey] * 2.0;
+  }
+  if (moodKey && taste.moodScores[moodKey]) {
+    score += taste.moodScores[moodKey] * 1.2;
+  }
+  if (track.likedByMe) score += 8;
+  // Subtle novelty boost for fresh unplayed tracks inside the user's favorite style
+  if (style !== "unknown" && style === taste.topStyle && !taste.playedTrackIds.has(track.id)) {
+    score += 10;
+  }
+  score += Math.min(4, Math.log10((track.playsCount || 0) + 1));
+  return score;
+}
+
+/**
+ * Picks the personalized Home Hero spotlight track for logged-in users with listening history.
+ */
+export function pickPersonalizedHeroTrack(
+  catalogTracks: Track[],
+  taste: UserTasteProfile,
+  fallbackTrack: Track | null,
+): Track | null {
+  if (!catalogTracks.length) return fallbackTrack;
+  if (taste.totalListens < 2 || (Object.keys(taste.styleScores).length === 0 && Object.keys(taste.artistScores).length === 0)) {
+    return fallbackTrack;
+  }
+  const scored = catalogTracks
+    .map((tr) => ({ tr, score: scoreTrackForUserTaste(tr, taste) }))
+    .sort((a, b) => b.score - a.score);
+  return scored[0]?.score > 0 ? scored[0].tr : fallbackTrack;
 }
 

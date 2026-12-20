@@ -71,7 +71,8 @@ interface YouTubeDirectNativePlugin {
     title?: string;
     artist?: string;
     durationSec?: number;
-  }) => Promise<{ ok?: boolean; found?: boolean; url?: string; source?: string }>;
+    forceRefresh?: boolean;
+  }) => Promise<{ ok?: boolean; found?: boolean; url?: string; source?: string; transient?: boolean; cached?: boolean }>;
   invalidateStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string; monochromeUrl?: string }) => Promise<{ ok?: boolean }>;
@@ -1208,15 +1209,24 @@ export async function clearYouTubeSignIn(): Promise<boolean> {
 }
 
 const YT_CANVAS_ID_RE =
-  /(?:ext-youtube-|youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|[?&]v=)([a-zA-Z0-9_-]{11})/;
+  /(?:ext-(?:youtube|yt)-|youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|[?&]v=)([a-zA-Z0-9_-]{11})/;
 const YT_CANVAS_EXPLICIT_MV_RE =
   /\b(?:official\s+(?:music\s+)?video|music\s+video|m\/v|mv|clip\s+officiel|video\s+oficial|video\s+ufficiale|resmi\s+klip)\b|موزیک\s*ویدیو|ویدیو\s*رسمی|کلیپ\s*رسمی/i;
 const YT_CANVAS_STATIC_AUDIO_RE =
   /\b(?:official\s+audio|audio\s+only|only\s+audio|lyric(?:s)?\s+video|visualizer|full\s+album|playlist)\b|فقط\s*صوتی|لیریک\s*ویدیو|تکست\s*ویدیو/i;
 
 const ytCanvasCache = new Map<string, { found: boolean; url?: string; cachedAt: number }>();
+const ytCanvasInFlight = new Map<string, Promise<{ found: boolean; url?: string }>>();
 const YT_CANVAS_CACHE_TTL_HIT_MS = 30 * 60 * 1000;
-const YT_CANVAS_CACHE_TTL_MISS_MS = 10 * 60 * 1000;
+const YT_CANVAS_CACHE_TTL_MISS_MS = 5 * 60 * 1000;
+
+export function invalidateYouTubeVideoCanvasCache(videoId?: string): void {
+  if (!videoId) {
+    ytCanvasCache.clear();
+    return;
+  }
+  ytCanvasCache.delete(videoId.trim());
+}
 
 export function extractYouTubeVideoIdForCanvas(track: {
   id?: string;
@@ -1255,47 +1265,72 @@ export async function resolveYouTubeVideoCanvas(options: {
   title?: string;
   artist?: string;
   durationSec?: number;
+  forceRefresh?: boolean;
 }): Promise<{ found: boolean; url?: string }> {
   const cleanId = (options.videoId || "").trim();
   if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) {
     return { found: false };
   }
-  const cached = ytCanvasCache.get(cleanId);
-  if (cached) {
-    const ttl = cached.found ? YT_CANVAS_CACHE_TTL_HIT_MS : YT_CANVAS_CACHE_TTL_MISS_MS;
-    if (Date.now() - cached.cachedAt < ttl) {
-      return { found: cached.found, url: cached.url };
-    }
+  const forceRefresh = Boolean(options.forceRefresh);
+  if (forceRefresh) {
     ytCanvasCache.delete(cleanId);
+  } else {
+    const cached = ytCanvasCache.get(cleanId);
+    if (cached) {
+      const ttl = cached.found ? YT_CANVAS_CACHE_TTL_HIT_MS : YT_CANVAS_CACHE_TTL_MISS_MS;
+      if (Date.now() - cached.cachedAt < ttl) {
+        return { found: cached.found, url: cached.url };
+      }
+      ytCanvasCache.delete(cleanId);
+    }
+    const existing = ytCanvasInFlight.get(cleanId);
+    if (existing) {
+      return existing;
+    }
   }
   const plugin = getYouTubeDirectNativePlugin();
   if (!plugin?.resolveVideoCanvas) {
     return { found: false };
   }
-  try {
-    const res = await Promise.race([
-      plugin.resolveVideoCanvas({
-        videoId: cleanId,
-        title: options.title || "",
-        artist: options.artist || "",
-        durationSec:
-          typeof options.durationSec === "number" && options.durationSec > 0
-            ? Math.round(options.durationSec)
-            : 0,
-      }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 16000)),
-    ]);
-    if (res?.ok && res?.found && res?.url) {
-      if (ytCanvasCache.size >= 32) {
-        const oldest = ytCanvasCache.keys().next().value;
-        if (oldest) ytCanvasCache.delete(oldest);
+  const promise = (async (): Promise<{ found: boolean; url?: string }> => {
+    try {
+      const res = await Promise.race([
+        plugin.resolveVideoCanvas!({
+          videoId: cleanId,
+          title: options.title || "",
+          artist: options.artist || "",
+          durationSec:
+            typeof options.durationSec === "number" && options.durationSec > 0
+              ? Math.round(options.durationSec)
+              : 0,
+          forceRefresh,
+        }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 16000)),
+      ]);
+      if (res?.ok && res?.found && res?.url) {
+        if (ytCanvasCache.size >= 32) {
+          const oldest = ytCanvasCache.keys().next().value;
+          if (oldest) ytCanvasCache.delete(oldest);
+        }
+        ytCanvasCache.set(cleanId, { found: true, url: res.url, cachedAt: Date.now() });
+        return { found: true, url: res.url };
       }
-      ytCanvasCache.set(cleanId, { found: true, url: res.url, cachedAt: Date.now() });
-      return { found: true, url: res.url };
+      // Only cache explicit non-MV misses; never poison timeouts or transient network/bot failures.
+      if (res?.ok && res?.found === false && !res?.transient) {
+        ytCanvasCache.set(cleanId, { found: false, cachedAt: Date.now() });
+      }
+      return { found: false };
+    } catch {
+      return { found: false };
     }
-    ytCanvasCache.set(cleanId, { found: false, cachedAt: Date.now() });
-    return { found: false };
-  } catch {
-    return { found: false };
+  })();
+  if (!forceRefresh) {
+    ytCanvasInFlight.set(cleanId, promise);
+    void promise.finally(() => {
+      if (ytCanvasInFlight.get(cleanId) === promise) {
+        ytCanvasInFlight.delete(cleanId);
+      }
+    });
   }
+  return promise;
 }

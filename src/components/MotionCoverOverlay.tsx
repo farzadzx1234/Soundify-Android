@@ -9,6 +9,7 @@ import {
 } from "@/lib/motionArtwork";
 import {
   extractYouTubeVideoIdForCanvas,
+  invalidateYouTubeVideoCanvasCache,
   isLikelyYouTubeMusicVideo,
   resolveYouTubeVideoCanvas,
 } from "@/lib/youtubeDirect";
@@ -23,6 +24,15 @@ interface MotionCoverOverlayProps {
   playing?: boolean;
   preferPortrait?: boolean;
   className?: string;
+}
+
+function releaseVideoDecoder(el: HTMLVideoElement | null): void {
+  if (!el) return;
+  try {
+    el.pause();
+    el.removeAttribute("src");
+    el.load();
+  } catch {}
 }
 
 function ensureMutedAndPlay(el: HTMLVideoElement | null, shouldPlay: boolean): void {
@@ -80,6 +90,11 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const trackAudioUrl = track?.audioUrl || "";
   const trackSource = track?.source || "";
   const trackDurationSec = track?.durationSec || 0;
+  const trackDurationRef = useRef<number>(trackDurationSec);
+  trackDurationRef.current = trackDurationSec;
+  const activeTrackIdRef = useRef<string>(trackId);
+  activeTrackIdRef.current = trackId;
+  const ytRetriedRef = useRef<Set<string>>(new Set());
 
   // Reset transient error & candidate failover state whenever the active overlay reopens or track changes
   useEffect(() => {
@@ -137,7 +152,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             videoId: ytVideoId,
             title: trackTitle,
             artist: trackArtist,
-            durationSec: trackDurationSec,
+            durationSec: trackDurationRef.current,
           });
           if (!alive) return;
           if (ytCanvas.found && ytCanvas.url) {
@@ -160,7 +175,6 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
     trackPageUrl,
     trackAudioUrl,
     trackSource,
-    trackDurationSec,
     preferPortrait,
   ]);
 
@@ -172,6 +186,14 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   useEffect(() => {
     ensureMutedAndPlay(videoRef.current, Boolean(videoUrl && shouldPlay));
   }, [shouldPlay, videoUrl]);
+
+  // Explicitly tear down the hardware MediaCodec decoder whenever the clip URL changes or unmounts
+  useEffect(() => {
+    const el = videoRef.current;
+    return () => {
+      releaseVideoDecoder(el);
+    };
+  }, [trackId, videoUrl, shouldLoad]);
 
   const markReadyIfRendering = useCallback(
     (el: HTMLVideoElement) => {
@@ -211,6 +233,35 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget)}
       onError={() => {
         setPlayingTrackId("");
+        if (videoUrl.includes("127.0.0.1") && videoUrl.includes("ytcanvas_")) {
+          const ytVideoId = extractYouTubeVideoIdForCanvas({
+            id: trackId,
+            pageUrl: trackPageUrl,
+            audioUrl: trackAudioUrl,
+          });
+          if (ytVideoId) {
+            invalidateYouTubeVideoCanvasCache(ytVideoId);
+            if (!ytRetriedRef.current.has(ytVideoId)) {
+              ytRetriedRef.current.add(ytVideoId);
+              void resolveYouTubeVideoCanvas({
+                videoId: ytVideoId,
+                title: trackTitle,
+                artist: trackArtist,
+                durationSec: trackDurationRef.current,
+                forceRefresh: true,
+              }).then((retryRes) => {
+                if (activeTrackIdRef.current !== trackId) return;
+                if (retryRes.found && retryRes.url) {
+                  setResolved({ trackId, candidates: [retryRes.url] });
+                  setCandidateIdx({ trackId, idx: 0 });
+                } else {
+                  setFailedTrackId(trackId);
+                }
+              });
+              return;
+            }
+          }
+        }
         if (activeIdx + 1 < activeCandidates.length) {
           setCandidateIdx({ trackId, idx: activeIdx + 1 });
         } else {
@@ -290,6 +341,13 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
   useEffect(() => {
     ensureMutedAndPlay(videoRef.current, Boolean(videoUrl && shouldShow));
   }, [shouldShow, videoUrl]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    return () => {
+      releaseVideoDecoder(el);
+    };
+  }, [artistKey, videoUrl, shouldShow]);
 
   const markReadyIfRendering = useCallback(
     (el: HTMLVideoElement) => {

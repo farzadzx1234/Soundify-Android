@@ -173,6 +173,7 @@ const LRU_LIMIT = 64;
 const ARTIST_LRU_LIMIT = 32;
 const TRACK_COVER_LRU_LIMIT = 256;
 const motionLruCache = new Map<string, MotionArtworkResult>();
+const motionInFlight = new Map<string, Promise<MotionArtworkResult>>();
 const artistMotionLruCache = new Map<string, MotionArtworkResult>();
 const artistProfileLruCache = new Map<string, ArtistProfileResult>();
 const trackCoverLruCache = new Map<string, string>();
@@ -257,38 +258,53 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
     return cached;
   }
 
+  const inFlightKey = `${key}|${hasAlbum ? track.album!.trim().toLowerCase() : ""}`;
+  const existing = motionInFlight.get(inFlightKey);
+  if (existing) {
+    return existing;
+  }
+
   const plugin = getMotionArtworkNativePlugin();
   if (!plugin?.lookup) {
     return { found: false };
   }
 
-  try {
-    const res = await plugin.lookup({
-      title: track.title,
-      artist: track.artistName,
-      album: track.album || "",
-      trackId: track.id,
-    });
-    if (!res?.ok) {
+  const req = (async (): Promise<MotionArtworkResult> => {
+    try {
+      const res = await plugin.lookup!({
+        title: track.title,
+        artist: track.artistName,
+        album: track.album || "",
+        trackId: track.id,
+      });
+      if (!res?.ok) {
+        return { found: false };
+      }
+      const normalized: MotionArtworkResult =
+        res.found && res.url
+          ? {
+              found: true,
+              url: res.url,
+              fallbackUrl: res.fallbackUrl || undefined,
+              portraitUrl: res.portraitUrl || undefined,
+              source: res.source === "apple" ? "apple" : res.source === "community" ? "community" : "tidal",
+              isHls: Boolean(res.isHls),
+              withAlbum: hasAlbum,
+            }
+          : { found: false, withAlbum: hasAlbum };
+      setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, normalized);
+      return normalized;
+    } catch {
       return { found: false };
     }
-    const normalized: MotionArtworkResult =
-      res.found && res.url
-        ? {
-            found: true,
-            url: res.url,
-            fallbackUrl: res.fallbackUrl || undefined,
-            portraitUrl: res.portraitUrl || undefined,
-            source: res.source === "apple" ? "apple" : res.source === "community" ? "community" : "tidal",
-            isHls: Boolean(res.isHls),
-            withAlbum: hasAlbum,
-          }
-        : { found: false, withAlbum: hasAlbum };
-    setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, normalized);
-    return normalized;
-  } catch {
-    return { found: false };
-  }
+  })();
+  motionInFlight.set(inFlightKey, req);
+  void req.finally(() => {
+    if (motionInFlight.get(inFlightKey) === req) {
+      motionInFlight.delete(inFlightKey);
+    }
+  });
+  return req;
 }
 
 export async function lookupArtistMotionArtwork(

@@ -5,6 +5,10 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.media.MediaCodec;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -34,22 +38,29 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocketFactory;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -5254,5 +5265,648 @@ public class YouTubeDirectPlugin extends Plugin {
             }
         }
         return true;
+    }
+
+    // -------------------------------------------------------------------------
+    // YouTube Music Video 15-second Animated Canvas (lightweight 240p-480p MP4)
+    // -------------------------------------------------------------------------
+
+    private static final long YT_CANVAS_CLIP_DURATION_US = 15_000_000L;
+    private static final long YT_CANVAS_MAX_OUTPUT_BYTES = 5L * 1024L * 1024L;
+    private static final long YT_CANVAS_MIN_OUTPUT_BYTES = 16L * 1024L;
+    private static final long YT_CANVAS_MAX_WALL_MS = 14_000L;
+    private static final long YT_CANVAS_MISS_TTL_MS = 10L * 60L * 1000L;
+    private static final int YT_CANVAS_MAX_FILES = 18;
+    private static final ExecutorService YT_CANVAS_EXECUTOR = Executors.newFixedThreadPool(2);
+    private static final Map<String, Long> YT_CANVAS_MISS_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Object> INFLIGHT_YT_CANVAS_LOCKS = new ConcurrentHashMap<>();
+
+    private static final Pattern YT_CANVAS_EXPLICIT_MV_PATTERN = Pattern.compile(
+        "\\b(?:official\\s+(?:music\\s+)?video|music\\s+video|m/v|mv|clip\\s+officiel|video\\s+oficial|video\\s+ufficiale|resmi\\s+klip)\\b|موزیک\\s*ویدیو|ویدیو\\s*رسمی|کلیپ\\s*رسمی",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern YT_CANVAS_STATIC_AUDIO_PATTERN = Pattern.compile(
+        "\\b(?:official\\s+audio|audio\\s+only|only\\s+audio|lyric(?:s)?\\s+video|visualizer|full\\s+album|playlist)\\b|فقط\\s*صوتی|لیریک\\s*ویدیو|تکست\\s*ویدیو",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static final class YtCanvasLoopbackServer {
+        private static ServerSocket serverSocket;
+        private static int serverPort = -1;
+        private static File rootDir;
+        private static final ExecutorService CLIENT_EXEC = Executors.newCachedThreadPool();
+
+        static synchronized int ensureStarted(File cacheDir) throws IOException {
+            rootDir = cacheDir;
+            if (serverSocket != null && !serverSocket.isClosed() && serverPort > 0) {
+                return serverPort;
+            }
+            serverSocket = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+            serverPort = serverSocket.getLocalPort();
+            Thread acceptThread = new Thread(() -> {
+                while (serverSocket != null && !serverSocket.isClosed()) {
+                    try {
+                        final Socket client = serverSocket.accept();
+                        CLIENT_EXEC.execute(() -> handleClient(client));
+                    } catch (Throwable ignored) {
+                        if (serverSocket == null || serverSocket.isClosed()) break;
+                    }
+                }
+            }, "SoundifyYtCanvasLoopback");
+            acceptThread.setDaemon(true);
+            acceptThread.start();
+            return serverPort;
+        }
+
+        private static void handleClient(Socket client) {
+            try (Socket s = client) {
+                s.setSoTimeout(8000);
+                InputStream in = s.getInputStream();
+                OutputStream out = new BufferedOutputStream(s.getOutputStream());
+
+                ByteArrayOutputStream reqBuf = new ByteArrayOutputStream();
+                byte[] b = new byte[2048];
+                int total = 0;
+                while (total < 8192) {
+                    int n = in.read(b);
+                    if (n <= 0) break;
+                    reqBuf.write(b, 0, n);
+                    total += n;
+                    String partial = reqBuf.toString(StandardCharsets.ISO_8859_1.name());
+                    if (partial.contains("\r\n\r\n")) break;
+                }
+                String reqStr = reqBuf.toString(StandardCharsets.ISO_8859_1.name());
+                String[] lines = reqStr.split("\r\n");
+                if (lines.length == 0) return;
+
+                String[] reqLine = lines[0].split(" ");
+                if (reqLine.length < 2) return;
+                String method = reqLine[0].toUpperCase(Locale.US);
+                String rawPath = reqLine[1];
+                int qIdx = rawPath.indexOf('?');
+                if (qIdx >= 0) rawPath = rawPath.substring(0, qIdx);
+                if (rawPath.startsWith("/")) rawPath = rawPath.substring(1);
+
+                if (rawPath.isEmpty() || rawPath.contains("..") || rawPath.contains("/") || rawPath.contains("\\") || rootDir == null) {
+                    writeSimpleResponse(out, "404 Not Found", 0);
+                    return;
+                }
+
+                File target = new File(rootDir, rawPath);
+                if (!target.exists() || !target.isFile() || !target.getCanonicalPath().startsWith(rootDir.getCanonicalPath())) {
+                    writeSimpleResponse(out, "404 Not Found", 0);
+                    return;
+                }
+
+                long fileLen = target.length();
+                String rangeHdr = null;
+                for (int i = 1; i < lines.length; i++) {
+                    int colon = lines[i].indexOf(':');
+                    if (colon > 0 && "range".equalsIgnoreCase(lines[i].substring(0, colon).trim())) {
+                        rangeHdr = lines[i].substring(colon + 1).trim();
+                        break;
+                    }
+                }
+
+                long start = 0L;
+                long end = fileLen - 1L;
+                boolean isPartial = false;
+                if (rangeHdr != null && rangeHdr.startsWith("bytes=")) {
+                    String spec = rangeHdr.substring(6).trim();
+                    int comma = spec.indexOf(',');
+                    if (comma > 0) spec = spec.substring(0, comma).trim();
+                    int dash = spec.indexOf('-');
+                    if (dash >= 0) {
+                        String sPart = spec.substring(0, dash).trim();
+                        String ePart = spec.substring(dash + 1).trim();
+                        try {
+                            if (!sPart.isEmpty()) {
+                                start = Math.max(0L, Long.parseLong(sPart));
+                                end = ePart.isEmpty() ? (fileLen - 1L) : Math.min(fileLen - 1L, Long.parseLong(ePart));
+                            } else if (!ePart.isEmpty()) {
+                                long suffix = Long.parseLong(ePart);
+                                start = Math.max(0L, fileLen - suffix);
+                                end = fileLen - 1L;
+                            }
+                            isPartial = start <= end && start < fileLen;
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+
+                if (start >= fileLen || start > end) {
+                    String hdr = "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                        + "Content-Range: bytes */" + fileLen + "\r\n"
+                        + "Connection: close\r\n\r\n";
+                    out.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+                    out.flush();
+                    return;
+                }
+
+                long contentLen = end - start + 1L;
+                StringBuilder hdr = new StringBuilder();
+                hdr.append(isPartial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+                hdr.append("Content-Type: video/mp4\r\n");
+                hdr.append("Accept-Ranges: bytes\r\n");
+                hdr.append("Access-Control-Allow-Origin: *\r\n");
+                hdr.append("Cache-Control: public, max-age=3600\r\n");
+                hdr.append("Content-Length: ").append(contentLen).append("\r\n");
+                if (isPartial) {
+                    hdr.append("Content-Range: bytes ").append(start).append("-").append(end).append("/").append(fileLen).append("\r\n");
+                }
+                hdr.append("Connection: close\r\n\r\n");
+                out.write(hdr.toString().getBytes(StandardCharsets.ISO_8859_1));
+
+                if (!"HEAD".equals(method)) {
+                    try (RandomAccessFile raf = new RandomAccessFile(target, "r")) {
+                        raf.seek(start);
+                        byte[] buf = new byte[32 * 1024];
+                        long rem = contentLen;
+                        while (rem > 0) {
+                            int r = raf.read(buf, 0, (int) Math.min(buf.length, rem));
+                            if (r <= 0) break;
+                            out.write(buf, 0, r);
+                            rem -= r;
+                        }
+                    }
+                }
+                out.flush();
+            } catch (Throwable ignored) {}
+        }
+
+        private static void writeSimpleResponse(OutputStream out, String status, long len) throws IOException {
+            String hdr = "HTTP/1.1 " + status + "\r\nContent-Length: " + len + "\r\nConnection: close\r\n\r\n";
+            out.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+            out.flush();
+        }
+    }
+
+    private static File getYtCanvasCacheDir(Context ctx) {
+        File dir = new File(ctx.getCacheDir(), "yt_canvas");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static void pruneYtCanvasCacheDir(File dir) {
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".mp4"));
+        if (files == null || files.length <= YT_CANVAS_MAX_FILES) return;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+        int toDelete = files.length - YT_CANVAS_MAX_FILES;
+        for (int i = 0; i < toDelete; i++) {
+            //noinspection ResultOfMethodCallIgnored
+            files[i].delete();
+        }
+    }
+
+    private static boolean isEligibleYouTubeMusicVideo(JSONObject videoDetails, String hintTitle, String hintArtist) {
+        String title = videoDetails != null ? videoDetails.optString("title", hintTitle) : hintTitle;
+        String author = videoDetails != null ? videoDetails.optString("author", hintArtist) : hintArtist;
+        String mvType = videoDetails != null ? videoDetails.optString("musicVideoType", "") : "";
+
+        String safeTitle = title != null ? title.trim() : "";
+        String safeAuthor = author != null ? author.trim() : "";
+
+        if ("MUSIC_VIDEO_TYPE_ATV".equalsIgnoreCase(mvType)) {
+            return false;
+        }
+        boolean explicitMv = YT_CANVAS_EXPLICIT_MV_PATTERN.matcher(safeTitle).find();
+        if (!explicitMv && safeAuthor.toLowerCase(Locale.ROOT).endsWith("- topic")) {
+            return false;
+        }
+        if (!explicitMv && YT_CANVAS_STATIC_AUDIO_PATTERN.matcher(safeTitle).find()) {
+            return false;
+        }
+        if ("MUSIC_VIDEO_TYPE_OMV".equalsIgnoreCase(mvType) || explicitMv) {
+            return true;
+        }
+        // Check thumbnail aspect ratio: square 1:1 thumbnails are static album covers, 16:9 are videos
+        if (videoDetails != null) {
+            JSONObject thumbObj = videoDetails.optJSONObject("thumbnail");
+            JSONArray thumbs = thumbObj != null ? thumbObj.optJSONArray("thumbnails") : null;
+            if (thumbs != null && thumbs.length() > 0) {
+                JSONObject last = thumbs.optJSONObject(thumbs.length() - 1);
+                if (last != null) {
+                    int w = last.optInt("width", 0);
+                    int h = last.optInt("height", 0);
+                    if (w > 0 && h > 0) {
+                        double ratio = (double) w / (double) h;
+                        return ratio >= 1.28;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<JSONObject> collectOrderedVideoCanvasCandidates(JSONObject streamingData) {
+        List<JSONObject> candidates = new ArrayList<>();
+        if (streamingData == null) return candidates;
+
+        // 1. Prefer progressive 360p MP4 (itag 18) — universally parseable by MediaExtractor with Range seek
+        JSONArray muxed = streamingData.optJSONArray("formats");
+        if (muxed != null) {
+            for (int i = 0; i < muxed.length(); i++) {
+                JSONObject fmt = muxed.optJSONObject(i);
+                if (fmt == null) continue;
+                if (fmt.optInt("itag", 0) == 18) {
+                    candidates.add(fmt);
+                }
+            }
+        }
+
+        // 2. Fallback to lightweight H.264 (avc1) video-only MP4 formats: 360p (134) -> 240p (133) -> 480p (135) -> 144p (160)
+        // Intentionally excludes 720p/1080p to preserve user bandwidth.
+        int[] preferredAdaptiveItags = new int[] { 134, 133, 135, 160 };
+        JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
+        if (adaptive != null) {
+            for (int wanted : preferredAdaptiveItags) {
+                for (int i = 0; i < adaptive.length(); i++) {
+                    JSONObject fmt = adaptive.optJSONObject(i);
+                    if (fmt == null) continue;
+                    int itag = fmt.optInt("itag", 0);
+                    String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                    if (itag == wanted && mime.startsWith("video/mp4") && mime.contains("avc1")) {
+                        candidates.add(fmt);
+                        break;
+                    }
+                }
+            }
+        }
+        return candidates;
+    }
+
+    private static boolean extractVideoClipToMp4(
+        String streamUrl,
+        String userAgent,
+        int durationSec,
+        File outFile
+    ) {
+        File tmpFile = new File(outFile.getParentFile(), outFile.getName() + ".tmp");
+        if (tmpFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            tmpFile.delete();
+        }
+        MediaExtractor extractor = null;
+        MediaMuxer muxer = null;
+        boolean muxerStarted = false;
+        long startedAtMs = System.currentTimeMillis();
+        try {
+            extractor = new MediaExtractor();
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_IOS_PRODUCER_USER_AGENT);
+            extractor.setDataSource(streamUrl, headers);
+
+            int videoTrackIndex = -1;
+            MediaFormat videoFormat = null;
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat fmt = extractor.getTrackFormat(i);
+                String mime = fmt.getString(MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    videoTrackIndex = i;
+                    videoFormat = fmt;
+                    break;
+                }
+            }
+            if (videoTrackIndex < 0 || videoFormat == null) {
+                return false;
+            }
+
+            long formatDurUs = videoFormat.containsKey(MediaFormat.KEY_DURATION)
+                ? videoFormat.getLong(MediaFormat.KEY_DURATION)
+                : (durationSec > 0 ? durationSec * 1_000_000L : 0L);
+            int effDurSec = durationSec > 0 ? durationSec : (int) (formatDurUs / 1_000_000L);
+
+            // Pick an engaging highlight window (~24% into the video) skipping black intro logos/titles
+            long startSec;
+            if (effDurSec <= 20) {
+                startSec = 0L;
+            } else if (effDurSec <= 45) {
+                startSec = Math.min(6L, effDurSec / 4L);
+            } else {
+                startSec = Math.max(18L, Math.min(55L, Math.round(effDurSec * 0.24)));
+            }
+            long targetStartUs = startSec * 1_000_000L;
+            if (formatDurUs > 0L && targetStartUs + 6_000_000L > formatDurUs) {
+                targetStartUs = Math.max(0L, formatDurUs - YT_CANVAS_CLIP_DURATION_US);
+            }
+
+            extractor.selectTrack(videoTrackIndex);
+            if (targetStartUs > 0L) {
+                extractor.seekTo(targetStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+            }
+
+            muxer = new MediaMuxer(tmpFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION));
+            }
+            int muxTrackIndex = muxer.addTrack(videoFormat);
+            muxer.start();
+            muxerStarted = true;
+
+            int maxInputSize = videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)
+                ? Math.max(256 * 1024, Math.min(2 * 1024 * 1024, videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)))
+                : 512 * 1024;
+            ByteBuffer buffer = ByteBuffer.allocate(maxInputSize);
+            MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+
+            long firstSampleTimeUs = -1L;
+            long lastSampleTimeUs = -1L;
+            long totalBytesWritten = 0L;
+            int sampleCount = 0;
+
+            while (true) {
+                if (System.currentTimeMillis() - startedAtMs > YT_CANVAS_MAX_WALL_MS) {
+                    break;
+                }
+                bufferInfo.offset = 0;
+                bufferInfo.size = extractor.readSampleData(buffer, 0);
+                if (bufferInfo.size < 0) {
+                    break;
+                }
+                long sampleTimeUs = extractor.getSampleTime();
+                if (sampleTimeUs < 0L) {
+                    break;
+                }
+                if (firstSampleTimeUs < 0L) {
+                    firstSampleTimeUs = sampleTimeUs;
+                }
+                long relTimeUs = sampleTimeUs - firstSampleTimeUs;
+                if (relTimeUs < 0L) {
+                    relTimeUs = 0L;
+                }
+                if (relTimeUs > YT_CANVAS_CLIP_DURATION_US) {
+                    break;
+                }
+                if (lastSampleTimeUs >= 0L && relTimeUs < lastSampleTimeUs) {
+                    if (!extractor.advance()) break;
+                    continue;
+                }
+                bufferInfo.presentationTimeUs = relTimeUs;
+                int sampleFlags = extractor.getSampleFlags();
+                int codecFlags = 0;
+                if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                    codecFlags |= MediaCodec.BUFFER_FLAG_KEY_FRAME;
+                }
+                bufferInfo.flags = codecFlags;
+                muxer.writeSampleData(muxTrackIndex, buffer, bufferInfo);
+                lastSampleTimeUs = relTimeUs;
+                totalBytesWritten += bufferInfo.size;
+                sampleCount++;
+                if (totalBytesWritten >= YT_CANVAS_MAX_OUTPUT_BYTES) {
+                    break;
+                }
+                if (!extractor.advance()) {
+                    break;
+                }
+            }
+
+            if (muxerStarted) {
+                try {
+                    muxer.stop();
+                } catch (Throwable ignored) {
+                    muxerStarted = false;
+                }
+            }
+            muxer.release();
+            muxer = null;
+            extractor.release();
+            extractor = null;
+
+            if (sampleCount >= 24 && tmpFile.exists() && tmpFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
+                if (outFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    outFile.delete();
+                }
+                if (tmpFile.renameTo(outFile)) {
+                    Log.i("SoundifyYTCanvas", "cut ok samples=" + sampleCount + " bytes=" + outFile.length() + " startSec=" + startSec);
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable ex) {
+            Log.w("SoundifyYTCanvas", "cut failed: " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+            return false;
+        } finally {
+            if (muxer != null) {
+                try {
+                    if (muxerStarted) muxer.stop();
+                } catch (Throwable ignored) {}
+                try {
+                    muxer.release();
+                } catch (Throwable ignored) {}
+            }
+            if (extractor != null) {
+                try {
+                    extractor.release();
+                } catch (Throwable ignored) {}
+            }
+            if (tmpFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpFile.delete();
+            }
+        }
+    }
+
+    private static String fetchAndCutYouTubeVideoCanvas(
+        Context ctx,
+        String videoId,
+        String hintTitle,
+        String hintArtist,
+        int hintDurationSec
+    ) {
+        if (videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) return null;
+        File cacheDir = getYtCanvasCacheDir(ctx);
+        String fileName = "ytcanvas_" + videoId + ".mp4";
+        File outFile = new File(cacheDir, fileName);
+        if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.setLastModified(System.currentTimeMillis());
+            try {
+                int port = YtCanvasLoopbackServer.ensureStarted(cacheDir);
+                return "http://127.0.0.1:" + port + "/" + fileName;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+
+        Long missAt = YT_CANVAS_MISS_CACHE.get(videoId);
+        if (missAt != null && System.currentTimeMillis() - missAt < YT_CANVAS_MISS_TTL_MS) {
+            return null;
+        }
+
+        Object lock = INFLIGHT_YT_CANVAS_LOCKS.computeIfAbsent(videoId, k -> new Object());
+        synchronized (lock) {
+            try {
+                if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
+                    try {
+                        int port = YtCanvasLoopbackServer.ensureStarted(cacheDir);
+                        return "http://127.0.0.1:" + port + "/" + fileName;
+                    } catch (Throwable ignored) {
+                        return null;
+                    }
+                }
+
+                String visitorData = getYouTubeVisitorData(ctx, false);
+                if (visitorData == null) visitorData = "";
+
+                for (InnerTubeClientProfile profile : PLAYER_PROFILES) {
+                    if (!"IOS_PRODUCER".equals(profile.clientName)
+                        && !"VISIONOS".equals(profile.clientName)
+                        && !"ANDROID_VR".equals(profile.clientName)
+                        && !"ANDROID".equals(profile.clientName)
+                        && !"WEB_REMIX".equals(profile.clientName)
+                        && !"MWEB".equals(profile.clientName)) {
+                        continue;
+                    }
+                    try {
+                        String effectiveUa = isWebClientProfile(profile.clientName)
+                            ? YouTubeBotGuardEngine.getWebViewUserAgent()
+                            : profile.userAgent;
+                        JSONObject client = new JSONObject();
+                        client.put("clientName", profile.clientName);
+                        client.put("clientVersion", profile.clientVersion);
+                        client.put("userAgent", effectiveUa);
+                        client.put("hl", "en");
+                        client.put("gl", "US");
+                        if (!visitorData.isEmpty()) client.put("visitorData", visitorData);
+                        if (profile.deviceMake != null) client.put("deviceMake", profile.deviceMake);
+                        if (profile.deviceModel != null) client.put("deviceModel", profile.deviceModel);
+                        if (profile.osName != null) client.put("osName", profile.osName);
+                        if (profile.osVersion != null) client.put("osVersion", profile.osVersion);
+                        if (profile.androidSdkVersion != null && !profile.androidSdkVersion.isEmpty()) {
+                            client.put("androidSdkVersion", Integer.parseInt(profile.androidSdkVersion));
+                        }
+
+                        JSONObject context = new JSONObject();
+                        context.put("client", client);
+                        JSONObject body = new JSONObject();
+                        body.put("context", context);
+                        body.put("videoId", videoId);
+                        body.put("cpn", generateRandomAlphaNum(16));
+                        body.put("contentCheckOk", true);
+                        body.put("racyCheckOk", true);
+
+                        if (profile.useSts) {
+                            JSONObject cpc = new JSONObject();
+                            cpc.put("signatureTimestamp", YouTubeBotGuardEngine.getCachedSts());
+                            cpc.put("html5Preference", "HTML5_PREF_WANTS");
+                            JSONObject pc = new JSONObject();
+                            pc.put("contentPlaybackContext", cpc);
+                            body.put("playbackContext", pc);
+                        }
+                        if (profile.usePoToken) {
+                            String contentPot = YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, videoId);
+                            String sessionPot = (contentPot != null && !contentPot.isEmpty())
+                                ? contentPot
+                                : YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData);
+                            if (sessionPot != null && !sessionPot.isEmpty()) {
+                                JSONObject sid = new JSONObject();
+                                sid.put("poToken", sessionPot);
+                                body.put("serviceIntegrityDimensions", sid);
+                            }
+                        }
+
+                        Map<String, String> headers = new HashMap<>();
+                        headers.put("X-YouTube-Client-Name", profile.clientNameId);
+                        headers.put("X-YouTube-Client-Version", profile.clientVersion);
+                        if (!profile.useNativeCleanHeaders) {
+                            headers.put("Origin", profile.apiHost);
+                            headers.put("Referer", profile.apiHost + "/watch?v=" + videoId);
+                            headers.put("Cookie", YouTubeBotGuardEngine.getCookieForUrl(profile.apiHost + "/"));
+                            attachYouTubeCookieAuth(headers, profile.apiHost);
+                        }
+                        if (!visitorData.isEmpty()) headers.put("X-Goog-Visitor-Id", visitorData);
+
+                        String reqUrl = profile.apiHost
+                            + "/youtubei/v1/player?prettyPrint=false&t="
+                            + generateRandomAlphaNum(12)
+                            + "&id=" + URLEncoder.encode(videoId, "UTF-8");
+                        String raw = postJson(reqUrl, body, effectiveUa, headers, 3800, 4800);
+                        JSONObject json = new JSONObject(raw);
+                        JSONObject playability = json.optJSONObject("playabilityStatus");
+                        String status = playability != null ? playability.optString("status", "") : "";
+                        String reason = playability != null ? playability.optString("reason", "") : "";
+                        if (!status.isEmpty() && !"OK".equalsIgnoreCase(status)) {
+                            Log.w("SoundifyYTCanvas", "profile=" + profile.clientName + " status=" + status + " reason=" + reason);
+                            continue;
+                        }
+
+                        JSONObject videoDetails = json.optJSONObject("videoDetails");
+                        if (!isEligibleYouTubeMusicVideo(videoDetails, hintTitle, hintArtist)) {
+                            Log.i("SoundifyYTCanvas", "skip non-MV videoId=" + videoId + " profile=" + profile.clientName);
+                            YT_CANVAS_MISS_CACHE.put(videoId, System.currentTimeMillis());
+                            return null;
+                        }
+                        int durSec = videoDetails != null ? videoDetails.optInt("lengthSeconds", hintDurationSec) : hintDurationSec;
+
+                        JSONObject streamingData = json.optJSONObject("streamingData");
+                        List<JSONObject> videoCands = collectOrderedVideoCanvasCandidates(streamingData);
+                        Log.i("SoundifyYTCanvas", "profile=" + profile.clientName + " ok cands=" + videoCands.size() + " dur=" + durSec);
+                        for (JSONObject fmt : videoCands) {
+                            String rawUrl = fmt.optString("url", "").trim();
+                            String sigCipher = fmt.optString("signatureCipher", fmt.optString("cipher", "")).trim();
+                            String videoUrl = (!sigCipher.isEmpty() || rawUrl.contains("n="))
+                                ? YouTubeBotGuardEngine.solveStreamUrl(ctx, rawUrl, sigCipher)
+                                : rawUrl;
+                            if (videoUrl == null || !videoUrl.startsWith("http")) continue;
+                            int itag = fmt.optInt("itag", 0);
+                            if (profile.usePoToken && itag != 18 && videoUrl.contains("googlevideo.com") && !videoUrl.contains("pot=")) {
+                                String pot = !visitorData.isEmpty() ? YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData) : "";
+                                if (pot == null || pot.isEmpty()) pot = YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, videoId);
+                                if (pot != null && !pot.isEmpty()) {
+                                    videoUrl += (videoUrl.contains("?") ? "&" : "?") + "pot=" + URLEncoder.encode(pot, "UTF-8");
+                                }
+                            }
+                            Log.i("SoundifyYTCanvas", "trying cut profile=" + profile.clientName + " itag=" + itag);
+                            if (extractVideoClipToMp4(videoUrl, effectiveUa, durSec, outFile)) {
+                                pruneYtCanvasCacheDir(cacheDir);
+                                int port = YtCanvasLoopbackServer.ensureStarted(cacheDir);
+                                YT_CANVAS_MISS_CACHE.remove(videoId);
+                                return "http://127.0.0.1:" + port + "/" + fileName;
+                            }
+                        }
+                    } catch (Throwable ex) {
+                        Log.w("SoundifyYTCanvas", "profile=" + profile.clientName + " err=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                    }
+                }
+                YT_CANVAS_MISS_CACHE.put(videoId, System.currentTimeMillis());
+                return null;
+            } finally {
+                INFLIGHT_YT_CANVAS_LOCKS.remove(videoId);
+            }
+        }
+    }
+
+    @PluginMethod
+    public void resolveVideoCanvas(PluginCall call) {
+        final String videoId = call.getString("videoId", "").trim();
+        final String title = call.getString("title", "").trim();
+        final String artist = call.getString("artist", "").trim();
+        final int durationSec = call.getInt("durationSec", 0);
+
+        if (!videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("found", false);
+            call.resolve(ret);
+            return;
+        }
+
+        final Context appCtx = getContext().getApplicationContext();
+        YT_CANVAS_EXECUTOR.execute(() -> {
+            String localUrl = fetchAndCutYouTubeVideoCanvas(appCtx, videoId, title, artist, durationSec);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            if (localUrl != null && !localUrl.isEmpty()) {
+                ret.put("found", true);
+                ret.put("url", localUrl);
+                ret.put("source", "youtube-mv");
+            } else {
+                ret.put("found", false);
+            }
+            call.resolve(ret);
+        });
     }
 }

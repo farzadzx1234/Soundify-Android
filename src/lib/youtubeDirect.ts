@@ -66,6 +66,12 @@ interface YouTubeDirectNativePlugin {
     forceRefresh?: boolean;
     preferProgressive?: boolean;
   }) => Promise<YouTubeDirectStreamResult>;
+  resolveVideoCanvas?: (options: {
+    videoId: string;
+    title?: string;
+    artist?: string;
+    durationSec?: number;
+  }) => Promise<{ ok?: boolean; found?: boolean; url?: string; source?: string }>;
   invalidateStream?: (options: { videoId?: string; soundcloudUrl?: string }) => Promise<{ ok?: boolean }>;
   resolveSoundCloudStream?: (options: { url: string; forceRefresh?: boolean }) => Promise<SoundCloudDirectStreamResult>;
   prefetchStream?: (options: { videoId?: string; soundcloudUrl?: string; monochromeUrl?: string }) => Promise<{ ok?: boolean }>;
@@ -1198,5 +1204,98 @@ export async function clearYouTubeSignIn(): Promise<boolean> {
     return Boolean(res?.ok);
   } catch {
     return false;
+  }
+}
+
+const YT_CANVAS_ID_RE =
+  /(?:ext-youtube-|youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|[?&]v=)([a-zA-Z0-9_-]{11})/;
+const YT_CANVAS_EXPLICIT_MV_RE =
+  /\b(?:official\s+(?:music\s+)?video|music\s+video|m\/v|mv|clip\s+officiel|video\s+oficial|video\s+ufficiale|resmi\s+klip)\b|موزیک\s*ویدیو|ویدیو\s*رسمی|کلیپ\s*رسمی/i;
+const YT_CANVAS_STATIC_AUDIO_RE =
+  /\b(?:official\s+audio|audio\s+only|only\s+audio|lyric(?:s)?\s+video|visualizer|full\s+album|playlist)\b|فقط\s*صوتی|لیریک\s*ویدیو|تکست\s*ویدیو/i;
+
+const ytCanvasCache = new Map<string, { found: boolean; url?: string; cachedAt: number }>();
+const YT_CANVAS_CACHE_TTL_HIT_MS = 30 * 60 * 1000;
+const YT_CANVAS_CACHE_TTL_MISS_MS = 10 * 60 * 1000;
+
+export function extractYouTubeVideoIdForCanvas(track: {
+  id?: string;
+  pageUrl?: string;
+  audioUrl?: string;
+} | null | undefined): string | null {
+  if (!track) return null;
+  for (const raw of [track.id, track.pageUrl, track.audioUrl]) {
+    if (!raw) continue;
+    const m = YT_CANVAS_ID_RE.exec(raw);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+export function isLikelyYouTubeMusicVideo(track: {
+  title?: string;
+  artistName?: string;
+  source?: string;
+  id?: string;
+  pageUrl?: string;
+  audioUrl?: string;
+} | null | undefined): boolean {
+  if (!track) return false;
+  if (!extractYouTubeVideoIdForCanvas(track)) return false;
+  const title = (track.title || "").trim();
+  const artist = (track.artistName || "").trim();
+  const explicitMv = YT_CANVAS_EXPLICIT_MV_RE.test(title);
+  if (!explicitMv && /-\s*topic$/i.test(artist)) return false;
+  if (!explicitMv && YT_CANVAS_STATIC_AUDIO_RE.test(title)) return false;
+  return true;
+}
+
+export async function resolveYouTubeVideoCanvas(options: {
+  videoId: string;
+  title?: string;
+  artist?: string;
+  durationSec?: number;
+}): Promise<{ found: boolean; url?: string }> {
+  const cleanId = (options.videoId || "").trim();
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) {
+    return { found: false };
+  }
+  const cached = ytCanvasCache.get(cleanId);
+  if (cached) {
+    const ttl = cached.found ? YT_CANVAS_CACHE_TTL_HIT_MS : YT_CANVAS_CACHE_TTL_MISS_MS;
+    if (Date.now() - cached.cachedAt < ttl) {
+      return { found: cached.found, url: cached.url };
+    }
+    ytCanvasCache.delete(cleanId);
+  }
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.resolveVideoCanvas) {
+    return { found: false };
+  }
+  try {
+    const res = await Promise.race([
+      plugin.resolveVideoCanvas({
+        videoId: cleanId,
+        title: options.title || "",
+        artist: options.artist || "",
+        durationSec:
+          typeof options.durationSec === "number" && options.durationSec > 0
+            ? Math.round(options.durationSec)
+            : 0,
+      }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 16000)),
+    ]);
+    if (res?.ok && res?.found && res?.url) {
+      if (ytCanvasCache.size >= 32) {
+        const oldest = ytCanvasCache.keys().next().value;
+        if (oldest) ytCanvasCache.delete(oldest);
+      }
+      ytCanvasCache.set(cleanId, { found: true, url: res.url, cachedAt: Date.now() });
+      return { found: true, url: res.url };
+    }
+    ytCanvasCache.set(cleanId, { found: false, cachedAt: Date.now() });
+    return { found: false };
+  } catch {
+    return { found: false };
   }
 }

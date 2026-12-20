@@ -7,6 +7,11 @@ import {
   lookupMotionArtwork,
   useMotionArtworkEnabled,
 } from "@/lib/motionArtwork";
+import {
+  extractYouTubeVideoIdForCanvas,
+  isLikelyYouTubeMusicVideo,
+  resolveYouTubeVideoCanvas,
+} from "@/lib/youtubeDirect";
 import type { Track } from "@/lib/types";
 
 const TRANSPARENT_VIDEO_POSTER =
@@ -71,6 +76,10 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const trackTitle = track?.title || "";
   const trackArtist = track?.artistName || "";
   const trackAlbum = track?.album || "";
+  const trackPageUrl = track?.pageUrl || "";
+  const trackAudioUrl = track?.audioUrl || "";
+  const trackSource = track?.source || "";
+  const trackDurationSec = track?.durationSec || 0;
 
   // Reset transient error & candidate failover state whenever the active overlay reopens or track changes
   useEffect(() => {
@@ -97,7 +106,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         title: trackTitle,
         artistName: trackArtist,
         album: trackAlbum,
-      } as Track).then((res) => {
+      } as Track).then(async (res) => {
         if (!alive) return;
         if (res.found && res.url) {
           const ordered = preferPortrait
@@ -109,6 +118,31 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
           if (candidates.length > 0) {
             setResolved({ trackId, candidates });
             setCandidateIdx({ trackId, idx: 0 });
+            return;
+          }
+        }
+        // Fallback: for YouTube Music Videos without Apple/Tidal official motion canvas,
+        // cut & loop a lightweight 15-second clip from the music video itself.
+        const ytCandidate = {
+          id: trackId,
+          title: trackTitle,
+          artistName: trackArtist,
+          source: trackSource,
+          pageUrl: trackPageUrl,
+          audioUrl: trackAudioUrl,
+        };
+        const ytVideoId = extractYouTubeVideoIdForCanvas(ytCandidate);
+        if (ytVideoId && isLikelyYouTubeMusicVideo(ytCandidate)) {
+          const ytCanvas = await resolveYouTubeVideoCanvas({
+            videoId: ytVideoId,
+            title: trackTitle,
+            artist: trackArtist,
+            durationSec: trackDurationSec,
+          });
+          if (!alive) return;
+          if (ytCanvas.found && ytCanvas.url) {
+            setResolved({ trackId, candidates: [ytCanvas.url] });
+            setCandidateIdx({ trackId, idx: 0 });
           }
         }
       });
@@ -117,7 +151,18 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       alive = false;
       clearTimeout(timer);
     };
-  }, [shouldLoad, trackId, trackTitle, trackArtist, trackAlbum, preferPortrait]);
+  }, [
+    shouldLoad,
+    trackId,
+    trackTitle,
+    trackArtist,
+    trackAlbum,
+    trackPageUrl,
+    trackAudioUrl,
+    trackSource,
+    trackDurationSec,
+    preferPortrait,
+  ]);
 
   const activeCandidates = shouldLoad && resolved?.trackId === trackId ? resolved.candidates : [];
   const activeIdx = candidateIdx.trackId === trackId ? candidateIdx.idx : 0;

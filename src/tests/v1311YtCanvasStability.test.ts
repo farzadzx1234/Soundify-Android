@@ -110,8 +110,9 @@ describe("v1.3.11 YouTube Canvas stability & decoder release", () => {
     const npSrc = fs.readFileSync(path.resolve(process.cwd(), "src/liquidglass/LiquidGlassNowPlaying.tsx"), "utf8");
     expect(npSrc).toContain("hidden md:block absolute inset-0");
 
-    // Must preserve H.264 B-frames for full 24/30fps playback (never drop relTimeUs < lastSampleTimeUs)
-    expect(javaSrc).toContain('YT_CANVAS_FILE_PREFIX = "ytcanvas_v2_";');
+    // Must preserve H.264 B-frames for full 24/30fps playback & center clip in middle of MV
+    expect(javaSrc).toContain('YT_CANVAS_FILE_PREFIX = "ytcanvas_v3_";');
+    expect(javaSrc).toContain("(effDurSec / 2.0) - 7.5");
     expect(javaSrc).not.toContain("relTimeUs < lastSampleTimeUs");
   });
 });

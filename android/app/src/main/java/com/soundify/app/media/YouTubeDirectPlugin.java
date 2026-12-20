@@ -5278,7 +5278,7 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final long YT_CANVAS_MISS_TTL_MS = 10L * 60L * 1000L;
     private static final long YT_CANVAS_TRANSIENT_COOLDOWN_MS = 20L * 1000L;
     private static final long YT_CANVAS_PROFILE_BOT_COOLDOWN_MS = 5L * 60L * 1000L;
-    private static final String YT_CANVAS_FILE_PREFIX = "ytcanvas_v2_";
+    private static final String YT_CANVAS_FILE_PREFIX = "ytcanvas_v3_";
     private static final int YT_CANVAS_MAX_FILES = 5;
     private static final long YT_CANVAS_MAX_TOTAL_BYTES = 8L * 1024L * 1024L;
     private static final int YT_CANVAS_MAX_MAP_ENTRIES = 64;
@@ -5657,14 +5657,17 @@ public class YouTubeDirectPlugin extends Plugin {
                 : (durationSec > 0 ? durationSec * 1_000_000L : 0L);
             int effDurSec = durationSec > 0 ? durationSec : (int) (formatDurUs / 1_000_000L);
 
-            // Pick an engaging highlight window (~24% into the video) skipping black intro logos/titles
+            // Center the 15s highlight window right in the middle of the music video
+            // to skip intro stories/skits, black logos, and outro credits.
             long startSec;
             if (effDurSec <= 20) {
                 startSec = 0L;
             } else if (effDurSec <= 45) {
-                startSec = Math.min(6L, effDurSec / 4L);
+                startSec = Math.max(0L, (effDurSec - 15L) / 2L);
             } else {
-                startSec = Math.max(18L, Math.min(55L, Math.round(effDurSec * 0.24)));
+                startSec = Math.max(15L, Math.round((effDurSec / 2.0) - 7.5));
+                long maxSafeStart = Math.max(15L, effDurSec - 25L);
+                if (startSec > maxSafeStart) startSec = maxSafeStart;
             }
             long targetStartUs = startSec * 1_000_000L;
             if (formatDurUs > 0L && targetStartUs + 6_000_000L > formatDurUs) {

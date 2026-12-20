@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.21";
-    private static final String APP_VERSION_HEADER = "1.3.21";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.22";
+    private static final String APP_VERSION_HEADER = "1.3.22";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -773,9 +773,14 @@ public class SoundifyMediaService extends Service {
                     nextDeckTrackId = "";
                     nextDeckStreamUrl = "";
                     try {
+                        nextDeckPlayer.setPlayWhenReady(false);
+                        nextDeckPlayer.pause();
                         nextDeckPlayer.stop();
                         nextDeckPlayer.clearMediaItems();
+                        nextDeckPlayer.release();
                     } catch (Exception ignored) {}
+                    nextDeckPlayer = null;
+                    nextDeckDsp = null;
                     emitNativeState("crossfadeFailed", prepErr);
                 }
 
@@ -1433,10 +1438,10 @@ public class SoundifyMediaService extends Service {
                     nextDeckPlayer.pause();
                     nextDeckPlayer.stop();
                     nextDeckPlayer.clearMediaItems();
+                    nextDeckPlayer.release();
                 } catch (Exception ignored) {}
-                try {
-                    nextDeckPlayer.setAudioAttributes(buildMediaAudioAttributes(), false);
-                } catch (Exception ignored) {}
+                nextDeckPlayer = null;
+                nextDeckDsp = null;
             }
             try {
                 nativePlayer.setAudioAttributes(buildMediaAudioAttributes(), true);
@@ -3389,7 +3394,10 @@ public class SoundifyMediaService extends Service {
                     nextDeckPlayer.pause();
                     nextDeckPlayer.stop();
                     nextDeckPlayer.clearMediaItems();
+                    nextDeckPlayer.release();
                 } catch (Exception ignored) {}
+                nextDeckPlayer = null;
+                nextDeckDsp = null;
             }
             stopFadingOutPlayerOnMainThread();
             if (nativePlayer != null && nativeAudioActive) {
@@ -3446,10 +3454,10 @@ public class SoundifyMediaService extends Service {
                 nextDeckPlayer.pause();
                 nextDeckPlayer.stop();
                 nextDeckPlayer.clearMediaItems();
+                nextDeckPlayer.release();
             } catch (Exception ignored) {}
-            try {
-                nextDeckPlayer.setAudioAttributes(buildMediaAudioAttributes(), false);
-            } catch (Exception ignored) {}
+            nextDeckPlayer = null;
+            nextDeckDsp = null;
         }
         if (nativePlayer != null && nativeAudioActive) {
             try {

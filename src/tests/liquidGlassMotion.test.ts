@@ -207,7 +207,7 @@ describe("Liquid Glass Motion Physics & Contracts", () => {
     expect(serviceSrc).toContain("isScreenInteractive()");
     expect(serviceSrc).toContain("isRemoteStreamUrl(");
     expect(serviceSrc).toContain("lastNotificationSignature");
-    expect(serviceSrc).toContain("WIFI_MODE_FULL_LOW_LATENCY");
+    expect(serviceSrc).not.toContain("WIFI_MODE_FULL_LOW_LATENCY");
     expect(serviceSrc).toContain("WAKE_MODE_LOCAL");
     expect(serviceSrc).not.toContain("WAKE_MODE_NETWORK");
   });

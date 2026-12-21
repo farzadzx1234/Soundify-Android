@@ -18,7 +18,7 @@ import {
   setServerConnectivityStatus,
   getServerConnectivityStatus,
 } from "./mobileBackend";
-import { subscribeToAppState } from "./androidBridge";
+import { isAppInForeground, subscribeToAppState } from "./androidBridge";
 import { APP_VERSION } from "./appVersion";
 
 export type ResilienceStatus = "online" | "degraded" | "offline";
@@ -41,9 +41,10 @@ type ResilienceListener = (event: NetworkResilienceEvent) => void;
 
 const PROBE_TIMEOUT_MS = 2400;
 const FAST_RECOVERY_INTERVAL_MS = 750;
-const STEADY_RECOVERY_INTERVAL_MS = 1800;
-const HEALTHY_HEARTBEAT_INTERVAL_MS = 18000;
-const MAX_FAST_PROBES = 12;
+const STEADY_RECOVERY_INTERVAL_MS = 3000;
+const MAX_RECOVERY_BACKOFF_MS = 15000;
+const HEALTHY_HEARTBEAT_INTERVAL_MS = 45000;
+const MAX_FAST_PROBES = 4;
 
 class NetworkResilienceManager {
   private status: ResilienceStatus = "online";
@@ -58,8 +59,13 @@ class NetworkResilienceManager {
   private preservedIntent: PreservedPlaybackIntent | null = null;
   private unsubAppState: (() => void) | null = null;
 
+  private isHiddenOrBackground(): boolean {
+    return (typeof document !== "undefined" && document.hidden) || !isAppInForeground();
+  }
+
   private boundOnline = () => {
     this.recoveryAttempts = 0;
+    if (this.isHiddenOrBackground()) return;
     void this.probeNow(true);
   };
 
@@ -67,12 +73,13 @@ class NetworkResilienceManager {
     // Do NOT immediately hard-lock to offline on Android WebView (VPNs trigger spurious offline events).
     // Instead, immediately run an active fast-recovery probe to verify real reachability & reconnect fast.
     this.recoveryAttempts = 0;
+    if (this.isHiddenOrBackground()) return;
     void this.probeNow(true);
   };
 
   private boundVisibility = () => {
     if (typeof document === "undefined") return;
-    if (document.visibilityState === "visible") {
+    if (document.visibilityState === "visible" && isAppInForeground()) {
       this.recoveryAttempts = 0;
       void this.probeNow(true);
     } else {
@@ -82,6 +89,7 @@ class NetworkResilienceManager {
 
   private boundConnectionChange = () => {
     this.recoveryAttempts = 0;
+    if (this.isHiddenOrBackground()) return;
     void this.probeNow(true);
   };
 
@@ -220,7 +228,7 @@ class NetworkResilienceManager {
     if (this.status === "online") {
       this.status = "degraded";
     }
-    if (this.started) {
+    if (this.started && !this.isHiddenOrBackground()) {
       void this.probeNow(false);
     }
   }
@@ -345,12 +353,19 @@ class NetworkResilienceManager {
       });
     }
 
-    // Schedule rapid recovery probe so VPN reconnects are caught in ~1.5s
-    if (this.started) {
-      const nextDelay =
-        preferFastRecovery || this.recoveryAttempts <= MAX_FAST_PROBES
-          ? FAST_RECOVERY_INTERVAL_MS
-          : STEADY_RECOVERY_INTERVAL_MS;
+    // Schedule rapid recovery probe with capped exponential backoff so VPN drops never drain battery
+    if (this.started && !this.isHiddenOrBackground()) {
+      let nextDelay: number;
+      if (preferFastRecovery || this.recoveryAttempts <= MAX_FAST_PROBES) {
+        nextDelay = FAST_RECOVERY_INTERVAL_MS;
+      } else if (this.recoveryAttempts <= 8) {
+        nextDelay = STEADY_RECOVERY_INTERVAL_MS;
+      } else {
+        nextDelay = Math.min(
+          MAX_RECOVERY_BACKOFF_MS,
+          5000 * Math.pow(2, Math.min(2, this.recoveryAttempts - 9)),
+        );
+      }
       this.scheduleNextProbe(nextDelay);
     }
 
@@ -359,7 +374,7 @@ class NetworkResilienceManager {
 
   private scheduleNextProbe(delayMs: number): void {
     this.clearTimer();
-    if (typeof document !== "undefined" && document.hidden) {
+    if (this.isHiddenOrBackground()) {
       return;
     }
     this.timer = setTimeout(() => {

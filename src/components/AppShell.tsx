@@ -30,6 +30,7 @@ import { PlaylistPickerSheet } from "./PlaylistPickerSheet";
 import { AudioEffectsSheet } from "./AudioEffectsSheet";
 import { ReplayModal } from "./ReplayModal";
 import { checkBackendHealth } from "@/lib/api";
+import { isAppInForeground } from "@/lib/androidBridge";
 import {
   subscribeServerConnectivity,
   type ServerConnectivityStatus,
@@ -103,7 +104,7 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
     let active = true;
 
     const verifyConnectivity = async () => {
-      if (typeof document !== "undefined" && document.hidden) {
+      if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) {
         return;
       }
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -152,10 +153,12 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
     });
 
     const handleOnline = () => {
+      if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) return;
       void triggerImmediateNetworkProbe();
       void verifyConnectivity();
     };
     const handleOffline = () => {
+      if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) return;
       // Do not hard-lock offline immediately on Android WebView VPN switches; probe actively first.
       void triggerImmediateNetworkProbe();
     };

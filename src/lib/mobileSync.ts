@@ -6,7 +6,7 @@
  */
 
 import { api } from "./api";
-import { isAndroidNative } from "./androidBridge";
+import { isAndroidNative, isAppInForeground } from "./androidBridge";
 import { APP_VERSION } from "./appVersion";
 import type { MobileDeviceRegistrationPayload, UserSyncData } from "./types";
 
@@ -284,7 +284,7 @@ export function startMobileSyncLoop(options: SyncLoopOptions = {}): () => void {
 
   const performSync = async () => {
     if (!active) return;
-    if (typeof document !== "undefined" && document.hidden) return;
+    if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) return;
     const res = await syncUserData();
     if (res.data && options.onSync) {
       options.onSync(res.data);

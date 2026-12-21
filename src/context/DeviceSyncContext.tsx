@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, getApiToken, normalizeTrack, resolveApiUrl } from "@/lib/api";
-import { isAndroidNative } from "@/lib/androidBridge";
+import { isAndroidNative, isAppInForeground } from "@/lib/androidBridge";
 import { APP_VERSION } from "@/lib/appVersion";
 import { resolveLocalDeviceAudioUri, resolveLocalDeviceCoverUri } from "@/lib/downloadManager";
 import { getCachedLocalDeviceCoverDataUrl, uploadNativeLocalRelayTrack } from "@/lib/mediaExport";
@@ -157,6 +157,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
   const activeDeviceIdRef = useRef<string | null>(null);
   const syncStateRef = useRef<PlaybackStateSync | null>(null);
   const isSyncEnabledRef = useRef<boolean>(isSyncEnabled);
+  const devicesCountRef = useRef<number>(0);
 
   // Watch user?.id: reset devices, activeDeviceId, syncState, and ownership locks when account changes or logs out
   const [prevUserId, setPrevUserId] = useState<string | undefined>(user?.id);
@@ -174,6 +175,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     remoteOwnershipUntilRef.current = 0;
     activeDeviceIdRef.current = deviceId;
     syncStateRef.current = null;
+    devicesCountRef.current = 0;
   }, [user?.id, deviceId]);
 
   useEffect(() => {
@@ -246,6 +248,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
             uniqueDevices.push(d);
           }
         }
+        devicesCountRef.current = uniqueDevices.length;
         setDevices(uniqueDevices);
       }
 
@@ -414,20 +417,27 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
     // Fast initial registration
     void doRegister();
 
-    // Fast 6s heartbeat when foreground & sync enabled (keeps live state snappy without draining battery);
-    // drops back to every 3rd tick (~18s) when backgrounded while actively playing.
+    // Battery-aware heartbeat loop:
+    // - Disabled completely when Soundify Connect is turned off
+    // - Skipped in background when paused or no other device is connected to this account
+    // - Throttled in foreground when only 1 device exists (SSE handles instant join events)
     let heartbeatTick = 0;
     const doHeartbeat = async () => {
       const syncOn = isSyncEnabledRef.current;
-      const isLocalActive = syncOn && activeDeviceIdRef.current === deviceId;
+      if (!syncOn) return;
+      const isLocalActive = activeDeviceIdRef.current === deviceId;
       const curState = syncStateRef.current;
-      const isHidden = typeof document !== "undefined" && document.hidden;
+      const isHidden = !isAppInForeground() || (typeof document !== "undefined" && document.hidden);
+      const hasOtherDevices = devicesCountRef.current > 1;
       heartbeatTick++;
-      if (isHidden && !(isLocalActive && curState?.isPlaying)) return;
-      if (isHidden && heartbeatTick % 3 !== 0) return;
-      if (!syncOn && heartbeatTick % 3 !== 0) return;
-      if (!isHidden && syncOn && heartbeatTick % 4 === 0) {
-        void doRegister();
+      if (isHidden) {
+        if (!hasOtherDevices || !(isLocalActive && curState?.isPlaying)) return;
+        if (heartbeatTick % 5 !== 0) return;
+      } else {
+        if (!hasOtherDevices && heartbeatTick % 3 !== 0) return;
+        if (heartbeatTick % 8 === 0) {
+          void doRegister();
+        }
       }
       try {
         const res = await api.mobileHeartbeat(
@@ -999,6 +1009,8 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       shuffle?: boolean;
     }) => {
       if (!isSyncEnabled) return;
+      const isHidden = !isAppInForeground() || (typeof document !== "undefined" && document.hidden);
+      if (isHidden && devicesCountRef.current <= 1) return;
       const canBroadcast = isThisDeviceActive || Date.now() < localOwnershipUntilRef.current;
       if (!user || !deviceId || !canBroadcast) return;
       try {

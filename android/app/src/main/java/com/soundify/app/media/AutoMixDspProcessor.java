@@ -115,6 +115,7 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
 
     // Sample-accurate AutoMix automation parameters
     private volatile boolean autoMixActive = false;
+    private volatile boolean rmsAnalysisActive = true;
     private volatile boolean autoMixOutgoing = false;
     private volatile boolean autoMix3BandEq = true;
     private volatile long autoMixDurationSamples = 0L;
@@ -133,6 +134,10 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
     private double hp140_b0, hp140_b1, hp140_b2, hp140_a1, hp140_a2;
     private double lp2800_b0, lp2800_b1, lp2800_b2, lp2800_a1, lp2800_a2;
     private double hp2800_b0, hp2800_b1, hp2800_b2, hp2800_a1, hp2800_a2;
+
+    public void setRmsAnalysisActive(boolean active) {
+        this.rmsAnalysisActive = active;
+    }
 
     public void setHighPassHz(float hz) {
         if (!Float.isFinite(hz) || hz <= 25.0f) {
@@ -426,8 +431,25 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
         int frameCount = remaining / bytesPerFrame;
         int startPos = inputBuffer.position();
 
+        boolean userEqActive = globalEqEnabled;
+        boolean normActive = globalLoudnessNormEnabled;
+        boolean needRms = rmsAnalysisActive || normActive || autoMixActive || processedBlocks < 24;
+
+        // Audiophile zero-coloration & low-power fast-path when RMS analysis, AutoMix, HPF, EQ, and Norm are all disengaged
+        if (!needRms && !autoMixActive && targetHighPassHz <= 25.0f && hpWet <= 0.001f && !normActive) {
+            if (userEqActive) {
+                updateUserEqCoefficients(sampleRate);
+            }
+            if (!userEqActive || !anyEqBandActive) {
+                ByteBuffer out = replaceOutputBuffer(remaining);
+                out.put(inputBuffer);
+                out.flip();
+                return;
+            }
+        }
+
         // Sample every 8th frame (~0.08% CPU) for 3-band acoustic RMS (full, bass <= 160Hz, vocal-mid 300-3000Hz)
-        if (frameCount > 0) {
+        if (frameCount > 0 && needRms) {
             double dt = 8.0 / sampleRate;
             double omegaBass = 2.0 * Math.PI * 160.0 * dt;
             double alphaBass = Math.max(0.04, Math.min(0.85, omegaBass / (1.0 + omegaBass)));
@@ -505,8 +527,6 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
             }
         }
 
-        boolean userEqActive = globalEqEnabled;
-        boolean normActive = globalLoudnessNormEnabled;
         if (userEqActive) {
             updateUserEqCoefficients(sampleRate);
         }

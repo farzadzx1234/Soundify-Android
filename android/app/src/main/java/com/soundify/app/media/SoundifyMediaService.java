@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.29";
-    private static final String APP_VERSION_HEADER = "1.3.29";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.30";
+    private static final String APP_VERSION_HEADER = "1.3.30";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -169,13 +169,21 @@ public class SoundifyMediaService extends Service {
     private long lastLiveSnapshotCommitElapsedMs = 0L;
 
     public static void saveClientSnapshotJson(Context ctx, String stateJson) {
+        saveClientSnapshotJson(ctx, stateJson, false);
+    }
+
+    public static void saveClientSnapshotJson(Context ctx, String stateJson, boolean syncCommit) {
         if (ctx == null || stateJson == null || stateJson.isEmpty()) return;
         try {
-            ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE)
+            android.content.SharedPreferences.Editor editor = ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE)
                 .edit()
                 .putString("client_snapshot_json", stateJson)
-                .putLong("client_updated_at", System.currentTimeMillis())
-                .commit();
+                .putLong("client_updated_at", System.currentTimeMillis());
+            if (syncCommit) {
+                editor.commit();
+            } else {
+                editor.apply();
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -188,11 +196,24 @@ public class SoundifyMediaService extends Service {
         double positionSec,
         double durationSec
     ) {
+        saveLivePositionSnapshot(ctx, trackId, title, artist, coverUrl, positionSec, durationSec, true);
+    }
+
+    public static void saveLivePositionSnapshot(
+        Context ctx,
+        String trackId,
+        String title,
+        String artist,
+        String coverUrl,
+        double positionSec,
+        double durationSec,
+        boolean syncCommit
+    ) {
         if (ctx == null || trackId == null || trackId.trim().isEmpty()) return;
         try {
             double safePos = Double.isFinite(positionSec) && positionSec >= 0.0 ? positionSec : 0.0;
             double safeDur = Double.isFinite(durationSec) && durationSec > 0.0 ? durationSec : 0.0;
-            ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE)
+            android.content.SharedPreferences.Editor editor = ctx.getSharedPreferences(PREFS_PLAYBACK_SNAPSHOT, MODE_PRIVATE)
                 .edit()
                 .putString("live_track_id", trackId.trim())
                 .putString("live_title", title != null ? title : "")
@@ -200,8 +221,12 @@ public class SoundifyMediaService extends Service {
                 .putString("live_cover_url", coverUrl != null ? coverUrl : "")
                 .putFloat("live_position_sec", (float) safePos)
                 .putFloat("live_duration_sec", (float) safeDur)
-                .putLong("live_updated_at", System.currentTimeMillis())
-                .commit();
+                .putLong("live_updated_at", System.currentTimeMillis());
+            if (syncCommit) {
+                editor.commit();
+            } else {
+                editor.apply();
+            }
         } catch (Throwable ignored) {}
     }
 
@@ -238,7 +263,7 @@ public class SoundifyMediaService extends Service {
         String safeTrack = currentTrackId != null ? currentTrackId.trim() : "";
         if (safeTrack.isEmpty()) return;
         long nowMs = SystemClock.elapsedRealtime();
-        if (!forceImmediate && (nowMs - lastLiveSnapshotCommitElapsedMs) < 2000L) {
+        if (!forceImmediate && (nowMs - lastLiveSnapshotCommitElapsedMs) < 15000L) {
             return;
         }
         lastLiveSnapshotCommitElapsedMs = nowMs;
@@ -260,7 +285,8 @@ public class SoundifyMediaService extends Service {
             currentArtist,
             currentCoverUrl,
             posToSave,
-            currentDurationSec
+            currentDurationSec,
+            forceImmediate
         );
     }
     private boolean cachedBluetoothConnected = false;
@@ -346,7 +372,23 @@ public class SoundifyMediaService extends Service {
     private volatile boolean nativeShuffle = false;
     private volatile boolean nativeAutoMixEnabled = true;
     private volatile PowerManager powerManager;
+    private volatile boolean activityForeground = true;
     private long lastNativeBridgeStateEmitMs = 0L;
+
+    public void setActivityForeground(final boolean foreground) {
+        this.activityForeground = foreground;
+        if (foreground && nativeAudioActive) {
+            mainHandler.post(() -> {
+                if (nativeAudioActive) {
+                    emitNativeState("state", null);
+                    if (nativePlayer != null && nativePlayer.isPlaying()) {
+                        mainHandler.removeCallbacks(nativeProgressTicker);
+                        mainHandler.postDelayed(nativeProgressTicker, 250L);
+                    }
+                }
+            });
+        }
+    }
     private String lastNotificationSignature = "";
     private static final class NativeQueueEntry {
         final String id;
@@ -653,6 +695,7 @@ public class SoundifyMediaService extends Service {
                 // Autonomous screen-off queue pre-buffer so AutoMix & Loop never stall when Chromium JS sleeps
                 double quickRemSec = currentDurationSec > 0 ? Math.max(0.0, currentDurationSec - currentPositionSec) : 999.0;
                 boolean screenInteractive = isScreenInteractive();
+                boolean uiVisible = activityForeground && screenInteractive;
                 boolean transitionImminent =
                     isCrossfading ||
                     pendingCrossfade ||
@@ -660,19 +703,24 @@ public class SoundifyMediaService extends Service {
                     nextDeckIntroScanStartedPlayback ||
                     (quickRemSec <= 25.0) ||
                     (currentDurationSec <= 0.0 && currentPositionSec >= 8.0);
+                if (nativeDeckDsp != null) {
+                    boolean needOutroRms = isCrossfading || (nativeAutoMixEnabled && quickRemSec <= 32.0);
+                    nativeDeckDsp.setRmsAnalysisActive(needOutroRms);
+                }
                 applyPlaybackState();
                 persistLiveSnapshotIfDue(false);
-                if (screenInteractive || transitionImminent || (nowMs - lastNativeBridgeStateEmitMs) >= 2000L) {
+                if (uiVisible) {
                     emitNativeState("state", null);
                 }
 
+                double prePrepareWindowSec = nativeAutoMixEnabled ? 20.0 : 12.0;
                 if (
                     !"one".equals(nativeRepeatMode) &&
                     !isCrossfading &&
                     !pendingCrossfade &&
                     (nextDeckTrackId == null || nextDeckTrackId.isEmpty()) &&
                     !nativeQueue.isEmpty() &&
-                    (quickRemSec <= 45.0 || (currentDurationSec <= 0.0 && currentPositionSec >= 10.0))
+                    (quickRemSec <= prePrepareWindowSec || (currentDurationSec <= 0.0 && currentPositionSec >= 10.0))
                 ) {
                     maybeAutoPrepareNextFromQueueOnMainThread();
                 }
@@ -934,7 +982,7 @@ public class SoundifyMediaService extends Service {
                     resetOutroCounters();
                 }
 
-                long nextTickMs = transitionImminent ? 250L : (screenInteractive ? 400L : 1000L);
+                long nextTickMs = transitionImminent ? 250L : (uiVisible ? 450L : 1500L);
                 mainHandler.postDelayed(this, nextTickMs);
             }
         }
@@ -2263,26 +2311,37 @@ public class SoundifyMediaService extends Service {
             }
         } catch (Exception ignored) {}
         try {
-            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm != null) {
-                int wifiMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-                wifiLock = wm.createWifiLock(wifiMode, WIFI_LOCK_TAG);
-                wifiLock.setReferenceCounted(false);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WIFI_LOCK_TAG);
+                    wifiLock.setReferenceCounted(false);
+                }
+            } else {
+                // Android 10+ foreground media services stream cleanly under standard Wi-Fi power-save;
+                // avoid holding a low-latency Wi-Fi lock that disables 802.11 PSM and drains battery.
+                wifiLock = null;
             }
         } catch (Exception ignored) {}
     }
 
     public synchronized void acquireWakeLock() {
+        boolean exoHoldsWakeLock = nativeAudioActive && nativePlayer != null && nativePlayer.isPlaying();
         try {
-            if (wakeLock != null && !wakeLock.isHeld()) {
-                // Safety acquire for 60 minutes of continuous background screen-off playback
-                wakeLock.acquire(60 * 60 * 1000L);
+            if (wakeLock != null) {
+                if (exoHoldsWakeLock) {
+                    // nativePlayer.setWakeMode(C.WAKE_MODE_LOCAL) already holds ExoPlayer:WakeLockManager.
+                    // Avoid holding a duplicate PARTIAL_WAKE_LOCK simultaneously.
+                    if (wakeLock.isHeld()) {
+                        wakeLock.release();
+                    }
+                } else if (!wakeLock.isHeld()) {
+                    wakeLock.acquire(10 * 60 * 1000L);
+                }
             }
         } catch (Exception ignored) {}
         try {
-            boolean needsWifi = isRemoteStreamUrl(lastNativeStreamUrl);
+            boolean needsWifi = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && isRemoteStreamUrl(lastNativeStreamUrl);
             if (wifiLock != null) {
                 if (needsWifi && !wifiLock.isHeld()) {
                     wifiLock.acquire();
@@ -3478,8 +3537,8 @@ public class SoundifyMediaService extends Service {
 
     private DefaultLoadControl buildLoadControl() {
         return new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 150_000, 200, 800)
-            .setBackBuffer(180_000, true)
+            .setBufferDurationsMs(20_000, 60_000, 200, 800)
+            .setBackBuffer(30_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build();
     }
@@ -3541,7 +3600,7 @@ public class SoundifyMediaService extends Service {
         return () -> new DataSource() {
             private static final long FIRST_CHUNK_BYTES = 256L * 1024L;
             private static final long FAST_START_FIRST_CHUNK_BYTES = 96L * 1024L;
-            private static final long NEXT_CHUNK_BYTES = 512L * 1024L;
+            private static final long NEXT_CHUNK_BYTES = 2048L * 1024L;
 
             private final List<TransferListener> listeners = new ArrayList<>();
             private DataSource delegate = null;
@@ -4107,11 +4166,13 @@ public class SoundifyMediaService extends Service {
             nextDeckTargetPlaybackRate = playbackRate > 0 ? playbackRate : 1.0f;
             if (nextDeckPlayer == null) {
                 nextDeckDsp = new AutoMixDspProcessor();
+                nextDeckDsp.setRmsAnalysisActive(nativeAutoMixEnabled);
                 nextDeckPlayer = buildDspExoPlayer(nextDeckDsp);
-                nextDeckPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL);
+                nextDeckPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_NONE);
             }
             if (nextDeckDsp != null) {
                 nextDeckDsp.resetTrackStats();
+                nextDeckDsp.setRmsAnalysisActive(nativeAutoMixEnabled);
             }
             nextDeckPlayer.setAudioAttributes(buildMediaAudioAttributes(), false);
             nextDeckTrackId = trackId != null ? trackId : "";
@@ -4132,14 +4193,14 @@ public class SoundifyMediaService extends Service {
             nextDeckPlayer.seekTo(nextDeckStartMs);
             nextDeckPlayer.prepare();
 
-            if (!isCrossfading) {
+            if (nativeAutoMixEnabled && !isCrossfading) {
                 nextDeckIntroScanning = true;
                 nextDeckIntroScanPrepWallMs = SystemClock.elapsedRealtime();
                 mainHandler.postDelayed(nextDeckIntroScanTicker, 60L);
             }
 
-            // Asynchronously run Stage 1-2 MediaExtractor+MediaCodec PCM analysis on both decks (~30s ahead)
-            if (scheduledAutoMixPlan == null || !nextDeckTrackId.equals(scheduledAutoMixPlan.trackBId)) {
+            // Asynchronously run Stage 1-2 MediaExtractor+MediaCodec PCM analysis on both decks (~20s ahead)
+            if (nativeAutoMixEnabled && (scheduledAutoMixPlan == null || !nextDeckTrackId.equals(scheduledAutoMixPlan.trackBId))) {
                 scheduledAutoMixPlan = null;
                 final int planSeq = autoMixPlanSeq.incrementAndGet();
                 final String captureAId = currentTrackId != null ? currentTrackId : "";
@@ -4160,7 +4221,7 @@ public class SoundifyMediaService extends Service {
                     captureAUrl.contains("/api/stream/external") ||
                     captureBUrl.contains("/api/stream/external");
 
-                if (!isExternalPair && !captureAUrl.isEmpty() && !captureBUrl.isEmpty()) {
+                if (nativeAutoMixEnabled && !isExternalPair && !captureAUrl.isEmpty() && !captureBUrl.isEmpty()) {
                     try {
                         autoMixAnalyzerExecutor.execute(() -> {
                             try {
@@ -4312,6 +4373,12 @@ public class SoundifyMediaService extends Service {
         nextDeckPlayer = outgoingDeck;
         nativeDeckDsp = incomingDsp;
         nextDeckDsp = outgoingDsp;
+        if (nativePlayer != null) {
+            nativePlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_LOCAL);
+        }
+        if (nextDeckPlayer != null) {
+            nextDeckPlayer.setWakeMode(androidx.media3.common.C.WAKE_MODE_NONE);
+        }
 
         sampleAccurateDspCrossfade = !fadeInOnly;
         crossfadeTempoSync = matchedPlan != null && "BEAT_SYNC_PHRASE".equals(matchedPlan.mode) && !fadeInOnly;

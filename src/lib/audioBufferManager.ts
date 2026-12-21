@@ -8,6 +8,7 @@
  */
 
 import { resolveMediaUrl } from "./api";
+import { isAppInForeground } from "./androidBridge";
 import { APP_VERSION } from "./appVersion";
 import { getDownloadedTrackBlobUrl, isTrackDownloaded } from "./offlineAudioStorage";
 import type { Track } from "./types";
@@ -61,7 +62,7 @@ export function getNetworkCondition(): NetworkCondition {
  */
 export async function prebufferTrack(track: Track): Promise<boolean> {
   if (!track || !track.id) return false;
-  if (typeof document !== "undefined" && document.hidden) return false;
+  if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) return false;
 
   // Don't duplicate prebuffering for same track
   if (prebufferedTrackIds.has(track.id)) return true;

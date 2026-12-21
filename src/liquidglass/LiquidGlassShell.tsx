@@ -37,7 +37,7 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme } from "@/context/ThemeContext";
 import { checkBackendHealth } from "@/lib/api";
-import { subscribeToAppState } from "@/lib/androidBridge";
+import { isAppInForeground, subscribeToAppState } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import {
   subscribeServerConnectivity,
@@ -625,6 +625,10 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let consecutiveOfflineChecks = 0;
+
+    const isUiHidden = () =>
+      !isAppInForeground() || (typeof document !== "undefined" && document.hidden);
 
     const scheduleNextCheck = (onlineNow: boolean) => {
       if (!active) return;
@@ -632,24 +636,30 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         clearTimeout(pollTimer);
         pollTimer = null;
       }
+      if (isUiHidden()) {
+        return;
+      }
       // Rapid 2.5s auto-reconnect while disconnected; relaxed 25s heartbeat while healthy
       const delayMs = onlineNow ? 25000 : 2500;
+      const effectiveDelayMs = onlineNow
+        ? delayMs
+        : Math.min(15000, delayMs * Math.min(6, Math.max(1, consecutiveOfflineChecks)));
       pollTimer = setTimeout(() => {
         pollTimer = null;
-        if (!active) return;
+        if (!active || isUiHidden()) return;
         if (!backendOnlineRef.current) {
           void triggerImmediateNetworkProbe();
         }
         void verifyConnectivity(false);
-      }, delayMs);
+      }, effectiveDelayMs);
     };
 
     const verifyConnectivity = async (manual = false): Promise<boolean> => {
-      if (!manual && typeof document !== "undefined" && document.hidden) {
-        scheduleNextCheck(backendOnlineRef.current);
+      if (!manual && isUiHidden()) {
         return backendOnlineRef.current;
       }
       if (manual && active) {
+        consecutiveOfflineChecks = 0;
         setIsReconnecting(true);
       }
       // Always actively probe backend (never short-circuit on navigator.onLine === false,
@@ -657,6 +667,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
       try {
         const res = await checkBackendHealth();
         if (active) {
+          consecutiveOfflineChecks = res.ok ? 0 : consecutiveOfflineChecks + 1;
           backendOnlineRef.current = res.ok;
           setBackendOnline(res.ok);
           const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
@@ -668,6 +679,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         return res.ok;
       } catch {
         if (active) {
+          consecutiveOfflineChecks += 1;
           backendOnlineRef.current = false;
           setBackendOnline(false);
           const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
@@ -716,6 +728,8 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
     });
 
     const triggerFastReconnect = () => {
+      if (isUiHidden()) return;
+      consecutiveOfflineChecks = 0;
       void triggerImmediateNetworkProbe();
       void verifyConnectivity(false);
     };
@@ -730,12 +744,18 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
     const handleVisibility = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
         triggerFastReconnect();
+      } else if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
       }
     };
 
     const unsubApp = subscribeToAppState((inFg) => {
       if (inFg) {
         triggerFastReconnect();
+      } else if (pollTimer) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
       }
     });
 

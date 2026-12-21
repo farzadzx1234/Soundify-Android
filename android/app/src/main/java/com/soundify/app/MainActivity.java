@@ -116,6 +116,18 @@ public class MainActivity extends BridgeActivity {
         mIsActivityForeground = false;
         super.onPause();
         try {
+            com.soundify.app.media.SoundifyMediaService mediaSvc = com.soundify.app.media.SoundifyMediaService.getInstance();
+            if (mediaSvc != null) {
+                mediaSvc.setActivityForeground(false);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            Window window = getWindow();
+            if (window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        } catch (Throwable ignored) {}
+        try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
                 try {
@@ -135,6 +147,12 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         mIsActivityForeground = true;
         super.onResume();
+        try {
+            com.soundify.app.media.SoundifyMediaService mediaSvc = com.soundify.app.media.SoundifyMediaService.getInstance();
+            if (mediaSvc != null) {
+                mediaSvc.setActivityForeground(true);
+            }
+        } catch (Throwable ignored) {}
         if (mRenderProcessLost) {
             recoverDeadWebView();
             return;

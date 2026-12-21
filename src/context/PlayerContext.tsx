@@ -1651,28 +1651,42 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [offlineNotice]);
 
-  const savePlayerState = useCallback((timeOverride?: number) => {
-    persistRepeatMode(repeatRef.current);
-    const track = currentTrackRef.current;
-    if (!track) return;
-    try {
-      const payloadJson = JSON.stringify({
-        updatedAt: Date.now(),
-        track,
-        queue: queueRef.current,
-        volume: volumeRef.current,
-        muted: mutedRef.current,
-        repeat: repeatRef.current,
-        shuffle: shuffleRef.current,
-        playbackContextId: playbackContextIdRef.current,
-        currentTime: typeof timeOverride === "number" ? timeOverride : currentTimeRef.current,
-      });
-      localStorage.setItem("soundify_player_state", payloadJson);
-      if (isNativeAudioAvailable()) {
-        void nativeAudioSaveSnapshot(payloadJson);
+  const savePlayerState = useCallback(
+    (timeOverride?: number, options?: { positionOnly?: boolean }) => {
+      const positionOnly = Boolean(options?.positionOnly);
+      if (!positionOnly) {
+        persistRepeatMode(repeatRef.current);
       }
-    } catch {}
-  }, []);
+      const track = currentTrackRef.current;
+      if (!track) return;
+      try {
+        const nextTime = typeof timeOverride === "number" ? timeOverride : currentTimeRef.current;
+        if (positionOnly) {
+          // Avoid serializing the entire queue JSON or blocking Android SharedPreferences every tick.
+          // SoundifyMediaService.persistLiveSnapshotIfDue already tracks the exact native position.
+          if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) {
+            return;
+          }
+        }
+        const payloadJson = JSON.stringify({
+          updatedAt: Date.now(),
+          track,
+          queue: queueRef.current,
+          volume: volumeRef.current,
+          muted: mutedRef.current,
+          repeat: repeatRef.current,
+          shuffle: shuffleRef.current,
+          playbackContextId: playbackContextIdRef.current,
+          currentTime: nextTime,
+        });
+        localStorage.setItem("soundify_player_state", payloadJson);
+        if (!positionOnly && isNativeAudioAvailable()) {
+          void nativeAudioSaveSnapshot(payloadJson);
+        }
+      } catch {}
+    },
+    [],
+  );
 
   useEffect(() => {
     currentTrackRef.current = currentTrack;
@@ -7465,7 +7479,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Proactive pre-buffering of the upcoming track in the queue once current track is playing comfortably (>12s)
-      if (curr && playbackPos >= 12 && isPlayingRef.current) {
+      if (
+        curr &&
+        playbackPos >= 12 &&
+        isPlayingRef.current &&
+        isAppInForeground() &&
+        (typeof document === "undefined" || !document.hidden)
+      ) {
         const q = queueRef.current;
         if (q.length > 1) {
           const curIdx = q.findIndex((item) => item.id === curr.id);
@@ -8644,9 +8664,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (inForeground) {
           setCurrentTime(stablePos);
         }
-        if (Math.abs(stablePos - lastSavedStateTimeRef.current) >= 2) {
+        if (Math.abs(stablePos - lastSavedStateTimeRef.current) >= 15) {
           lastSavedStateTimeRef.current = stablePos;
-          savePlayerState(stablePos);
+          savePlayerState(stablePos, { positionOnly: true });
           if (curr && !userPausedIntentRef.current) {
             preservePlaybackIntent(curr.id, stablePos, isPlayingRef.current);
           }
@@ -8690,9 +8710,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             durationRef.current || curr.durationSec || 0,
           );
         }
-        if (isThisDeviceActiveRef.current && isPlayingRef.current && curr) {
+        if (inForeground && isThisDeviceActiveRef.current && isPlayingRef.current && curr) {
           const nowMs = performance.now();
-          if (nowMs - lastBroadcastTimeRef.current >= 4000) {
+          if (nowMs - lastBroadcastTimeRef.current >= 12000) {
             lastBroadcastTimeRef.current = nowMs;
             broadcastCurrentState();
           }

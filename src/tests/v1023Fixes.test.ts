@@ -27,7 +27,7 @@ describe("Soundify v1.0.23 Playback, Seek, Repeat-1, Notification & Failover Fix
     ).toBe(false);
   });
 
-  it("configures ExoPlayer with extractors index seeking, 180s back-buffer, Repeat One, and authoritative notification state", () => {
+  it("configures ExoPlayer with extractors index seeking, 30s back-buffer, Repeat One, and authoritative notification state", () => {
     const service = fs.readFileSync(
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java"),
       "utf8",
@@ -39,7 +39,7 @@ describe("Soundify v1.0.23 Playback, Seek, Repeat-1, Notification & Failover Fix
 
     expect(service).toContain("Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING");
     expect(service).toContain("setConstantBitrateSeekingEnabled(true)");
-    expect(service).toContain("setBackBuffer(180_000, true)");
+    expect(service).toContain("setBackBuffer(30_000, true)");
     expect(service).toContain("isCurrentMediaItemSeekable()");
     expect(service).toContain("nativeSetRepeatMode");
     expect(service).toContain("nativeReplayOnMainThread");

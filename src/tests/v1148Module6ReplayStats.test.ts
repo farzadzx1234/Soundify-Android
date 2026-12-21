@@ -147,7 +147,7 @@ describe("Module 6: Soundify Replay (Monthly / Yearly / All-Time Summary)", () =
     expect(replayModal).toContain("sf-picker-dialog");
     expect(replayModal).toContain("showModal()");
     expect(replayModal).toContain("OptimizedTrackImage");
-    expect(replayModal).toContain("--safe-area-bottom");
+    expect(replayModal).toContain("var(--sab,env(safe-area-inset-bottom,0px))");
     expect(replayModal).not.toContain("پربازدیدترین آهنگ‌ها");
 
     const library = readRepoFile("src/app/library/page.tsx");

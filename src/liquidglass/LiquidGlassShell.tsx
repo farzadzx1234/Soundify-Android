@@ -128,6 +128,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
     startTab: number;
     moved: boolean;
     lastHapticTab: number;
+    bounds: DOMRect | null;
   } | null>(null);
   const suppressClickRef = useRef(false);
 
@@ -174,13 +175,16 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
     const squashY = (1 - lag * LG_MOTION.TAB_STRETCH * LG_MOTION.TAB_SQUASH + s.liftY * 0.15) * (1 - dev);
 
     pill.style.transform = `translate3d(${(visualStep * 100).toFixed(3)}%, 0, 0) scale3d(${stretchX.toFixed(4)}, ${squashY.toFixed(4)}, 1)`;
-    pill.setAttribute("data-lifted", s.lifted || s.liftX > 0.04 ? "true" : "false");
+    const lifted = s.lifted || s.liftX > 0.04 ? "true" : "false";
+    if (pill.dataset.lifted !== lifted) pill.dataset.lifted = lifted;
   }, [dir]);
 
   const startLoop = useCallback(() => {
     const s = stateRef.current;
     if (s.rafId !== null) return;
     s.lastTime = performance.now();
+    // The track stays fixed throughout a single spring animation.
+    const stepPx = Math.max(40, (trackRef.current?.offsetWidth || 320) / n);
 
     const tick = (now: number) => {
       const dt = Math.min(0.05, Math.max(0, (now - s.lastTime) / 1000));
@@ -237,8 +241,6 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
       s.liftYVel = s.liftY === liftTarget ? 0 : lyv;
 
       // Acceleration-coupled squash model (GlassSelectionPill.kt)
-      const trackW = trackRef.current?.offsetWidth ?? 320;
-      const stepPx = Math.max(40, trackW / n);
       const frac = s.dragging ? s.dragFollow : s.pos;
       if (!squashModelRef.current) {
         squashModelRef.current = new PillSquashModel();
@@ -332,6 +334,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
       startTab: safeActive,
       moved: false,
       lastHapticTab: safeActive,
+      bounds: null,
     };
     if (!reducedMotion) {
       s.lifted = true;
@@ -361,7 +364,7 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
       startLoop();
     }
 
-    const rect = track.getBoundingClientRect();
+    const rect = (drag.bounds ??= track.getBoundingClientRect());
     const width = Math.max(1, rect.width);
     const rel = dir === "rtl" ? (rect.right - e.clientX) / width : (e.clientX - rect.left) / width;
     const clamped = Math.max(0, Math.min(n - 1, rel * n - 0.5));
@@ -450,7 +453,6 @@ const FloatingLiquidTabBar = React.memo(function FloatingLiquidTabBar({
                     void triggerHapticFeedback("selection");
                     if (active && typeof window !== "undefined") {
                       e.preventDefault();
-                      window.scrollTo({ top: 0, behavior: "smooth" });
                       window.dispatchEvent(
                         new CustomEvent("soundify-tab-reselect", { detail: { href: item.href } }),
                       );

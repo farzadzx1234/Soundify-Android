@@ -3,6 +3,8 @@
 
     <application
         android:allowBackup="true"
+        android:fullBackupContent="@xml/soundify_backup_rules"
+        android:dataExtractionRules="@xml/soundify_data_extraction_rules"
         android:appCategory="audio"
         android:extractNativeLibs="false"
         android:hardwareAccelerated="true"

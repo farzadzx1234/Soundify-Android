@@ -107,8 +107,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.30";
-    private static final String APP_VERSION_HEADER = "1.3.30";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.31";
+    private static final String APP_VERSION_HEADER = "1.3.31";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -694,7 +694,7 @@ public class SoundifyMediaService extends Service {
                 syncNativeCarLyricForPosition(posMs);
                 // Autonomous screen-off queue pre-buffer so AutoMix & Loop never stall when Chromium JS sleeps
                 double quickRemSec = currentDurationSec > 0 ? Math.max(0.0, currentDurationSec - currentPositionSec) : 999.0;
-                boolean screenInteractive = isScreenInteractive();
+                boolean screenInteractive = activityForeground && isScreenInteractive();
                 boolean uiVisible = activityForeground && screenInteractive;
                 boolean transitionImminent =
                     isCrossfading ||
@@ -723,6 +723,15 @@ public class SoundifyMediaService extends Service {
                     (quickRemSec <= prePrepareWindowSec || (currentDurationSec <= 0.0 && currentPositionSec >= 10.0))
                 ) {
                     maybeAutoPrepareNextFromQueueOnMainThread();
+                }
+
+                long nextTickMs = transitionImminent ? 250L : (uiVisible ? 450L : 1500L);
+                // Queue preparation, live lyrics and MediaSession updates above always run.
+                // Skip only the mix analysis when there is no second deck to blend.
+                if (!nativeAutoMixEnabled || nextDeckPlayer == null || nextDeckTrackId.isEmpty()) {
+                    resetOutroCounters();
+                    mainHandler.postDelayed(this, nextTickMs);
+                    return;
                 }
 
                 // Sample-Accurate Stage 2 Native Plan Trigger (zero JS timer jitter)
@@ -982,7 +991,6 @@ public class SoundifyMediaService extends Service {
                     resetOutroCounters();
                 }
 
-                long nextTickMs = transitionImminent ? 250L : (uiVisible ? 450L : 1500L);
                 mainHandler.postDelayed(this, nextTickMs);
             }
         }
@@ -3857,6 +3865,9 @@ public class SoundifyMediaService extends Service {
             }
         };
         ExoPlayer player = new ExoPlayer.Builder(this, renderersFactory)
+            // Let the audio renderer schedule its next write from queued PCM and
+            // playback speed instead of polling every 10 ms while the sink is full.
+            .experimentalSetDynamicSchedulingEnabled(true)
             .setLoadControl(buildLoadControl())
             .setMediaSourceFactory(
                 new DefaultMediaSourceFactory(

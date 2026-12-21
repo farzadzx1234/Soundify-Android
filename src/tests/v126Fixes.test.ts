@@ -17,7 +17,7 @@ describe("Soundify v1.2.6 Liquid Glass Restoration & 1080p Editorial Story Verif
     expect(css).toContain(".sf-lg-pill-glass::before");
     expect(css).toContain(".sf-lg-mini-pill::before");
     expect(css).not.toContain(".sf-lg-pill-glass::before,\n  .sf-lg-mini-pill::before {\n    display: none !important;");
-    expect(css).toContain("background: rgba(18, 19, 25, 0.78) !important;");
+    expect(css).toContain("background: #12141c !important;");
     expect(css).toContain("backdrop-filter: none !important;");
   });
 

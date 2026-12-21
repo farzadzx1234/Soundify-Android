@@ -139,7 +139,8 @@ const VERSION_QUALIFIER_PATTERNS: Array<{ key: string; re: RegExp }> = [
     key: "remix",
     re: /\b(?:remix|rmx|rework|bootleg|flip|refix|blend|re-?edit|mega\s*-?\s*mix|non\s*-?\s*stop|mixtape)\b|\b(?:dj|deej|deejay|club|dance|house|techno|trap|drill|dubstep|electro|deep\s*house|party|persian|rap|pop|extended|vip)\s*(?:remix|mix|edit)\b|ریمیکس|رمیکس|میکس\s*(?:شاد|جدید|رپ|پاپ|کلاب|تلفیقی|دی\s*جی)|ادیت/i,
   },
-  { key: "dj", re: /\b(?:dj|deej|deejay)\b|دیجی|دی\s*جی/i },
+  // "DJ Snake - ..." is an artist credit. DJ Mix/Edit already matches remix above.
+  { key: "dj", re: /(?:[\s[(]|^)(?:dj|deej|deejay|دی\s*جی)(?!\s*(?:remix|mix|edit)\b)(?=\s|[\])]|$)/i },
   { key: "podcast", re: /\b(?:podcast|episode|medley|session)\b|پادکست|اپیزود|مدلی/i },
   { key: "cover", re: /\b(?:cover|tribute)\b|کاور/i },
   { key: "mashup", re: /\bmash\s*-?\s*up\b|مشاپ|مش\s*آپ/i },
@@ -162,9 +163,17 @@ function normalizeForVersionDetection(title: string | null | undefined): string 
     .replace(/[\u064A\u0649]/g, "ی")
     .replace(/\u0643/g, "ک")
     .replace(/[\u0622\u0623\u0625]/g, "ا")
-    .replace(/[_./\\|]+/g, " ")
+    // Keep decimal speed markers (0.85x, 1.25x) while splitting dotted filenames.
+    .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) & 15))
+    .replace(/(\d)[.٫](\d+)\s*[x×]/gi, "$1.$2x")
+    .replace(/[_/\\|]+|\.(?!\d+x\b)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeVersionTitle(title: string | null | undefined): string {
+  return normalizeForVersionDetection(title)
+    .replace(/^(?:dj|deej|deejay|دی\s*جی) (?=[^()[\]]+? [-–—] )/i, "");
 }
 
 const UNOFFICIAL_UPLOADER_NOISE_RE =
@@ -254,7 +263,7 @@ export function hasUnofficialMirrorNoise(
 }
 
 export function extractTrackVersionTag(title: string | null | undefined): string {
-  const norm = normalizeForVersionDetection(title);
+  const norm = normalizeVersionTitle(title);
   if (!norm.trim()) return "";
   const keys: string[] = [];
   for (const { key, re } of VERSION_QUALIFIER_PATTERNS) {
@@ -266,8 +275,8 @@ export function extractTrackVersionTag(title: string | null | undefined): string
 }
 
 export function hasMismatchedVersionQualifier(targetTitle: string, candidateTitle: string): boolean {
-  const t = normalizeForVersionDetection(targetTitle);
-  const c = normalizeForVersionDetection(candidateTitle);
+  const t = normalizeVersionTitle(targetTitle);
+  const c = normalizeVersionTitle(candidateTitle);
   for (const { re } of VERSION_QUALIFIER_PATTERNS) {
     if (re.test(t) !== re.test(c)) {
       return true;

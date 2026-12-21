@@ -85,6 +85,7 @@ import { getCachedUserSync, queueOfflineLike } from "./mobileSync";
 import { isNativeAudioAvailable } from "./nativeAudioBridge";
 import { detectExternalMediaLink } from "./externalPlaylist";
 import { resolveExternalLinkNative, resolveTrackCoversBatch } from "./motionArtwork";
+import { restoreHistoryMetadata } from "./listeningPersonalization";
 import {
   clearGlobalAccessCache,
   hasPersistedGlobalAccess,
@@ -2993,7 +2994,7 @@ export const api = {
   async getHistory() {
     try {
       const res = await apiFetch<{ tracks: Track[] }>("/api/history");
-      return { tracks: res?.tracks ? res.tracks.map(normalizeTrack) : [] };
+      return { tracks: restoreHistoryMetadata(res?.tracks ?? []).map(normalizeTrack) };
     } catch {
       return { tracks: [] as Track[] };
     }

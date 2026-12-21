@@ -16,7 +16,7 @@ describe("v1.1.30 Fixes: Zero 2-3s Rebuffering Stall, Minimal Startup Latency & 
       path.resolve(__dirname, "../../android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java"),
       "utf8",
     );
-    expect(mediaSrc).toContain(".setBufferDurationsMs(20_000, 150_000, 200, 800)");
+    expect(mediaSrc).toContain(".setBufferDurationsMs(20_000, 60_000, 200, 800)");
     expect(mediaSrc).toContain("new ChunkedDataSource.Factory(new DefaultDataSource.Factory(this, nativeHttpFactory), 2560L * 1024L)");
     expect(mediaSrc).toContain(".setReadTimeoutMs(60_000)");
   });

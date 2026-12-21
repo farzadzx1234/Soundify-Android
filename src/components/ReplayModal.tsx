@@ -15,6 +15,7 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import {
   getAvailableReplayMonths,
+  getReplayLogStore,
   getReplaySummary,
   REPLAY_OPEN_EVENT,
   type ReplayPeriod,
@@ -52,17 +53,18 @@ export function ReplayModal() {
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const [log, setLog] = useState<ReturnType<typeof getReplayLogStore> | null>(null);
   const [period, setPeriod] = useState<ReplayPeriod>("month");
   const [selectedMonth, setSelectedMonth] = useState<string | undefined>(undefined);
   const [availableMonths, setAvailableMonths] = useState<string[]>([]);
 
   useEffect(() => {
     const onOpen = () => {
-      const months = getAvailableReplayMonths();
+      const snapshot = getReplayLogStore();
+      const months = getAvailableReplayMonths(snapshot);
       setAvailableMonths(months);
       setSelectedMonth((prev) => prev || months[0]);
-      setRefreshTick((v) => v + 1);
+      setLog(snapshot);
       setOpen(true);
     };
     window.addEventListener(REPLAY_OPEN_EVENT, onOpen);
@@ -71,6 +73,7 @@ export function ReplayModal() {
 
   const handleCloseComplete = useCallback(() => {
     setOpen(false);
+    setLog(null);
   }, []);
 
   const {
@@ -113,15 +116,14 @@ export function ReplayModal() {
   }, [open, requestClose]);
 
   const summary = useMemo(() => {
-    void refreshTick;
-    return getReplaySummary(period, selectedMonth, lang);
-  }, [lang, period, selectedMonth, refreshTick]);
+    return log ? getReplaySummary(period, selectedMonth, lang, log) : null;
+  }, [lang, period, selectedMonth, log]);
 
-  const topArtist = summary.topArtists[0];
+  const topArtist = summary?.topArtists[0];
   const topArtistTrack = useMemo(() => {
-    if (!topArtist) return undefined;
+    if (!topArtist || !summary) return undefined;
     return summary.topTracks.find((tr) => tr.canonicalArtistKey === topArtist.key) ?? summary.topTracks[0];
-  }, [summary.topTracks, topArtist]);
+  }, [summary, topArtist]);
 
   return (
     <dialog
@@ -135,7 +137,7 @@ export function ReplayModal() {
         requestClose();
       }}
     >
-      {open && (
+      {open && summary && (
         <div
           ref={backdropRef}
           data-sheet-backdrop="true"
@@ -144,7 +146,7 @@ export function ReplayModal() {
           className="fixed inset-0 bg-black/64"
         />
       )}
-      {open && (
+      {open && summary && (
         <div
           ref={sheetRef}
           className="sf-picker-sheet relative z-10 w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-white/95 dark:bg-[#11131a]/96 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"

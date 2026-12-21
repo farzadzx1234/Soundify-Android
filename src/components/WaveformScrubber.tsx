@@ -3,8 +3,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatDuration } from "@/lib/lrc";
 import { computeWaveformBarCount, downsamplePeaks } from "@/lib/waveform";
-import { isAppInForeground } from "@/lib/androidBridge";
+import { isAppInForeground, subscribeToAppState } from "@/lib/androidBridge";
 import type { TrackComment } from "@/lib/types";
+
+function subscribeVisibility(update: () => void) {
+  const unsubscribe = subscribeToAppState(update);
+  document.addEventListener("visibilitychange", update);
+  return () => {
+    document.removeEventListener("visibilitychange", update);
+    unsubscribe();
+  };
+}
 
 interface WaveformScrubberProps {
   peaks: number[];
@@ -77,12 +86,15 @@ export function WaveformScrubber({
     [peaks, targetBarCount, isDock],
   );
 
-  const lastDrawnKeyRef = useRef<string>("");
+  const foreground = React.useSyncExternalStore(subscribeVisibility, isAppInForeground, () => true);
+  // A bar changes color only when the playhead or pointer crosses its midpoint.
+  const playedBars = Math.round(progressRatio * bars.length);
+  const hoveredBars = Math.round((hoverRatio ?? 0) * bars.length);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (typeof document !== "undefined" && (document.hidden || !isAppInForeground())) {
+    if (!foreground || !isAppInForeground()) {
       return;
     }
 
@@ -93,21 +105,11 @@ export function WaveformScrubber({
     if (canvas.width !== targetPxW || canvas.height !== targetPxH) {
       canvas.width = targetPxW;
       canvas.height = targetPxH;
-      lastDrawnKeyRef.current = "";
-    }
-
-    const quantizedProgress = Math.round(progressRatio * 400);
-    const quantizedHover = hoverRatio === null ? -1 : Math.round(hoverRatio * 400);
-    const drawKey = `${targetPxW}x${targetPxH}:${bars.length}:${quantizedProgress}:${quantizedHover}:${accentColor}:${variant}`;
-    if (lastDrawnKeyRef.current === drawKey) {
-      return;
     }
 
     const rafId = requestAnimationFrame(() => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-
-      lastDrawnKeyRef.current = drawKey;
 
       const w = canvas.width;
       const h = canvas.height;
@@ -122,9 +124,8 @@ export function WaveformScrubber({
       const hasRoundRect = typeof ctx.roundRect === "function";
 
       for (let idx = 0; idx < n; idx++) {
-        const barRatio = (idx + 0.5) / n;
-        const played = barRatio <= progressRatio;
-        const hovered = hoverRatio !== null && barRatio <= hoverRatio;
+        const played = idx < playedBars;
+        const hovered = idx < hoveredBars;
         const heightPct = Math.max(isDock ? 0.16 : 0.16, Math.min(0.94, bars[idx]));
         const barH = Math.max(barW, heightPct * (isDock ? h * 0.8 : h));
         const x = startX + idx * (barW + gap);
@@ -152,7 +153,7 @@ export function WaveformScrubber({
     });
 
     return () => cancelAnimationFrame(rafId);
-  }, [accentColor, bars, canvasCssSize, hoverRatio, isDock, progressRatio, variant]);
+  }, [accentColor, bars, canvasCssSize, foreground, hoveredBars, isDock, playedBars]);
 
   const ratioFromClientX = (clientX: number) => {
     const el = containerRef.current;

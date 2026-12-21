@@ -15,7 +15,7 @@ import {
   resolveSpotifyTrackStream,
   synthesizeExternalTrack,
 } from "@/lib/api";
-import { isAndroidNative, isAppInForeground, subscribeToAppState } from "@/lib/androidBridge";
+import { isAndroidNative, isAppInForeground, startForegroundInterval, subscribeToAppState } from "@/lib/androidBridge";
 import { APP_VERSION } from "@/lib/appVersion";
 import { getServerConnectivityStatus, setServerConnectivityStatus } from "@/lib/mobileBackend";
 import {
@@ -6603,8 +6603,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Smooth local ticker when listening to remote playback (battery-aware: pauses UI updates when hidden)
   useEffect(() => {
     if (isThisDeviceActive || localSessionStartedRef.current || !isPlaying) return;
-    const interval = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
+    return startForegroundInterval(() => {
       setCurrentTime((prev) => {
         const nextTime = prev + 0.25;
         const maxDur = durationRef.current || 0;
@@ -6613,7 +6612,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return clamped;
       });
     }, 250);
-    return () => clearInterval(interval);
   }, [isThisDeviceActive, isPlaying]);
 
   // Cross-tab coordination via BroadcastChannel

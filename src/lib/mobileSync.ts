@@ -6,7 +6,7 @@
  */
 
 import { api } from "./api";
-import { isAndroidNative, isAppInForeground } from "./androidBridge";
+import { isAndroidNative, isAppInForeground, startForegroundInterval } from "./androidBridge";
 import { APP_VERSION } from "./appVersion";
 import type { MobileDeviceRegistrationPayload, UserSyncData } from "./types";
 
@@ -296,9 +296,7 @@ export function startMobileSyncLoop(options: SyncLoopOptions = {}): () => void {
     void performSync();
   });
 
-  const timer = setInterval(() => {
-    void performSync();
-  }, intervalMs);
+  const stopInterval = startForegroundInterval(performSync, intervalMs);
 
   const onOnline = () => {
     void flushOfflineLikes();
@@ -319,7 +317,7 @@ export function startMobileSyncLoop(options: SyncLoopOptions = {}): () => void {
 
   return () => {
     active = false;
-    clearInterval(timer);
+    stopInterval();
     window.removeEventListener("online", onOnline);
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", onVisibilityChange);

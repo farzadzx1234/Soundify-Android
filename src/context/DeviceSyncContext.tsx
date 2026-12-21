@@ -212,14 +212,9 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
           eventSourceRef.current.close();
           eventSourceRef.current = null;
         }
-        // Release active playback ownership on the server so other devices stop showing ghost-playing state
+        // The registration effect sends isActive=false when this setting changes.
+        // Clear the remote playback state immediately as well.
         if (user && deviceId) {
-          void api.registerDevice({
-            deviceId,
-            name: deviceName,
-            type: deviceType,
-            isActive: false,
-          }).catch(() => {});
           void api.mobileHeartbeat({
             deviceId,
             trackId: null,
@@ -231,7 +226,7 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       }
       return next;
     });
-  }, [deviceId, deviceName, deviceType, user]);
+  }, [deviceId, user]);
 
   const applyServerSnapshot = useCallback(
     (patch: {
@@ -477,7 +472,9 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
       }
     };
 
-    const cancelSchedule = scheduleDeferredInterval(doHeartbeat, 6_000, 1500);
+    const cancelSchedule = isSyncEnabled
+      ? scheduleDeferredInterval(doHeartbeat, 6_000, 1500)
+      : null;
 
     const onVisibilityChange = () => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -490,12 +487,12 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
 
     return () => {
       isDisposed = true;
-      cancelSchedule();
+      cancelSchedule?.();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
-  }, [user, deviceId, deviceName, deviceType, applyServerSnapshot]);
+  }, [user, deviceId, deviceName, deviceType, applyServerSnapshot, isSyncEnabled]);
 
   // Real-time Server-Sent Events (SSE) listener deferred until after initial paint
   useEffect(() => {

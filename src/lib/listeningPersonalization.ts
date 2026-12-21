@@ -72,6 +72,27 @@ function createEmptyProfile(): ListeningProfile {
   };
 }
 
+// Some history rows contain only a provider ID. Keep server order, URLs and
+// account-specific fields, and recover display metadata from the same track.
+export function restoreHistoryMetadata(tracks: Track[]): Track[] {
+  let profile: ListeningProfile | undefined;
+  return tracks.map((track) => {
+    if (track.durationSec > 0 || (track.artistName && track.artistName !== "Artist")) return track;
+    profile ??= getListeningProfile();
+    const local = profile.tracks[track.id];
+    if (local?.trackId !== track.id || !local?.title || local.artistName === "Artist") return track;
+    return {
+      ...track,
+      title: local.title,
+      titleFa: local.titleFa || local.title,
+      artistName: local.artistName,
+      artistNameFa: local.artistNameFa || local.artistName,
+      coverUrl: local.coverUrl || track.coverUrl,
+      durationSec: local.trackSnapshot?.durationSec || track.durationSec,
+    };
+  });
+}
+
 export function getListeningProfile(): ListeningProfile {
   if (typeof window === "undefined") return createEmptyProfile();
   try {

@@ -23,12 +23,14 @@ describe("v1.2.48 YouTube iframe_api solver fix, Spotify-speed instant playback 
     expect(yt).toContain("PREFETCH_EXECUTOR.execute(() -> getSoundCloudClientId(appCtx, false));");
   });
 
-  it("uses verifiedStreamCache hits immediately, evicts on fallback, parallelizes mirror resolution, finishes fast at score>=130, and pre-warms playlist tracks", () => {
+  it("uses verifiedStreamCache hits immediately, evicts on fallback, parallelizes mirror resolution, uses source-specific thresholds for fast matches, and pre-warms playlist tracks", () => {
     const playerCtx = readRepoFile("src/context/PlayerContext.tsx");
     expect(playerCtx).toContain("const cachedVerifiedStream = !directAudioSource ? getVerifiedPlayableStream(trackToPlay.id) : null;");
     expect(playerCtx).toContain("invalidateVerifiedPlayableStream(curr.id);");
     expect(playerCtx).toContain("resolveFirstMatchingInParallel");
-    expect(playerCtx).toContain("if (match.score >= 130)");
+    expect(playerCtx).toContain("match.score >= 165");
+    expect(playerCtx).toContain('match.source === "youtube" && match.score >= 140');
+    expect(playerCtx).toContain('match.source === "direct" && match.score >= 145');
     expect(playerCtx).toContain("warmTracksForInstantPlay");
     expect(playerCtx).not.toContain("}, 2200);");
 

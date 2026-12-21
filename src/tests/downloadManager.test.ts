@@ -297,9 +297,10 @@ describe("downloadManager", () => {
   });
 
   it("queues downloads when concurrent limit (2) is exceeded and drains queue automatically", async () => {
-    const trackA: Track = { ...sampleTrack, id: "q-track-a" };
-    const trackB: Track = { ...sampleTrack, id: "q-track-b" };
-    const trackC: Track = { ...sampleTrack, id: "q-track-c" };
+    const queuedTrack = (id: string): Track => ({ ...sampleTrack, id, audioUrl: `/api/tracks/${id}/stream` });
+    const trackA = queuedTrack("q-track-a");
+    const trackB = queuedTrack("q-track-b");
+    const trackC = queuedTrack("q-track-c");
 
     let resolveFetchA!: (res: Response) => void;
     let resolveFetchB!: (res: Response) => void;
@@ -312,17 +313,17 @@ describe("downloadManager", () => {
         blob: () => Promise.resolve(new Blob(["audio"])),
       } as unknown as Response;
 
-      if (url.includes("q-track-a")) {
+      if (url.includes("q-track-a/stream")) {
         return new Promise<Response>((r) => {
           resolveFetchA = () => r(mockResponse);
         });
       }
-      if (url.includes("q-track-b")) {
+      if (url.includes("q-track-b/stream")) {
         return new Promise<Response>((r) => {
           resolveFetchB = () => r(mockResponse);
         });
       }
-      if (url.includes("q-track-c")) {
+      if (url.includes("q-track-c/stream")) {
         return new Promise<Response>((r) => {
           resolveFetchC = () => r(mockResponse);
         });
@@ -360,6 +361,20 @@ describe("downloadManager", () => {
 
     expect(getTrackDownloadSnapshot("q-track-b").status).toBe("downloaded");
     expect(getTrackDownloadSnapshot("q-track-c").status).toBe("downloaded");
+  });
+
+  it("keeps the replacement session when resuming immediately after pause", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ "content-type": "audio/mpeg" }),
+      blob: async () => new Blob(["resumed-audio"]),
+    });
+    const first = startTrackDownload(sampleTrack);
+    pauseTrackDownload(sampleTrack.id);
+    const second = resumeTrackDownload(sampleTrack);
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(getTrackDownloadSnapshot(sampleTrack.id).status).toBe("downloaded");
   });
 
   it("supports pausing and resuming a track download", async () => {

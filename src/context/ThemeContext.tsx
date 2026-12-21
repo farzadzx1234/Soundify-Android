@@ -54,6 +54,7 @@ function applyThemeToDom(choice: ThemeChoice, systemDark: boolean) {
 }
 
 const THEME_EVENT = "soundify-theme-change";
+let pendingThemeChange = 0;
 
 function subscribeSystemDark(cb: () => void): () => void {
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -105,6 +106,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const setChoice = useCallback(
     (next: ThemeChoice) => {
+      if (next === getChoiceSnapshot()) return;
+      const change = ++pendingThemeChange;
       try {
         if (next === "system") {
           localStorage.removeItem("color-scheme");
@@ -116,6 +119,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       }
       const isSysDark = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)").matches : systemDark;
       const commit = () => {
+        if (change !== pendingThemeChange) return;
         applyThemeToDom(next, isSysDark);
         window.dispatchEvent(new Event(THEME_EVENT));
       };
@@ -128,24 +132,30 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const prefersReduced =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (prefersReduced) {
+      const root = document.documentElement;
+      const targetDark = next === "system" ? isSysDark : next === "dark";
+      if (prefersReduced || document.hidden || root.classList.contains("dark") === targetDark) {
         commit();
         return;
       }
 
-      const docWithVt = document as Document & {
-        startViewTransition?: (cb: () => void) => unknown;
-      };
-      if (typeof docWithVt.startViewTransition === "function") {
+      if (typeof document.startViewTransition === "function") {
         try {
-          docWithVt.startViewTransition(commit);
+          const transition = document.startViewTransition(() => {
+            if (change !== pendingThemeChange) return;
+            root.dataset.themeSnapshot = String(change);
+            commit();
+          });
+          const cleanup = () => {
+            if (root.dataset.themeSnapshot === String(change)) delete root.dataset.themeSnapshot;
+          };
+          void transition.finished.then(cleanup, cleanup);
           return;
         } catch {
           // Fall through to CSS transition fallback
         }
       }
 
-      const root = document.documentElement;
       root.classList.add("sf-theme-fading");
       commit();
       window.setTimeout(() => {

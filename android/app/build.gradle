@@ -7,8 +7,8 @@ android {
         applicationId "com.soundify.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 181
-        versionName "1.3.30"
+        versionCode 182
+        versionName "1.3.31"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -32,6 +32,13 @@ android {
             signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+        // Local on-device power measurements with normal ART optimizations.
+        // Retain the local signing key so the test install preserves existing data.
+        benchmark {
+            initWith debug
+            debuggable false
+            matchingFallbacks = ['release']
         }
     }
     packagingOptions {

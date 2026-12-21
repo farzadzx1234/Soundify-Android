@@ -1940,6 +1940,21 @@ dialog.sf-picker-dialog[data-custom-backdrop="true"]::backdrop {
 }
 
 /* Smooth full-frame theme cross-fade (View Transitions + synchronized fallback) */
+/* Capture final colors once instead of repainting each control during the fade. */
+html[data-theme-snapshot],
+html[data-theme-snapshot] * {
+  transition-property: none !important;
+}
+
+html[data-theme-snapshot]::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html[data-theme-snapshot]::view-transition-new(root) {
+  mix-blend-mode: normal;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 340ms;

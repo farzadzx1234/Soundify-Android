@@ -138,7 +138,7 @@ export default function ProfilePage() {
           {(user.displayName || user.username || "U").charAt(0).toUpperCase()}
         </div>
 
-        <div className="flex-1 text-center sm:text-start space-y-2">
+        <div className="flex-1 min-w-0 max-w-full [overflow-wrap:anywhere] text-center sm:text-start space-y-2">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
               {lang === "fa" && user.displayNameFa ? user.displayNameFa : user.displayName || user.username}
@@ -147,7 +147,7 @@ export default function ProfilePage() {
               {user.role}
             </span>
           </div>
-          <p className="text-sm text-zinc-400">@{user.username} • {user.email}</p>
+          <p className="text-sm text-zinc-400"><bdi dir="ltr">@{user.username} • {user.email}</bdi></p>
 
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-4 pt-2 text-xs text-zinc-300">
             <Link href="/library" className="flex items-center gap-1.5 hover:text-white transition-colors">

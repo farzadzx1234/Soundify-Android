@@ -100,6 +100,7 @@ function cancelAnim(ref: React.MutableRefObject<Animation | null>) {
   const anim = ref.current;
   if (!anim) return;
   ref.current = null;
+  anim.onfinish = null;
   try {
     anim.cancel();
   } catch {
@@ -190,7 +191,7 @@ export function useSmoothSheetMotion({
       backdrop.style.opacity = "0";
     }
 
-    const startEntrance = () => {
+    const startEntrance = (delay = 0) => {
       const s = sheetRef.current;
       const b = backdropRef.current;
       if (isClosingRef.current || !s) return;
@@ -212,6 +213,7 @@ export function useSmoothSheetMotion({
 
         const anim = s.animate([fromFrame, toFrame], {
           duration: openMs,
+          delay,
           easing: reduced ? SHEET_BACKDROP_EASING : SHEET_OPEN_EASING,
           fill: "both",
         });
@@ -240,6 +242,7 @@ export function useSmoothSheetMotion({
           b.style.opacity = "1";
           const bgAnim = b.animate([{ opacity: 0 }, { opacity: 1 }], {
             duration: bgMs,
+            delay,
             easing: SHEET_BACKDROP_EASING,
             fill: "both",
           });
@@ -259,7 +262,10 @@ export function useSmoothSheetMotion({
     };
 
     const delayMs = reduced ? 0 : SHEET_OPEN_DELAY_MS;
-    rafRef.current = window.requestAnimationFrame(() => {
+    if (sheet && typeof sheet.animate === "function") {
+      // Let the compositor own the settle delay as well as the first frame.
+      startEntrance(delayMs);
+    } else rafRef.current = window.requestAnimationFrame(() => {
       rafRef.current = null;
       if (delayMs > 0) {
         enterDelayTimerRef.current = window.setTimeout(() => {
@@ -273,6 +279,7 @@ export function useSmoothSheetMotion({
 
     return () => {
       clearScheduledWork();
+      dragRef.current = null;
       cancelAnim(sheetAnimRef);
       cancelAnim(backdropAnimRef);
     };
@@ -307,10 +314,10 @@ export function useSmoothSheetMotion({
       let currentBgOpacity = 1;
 
       // Capture exact live position if interrupting an entrance/snapback animation
-      if (sheet && !opts?.startDy && sheetAnimRef.current) {
+      if (sheet && opts?.startDy === undefined && sheetAnimRef.current) {
         try {
           const mat = new DOMMatrixReadOnly(window.getComputedStyle(sheet).transform);
-          if (Number.isFinite(mat.m42) && mat.m42 > 0) currentDy = mat.m42;
+          if (Number.isFinite(mat.m42)) currentDy = mat.m42;
         } catch {}
       }
       if (backdrop) {
@@ -320,11 +327,8 @@ export function useSmoothSheetMotion({
         } catch {}
       }
 
-      cancelAnim(sheetAnimRef);
-      cancelAnim(backdropAnimRef);
-
       let exitMs = reduced ? 140 : SHEET_CLOSE_DURATION_MS;
-      if (!reduced && sheet) {
+      if (!reduced && sheet && (currentDy > 4 || (opts?.velocityPxPerMs ?? 0) > 0.35)) {
         const height = Math.max(240, sheet.getBoundingClientRect().height || 420);
         const remaining = Math.max(40, height - currentDy);
         if (opts?.velocityPxPerMs && opts.velocityPxPerMs > 0.35) {
@@ -336,6 +340,8 @@ export function useSmoothSheetMotion({
         }
       }
       const bgExitMs = reduced ? 120 : Math.min(SHEET_BACKDROP_CLOSE_MS, exitMs);
+      cancelAnim(sheetAnimRef);
+      cancelAnim(backdropAnimRef);
 
       if (sheet) {
         sheet.dataset.sheetMoving = "true";
@@ -435,8 +441,11 @@ export function useSmoothSheetMotion({
           if (Number.isFinite(mat.m42)) baseDy = Math.max(0, mat.m42);
         } catch {}
       }
+      const backdrop = backdropRef.current;
+      const opacity = backdrop && backdropAnimRef.current ? window.getComputedStyle(backdrop).opacity : null;
       cancelAnim(sheetAnimRef);
       cancelAnim(backdropAnimRef);
+      if (backdrop && opacity !== null) backdrop.style.opacity = opacity;
 
       const now = performance.now();
       dragRef.current = {
@@ -521,20 +530,22 @@ export function useSmoothSheetMotion({
         }
       } catch {}
 
-      const rawDy = e.clientY - drag.startY;
+      const cancelled = e.type === "pointercancel";
+      const rawDy = cancelled ? drag.pendingRawDy : e.clientY - drag.startY;
       const appliedDy = rawDy < 0 ? rubberBand(rawDy, 360) : rawDy;
       const now = performance.now();
       drag.samples.push({ y: e.clientY, t: now });
       const velocity = computeRecentVelocity(drag.samples);
       dragRef.current = null;
 
-      if (rawDy > DISMISS_DISTANCE_PX || (rawDy > DISMISS_FLICK_MIN_PX && velocity > DISMISS_FLICK_VELOCITY)) {
+      if (!cancelled && (rawDy > DISMISS_DISTANCE_PX || (rawDy > DISMISS_FLICK_MIN_PX && velocity > DISMISS_FLICK_VELOCITY))) {
         requestClose(undefined, { startDy: Math.max(0, rawDy), velocityPxPerMs: Math.max(0, velocity) });
         return;
       }
 
       const sheet = sheetRef.current;
       const backdrop = backdropRef.current;
+      const startOpacity = backdrop ? Number(backdrop.style.opacity || "1") : 1;
       if (sheet) {
         sheet.style.transform = "translate3d(0, 0, 0)";
         if (typeof sheet.animate === "function") {
@@ -566,11 +577,6 @@ export function useSmoothSheetMotion({
       }
 
       if (backdrop) {
-        let startOpacity = 1;
-        try {
-          const op = parseFloat(window.getComputedStyle(backdrop).opacity);
-          if (Number.isFinite(op)) startOpacity = Math.max(0, Math.min(1, op));
-        } catch {}
         backdrop.style.opacity = "1";
         if (typeof backdrop.animate === "function" && startOpacity < 0.99) {
           const bgAnim = backdrop.animate([{ opacity: startOpacity }, { opacity: 1 }], {

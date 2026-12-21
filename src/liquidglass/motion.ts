@@ -101,6 +101,22 @@ export function stepSpring(
   return [px, pv];
 }
 
+/** Sample the existing spring once so Android can play it on the compositor. */
+export function sheetSpringFrames(start: number, target: number, velocity: number) {
+  const dt = 1 / 120;
+  const damping = dampingFromRatio(LG_MOTION.SHEET_STIFFNESS, LG_MOTION.SHEET_DAMPING_RATIO);
+  const positions = [start];
+  let y = start;
+  for (let i = 0; i < 120; i++) {
+    [y, velocity] = stepSpring(y, velocity, target, dt, LG_MOTION.SHEET_STIFFNESS, damping);
+    y = Math.max(0, y);
+    if (Math.abs(y - target) <= LG_MOTION.SHEET_SETTLED_PX && Math.abs(velocity) <= 12) break;
+    positions.push(y);
+  }
+  positions.push(target);
+  return { positions, duration: (positions.length - 1) * dt * 1000 };
+}
+
 /** UIKit rubber-band curve from IosOverscroll.kt. */
 export function rubberBand(rawDistance: number, containerPx: number): number {
   if (rawDistance === 0) return 0;

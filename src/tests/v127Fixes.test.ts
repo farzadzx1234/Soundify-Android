@@ -69,7 +69,7 @@ describe("Soundify v1.2.7 Regression & Bugfix Verification", () => {
     expect(replaySrc).not.toContain("handleShareCard");
     expect(replaySrc).not.toContain("ساخت و اشتراک کارت Replay");
     expect(replaySrc).toContain("getReplaySummary");
-    expect(replaySrc).toContain("--safe-area-bottom");
+    expect(replaySrc).toContain("var(--sab,env(safe-area-inset-bottom,0px))");
   });
 
   it("2. expands Lyric Story clip window so final selected lyric line finishes completely before fade", () => {

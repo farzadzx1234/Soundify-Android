@@ -69,6 +69,10 @@ describe("Soundify v1.1.44 Motion Artwork & Wrong-Remix Guard", () => {
       expect(extractTrackVersionTag("Baroon")).toBe("");
       expect(extractTrackVersionTag("Baroon (Official Audio)")).toBe("");
       expect(extractTrackVersionTag("DJ Snake - Let Me Love You")).toBe("");
+      expect(hasMismatchedVersionQualifier("Let Me Love You", "DJ Snake - Let Me Love You")).toBe(false);
+      expect(extractTrackVersionTag("Baroon (DJ)")).toBe("dj");
+      expect(extractTrackVersionTag("Baroon (۰٫۸۵×)")).toBe("slowed");
+      expect(extractTrackVersionTag("Baroon_1.25x.mp3")).toBe("spedup");
 
       expect(extractTrackVersionTag("Baroon (Remix)")).toBe("remix");
       expect(extractTrackVersionTag("Baroon [DJ Mix]")).toBe("remix");
@@ -139,12 +143,13 @@ describe("Soundify v1.1.44 Motion Artwork & Wrong-Remix Guard", () => {
       expect(dmCode).toContain("hasMismatchedVersionQualifier");
       expect(dmCode).not.toContain("for (const sc of scCandidates.slice(0, 3))");
 
-      expect(apiCode).toContain("hasMismatchedVersionQualifier(effectiveTitle, c.title)");
+      expect(apiCode).toContain("hasMismatchedVersionQualifier(effectiveTitle, cand.title)");
+      expect(apiCode).toContain("hasUnofficialMirrorNoise(effectiveTitle, cleanArtist, c.title, c.artistName, c.pageUrl)");
       expect(apiCode).not.toContain("pushCandidate(candidates[0]);");
       expect(apiCode).not.toContain("verifiedMatch = scMirrors[0];");
 
-      expect(playerCode).toContain("hasMismatchedVersionQualifier(targetTitle, candidateTitle)");
-      expect(playerCode).toContain("hasMismatchedVersionQualifier(targetTitle, cand.title)");
+      expect(playerCode).toContain("hasUnofficialMirrorNoise(targetTitle, targetArtist, candidateTitle, candidateArtist, candidatePageUrl)");
+      expect(playerCode).toContain("hasUnofficialMirrorNoise(targetTitle, cleanArtist, cand.title, cand.artistName, cand.pageUrl)");
     });
   });
 });

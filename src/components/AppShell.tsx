@@ -30,7 +30,7 @@ import { PlaylistPickerSheet } from "./PlaylistPickerSheet";
 import { AudioEffectsSheet } from "./AudioEffectsSheet";
 import { ReplayModal } from "./ReplayModal";
 import { checkBackendHealth } from "@/lib/api";
-import { isAppInForeground } from "@/lib/androidBridge";
+import { isAppInForeground, startForegroundInterval } from "@/lib/androidBridge";
 import {
   subscribeServerConnectivity,
   type ServerConnectivityStatus,
@@ -107,13 +107,6 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
       if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) {
         return;
       }
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        if (active) {
-          setBackendOnline(false);
-          setConnectivityStatus("offline");
-        }
-        return;
-      }
       try {
         const res = await checkBackendHealth();
         if (active) {
@@ -173,7 +166,7 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
     }
-    const interval = setInterval(verifyConnectivity, 45000);
+    const stopInterval = startForegroundInterval(verifyConnectivity, 45000);
 
     return () => {
       active = false;
@@ -184,7 +177,7 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }
-      clearInterval(interval);
+      stopInterval();
     };
   }, []);
 

@@ -94,7 +94,7 @@ describe("v1.2.37 WebView resume black-screen fix, Car Bluetooth zero-lag lyrics
 
     const modal = readRepoFile("src/components/ConnectedPlaylistDetailModal.tsx");
     expect(modal).toContain("createPortal(modalNode, document.body)");
-    expect(modal).toContain("data-glisse-backdrop");
+    expect(modal).toContain("data-sheet-backdrop");
     expect(modal).toContain("syncAndroidSystemBarsStyle");
 
     const settings = readRepoFile("src/app/settings/page.tsx");

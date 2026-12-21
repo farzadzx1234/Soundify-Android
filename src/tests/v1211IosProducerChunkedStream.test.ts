@@ -44,7 +44,7 @@ describe("v1.2.11 IOS_PRODUCER GAPIS, sw.js_data Rotation, Tail-403 Check & Chun
     const mediaStore = readRel("android/app/src/main/java/com/soundify/app/media/MediaStorePlugin.java");
 
     expect(service).toContain("FIRST_CHUNK_BYTES = 256L * 1024L");
-    expect(service).toContain("NEXT_CHUNK_BYTES = 512L * 1024L");
+    expect(service).toContain("NEXT_CHUNK_BYTES = 2048L * 1024L");
     expect(service).toContain("parseTotalLengthFromContentRange");
     expect(service).toContain('lower.contains("googlevideo.com/videoplayback")');
     expect(service).toContain("boolean isBrowserYtUa");

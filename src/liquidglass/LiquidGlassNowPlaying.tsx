@@ -77,7 +77,7 @@ import {
   LiquidGlassSkipGlyph,
   LiquidGlassTransportButton,
 } from "./LiquidGlassGlyphs";
-import { LG_MOTION, dampingFromRatio, stepSpring, usePrefersReducedMotion } from "./motion";
+import { LG_MOTION, dampingFromRatio, sheetSpringFrames, stepSpring, usePrefersReducedMotion } from "./motion";
 import {
   cancelSleepTimer,
   setSleepTimerFadeOut,
@@ -667,6 +667,7 @@ export function LiquidGlassNowPlaying() {
     }
     if (sheetWaapiRef.current) {
       try {
+        sheetWaapiRef.current.onfinish = null;
         sheetWaapiRef.current.cancel();
       } catch {}
       sheetWaapiRef.current = null;
@@ -681,8 +682,12 @@ export function LiquidGlassNowPlaying() {
 
   const runSheetSpring = useCallback(
     (targetY: number, initialVel = 0, onSettled?: () => void) => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
       stopSheetSpring();
-      if (reducedMotion) {
+      if (reducedMotion || (sheetPosRef.current === targetY && !initialVel)) {
         sheetPosRef.current = targetY;
         sheetVelRef.current = 0;
         paintSheetY(targetY);
@@ -690,6 +695,29 @@ export function LiquidGlassNowPlaying() {
         return;
       }
       sheetVelRef.current = initialVel;
+      const dialog = containerRef.current;
+      if (dialog && typeof dialog.animate === "function") {
+        const { positions, duration } = sheetSpringFrames(sheetPosRef.current, targetY, initialVel);
+        try {
+          const anim = dialog.animate(
+            positions.map((y) => ({ transform: `translate3d(0, ${y.toFixed(2)}px, 0)` })),
+            { duration, easing: "linear", fill: "both" },
+          );
+          sheetWaapiRef.current = anim;
+          anim.onfinish = () => {
+            if (sheetWaapiRef.current !== anim) return;
+            sheetWaapiRef.current = null;
+            sheetPosRef.current = targetY;
+            sheetVelRef.current = 0;
+            paintSheetY(targetY);
+            anim.cancel();
+            onSettled?.();
+          };
+          return;
+        } catch {
+          // Older WebViews can still run the same spring frame by frame.
+        }
+      }
       const damping = dampingFromRatio(LG_MOTION.SHEET_STIFFNESS, LG_MOTION.SHEET_DAMPING_RATIO);
       let last = performance.now();
 
@@ -1051,7 +1079,7 @@ export function LiquidGlassNowPlaying() {
   }, [expanded, contextMenuOpen, dismissWithPhysics]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (isDesktop || contextMenuOpen || songInfoOpen || lyricsOffsetSheetOpen || e.touches.length !== 1) return;
+    if (isClosingRef.current || isDesktop || contextMenuOpen || songInfoOpen || lyricsOffsetSheetOpen || e.touches.length !== 1) return;
     const targetEl = e.target as HTMLElement | null;
     const isTopHandle = Boolean(targetEl?.closest('[data-sheet-drag-handle="true"]'));
     if (
@@ -1062,8 +1090,15 @@ export function LiquidGlassNowPlaying() {
     }
     const scrollableAncestor = targetEl?.closest(".overflow-y-auto");
     if (!isTopHandle && scrollableAncestor && scrollableAncestor.scrollTop > 2) return;
+    if (sheetWaapiRef.current && containerRef.current) {
+      try {
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(containerRef.current).transform);
+        sheetPosRef.current = Math.max(0, matrix.m42);
+        paintSheetY(sheetPosRef.current);
+      } catch {}
+    }
     stopSheetSpring();
-    touchStartY.current = e.touches[0].clientY;
+    touchStartY.current = e.touches[0].clientY - sheetPosRef.current;
     touchStartX.current = e.touches[0].clientX;
     touchStartTimeRef.current = Date.now();
     handleDraggedRef.current = false;
@@ -1390,6 +1425,7 @@ export function LiquidGlassNowPlaying() {
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={() => {
+        if (!isDraggingRef.current) return;
         isDraggingRef.current = false;
         if (containerRef.current) delete containerRef.current.dataset.sheetDragging;
         lastDragYRef.current = 0;

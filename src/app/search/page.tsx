@@ -26,7 +26,7 @@ import {
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
 import { api, ApiError, extractYouTubeIdClient } from "@/lib/api";
-import { registerBackButtonHandler } from "@/lib/androidBridge";
+import { isAppInForeground, registerBackButtonHandler, subscribeToAppState } from "@/lib/androidBridge";
 import {
   hasGlobalSearchPrivilege,
   hasPersistedGlobalAccess,
@@ -184,6 +184,8 @@ function SearchPageInner() {
   const syncUrl = useCallback(
     (q: string, src: SearchSource, extSrc: ExternalSubSource) => {
       if (typeof window === "undefined") return;
+      // The cached Search tab can finish a delayed request after navigation.
+      if (!/^\/search(?:\/(?:index\.html)?)?$/.test(window.location.pathname)) return;
       const cleanQ = q.trim();
       const sp = new URLSearchParams();
       if (cleanQ) sp.set("q", cleanQ);
@@ -291,33 +293,38 @@ function SearchPageInner() {
   // Animated Placeholder cycling
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
 
+  const rotatePlaceholder = !inputValue && !(canAccessGlobal && searchSource === "external");
   useEffect(() => {
-    const tick = () => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      setPlaceholderIndex((prev) => (prev + 1) % PLACEHOLDER_SUGGESTIONS_FA.length);
-    };
-    let timer: ReturnType<typeof setInterval> | null = setInterval(tick, 3600);
-    const onVisibility = () => {
-      if (typeof document === "undefined") return;
-      if (document.hidden) {
-        if (timer) {
-          clearInterval(timer);
-          timer = null;
-        }
-      } else if (!timer) {
-        timer = setInterval(tick, 3600);
+    const input = inputRef.current;
+    if (!input || !rotatePlaceholder) return;
+
+    let visible = typeof IntersectionObserver === "undefined";
+    let timer: number | undefined;
+    const syncTimer = () => {
+      if (!visible || !isAppInForeground()) {
+        window.clearInterval(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        timer = window.setInterval(() => {
+          setPlaceholderIndex((prev) => (prev + 1) % PLACEHOLDER_SUGGESTIONS_FA.length);
+        }, 3600);
       }
     };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibility);
-    }
+    const observer = visible ? null : new IntersectionObserver((entries) => {
+      visible = entries[entries.length - 1].isIntersecting;
+      syncTimer();
+    });
+    observer?.observe(input);
+    const unsubscribe = subscribeToAppState(syncTimer);
+    document.addEventListener("visibilitychange", syncTimer);
+    syncTimer();
     return () => {
-      if (timer) clearInterval(timer);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibility);
-      }
+      observer?.disconnect();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", syncTimer);
+      window.clearInterval(timer);
     };
-  }, []);
+  }, [rotatePlaceholder]);
 
   const activePlaceholder = useMemo(() => {
     if (canAccessGlobal && searchSource === "external") {

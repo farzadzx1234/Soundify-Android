@@ -179,6 +179,27 @@ export function subscribeToAppState(callback: (isActive: boolean) => void): () =
   return () => appStateListeners.delete(callback);
 }
 
+/** Park non-playback timers entirely when either Android or the page is hidden. */
+export function startForegroundInterval(task: () => void, ms: number): () => void {
+  let timer: number | undefined;
+  const update = () => {
+    if (!isAppInForeground()) {
+      window.clearInterval(timer);
+      timer = undefined;
+    } else if (timer === undefined) {
+      timer = window.setInterval(task, ms);
+    }
+  };
+  const unsubscribe = subscribeToAppState(update);
+  document.addEventListener("visibilitychange", update);
+  update();
+  return () => {
+    unsubscribe();
+    document.removeEventListener("visibilitychange", update);
+    window.clearInterval(timer);
+  };
+}
+
 // Global hook for Android MainActivity to communicate backgrounding & compositor recovery immediately
 let webWakeLockSentinel: { release?: () => Promise<void> } | null = null;
 

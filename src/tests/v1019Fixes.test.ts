@@ -54,9 +54,13 @@ describe("Soundify v1.0.19 Bug Fixes & UI Regression Suite", () => {
       const sheetPath = path.resolve(__dirname, "../components/DownloadActionSheet.tsx");
       const code = fs.readFileSync(sheetPath, "utf8");
 
-      expect(code).toContain("const isClosingRef = useRef(false);");
+      const hook = fs.readFileSync(path.resolve(__dirname, "../lib/useSmoothSheetMotion.ts"), "utf8");
+      expect(hook).toContain("if (isClosingRef.current) return;");
+      expect(hook).toContain("window.clearTimeout(closeTimerRef.current)");
+      expect(hook).toContain("onDismissRef.current();");
+      expect(code).toContain("onDismissComplete: handleCloseComplete");
       expect(code).toContain("}, [onClose]);");
-      expect(code).toContain("}, [isOpen, track?.id]);");
+      expect(code).toContain("isOpen: Boolean(isOpen && track)");
       expect(code).not.toMatch(/\[isClosing,\s*onClose\]/);
     });
   });

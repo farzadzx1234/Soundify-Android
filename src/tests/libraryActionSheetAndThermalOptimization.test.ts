@@ -35,12 +35,13 @@ describe("Library, Action Sheet Dismiss, FastStart & Thermal Performance Audit",
       const sheetPath = path.resolve(__dirname, "../components/DownloadActionSheet.tsx");
       const code = fs.readFileSync(sheetPath, "utf8");
 
-      // Verify touch drag handlers
-      expect(code).toContain("onTouchStart={handleTouchStart}");
-      expect(code).toContain("onTouchMove={handleTouchMove}");
-      expect(code).toContain("onTouchEnd={handleTouchEnd}");
-      expect(code).toContain("calculateDampedDrag");
-      expect(code).toContain("calculateVelocity");
+      const motion = fs.readFileSync(path.resolve(__dirname, "../lib/useSmoothSheetMotion.ts"), "utf8");
+      expect(code).toContain("useSmoothSheetMotion({");
+      expect(code.match(/\{\.\.\.dragHandlers\}/g)).toHaveLength(2);
+      expect(motion).toContain("onPointerMove");
+      expect(motion).toContain("onPointerUp: finishDrag");
+      expect(motion).toContain("rubberBand(rawDy");
+      expect(motion).toContain("computeRecentVelocity(drag.samples)");
 
       // Verify accessible grabber bar with tap-to-dismiss support
       expect(code).toContain('role="button"');

@@ -134,6 +134,7 @@ interface DeferredDownload {
 }
 
 export const MAX_CONCURRENT_DOWNLOADS = 2;
+const downloadLimit = () => isAndroidNative() ? 1 : MAX_CONCURRENT_DOWNLOADS;
 
 // Global state caches
 const activeDownloads = new Map<string, ActiveDownloadSession>();
@@ -1053,7 +1054,7 @@ export function processDownloadQueue(): void {
     return;
   }
 
-  while (activeDownloads.size < (isAndroidNative() ? 1 : MAX_CONCURRENT_DOWNLOADS) && downloadQueue.length > 0) {
+  while (activeDownloads.size < downloadLimit() && downloadQueue.length > 0) {
     const nextTrack = downloadQueue.shift();
     if (!nextTrack) break;
     const trackId = nextTrack.id;
@@ -1079,6 +1080,8 @@ export function processDownloadQueue(): void {
 async function runDownloadPipeline(track: Track, abortController: AbortController): Promise<boolean> {
   const trackId = track.id;
   const signal = abortController.signal;
+  // Pause/cancel releases the slot immediately. A resumed job may already own this ID.
+  const ownsSession = () => activeDownloads.get(trackId)?.abortController === abortController;
 
   try {
     if (signal.aborted) {
@@ -1095,6 +1098,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
 
     const alreadyResolvedId = resolveDownloadedTrackId(track, { matchFingerprint: false });
     const alreadyStored = Boolean(alreadyResolvedId) || (await isTrackDownloaded(trackId));
+    if (!ownsSession()) return false;
     if (alreadyStored) {
       activeDownloads.delete(trackId);
       registerDownloadedTrackIndex(track);
@@ -1528,6 +1532,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
             }
           } catch {}
         }
+        if (!ownsSession()) return false;
         const finalDuration =
           nativeRes.durationSec && nativeRes.durationSec > 0
             ? nativeRes.durationSec
@@ -1553,6 +1558,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
         );
         // Keep accurate byte size for storage metrics
         await updateDownloadedTrackMetadata(trackId, { durationSec: finalDuration });
+        if (!ownsSession()) return false;
         if (localUri) {
           registerDeviceLocalAudioFile({
             uri: localUri,
@@ -1646,9 +1652,11 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     if (audioRes.body && typeof audioRes.body.getReader === "function") {
       const reader = audioRes.body.getReader();
       const chunks: Uint8Array[] = [];
+      let lastProgressPaint = -Infinity;
 
       while (true) {
         const { done, value } = await reader.read();
+        if (!ownsSession()) return false;
         if (done) break;
         if (value) {
           chunks.push(value);
@@ -1665,7 +1673,12 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
             currentSession.progress = pct;
             currentSession.bytesDownloaded = receivedBytes;
             currentSession.totalBytes = totalBytes > 0 ? totalBytes : effectiveTotal;
-            notifyListeners();
+            // Preserve exact byte counts without rendering every network chunk.
+            const now = performance.now();
+            if (now - lastProgressPaint >= 100) {
+              lastProgressPaint = now;
+              notifyListeners();
+            }
           }
         }
       }
@@ -1845,12 +1858,15 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
       } catch {}
     })();
 
-    const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 9000));
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise((resolve) => { deadline = setTimeout(resolve, 9000); });
     await Promise.race([
       Promise.allSettled([coverFetchPromise, lyricsFetchPromise, licenseFetchPromise]),
       timeoutPromise,
     ]);
+    clearTimeout(deadline);
     clearTimeout(auxTimer);
+    if (!ownsSession()) return false;
 
     const savingSession = activeDownloads.get(trackId);
     if (savingSession) {
@@ -1897,7 +1913,9 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     }
 
     // Save record to IndexedDB (commits on tx.oncomplete)
+    if (!ownsSession()) return false;
     await saveDownloadedTrack(trackToSave, audioBlob, lyricsData, coverBlob, license);
+    if (!ownsSession()) return false;
     downloadCommitted = true;
     activeDownloads.delete(trackId);
     registerDownloadedTrackIndex(trackToSave);
@@ -1939,6 +1957,7 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
     processDownloadQueue();
     return true;
   } catch (err: unknown) {
+    if (!ownsSession()) return false;
     activeDownloads.delete(trackId);
 
     if (signal.aborted) {
@@ -2014,7 +2033,7 @@ export function startTrackDownload(track: Track): Promise<boolean> {
   });
   pendingDeferreds.set(trackId, { resolve: resolveDeferred, reject: rejectDeferred, promise });
 
-  if (activeDownloads.size >= MAX_CONCURRENT_DOWNLOADS) {
+  if (activeDownloads.size >= downloadLimit()) {
     downloadQueue.push(track);
     notifyListeners();
     return promise;

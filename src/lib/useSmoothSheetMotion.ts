@@ -29,6 +29,13 @@ const DISMISS_DISTANCE_PX = 84;
 const DISMISS_FLICK_MIN_PX = 24;
 const DISMISS_FLICK_VELOCITY = 0.36; // px/ms
 
+export const SHEET_MAX_UPWARD_OVERDRAG_PX = 6;
+
+export function clampSheetUpwardDrag(rawDy: number): number {
+  if (rawDy >= 0) return rawDy;
+  return Math.max(-SHEET_MAX_UPWARD_OVERDRAG_PX, rubberBand(rawDy, 4));
+}
+
 export interface UseSmoothSheetMotionOptions {
   isOpen: boolean;
   canDismiss?: boolean;
@@ -53,6 +60,7 @@ export interface UseSmoothSheetMotionResult {
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => void;
     onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => void;
     onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => void;
+    onClickCapture: (e: React.MouseEvent<HTMLDivElement>) => void;
   };
 }
 
@@ -65,6 +73,7 @@ interface DragState {
   pointerId: number;
   startY: number;
   active: boolean;
+  moved: boolean;
   samples: VelocitySample[];
   pendingRawDy: number;
   lastAppliedDy: number;
@@ -125,6 +134,8 @@ export function useSmoothSheetMotion({
   const enterDelayTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
 
   const [isClosing, setIsClosing] = useState(false);
 
@@ -295,6 +306,10 @@ export function useSmoothSheetMotion({
         window.clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
     };
   }, [clearScheduledWork]);
 
@@ -423,10 +438,14 @@ export function useSmoothSheetMotion({
       if (e.button !== 0 && e.pointerType === "mouse") return;
 
       const target = e.target as HTMLElement | null;
-      if (target?.closest('button, a, input, select, textarea, [role="slider"], [data-prevent-sheet-drag]')) {
+      const isDragHandle = Boolean(target?.closest('[data-sheet-drag-handle="true"]'));
+      if (
+        !isDragHandle &&
+        target?.closest('button, a, input, select, textarea, [role="slider"], [data-prevent-sheet-drag]')
+      ) {
         return;
       }
-      if (scrollSelector) {
+      if (!isDragHandle && scrollSelector) {
         const scrollBox = target?.closest(scrollSelector);
         if (scrollBox && scrollBox.scrollTop > 1) return;
       }
@@ -452,6 +471,7 @@ export function useSmoothSheetMotion({
         pointerId: e.pointerId,
         startY: e.clientY - baseDy,
         active: true,
+        moved: false,
         samples: [{ y: e.clientY, t: now }],
         pendingRawDy: baseDy,
         lastAppliedDy: baseDy,
@@ -483,7 +503,7 @@ export function useSmoothSheetMotion({
     drag.rafId = null;
 
     const rawDy = drag.pendingRawDy;
-    const dy = rawDy < 0 ? rubberBand(rawDy, 360) : rawDy;
+    const dy = clampSheetUpwardDrag(rawDy);
     drag.lastAppliedDy = dy;
 
     if (sheetRef.current) {
@@ -502,6 +522,9 @@ export function useSmoothSheetMotion({
 
       const now = performance.now();
       drag.pendingRawDy = e.clientY - drag.startY;
+      if (Math.abs(drag.pendingRawDy) > 6) {
+        drag.moved = true;
+      }
       drag.samples.push({ y: e.clientY, t: now });
       if (drag.samples.length > 8) {
         drag.samples.shift();
@@ -532,11 +555,23 @@ export function useSmoothSheetMotion({
 
       const cancelled = e.type === "pointercancel";
       const rawDy = cancelled ? drag.pendingRawDy : e.clientY - drag.startY;
-      const appliedDy = rawDy < 0 ? rubberBand(rawDy, 360) : rawDy;
+      const appliedDy = clampSheetUpwardDrag(rawDy);
+      const didMove = drag.moved || Math.abs(rawDy) > 6;
       const now = performance.now();
       drag.samples.push({ y: e.clientY, t: now });
       const velocity = computeRecentVelocity(drag.samples);
       dragRef.current = null;
+
+      if (didMove) {
+        suppressClickRef.current = true;
+        if (suppressClickTimerRef.current !== null) {
+          window.clearTimeout(suppressClickTimerRef.current);
+        }
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressClickTimerRef.current = null;
+          suppressClickRef.current = false;
+        }, 120);
+      }
 
       if (!cancelled && (rawDy > DISMISS_DISTANCE_PX || (rawDy > DISMISS_FLICK_MIN_PX && velocity > DISMISS_FLICK_VELOCITY))) {
         requestClose(undefined, { startDy: Math.max(0, rawDy), velocityPxPerMs: Math.max(0, velocity) });
@@ -598,6 +633,18 @@ export function useSmoothSheetMotion({
     [requestClose],
   );
 
+  const onClickCapture = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, []);
+
   return {
     sheetRef,
     backdropRef,
@@ -608,6 +655,7 @@ export function useSmoothSheetMotion({
       onPointerMove,
       onPointerUp: finishDrag,
       onPointerCancel: finishDrag,
+      onClickCapture,
     },
   };
 }

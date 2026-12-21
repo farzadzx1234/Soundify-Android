@@ -5,9 +5,11 @@ import {
   SHEET_BACKDROP_CLOSE_MS,
   SHEET_BACKDROP_OPEN_MS,
   SHEET_CLOSE_DURATION_MS,
+  SHEET_MAX_UPWARD_OVERDRAG_PX,
   SHEET_OPEN_DELAY_MS,
   SHEET_OPEN_DURATION_MS,
   SHEET_SNAPBACK_DURATION_MS,
+  clampSheetUpwardDrag,
 } from "@/lib/useSmoothSheetMotion";
 
 describe("v1.3.28 unified smooth sheet motion, drag physics & color cross-fades", () => {
@@ -88,5 +90,26 @@ describe("v1.3.28 unified smooth sheet motion, drag physics & color cross-fades"
     expect(npSrc).toContain("ambientLayers");
     expect(npSrc).toContain("sf-ambient-fade-in");
     expect(npSrc).toContain("dragRafRef");
+  });
+
+  it("allows dragging from button grabbers, suppresses stray post-drag click, and caps upward over-drag", () => {
+    expect(clampSheetUpwardDrag(-500)).toBeGreaterThanOrEqual(-SHEET_MAX_UPWARD_OVERDRAG_PX);
+    expect(clampSheetUpwardDrag(-500)).toBeLessThanOrEqual(0);
+    expect(clampSheetUpwardDrag(0)).toBe(0);
+    expect(clampSheetUpwardDrag(120)).toBe(120);
+
+    const dpSrc = fs.readFileSync(
+      path.resolve(__dirname, "../components/DevicePickerPopover.tsx"),
+      "utf8",
+    );
+    expect(dpSrc).toContain('data-sheet-drag-handle="true"');
+
+    const hookSrc = fs.readFileSync(
+      path.resolve(__dirname, "../lib/useSmoothSheetMotion.ts"),
+      "utf8",
+    );
+    expect(hookSrc).toContain("data-sheet-drag-handle");
+    expect(hookSrc).toContain("onClickCapture");
+    expect(hookSrc).toContain("clampSheetUpwardDrag");
   });
 });

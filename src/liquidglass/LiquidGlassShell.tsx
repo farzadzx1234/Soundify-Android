@@ -567,18 +567,33 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   const [connectivityStatus, setConnectivityStatus] = useState<ServerConnectivityStatus>("online");
   const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [headerScrolled, setHeaderScrolled] = useState(false);
+  const mobileHeaderRef = useRef<HTMLElement | null>(null);
+  const mobileBrandRef = useRef<HTMLAnchorElement | null>(null);
+  const headerScrolledRef = useRef(false);
   const backendOnlineRef = useRef<boolean>(true);
   const verifyConnectivityRef = useRef<(manual?: boolean) => Promise<boolean>>(async () => true);
 
-  // Passive scroll hysteresis for mobile liquid water-drop brand capsule morph
+  // Passive scroll hysteresis for mobile liquid water-drop brand capsule morph (zero React re-renders)
   useEffect(() => {
     if (typeof window === "undefined") return;
     let rafId: number | null = null;
+    const applyScrolledAttr = (scrolled: boolean) => {
+      const val = scrolled ? "true" : "false";
+      if (mobileHeaderRef.current && mobileHeaderRef.current.dataset.scrolled !== val) {
+        mobileHeaderRef.current.dataset.scrolled = val;
+      }
+      if (mobileBrandRef.current && mobileBrandRef.current.dataset.scrolled !== val) {
+        mobileBrandRef.current.dataset.scrolled = val;
+      }
+    };
     const syncScroll = () => {
       rafId = null;
       const y = window.scrollY || document.documentElement.scrollTop || 0;
-      setHeaderScrolled((prev) => (prev ? y > 10 : y > 22));
+      const next = headerScrolledRef.current ? y > 10 : y > 22;
+      if (next !== headerScrolledRef.current) {
+        headerScrolledRef.current = next;
+      }
+      applyScrolledAttr(next);
     };
     const onScroll = () => {
       if (rafId === null) {
@@ -847,6 +862,17 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         item.value === "/" ? pathname === "/" || pathname === "" : pathname.startsWith(item.value),
       ),
     [navItems, pathname],
+  );
+
+  const handleTabSelectIndex = useCallback(
+    (idx: number) => {
+      const item = navItems[idx];
+      if (item && idx !== activeTabIndex) {
+        void triggerHapticFeedback("selection");
+        navigatePrimaryOrFallback(item.href, (h) => router.push(h));
+      }
+    },
+    [activeTabIndex, navItems, router],
   );
 
   const isPlaylistDetail = pathname.startsWith("/playlist/");
@@ -1122,14 +1148,23 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
 
         {/* Mobile Liquid Glass Top Header (Editorial Brand + Split Theme/Language Glass Pill + Profile Avatar) */}
         <header
-          className={`lg:hidden sticky top-0 z-30 pt-[max(0.65rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-3 flex items-center justify-between gap-3 pointer-events-none transition-[background-color,box-shadow,backdrop-filter] duration-200 ${
-            isPlaylistDetail
-              ? "bg-transparent"
-              : headerScrolled
-                ? "bg-[#f4f4f6]/92 dark:bg-[#09090b]/92 backdrop-blur-xl border-b border-black/[0.04] dark:border-white/[0.05] shadow-[0_6px_22px_rgba(0,0,0,0.06)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
-                : "bg-gradient-to-b from-[#f4f4f6]/96 via-[#f4f4f6]/76 to-transparent dark:from-[#09090b]/96 dark:via-[#09090b]/76"
-          }`}
+          ref={mobileHeaderRef}
+          data-scrolled="false"
+          data-playlist-detail={isPlaylistDetail ? "true" : "false"}
+          className={`sf-lg-mobile-header lg:hidden sticky top-0 z-30 isolate pt-[max(0.65rem,var(--sat,env(safe-area-inset-top,0px)))] px-4 pb-3 flex items-center justify-between gap-3 pointer-events-none ${isPlaylistDetail ? "bg-transparent" : ""}`}
         >
+          {!isPlaylistDetail && (
+            <>
+              <div
+                aria-hidden="true"
+                className="sf-lg-mobile-header-top-bg pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#f4f4f6]/96 via-[#f4f4f6]/76 to-transparent dark:from-[#09090b]/96 dark:via-[#09090b]/76"
+              />
+              <div
+                aria-hidden="true"
+                className="sf-lg-mobile-header-frost pointer-events-none absolute inset-0 -z-10 bg-[#f4f4f6]/92 dark:bg-[#09090b]/92 backdrop-blur-xl border-b border-black/[0.04] dark:border-white/[0.05] shadow-[0_6px_22px_rgba(0,0,0,0.06)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+              />
+            </>
+          )}
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
             {isSubPage ? (
               <button
@@ -1153,9 +1188,10 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
               </button>
             ) : (
               <Link
+                ref={mobileBrandRef}
                 href="/"
                 data-testid="mobile-brand-link"
-                data-scrolled={headerScrolled ? "true" : "false"}
+                data-scrolled="false"
                 className="sf-lg-brand-morph relative inline-flex items-center gap-1.5 h-9 ps-1.5 pe-3 rounded-full active:scale-[0.98]"
               >
                 <span aria-hidden="true" className="sf-lg-brand-drop" />
@@ -1192,7 +1228,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                     ? "Server status: Online — tap to refresh"
                     : "Server status: Offline — tap to reconnect"
               }
-              className="sf-lg-pill-glass inline-flex h-10 px-2.5 items-center gap-1.5 rounded-full text-[11px] font-bold text-slate-900 dark:text-white/95 active:scale-95 transition-all cursor-pointer select-none shrink-0"
+              className="sf-lg-pill-glass inline-flex h-10 px-2.5 items-center gap-1.5 rounded-full text-[11px] font-bold text-slate-900 dark:text-white/95 active:scale-95 transition-[transform,background-color,opacity] cursor-pointer select-none shrink-0"
             >
               <span
                 aria-hidden="true"
@@ -1251,7 +1287,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                       : "Switch to dark mode"
                 }
                 aria-pressed={isDarkTheme}
-                className="inline-flex h-10 min-w-[42px] px-2.5 items-center justify-center rounded-s-full text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer"
+                className="inline-flex h-10 min-w-[42px] px-2.5 items-center justify-center rounded-s-full text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-[transform,background-color,opacity] cursor-pointer"
               >
                 {isDarkTheme ? (
                   <MoonIcon size={17} weight="regular" aria-hidden="true" />
@@ -1273,7 +1309,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
                   toggleLang();
                 }}
                 aria-label={lang === "fa" ? "تغییر زبان به انگلیسی" : "Switch language to Persian"}
-                className="inline-flex h-10 min-w-[42px] px-2.5 items-center justify-center rounded-e-full text-[12.5px] font-extrabold tracking-tight text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-all cursor-pointer select-none"
+                className="inline-flex h-10 min-w-[42px] px-2.5 items-center justify-center rounded-e-full text-[12.5px] font-extrabold tracking-tight text-slate-900 dark:text-white/95 hover:bg-black/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition-[transform,background-color,opacity] cursor-pointer select-none"
               >
                 {lang === "fa" ? "فا" : "EN"}
               </button>
@@ -1379,13 +1415,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         navItems={navItems}
         activeTabIndex={activeTabIndex}
         dir={dir}
-        onSelectIndex={(idx) => {
-          const item = navItems[idx];
-          if (item && idx !== activeTabIndex) {
-            void triggerHapticFeedback("selection");
-            navigatePrimaryOrFallback(item.href, (h) => router.push(h));
-          }
-        }}
+        onSelectIndex={handleTabSelectIndex}
       />
 
       <LiquidGlassMiniPlayer />

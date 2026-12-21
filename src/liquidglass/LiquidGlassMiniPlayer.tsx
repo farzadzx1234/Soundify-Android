@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowsOutSimpleIcon,
   BroadcastIcon,
@@ -21,7 +21,7 @@ import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { useTrackDownload } from "@/lib/downloadManager";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
-import { calculateElasticDrag, createSwipeTouchHandlers } from "@/lib/touchGestures";
+import { calculateElasticDrag, resolveSwipeAction, calculateVelocity } from "@/lib/touchGestures";
 import {
   LiquidGlassPlayPauseGlyph,
   LiquidGlassSkipGlyph,
@@ -188,11 +188,6 @@ export function LiquidGlassMiniPlayer() {
   const { isDownloading: isCurrentTrackDownloading, progress: currentTrackDownloadProgress } =
     useTrackDownload(currentTrack);
 
-  const [dockTranslateX, setDockTranslateX] = useState(0);
-  const [dockTranslateY, setDockTranslateY] = useState(0);
-  const [isSwipingDock, setIsSwipingDock] = useState(false);
-  const [swipingDock, setSwipingDock] = useState(false);
-  const [dockPressed, setDockPressed] = useState(false);
   const [nextTapCount, setNextTapCount] = useState(0);
   const [prevTapCount, setPrevTapCount] = useState(0);
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
@@ -200,6 +195,70 @@ export function LiquidGlassMiniPlayer() {
   const mobilePillRef = useRef<HTMLDivElement | null>(null);
   const mobileCoverRef = useRef<HTMLDivElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number; axis: "x" | "y" | null } | null>(null);
+  const swipingDockRef = useRef(false);
+  const swipingTimerRef = useRef<number | null>(null);
+  const dockMotionRef = useRef<{
+    dockTranslateX: number;
+    dockTranslateY: number;
+    pressed: boolean;
+    swiping: boolean;
+    rafId: number | null;
+  }>({ dockTranslateX: 0, dockTranslateY: 0, pressed: false, swiping: false, rafId: null });
+
+  const applyDockTransform = useCallback(() => {
+    const el = mobilePillRef.current;
+    const m = dockMotionRef.current;
+    if (!el) return;
+    el.style.transition = m.swiping
+      ? "none"
+      : "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)";
+    const hasTransform = m.dockTranslateX !== 0 || m.dockTranslateY !== 0 || m.pressed;
+    el.style.transform = hasTransform
+      ? `translate3d(${m.dockTranslateX}px, ${m.dockTranslateY}px, 0)${m.pressed && !m.swiping ? " scale3d(1.018, 1.018, 1)" : ""}`
+      : "";
+  }, []);
+
+  const scheduleDockTransform = useCallback(() => {
+    const m = dockMotionRef.current;
+    if (m.rafId !== null) return;
+    m.rafId = window.requestAnimationFrame(() => {
+      m.rafId = null;
+      applyDockTransform();
+    });
+  }, [applyDockTransform]);
+
+  const flushDockTransformNow = useCallback(() => {
+    const m = dockMotionRef.current;
+    if (m.rafId !== null) {
+      window.cancelAnimationFrame(m.rafId);
+      m.rafId = null;
+    }
+    applyDockTransform();
+  }, [applyDockTransform]);
+
+  const clearSwipingSoon = useCallback(() => {
+    if (swipingTimerRef.current !== null) {
+      window.clearTimeout(swipingTimerRef.current);
+    }
+    swipingTimerRef.current = window.setTimeout(() => {
+      swipingTimerRef.current = null;
+      swipingDockRef.current = false;
+    }, 120);
+  }, []);
+
+  useEffect(() => {
+    const motion = dockMotionRef.current;
+    return () => {
+      if (motion.rafId !== null) {
+        window.cancelAnimationFrame(motion.rafId);
+        motion.rafId = null;
+      }
+      if (swipingTimerRef.current !== null) {
+        window.clearTimeout(swipingTimerRef.current);
+        swipingTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!currentTrack?.id) return;
@@ -220,87 +279,78 @@ export function LiquidGlassMiniPlayer() {
     prev();
   };
 
-  const horizontalHandlers = useMemo(
-    () =>
-      createSwipeTouchHandlers({
-        dir,
-        enableHorizontal: true,
-        enableVerticalDismiss: false,
-        horizontalThreshold: 34,
-        ignoreSelector: '[role="slider"], input, select, textarea, [data-prevent-swipe]',
-        onDragMove: (deltaX, deltaY) => {
-          if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 6) {
-            setSwipingDock(true);
-            setIsSwipingDock(true);
-            setDockTranslateX(calculateElasticDrag(deltaX, 34));
-          }
-        },
-        onSwipeNext: () => {
-          setSwipingDock(true);
-          setTrackAnimDir("next");
-          setNextTapCount((c) => c + 1);
-          next(false);
-        },
-        onSwipePrev: () => {
-          setSwipingDock(true);
-          setTrackAnimDir("prev");
-          setPrevTapCount((c) => c + 1);
-          prev();
-        },
-        onDragEnd: () => {
-          setIsSwipingDock(false);
-          setDockTranslateX(0);
-          window.setTimeout(() => setSwipingDock(false), 120);
-        },
-      }),
-    [dir, next, prev],
-  );
-
   const dockTouchHandlers = {
     onTouchStart: (e: React.TouchEvent) => {
       if (e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('[role="slider"], input, select, textarea, [data-prevent-swipe]')) return;
-      setDockPressed(!target?.closest("button"));
+      dockMotionRef.current.pressed = !target?.closest("button");
+      flushDockTransformNow();
       touchStartRef.current = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,
         time: Date.now(),
         axis: null,
       };
-      horizontalHandlers.onTouchStart(e);
     },
     onTouchMove: (e: React.TouchEvent) => {
       const start = touchStartRef.current;
-      if (!start || e.touches.length !== 1) return;
+      if (!start) return;
+      if (e.touches.length !== 1) {
+        touchStartRef.current = null;
+        const m = dockMotionRef.current;
+        m.pressed = false;
+        m.swiping = false;
+        m.dockTranslateX = 0;
+        m.dockTranslateY = 0;
+        flushDockTransformNow();
+        clearSwipingSoon();
+        return;
+      }
       const dx = e.touches[0].clientX - start.x;
       const dy = e.touches[0].clientY - start.y;
       if (!start.axis && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
         start.axis = Math.abs(dy) > Math.abs(dx) * 1.1 && dy < 0 ? "y" : "x";
       }
       if (start.axis === "y") {
-        setSwipingDock(true);
-        setIsSwipingDock(true);
-        setDockPressed(false);
+        swipingDockRef.current = true;
+        const m = dockMotionRef.current;
+        m.swiping = true;
+        m.pressed = false;
         const upPull = Math.min(0, dy);
-        setDockTranslateY(-pullLift(-upPull));
-        setDockTranslateX(0);
+        m.dockTranslateY = -pullLift(-upPull);
+        m.dockTranslateX = 0;
+        scheduleDockTransform();
         return;
       }
-      horizontalHandlers.onTouchMove(e);
+      if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 6) {
+        swipingDockRef.current = true;
+        const m = dockMotionRef.current;
+        m.swiping = true;
+        m.pressed = false;
+        m.dockTranslateX = calculateElasticDrag(dx, 34);
+        scheduleDockTransform();
+      }
     },
     onTouchEnd: (e: React.TouchEvent) => {
-      setDockPressed(false);
+      const m = dockMotionRef.current;
+      m.pressed = false;
       const start = touchStartRef.current;
       touchStartRef.current = null;
-      if (start?.axis === "y") {
-        const endY = e.changedTouches[0]?.clientY ?? start.y;
-        const dy = endY - start.y;
-        const dt = Math.max(1, Date.now() - start.time);
+      if (!start) {
+        flushDockTransformNow();
+        return;
+      }
+      const touch = e.changedTouches[0];
+      const dx = touch ? touch.clientX - start.x : 0;
+      const dy = touch ? touch.clientY - start.y : 0;
+      const dt = Math.max(1, Date.now() - start.time);
+      if (start.axis === "y") {
         const upVelocity = (-dy) / dt;
-        setIsSwipingDock(false);
-        setDockTranslateY(0);
-        window.setTimeout(() => setSwipingDock(false), 120);
+        m.swiping = false;
+        m.dockTranslateY = 0;
+        flushDockTransformNow();
+        clearSwipingSoon();
         if (dy < -24 || (dy < -12 && upVelocity > 0.25)) {
           void triggerHapticFeedback("selection");
           captureMiniPlayerPillOrigin(mobilePillRef.current);
@@ -308,15 +358,50 @@ export function LiquidGlassMiniPlayer() {
         }
         return;
       }
-      horizontalHandlers.onTouchEnd(e);
+      const vX = calculateVelocity(Math.abs(dx), dt);
+      if (
+        (Math.abs(dx) >= 34 || (Math.abs(dx) > 25 && vX >= 0.32)) &&
+        Math.abs(dx) > Math.abs(dy)
+      ) {
+        const action = resolveSwipeAction({
+          deltaX: dx,
+          deltaY: dy,
+          dir,
+          horizontalThreshold: 34,
+          invertRtl: false,
+        });
+        if (action === "next") {
+          swipingDockRef.current = true;
+          void triggerHapticFeedback("trackSkip");
+          setTrackAnimDir("next");
+          setNextTapCount((c) => c + 1);
+          next(false);
+        } else if (action === "prev") {
+          swipingDockRef.current = true;
+          void triggerHapticFeedback("trackSkip");
+          setTrackAnimDir("prev");
+          setPrevTapCount((c) => c + 1);
+          prev();
+        }
+      }
+      m.swiping = false;
+      m.dockTranslateX = 0;
+      flushDockTransformNow();
+      clearSwipingSoon();
     },
     onTouchCancel: () => {
       touchStartRef.current = null;
-      setDockPressed(false);
-      setIsSwipingDock(false);
-      setDockTranslateX(0);
-      setDockTranslateY(0);
-      setSwipingDock(false);
+      const m = dockMotionRef.current;
+      m.pressed = false;
+      m.swiping = false;
+      m.dockTranslateX = 0;
+      m.dockTranslateY = 0;
+      if (swipingTimerRef.current !== null) {
+        window.clearTimeout(swipingTimerRef.current);
+        swipingTimerRef.current = null;
+      }
+      swipingDockRef.current = false;
+      flushDockTransformNow();
     },
   };
 
@@ -325,11 +410,6 @@ export function LiquidGlassMiniPlayer() {
   const title = pickText(currentTrack.title, currentTrack.titleFa);
   const artist = pickText(currentTrack.artistName, currentTrack.artistNameFa);
   const safeDuration = Math.max(1, duration || currentTrack.durationSec || 1);
-
-  const hasTransform = dockTranslateX !== 0 || dockTranslateY !== 0 || dockPressed;
-  const dockTransform = hasTransform
-    ? `translate3d(${dockTranslateX}px, ${dockTranslateY}px, 0)${dockPressed && !isSwipingDock ? " scale3d(1.018, 1.018, 1)" : ""}`
-    : undefined;
 
   return (
     <div className="fixed inset-x-4 lg:inset-x-6 lg:ms-[272px] sf-lg-floating-mini z-[45] pointer-events-none">
@@ -365,16 +445,13 @@ export function LiquidGlassMiniPlayer() {
         data-mini-player-pill="true"
         {...dockTouchHandlers}
         onClickCapture={(e) => {
-          if (swipingDock) {
+          if (swipingDockRef.current) {
             e.stopPropagation();
             e.preventDefault();
           }
         }}
         style={{
-          transform: dockTransform,
-          transition: isSwipingDock
-            ? "none"
-            : "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
+          transition: "transform 0.38s cubic-bezier(0.22, 1, 0.36, 1)",
         }}
         className="sf-lg-mini-pill relative pointer-events-auto mx-auto max-w-5xl rounded-full px-3 py-1.5 lg:px-5 lg:py-2.5 touch-none lg:touch-pan-y select-none overflow-hidden"
       >

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CircleNotchIcon } from "@phosphor-icons/react";
 import { useI18n } from "@/context/I18nContext";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
@@ -16,9 +16,9 @@ export interface PullToRefreshProps {
 /**
  * Mobile-First Liquid Glass Pull-To-Refresh Component
  *
- * Provides smooth spring-loaded pull-to-refresh with:
- * - Top edge boundary detection (only pulls when window/container is at top)
- * - Damped logarithmic drag resistance
+ * Provides smooth 120/144Hz spring-loaded pull-to-refresh with:
+ * - Fast O(1) top-edge boundary detection (no getComputedStyle layout walk)
+ * - RAF-coalesced compositor-only DOM transforms (zero per-pixel React re-renders)
  * - Tactile haptic feedback on threshold cross and release
  * - Subtle liquid glass spinner indicator centered for both RTL and LTR
  */
@@ -30,19 +30,93 @@ export function PullToRefresh({
   pullThreshold = 64,
 }: PullToRefreshProps) {
   const { t } = useI18n();
-  const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isPulling, setIsPulling] = useState(false);
+  const [thresholdReached, setThresholdReached] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const indicatorRef = useRef<HTMLDivElement | null>(null);
+  const spinnerRef = useRef<SVGSVGElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const startYRef = useRef(0);
   const startXRef = useRef(0);
+  const pullDistanceRef = useRef(0);
+  const isPullingRef = useRef(false);
+  const rafRef = useRef<number | null>(null);
   const isEligibleRef = useRef(false);
   const hasTriggeredThresholdHaptic = useRef(false);
+
+  const applyPullStyles = useCallback(
+    (damped: number, pulling: boolean, refreshingNow: boolean) => {
+      const ind = indicatorRef.current;
+      const spin = spinnerRef.current;
+      const content = contentRef.current;
+      if (ind) {
+        ind.style.transition = pulling ? "none" : "transform 0.2s ease-out, opacity 0.2s ease-out";
+        ind.style.transform = `translate3d(0, ${damped}px, 0)`;
+        ind.style.opacity = String(
+          refreshingNow ? 1 : Math.min(1, Math.max(0, (damped - 10) / 36)),
+        );
+      }
+      if (spin && !refreshingNow) {
+        const rotationDeg = Math.min(360, (damped / pullThreshold) * 360);
+        spin.style.transition = pulling ? "none" : "transform 0.25s ease-out";
+        spin.style.transform = `rotate(${rotationDeg}deg)`;
+      } else if (spin && refreshingNow) {
+        spin.style.transform = "";
+      }
+      if (content) {
+        content.style.transition = pulling
+          ? "none"
+          : "transform 0.32s cubic-bezier(0.18, 0.89, 0.32, 1)";
+        content.style.transform =
+          damped > 0 ? `translate3d(0, ${damped * 0.55}px, 0)` : "";
+      }
+    },
+    [pullThreshold],
+  );
+
+  const schedulePullStyles = useCallback(() => {
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      applyPullStyles(pullDistanceRef.current, isPullingRef.current, false);
+    });
+  }, [applyPullStyles]);
+
+  const flushPullStylesNow = useCallback(
+    (damped: number, pulling: boolean, refreshingNow: boolean) => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      pullDistanceRef.current = damped;
+      isPullingRef.current = pulling;
+      applyPullStyles(damped, pulling, refreshingNow);
+    },
+    [applyPullStyles],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, []);
 
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
       if (disabled || isRefreshing || e.touches.length !== 1) return;
+
+      // Fast O(1) exit whenever scrolled down — avoids any DOM ancestor walk
+      const scrollY = typeof window !== "undefined" ? window.scrollY : 0;
+      const container = containerRef.current;
+      const containerTop = container ? container.scrollTop : 0;
+      if (scrollY > 2 || containerTop > 2) {
+        isEligibleRef.current = false;
+        return;
+      }
 
       const target = e.target as HTMLElement | null;
       if (target?.closest('[role="slider"], input, select, textarea, [data-prevent-pull-refresh]')) {
@@ -50,32 +124,20 @@ export function PullToRefresh({
         return;
       }
 
-      // Check if touch originated inside a scrolled child container
+      // Check scrolled child containers without expensive getComputedStyle calls
       let el: HTMLElement | null = target;
-      while (el && el !== containerRef.current) {
-        if (el.scrollHeight > el.clientHeight) {
-          const overflowY = typeof window !== "undefined" ? window.getComputedStyle(el).overflowY : "";
-          if ((overflowY === "auto" || overflowY === "scroll") && el.scrollTop > 2) {
-            isEligibleRef.current = false;
-            return;
-          }
+      while (el && el !== container) {
+        if (el.scrollTop > 2) {
+          isEligibleRef.current = false;
+          return;
         }
         el = el.parentElement;
       }
 
-      // Only initiate pull-to-refresh when at the very top of the scroll container
-      const container = containerRef.current;
-      const scrollY = typeof window !== "undefined" ? window.scrollY : 0;
-      const containerTop = container ? container.scrollTop : 0;
-
-      if (scrollY <= 2 && containerTop <= 2) {
-        startYRef.current = e.touches[0].clientY;
-        startXRef.current = e.touches[0].clientX;
-        isEligibleRef.current = true;
-        hasTriggeredThresholdHaptic.current = false;
-      } else {
-        isEligibleRef.current = false;
-      }
+      startYRef.current = e.touches[0].clientY;
+      startXRef.current = e.touches[0].clientX;
+      isEligibleRef.current = true;
+      hasTriggeredThresholdHaptic.current = false;
     },
     [disabled, isRefreshing],
   );
@@ -85,8 +147,8 @@ export function PullToRefresh({
       if (!isEligibleRef.current || disabled || isRefreshing) return;
       if (e.touches.length !== 1) {
         isEligibleRef.current = false;
-        setIsPulling(false);
-        setPullDistance(0);
+        setThresholdReached(false);
+        flushPullStylesNow(0, false, false);
         return;
       }
 
@@ -98,23 +160,24 @@ export function PullToRefresh({
       // If user is swiping horizontally or scrolling up, cancel eligibility
       if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10) {
         isEligibleRef.current = false;
-        setIsPulling(false);
-        setPullDistance(0);
+        setThresholdReached(false);
+        flushPullStylesNow(0, false, false);
         return;
       }
 
       if (deltaY > 0) {
-        // Damped pull distance
         const damped = Math.min(96, Math.pow(deltaY, 0.85) * 1.5);
-        setPullDistance(damped);
-        setIsPulling(true);
+        pullDistanceRef.current = damped;
+        isPullingRef.current = true;
+        schedulePullStyles();
 
-        // Tactile selection tick when reaching pull threshold
         if (damped >= pullThreshold && !hasTriggeredThresholdHaptic.current) {
           hasTriggeredThresholdHaptic.current = true;
+          setThresholdReached(true);
           void triggerHapticFeedback("selection");
         } else if (damped < pullThreshold && hasTriggeredThresholdHaptic.current) {
           hasTriggeredThresholdHaptic.current = false;
+          setThresholdReached(false);
         }
 
         if (e.cancelable && damped > 8) {
@@ -124,22 +187,25 @@ export function PullToRefresh({
             // Ignored if passive
           }
         }
-      } else {
-        setPullDistance(0);
-        setIsPulling(false);
+      } else if (pullDistanceRef.current > 0) {
+        pullDistanceRef.current = 0;
+        isPullingRef.current = false;
+        schedulePullStyles();
       }
     },
-    [disabled, isRefreshing, pullThreshold],
+    [disabled, flushPullStylesNow, isRefreshing, pullThreshold, schedulePullStyles],
   );
 
   const handleTouchEnd = useCallback(async () => {
     if (!isEligibleRef.current || disabled || isRefreshing) return;
     isEligibleRef.current = false;
-    setIsPulling(false);
+    const finalPull = pullDistanceRef.current;
+    hasTriggeredThresholdHaptic.current = false;
+    setThresholdReached(false);
 
-    if (pullDistance >= pullThreshold) {
+    if (finalPull >= pullThreshold) {
       setIsRefreshing(true);
-      setPullDistance(48); // Hold spinner in view while refreshing
+      flushPullStylesNow(48, false, true);
       void triggerHapticFeedback("refresh");
 
       try {
@@ -148,23 +214,21 @@ export function PullToRefresh({
         // Non-fatal
       } finally {
         setIsRefreshing(false);
-        setPullDistance(0);
+        flushPullStylesNow(0, false, false);
       }
     } else {
-      setPullDistance(0);
+      flushPullStylesNow(0, false, false);
     }
-  }, [disabled, isRefreshing, onRefresh, pullDistance, pullThreshold]);
+  }, [disabled, flushPullStylesNow, isRefreshing, onRefresh, pullThreshold]);
 
   const handleTouchCancel = useCallback(() => {
     isEligibleRef.current = false;
-    setIsPulling(false);
+    hasTriggeredThresholdHaptic.current = false;
+    setThresholdReached(false);
     if (!isRefreshing) {
-      setPullDistance(0);
+      flushPullStylesNow(0, false, false);
     }
-  }, [isRefreshing]);
-
-  const rotationDeg = Math.min(360, (pullDistance / pullThreshold) * 360);
-  const opacity = isRefreshing ? 1 : Math.min(1, Math.max(0, (pullDistance - 10) / 36));
+  }, [flushPullStylesNow, isRefreshing]);
 
   return (
     <div
@@ -177,26 +241,24 @@ export function PullToRefresh({
     >
       {/* Liquid Glass Pull Indicator */}
       <div
+        ref={indicatorRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 -top-1.5 flex justify-center z-30 transition-transform duration-200 ease-out"
+        className="pointer-events-none absolute inset-x-0 -top-1.5 flex justify-center z-30"
         style={{
-          transform: `translate3d(0, ${pullDistance}px, 0)`,
-          opacity,
+          transform: "translate3d(0, 0px, 0)",
+          opacity: 0,
         }}
       >
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0a0d14]/92 dark:bg-[#0c0e18]/94 border border-white/18 shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl text-white text-xs font-semibold">
           <CircleNotchIcon
+            ref={spinnerRef}
             size={16}
             className={`shrink-0 ${isRefreshing ? "animate-spin text-indigo-400" : "text-white/85"}`}
-            style={{
-              transform: isRefreshing ? undefined : `rotate(${rotationDeg}deg)`,
-              transition: isPulling ? "none" : "transform 0.25s ease-out",
-            }}
           />
           <span className="tabular-nums">
             {isRefreshing
               ? t("refreshing")
-              : pullDistance >= pullThreshold
+              : thresholdReached
               ? t("releaseToRefresh")
               : t("pullToRefresh")}
           </span>
@@ -204,12 +266,7 @@ export function PullToRefresh({
       </div>
 
       {/* Content wrapper with rubber-band elastic displacement */}
-      <div
-        style={{
-          transform: pullDistance > 0 ? `translate3d(0, ${pullDistance * 0.55}px, 0)` : undefined,
-          transition: isPulling ? "none" : "transform 0.32s cubic-bezier(0.18, 0.89, 0.32, 1)",
-        }}
-      >
+      <div ref={contentRef}>
         {children}
       </div>
     </div>

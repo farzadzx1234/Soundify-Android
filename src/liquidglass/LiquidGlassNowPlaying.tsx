@@ -55,18 +55,27 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { api, getTrackDetailHref, getTrackShareUrl, isExternalTrack } from "@/lib/api";
 import { splitTrackArtists } from "@/lib/artistResolver";
-import { buildPaletteFromHex, extractCoverPalette, type CoverPalette } from "@/lib/coverPalette";
+import {
+  buildPaletteFromHex,
+  extractCoverPalette,
+  withPaletteAlpha,
+  type CoverPalette,
+} from "@/lib/coverPalette";
 import { getCustomPlaylists } from "@/lib/customPlaylists";
 import { cancelTrackDownload, startTrackDownload, useTrackDownload } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
-import { isTrackDownloaded } from "@/lib/offlineAudioStorage";
+import {
+  getCachedCoverBlobUrl,
+  getDownloadedCoverBlobUrl,
+  isTrackDownloaded,
+} from "@/lib/offlineAudioStorage";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import {
   calculateElasticDrag,
   calculateVelocity,
-  createSwipeTouchHandlers,
+  resolveSwipeAction,
 } from "@/lib/touchGestures";
 import type { Track } from "@/lib/types";
 import { openNewUiArtistProfile } from "./artistNavigation";
@@ -224,7 +233,7 @@ function LiquidGlassPillScrubber({
     <div dir="ltr" className="w-full space-y-1.5 select-none" data-prevent-sheet-drag="true">
       <div className="relative flex items-center h-6">
         <div
-          className={`relative w-full rounded-full overflow-hidden transition-all duration-200 ease-out ${
+          className={`relative w-full rounded-full overflow-hidden transition-[height,background-color,box-shadow] duration-200 ease-out ${
             isCrossfading && !isScrubbing
               ? "h-[8px] bg-white/18 shadow-[0_0_16px_rgba(52,211,153,0.28)]"
               : isScrubbing
@@ -627,20 +636,34 @@ export function LiquidGlassNowPlaying() {
   const [radioJustStarted, setRadioJustStarted] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
   const [isClosing, setIsClosing] = useState(false);
-  const [artworkDeltaX, setArtworkDeltaX] = useState(0);
-  const [artworkRawDeltaX, setArtworkRawDeltaX] = useState(0);
-  const [isSwipingArtwork, setIsSwipingArtwork] = useState(false);
+  const [openTransitionDone, setOpenTransitionDone] = useState(() => isDesktop || reducedMotion);
+  const [artworkSwipeUi, setArtworkSwipeUi] = useState<{
+    dir: "next" | "prev";
+    armed: boolean;
+  } | null>(null);
   const swipeArmedRef = useRef<"next" | "prev" | null>(null);
+  const artworkTrackRef = useRef<HTMLDivElement | null>(null);
+  const prevPeekRef = useRef<HTMLDivElement | null>(null);
+  const nextPeekRef = useRef<HTMLDivElement | null>(null);
+  const swipePillRef = useRef<HTMLDivElement | null>(null);
+  const artworkSwipeRef = useRef<{
+    deltaX: number;
+    rawDeltaX: number;
+    swiping: boolean;
+    rafId: number | null;
+  }>({ deltaX: 0, rawDeltaX: 0, swiping: false, rafId: null });
   const [nextTapCount, setNextTapCount] = useState(0);
   const [prevTapCount, setPrevTapCount] = useState(0);
   const [trackAnimDir, setTrackAnimDir] = useState<"next" | "prev">("next");
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [sampledPalette, setSampledPalette] = useState<{ url: string; palette: CoverPalette } | null>(null);
+  const [sampledCanvasPalette, setSampledCanvasPalette] = useState<{ trackId: string; palette: CoverPalette } | null>(null);
   const [ambientLayers, setAmbientLayers] = useState<{
     currentBg: string;
     prevBg: string | null;
     key: number;
   } | null>(null);
+  const lastAmbientBgRef = useRef<string | null>(null);
 
   const containerRef = useRef<HTMLDialogElement>(null);
   const isClosingRef = useRef(false);
@@ -755,24 +778,67 @@ export function LiquidGlassNowPlaying() {
     [paintSheetY, reducedMotion, stopSheetSpring],
   );
 
+  const handleCanvasPaletteExtracted = useCallback((trackId: string, palette: CoverPalette | null) => {
+    if (!trackId || !palette || palette.isFallback) return;
+    setSampledCanvasPalette((prev) =>
+      prev && prev.trackId === trackId && prev.palette.ambientLeft === palette.ambientLeft && prev.palette.ambientRight === palette.ambientRight
+        ? prev
+        : { trackId, palette },
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!ambientLayers?.prevBg) return;
+    const activeKey = ambientLayers.key;
+    const timer = window.setTimeout(() => {
+      setAmbientLayers((prev) => (prev && prev.key === activeKey && prev.prevBg ? { ...prev, prevBg: null } : prev));
+    }, 750);
+    return () => window.clearTimeout(timer);
+  }, [ambientLayers?.key, ambientLayers?.prevBg]);
+
   useEffect(() => {
     const coverUrl = currentTrack?.coverUrl;
-    if (!coverUrl || !expanded) return;
+    const trackId = currentTrack?.id;
+    const paletteKey = coverUrl || (trackId ? `track:${trackId}` : "");
+    if (!paletteKey || !expanded) return;
     let cancelled = false;
-    extractCoverPalette(coverUrl).then((palette) => {
-      if (!cancelled && palette) {
-        setSampledPalette({ url: coverUrl, palette });
+    let delayTimer: number | null = null;
+    const resolveAndExtract = async () => {
+      if (trackId) {
+        const syncBlob = getCachedCoverBlobUrl(trackId);
+        const offlineBlob = syncBlob || (await getDownloadedCoverBlobUrl(trackId).catch(() => null));
+        if (offlineBlob && !cancelled) {
+          const offlinePalette = await extractCoverPalette(offlineBlob);
+          if (!cancelled && offlinePalette) {
+            setSampledPalette({ url: paletteKey, palette: offlinePalette });
+            return;
+          }
+        }
       }
-    });
+      if (!coverUrl || cancelled) return;
+      const palette = await extractCoverPalette(coverUrl);
+      if (!cancelled && palette) {
+        setSampledPalette({ url: paletteKey, palette });
+      }
+    };
+    if (!openTransitionDone) {
+      delayTimer = window.setTimeout(() => {
+        if (!cancelled) void resolveAndExtract();
+      }, 180);
+    } else {
+      void resolveAndExtract();
+    }
     return () => {
       cancelled = true;
+      if (delayTimer !== null) window.clearTimeout(delayTimer);
     };
-  }, [currentTrack?.coverUrl, expanded]);
+  }, [currentTrack?.coverUrl, currentTrack?.id, expanded, openTransitionDone]);
 
   if (expanded !== prevExpandedState) {
     setPrevExpandedState(expanded);
     if (expanded) {
       setIsClosing(false);
+      setOpenTransitionDone(isDesktop || reducedMotion);
       setContextMenuOpen(false);
       setContextMenuPage("main");
       setSongInfoOpen(false);
@@ -816,9 +882,11 @@ export function LiquidGlassNowPlaying() {
   }, [currentTrack, radioLoading, startSongRadio]);
 
   useEffect(() => {
+    const swipe = artworkSwipeRef.current;
     return () => {
       if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
       if (radioTimerRef.current) window.clearTimeout(radioTimerRef.current);
+      if (swipe.rafId !== null) window.cancelAnimationFrame(swipe.rafId);
       stopSheetSpring();
     };
   }, [stopSheetSpring]);
@@ -878,17 +946,29 @@ export function LiquidGlassNowPlaying() {
     }
     const travel = typeof window !== "undefined" ? Math.max(window.innerHeight, 640) : 800;
     const pillOrigin = !isDesktop && !reducedMotion ? consumeMiniPlayerPillOrigin() : null;
+    let transitionSafetyTimer: number | null = null;
+    const finishOpenTransition = () => {
+      if (transitionSafetyTimer !== null) {
+        window.clearTimeout(transitionSafetyTimer);
+        transitionSafetyTimer = null;
+      }
+      delete dialog.dataset.sheetTransitioning;
+      setOpenTransitionDone(true);
+    };
 
-    if (reducedMotion) {
+    if (reducedMotion || isDesktop) {
+      delete dialog.dataset.sheetTransitioning;
       sheetPosRef.current = 0;
       paintSheetY(0);
+      transitionSafetyTimer = window.setTimeout(finishOpenTransition, 0);
     } else if (pillOrigin && typeof dialog.animate === "function") {
       // Single cohesive Liquid Glass expansion directly out of the Mini-Player capsule:
-      // artwork & controls remain 100% unified inside <dialog> from frame 0.
+      // artwork & controls remain 100% opaque and unified inside <dialog> from frame 0.
       stopSheetSpring();
       sheetPosRef.current = 0;
       sheetVelRef.current = 0;
       paintSheetY(0);
+      dialog.dataset.sheetTransitioning = "true";
       const fromClip = computePillClipInset(pillOrigin, window.innerWidth, window.innerHeight);
       try {
         const anim = dialog.animate(
@@ -896,7 +976,7 @@ export function LiquidGlassNowPlaying() {
             {
               clipPath: fromClip,
               transform: "translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1)",
-              opacity: 0.86,
+              opacity: 1,
             },
             {
               clipPath: "inset(0px 0px 0px 0px round 0px)",
@@ -907,50 +987,61 @@ export function LiquidGlassNowPlaying() {
           { duration: 440, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
         );
         sheetWaapiRef.current = anim;
+        transitionSafetyTimer = window.setTimeout(finishOpenTransition, 480);
         anim.onfinish = () => {
           if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
           try {
             anim.cancel();
           } catch {}
           paintSheetY(0);
+          finishOpenTransition();
         };
       } catch {
+        delete dialog.dataset.sheetTransitioning;
         sheetPosRef.current = travel;
         paintSheetY(travel);
-        runSheetSpring(0, 0);
+        runSheetSpring(0, 0, () => setOpenTransitionDone(true));
       }
     } else if (typeof dialog.animate === "function") {
       stopSheetSpring();
       sheetPosRef.current = 0;
       sheetVelRef.current = 0;
       paintSheetY(0);
+      dialog.dataset.sheetTransitioning = "true";
       try {
         const anim = dialog.animate(
           [
-            { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.96 },
+            { transform: `translate3d(0, ${travel}px, 0)`, opacity: 1 },
             { transform: "translate3d(0, 0, 0)", opacity: 1 },
           ],
           { duration: 460, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
         );
         sheetWaapiRef.current = anim;
+        transitionSafetyTimer = window.setTimeout(finishOpenTransition, 500);
         anim.onfinish = () => {
           if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
           try {
             anim.cancel();
           } catch {}
           paintSheetY(0);
+          finishOpenTransition();
         };
       } catch {
+        delete dialog.dataset.sheetTransitioning;
         sheetPosRef.current = travel;
         paintSheetY(travel);
-        runSheetSpring(0, 0);
+        runSheetSpring(0, 0, () => setOpenTransitionDone(true));
       }
     } else {
       sheetPosRef.current = travel;
       paintSheetY(travel);
-      runSheetSpring(0, 0);
+      runSheetSpring(0, 0, () => setOpenTransitionDone(true));
     }
     return () => {
+      if (transitionSafetyTimer !== null) {
+        window.clearTimeout(transitionSafetyTimer);
+      }
+      delete dialog.dataset.sheetTransitioning;
       stopSheetSpring();
       if (dialog.open) {
         try {
@@ -983,16 +1074,23 @@ export function LiquidGlassNowPlaying() {
 
         // Unified single-surface collapse back into the Mini-Player pill (no detached ghost)
         if (destPill) {
+          dlg.dataset.sheetTransitioning = "true";
           const toClip = computePillClipInset(destPill, window.innerWidth, window.innerHeight);
           try {
             const anim = dlg.animate(
               [
                 {
+                  offset: 0,
                   clipPath: "inset(0px 0px 0px 0px round 0px)",
                   transform: "translate3d(0, 0, 0) scale3d(1, 1, 1)",
                   opacity: 1,
                 },
                 {
+                  offset: 0.75,
+                  opacity: 1,
+                },
+                {
+                  offset: 1,
                   clipPath: toClip,
                   transform: "translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1)",
                   opacity: 0,
@@ -1002,6 +1100,7 @@ export function LiquidGlassNowPlaying() {
             );
             sheetWaapiRef.current = anim;
             const finishClose = () => {
+              delete dlg.dataset.sheetTransitioning;
               if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
               isClosingRef.current = false;
               setIsLyricsFullscreen(false);
@@ -1020,19 +1119,23 @@ export function LiquidGlassNowPlaying() {
               finishClose();
             };
             return;
-          } catch {}
+          } catch {
+            delete dlg.dataset.sheetTransitioning;
+          }
         }
 
+        dlg.dataset.sheetTransitioning = "true";
         try {
           const anim = dlg.animate(
             [
               { transform: `translate3d(0, ${startY}px, 0)`, opacity: 1 },
-              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 0.94 },
+              { transform: `translate3d(0, ${travel}px, 0)`, opacity: 1 },
             ],
             { duration: 370, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
           );
           sheetWaapiRef.current = anim;
           const finishClose = () => {
+            delete dlg.dataset.sheetTransitioning;
             if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
             isClosingRef.current = false;
             setIsLyricsFullscreen(false);
@@ -1051,7 +1154,9 @@ export function LiquidGlassNowPlaying() {
             finishClose();
           };
           return;
-        } catch {}
+        } catch {
+          delete dlg.dataset.sheetTransitioning;
+        }
       }
       runSheetSpring(travel, Math.max(0, initialVelPxPerSec), () => {
         isClosingRef.current = false;
@@ -1185,57 +1290,180 @@ export function LiquidGlassNowPlaying() {
     return { nextPreviewTrack: nextItem, prevPreviewTrack: prevItem };
   }, [currentTrack, queue, repeat]);
 
-  useEffect(() => {
-    const nextArmed: "next" | "prev" | null = isSwipingArtwork
-      ? artworkRawDeltaX <= -38
-        ? "next"
-        : artworkRawDeltaX >= 38
-          ? "prev"
-          : null
-      : null;
-    if (nextArmed && nextArmed !== swipeArmedRef.current) {
-      void triggerHapticFeedback("selection");
+  const applyArtworkSwipeDom = useCallback(() => {
+    const s = artworkSwipeRef.current;
+    const track = artworkTrackRef.current;
+    if (track) {
+      track.style.transition = s.swiping
+        ? "none"
+        : "transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)";
+      track.style.transform =
+        s.deltaX !== 0 ? `translate3d(${s.deltaX}px, 0, 0)` : "";
     }
-    swipeArmedRef.current = nextArmed;
-  }, [isSwipingArtwork, artworkRawDeltaX]);
+    const peekScale = 0.96 + 0.04 * Math.min(1, Math.abs(s.deltaX) / 96);
+    if (prevPeekRef.current) {
+      prevPeekRef.current.style.opacity = s.deltaX > 1 ? "1" : "0";
+      prevPeekRef.current.style.transform = `scale3d(${peekScale}, ${peekScale}, 1)`;
+    }
+    if (nextPeekRef.current) {
+      nextPeekRef.current.style.opacity = s.deltaX < -1 ? "1" : "0";
+      nextPeekRef.current.style.transform = `scale3d(${peekScale}, ${peekScale}, 1)`;
+    }
+    if (swipePillRef.current) {
+      const progress = Math.min(1, Math.abs(s.rawDeltaX) / 38);
+      swipePillRef.current.style.opacity = String(0.45 + 0.55 * progress);
+      swipePillRef.current.style.transform = `translate3d(0, -50%, 0) scale3d(${0.92 + 0.08 * progress}, ${0.92 + 0.08 * progress}, 1)`;
+    }
+  }, []);
 
-  const artworkTouchHandlers = useMemo(
-    () =>
-      createSwipeTouchHandlers({
-        dir,
-        enableHorizontal: true,
-        enableVerticalDismiss: false,
-        horizontalThreshold: 38,
-        onDragMove: (deltaX, deltaY) => {
-          if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 6) {
-            setIsSwipingArtwork(true);
-            setArtworkRawDeltaX(deltaX);
-            const hasNeighbor = deltaX < 0 ? Boolean(nextPreviewTrack) : Boolean(prevPreviewTrack);
-            setArtworkDeltaX(
-              hasNeighbor
-                ? Math.sign(deltaX) * Math.min(136, Math.abs(deltaX) * 0.72)
-                : calculateElasticDrag(deltaX, 24),
-            );
-          }
-        },
-        onSwipeNext: () => {
+  const scheduleArtworkSwipeDom = useCallback(() => {
+    const s = artworkSwipeRef.current;
+    if (s.rafId !== null) return;
+    s.rafId = window.requestAnimationFrame(() => {
+      s.rafId = null;
+      applyArtworkSwipeDom();
+    });
+  }, [applyArtworkSwipeDom]);
+
+  const flushArtworkSwipeDomNow = useCallback(() => {
+    const s = artworkSwipeRef.current;
+    if (s.rafId !== null) {
+      window.cancelAnimationFrame(s.rafId);
+      s.rafId = null;
+    }
+    applyArtworkSwipeDom();
+  }, [applyArtworkSwipeDom]);
+
+  const artworkStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+
+  const artworkTouchHandlers = {
+    onTouchStart: (e: React.TouchEvent) => {
+      if (e.touches.length !== 1) {
+        if (artworkStartRef.current) {
+          artworkStartRef.current = null;
+          const s = artworkSwipeRef.current;
+          s.swiping = false;
+          s.deltaX = 0;
+          s.rawDeltaX = 0;
+          swipeArmedRef.current = null;
+          flushArtworkSwipeDomNow();
+          setArtworkSwipeUi(null);
+        }
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        typeof targetEl?.closest === "function" &&
+        targetEl.closest('[role="slider"], input, select, textarea, [data-prevent-swipe]')
+      ) {
+        return;
+      }
+      const touch = e.touches[0];
+      artworkStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      const start = artworkStartRef.current;
+      if (!start) return;
+      if (e.touches.length !== 1) {
+        artworkStartRef.current = null;
+        const s = artworkSwipeRef.current;
+        s.swiping = false;
+        s.deltaX = 0;
+        s.rawDeltaX = 0;
+        swipeArmedRef.current = null;
+        flushArtworkSwipeDomNow();
+        setArtworkSwipeUi(null);
+        return;
+      }
+      const touch = e.touches[0];
+      const deltaX = touch.clientX - start.x;
+      const deltaY = touch.clientY - start.y;
+      if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 6) {
+        const s = artworkSwipeRef.current;
+        s.swiping = true;
+        s.rawDeltaX = deltaX;
+        const hasNeighbor = deltaX < 0 ? Boolean(nextPreviewTrack) : Boolean(prevPreviewTrack);
+        s.deltaX = hasNeighbor
+          ? Math.sign(deltaX) * Math.min(136, Math.abs(deltaX) * 0.72)
+          : calculateElasticDrag(deltaX, 24);
+        scheduleArtworkSwipeDom();
+
+        const nextArmed: "next" | "prev" | null =
+          deltaX <= -38 ? "next" : deltaX >= 38 ? "prev" : null;
+        if (nextArmed && nextArmed !== swipeArmedRef.current) {
+          void triggerHapticFeedback("selection");
+        }
+        swipeArmedRef.current = nextArmed;
+
+        const showPill = Math.abs(deltaX) >= 8;
+        const nextDir: "next" | "prev" = deltaX < 0 ? "next" : "prev";
+        const isArmed = Math.abs(deltaX) >= 38;
+        if (showPill) {
+          setArtworkSwipeUi((prev) =>
+            prev && prev.dir === nextDir && prev.armed === isArmed
+              ? prev
+              : { dir: nextDir, armed: isArmed },
+          );
+        } else {
+          setArtworkSwipeUi((prev) => (prev === null ? prev : null));
+        }
+      }
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      const start = artworkStartRef.current;
+      if (!start) return;
+      artworkStartRef.current = null;
+
+      const touch = e.changedTouches[0];
+      const deltaX = touch ? touch.clientX - start.x : 0;
+      const deltaY = touch ? touch.clientY - start.y : 0;
+      const dt = Math.max(1, Date.now() - start.time);
+      const vX = calculateVelocity(Math.abs(deltaX), dt);
+
+      if (
+        (Math.abs(deltaX) >= 38 || (Math.abs(deltaX) > 25 && vX >= 0.32)) &&
+        Math.abs(deltaX) > Math.abs(deltaY)
+      ) {
+        const action = resolveSwipeAction({
+          deltaX,
+          deltaY,
+          dir,
+          horizontalThreshold: 38,
+          invertRtl: false,
+        });
+        if (action === "next") {
+          void triggerHapticFeedback("trackSkip");
           setTrackAnimDir("next");
           setNextTapCount((c) => c + 1);
           next(false);
-        },
-        onSwipePrev: () => {
+        } else if (action === "prev") {
+          void triggerHapticFeedback("trackSkip");
           setTrackAnimDir("prev");
           setPrevTapCount((c) => c + 1);
           prev();
-        },
-        onDragEnd: () => {
-          setIsSwipingArtwork(false);
-          setArtworkDeltaX(0);
-          setArtworkRawDeltaX(0);
-        },
-      }),
-    [dir, next, prev, nextPreviewTrack, prevPreviewTrack],
-  );
+        }
+      }
+
+      const s = artworkSwipeRef.current;
+      s.swiping = false;
+      s.deltaX = 0;
+      s.rawDeltaX = 0;
+      swipeArmedRef.current = null;
+      flushArtworkSwipeDomNow();
+      setArtworkSwipeUi(null);
+    },
+    onTouchCancel: () => {
+      if (!artworkStartRef.current) return;
+      artworkStartRef.current = null;
+      const s = artworkSwipeRef.current;
+      s.swiping = false;
+      s.deltaX = 0;
+      s.rawDeltaX = 0;
+      swipeArmedRef.current = null;
+      flushArtworkSwipeDomNow();
+      setArtworkSwipeUi(null);
+    },
+  };
 
   const triggerNextTrack = useCallback(() => {
     setTrackAnimDir("next");
@@ -1251,26 +1479,36 @@ export function LiquidGlassNowPlaying() {
     prev();
   }, [prev]);
 
+  const paletteKey = currentTrack ? currentTrack.coverUrl || `track:${currentTrack.id}` : "";
+  const coverPalette = currentTrack
+    ? sampledCanvasPalette &&
+      sampledCanvasPalette.trackId === currentTrack.id &&
+      !sampledCanvasPalette.palette.isFallback
+      ? sampledCanvasPalette.palette
+      : sampledPalette && sampledPalette.url === paletteKey
+        ? sampledPalette.palette
+        : buildPaletteFromHex(currentTrack.accentColor)
+    : buildPaletteFromHex(undefined);
+  const ambientBg = `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`;
+
+  useEffect(() => {
+    if (!expanded || !currentTrack) return;
+    const prevBg = lastAmbientBgRef.current;
+    lastAmbientBgRef.current = ambientBg;
+    if (prevBg === null || prevBg === ambientBg) return;
+    setAmbientLayers((prev) => ({
+      currentBg: ambientBg,
+      prevBg: prev?.currentBg ?? prevBg,
+      key: (prev?.key ?? 0) + 1,
+    }));
+  }, [ambientBg, currentTrack, expanded]);
+
   if (!expanded || !currentTrack) return null;
 
   const title = pickText(currentTrack.title, currentTrack.titleFa);
   const artist = pickText(currentTrack.artistName, currentTrack.artistNameFa);
   const album = pickText(currentTrack.album, currentTrack.albumFa);
   const safeDuration = Math.max(1, duration || currentTrack.durationSec || 1);
-  const coverPalette =
-    sampledPalette && sampledPalette.url === currentTrack.coverUrl
-      ? sampledPalette.palette
-      : buildPaletteFromHex(currentTrack.accentColor);
-  const ambientBg = `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`;
-  if (!ambientLayers) {
-    setAmbientLayers({ currentBg: ambientBg, prevBg: null, key: 0 });
-  } else if (ambientLayers.currentBg !== ambientBg) {
-    setAmbientLayers({
-      currentBg: ambientBg,
-      prevBg: ambientLayers.currentBg,
-      key: ambientLayers.key + 1,
-    });
-  }
   const isExplicit = detectTrackExplicit(currentTrack, lyrics);
   const isYtLetterboxCover = /\/vi\/[^/]+\/(?:hqdefault|sddefault)\.jpg/i.test(currentTrack.coverUrl || "");
 
@@ -1432,7 +1670,7 @@ export function LiquidGlassNowPlaying() {
         runSheetSpring(0, 0);
       }}
       data-player-theme={playerTheme}
-      className={`dark fixed inset-0 z-50 m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#0d0d10] text-white overflow-hidden flex flex-col will-change-transform outline-none focus:outline-none ${
+      className={`sf-lg-now-playing-dialog dark fixed inset-0 z-50 m-0 h-full w-full max-w-none max-h-none border-0 p-0 bg-[#0d0d10] text-white overflow-hidden flex flex-col will-change-transform outline-none focus:outline-none ${
         isClosing ? "pointer-events-none" : ""
       }`}
     >
@@ -1464,6 +1702,14 @@ export function LiquidGlassNowPlaying() {
           className="md:sf-lg-ambient-breathe sf-ambient-fade-in absolute inset-0"
           style={{
             backgroundImage: ambientLayers?.currentBg ?? ambientBg,
+          }}
+          onAnimationEnd={(e) => {
+            if (e.animationName !== "sf-ambient-fade-in") return;
+            const finishedKey = ambientLayers?.key;
+            if (finishedKey === undefined) return;
+            setAmbientLayers((prev) =>
+              prev && prev.key === finishedKey && prev.prevBg ? { ...prev, prevBg: null } : prev,
+            );
           }}
         />
         <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-black/25 to-black/62" />
@@ -1687,6 +1933,7 @@ export function LiquidGlassNowPlaying() {
                           track={currentTrack}
                           active={expanded}
                           playing={isPlaying}
+                          onPaletteExtracted={handleCanvasPaletteExtracted}
                         />
                       </div>
                       {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
@@ -1963,19 +2210,21 @@ export function LiquidGlassNowPlaying() {
                   className="relative w-full flex-1 min-h-[28dvh] overflow-hidden touch-pan-y select-none"
                 >
                   <div
+                    ref={artworkTrackRef}
                     className="relative h-full w-full will-change-transform"
                     style={{
-                      transform: artworkDeltaX !== 0 ? `translate3d(${artworkDeltaX}px, 0, 0)` : undefined,
-                      transition: isSwipingArtwork ? "none" : "transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)",
+                      transition: "transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)",
                     }}
                   >
                     {/* Left adjacent previous-track cover peeking smoothly while swiping right */}
-                    {artworkDeltaX > 1 && prevPreviewTrack && (
+                    {prevPreviewTrack && (
                       <div
+                        ref={prevPeekRef}
                         data-testid="artwork-swipe-peek-prev"
                         aria-hidden="true"
                         style={{
-                          transform: `scale(${0.96 + 0.04 * Math.min(1, Math.abs(artworkDeltaX) / 96)})`,
+                          opacity: 0,
+                          transform: "scale3d(0.96, 0.96, 1)",
                         }}
                         className="pointer-events-none absolute inset-y-0 right-full w-full overflow-hidden border-r border-white/15 shadow-[12px_0_32px_rgba(0,0,0,0.45)] [&>div]:!aspect-auto [&>div]:!bg-transparent"
                       >
@@ -1992,19 +2241,21 @@ export function LiquidGlassNowPlaying() {
                         <div
                           className="pointer-events-none absolute inset-0"
                           style={{
-                            background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 16%, transparent 62%, ${coverPalette.ambientRight}77 86%, ${coverPalette.ambientRight}cc 100%)`,
+                            background: `linear-gradient(to bottom, ${withPaletteAlpha(coverPalette.ambientLeft, 0.27)} 0%, transparent 16%, transparent 62%, ${withPaletteAlpha(coverPalette.ambientRight, 0.47)} 86%, ${withPaletteAlpha(coverPalette.ambientRight, 0.8)} 100%)`,
                           }}
                         />
                       </div>
                     )}
 
                     {/* Right adjacent next-track cover peeking smoothly while swiping left */}
-                    {artworkDeltaX < -1 && nextPreviewTrack && (
+                    {nextPreviewTrack && (
                       <div
+                        ref={nextPeekRef}
                         data-testid="artwork-swipe-peek-next"
                         aria-hidden="true"
                         style={{
-                          transform: `scale(${0.96 + 0.04 * Math.min(1, Math.abs(artworkDeltaX) / 96)})`,
+                          opacity: 0,
+                          transform: "scale3d(0.96, 0.96, 1)",
                         }}
                         className="pointer-events-none absolute inset-y-0 left-full w-full overflow-hidden border-l border-white/15 shadow-[-12px_0_32px_rgba(0,0,0,0.45)] [&>div]:!aspect-auto [&>div]:!bg-transparent"
                       >
@@ -2021,7 +2272,7 @@ export function LiquidGlassNowPlaying() {
                         <div
                           className="pointer-events-none absolute inset-0"
                           style={{
-                            background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 16%, transparent 62%, ${coverPalette.ambientRight}77 86%, ${coverPalette.ambientRight}cc 100%)`,
+                            background: `linear-gradient(to bottom, ${withPaletteAlpha(coverPalette.ambientLeft, 0.27)} 0%, transparent 16%, transparent 62%, ${withPaletteAlpha(coverPalette.ambientRight, 0.47)} 86%, ${withPaletteAlpha(coverPalette.ambientRight, 0.8)} 100%)`,
                           }}
                         />
                       </div>
@@ -2058,9 +2309,10 @@ export function LiquidGlassNowPlaying() {
                         />
                         <MotionCoverOverlay
                           track={currentTrack}
-                          active={expanded && mobileTab === "hero"}
+                          active={expanded && mobileTab === "hero" && openTransitionDone}
                           playing={isPlaying}
                           preferPortrait
+                          onPaletteExtracted={handleCanvasPaletteExtracted}
                         />
                       </div>
                       {/* Deep top/bottom ambient dissolve so covers melt seamlessly into controls */}
@@ -2068,7 +2320,7 @@ export function LiquidGlassNowPlaying() {
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-0 z-[3]"
                         style={{
-                          background: `linear-gradient(to bottom, ${coverPalette.ambientLeft}44 0%, transparent 16%, transparent 62%, ${coverPalette.ambientRight}77 86%, ${coverPalette.ambientRight}cc 100%)`,
+                          background: `linear-gradient(to bottom, ${withPaletteAlpha(coverPalette.ambientLeft, 0.27)} 0%, transparent 16%, transparent 62%, ${withPaletteAlpha(coverPalette.ambientRight, 0.47)} 86%, ${withPaletteAlpha(coverPalette.ambientRight, 0.8)} 100%)`,
                         }}
                       />
                       {isCrossfading && crossfadeFromTrack && crossfadeFromTrack.id !== currentTrack.id && (
@@ -2092,10 +2344,9 @@ export function LiquidGlassNowPlaying() {
                 </div>
 
                 {/* Edge-anchored tactile swipe feedback pill while dragging artwork left/right */}
-                {isSwipingArtwork && Math.abs(artworkRawDeltaX) >= 8 && (() => {
-                  const swipeDir: "next" | "prev" = artworkRawDeltaX < 0 ? "next" : "prev";
-                  const progress = Math.min(1, Math.abs(artworkRawDeltaX) / 38);
-                  const armed = Math.abs(artworkRawDeltaX) >= 38;
+                {artworkSwipeUi && (() => {
+                  const swipeDir = artworkSwipeUi.dir;
+                  const armed = artworkSwipeUi.armed;
                   const previewTrack = swipeDir === "next" ? nextPreviewTrack : prevPreviewTrack;
                   const previewTitle = previewTrack ? pickText(previewTrack.title, previewTrack.titleFa) : null;
                   const label =
@@ -2109,13 +2360,16 @@ export function LiquidGlassNowPlaying() {
 
                   return (
                     <div
+                      ref={swipePillRef}
                       data-testid="artwork-swipe-indicator"
                       data-swipe-direction={swipeDir}
                       data-swipe-armed={armed ? "true" : "false"}
                       aria-live="polite"
                       style={{
-                        opacity: 0.45 + 0.55 * progress,
-                        transform: `translate3d(0, -50%, 0) scale(${0.92 + 0.08 * progress})`,
+                        opacity: armed ? 1 : 0.72,
+                        transform: armed
+                          ? "translate3d(0, -50%, 0) scale3d(1, 1, 1)"
+                          : "translate3d(0, -50%, 0) scale3d(0.95, 0.95, 1)",
                       }}
                       className={`sf-swipe-pill-enter pointer-events-none absolute top-[32%] z-30 flex items-center gap-2.5 max-w-[66vw] rounded-full px-3.5 py-2 backdrop-blur-2xl border transition-colors duration-150 ${
                         swipeDir === "next" ? "right-4" : "left-4 flex-row-reverse"
@@ -2384,7 +2638,7 @@ export function LiquidGlassNowPlaying() {
                         onClick={() => {
                           void triggerQueueRadio();
                         }}
-                        className={`sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                        className={`sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-[transform,background-color,border-color] cursor-pointer disabled:opacity-60 ${
                           isRadioActive && !radioLoading
                             ? "bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
                             : "bg-white/14 hover:bg-white/22 border-white/15 text-white"

@@ -14,6 +14,7 @@ import {
   isLikelyYouTubeMusicVideo,
   resolveYouTubeVideoCanvas,
 } from "@/lib/youtubeDirect";
+import { extractPaletteFromVideo, type CoverPalette } from "@/lib/coverPalette";
 import type { Track } from "@/lib/types";
 
 const TRANSPARENT_VIDEO_POSTER =
@@ -25,6 +26,11 @@ interface MotionCoverOverlayProps {
   playing?: boolean;
   preferPortrait?: boolean;
   className?: string;
+  onPaletteExtracted?: (trackId: string, palette: CoverPalette | null) => void;
+}
+
+export function isLoopbackCorsVideoUrl(url: string): boolean {
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(url.trim());
 }
 
 function releaseVideoDecoder(el: HTMLVideoElement | null): void {
@@ -62,6 +68,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   playing,
   preferPortrait = false,
   className = "",
+  onPaletteExtracted,
 }: MotionCoverOverlayProps) {
   const enabled = useMotionArtworkEnabled();
   const [inForeground, setInForeground] = useState<boolean>(() => isAppInForeground());
@@ -70,6 +77,8 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const [playingTrackId, setPlayingTrackId] = useState<string>("");
   const [failedTrackId, setFailedTrackId] = useState<string>("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const sampledPaletteKeyRef = useRef<string>("");
+  const sampleAttemptsRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
   useEffect(() => {
     const onVisibility = () => {
@@ -234,23 +243,41 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   }, [trackId, videoUrl, shouldLoad]);
 
   const markReadyIfRendering = useCallback(
-    (el: HTMLVideoElement) => {
+    (el: HTMLVideoElement, allowSample = true) => {
       if (playingTrackId !== trackId && el.readyState >= 2 && el.videoWidth > 0 && (!shouldPlay || !el.paused)) {
         setPlayingTrackId(trackId);
       }
+      if (allowSample && onPaletteExtracted && videoUrl && el.readyState >= 2 && el.videoWidth > 0) {
+        const key = `${trackId}:${videoUrl}`;
+        if (sampledPaletteKeyRef.current !== key) {
+          const attempts =
+            sampleAttemptsRef.current.key === key ? sampleAttemptsRef.current.count : 0;
+          if (attempts < 3) {
+            sampleAttemptsRef.current = { key, count: attempts + 1 };
+            const sampled = extractPaletteFromVideo(el);
+            if (sampled) {
+              sampledPaletteKeyRef.current = key;
+              onPaletteExtracted(trackId, sampled);
+            }
+          }
+        }
+      }
     },
-    [playingTrackId, trackId, shouldPlay],
+    [onPaletteExtracted, playingTrackId, trackId, shouldPlay, videoUrl],
   );
 
   if (!shouldLoad || !videoUrl) {
     return null;
   }
 
+  const isLoopbackVideo = isLoopbackCorsVideoUrl(videoUrl);
+
   return (
     <video
       ref={videoRef}
       key={`${trackId}:${videoUrl}`}
       src={videoUrl}
+      crossOrigin={isLoopbackVideo ? "anonymous" : undefined}
       poster={TRANSPARENT_VIDEO_POSTER}
       autoPlay={shouldPlay}
       muted
@@ -263,12 +290,15 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       aria-hidden="true"
       onLoadedData={(e) => {
         ensureMutedAndPlay(e.currentTarget, shouldPlay);
-        markReadyIfRendering(e.currentTarget);
+        markReadyIfRendering(e.currentTarget, !shouldPlay || e.currentTarget.currentTime > 0);
       }}
       onCanPlay={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
       onCanPlayThrough={(e) => ensureMutedAndPlay(e.currentTarget, shouldPlay)}
-      onPlaying={() => setPlayingTrackId(trackId)}
-      onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget)}
+      onPlaying={(e) => {
+        setPlayingTrackId(trackId);
+        markReadyIfRendering(e.currentTarget, true);
+      }}
+      onTimeUpdate={(e) => markReadyIfRendering(e.currentTarget, true)}
       onError={(e) => {
         // Ignore synthetic error events fired after releaseVideoDecoder removes the src attribute
         if (!e.currentTarget.getAttribute("src")) return;

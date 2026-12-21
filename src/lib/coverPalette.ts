@@ -13,14 +13,22 @@ export interface CoverPalette {
 const DEFAULT_FALLBACK_PALETTE: CoverPalette = {
   primaryHex: "#334155",
   secondaryHex: "#1E293B",
-  ambientLeft: "rgba(22, 34, 30, 0.55)",
-  ambientRight: "rgba(30, 26, 18, 0.50)",
+  ambientLeft: "rgba(26, 30, 40, 0.56)",
+  ambientRight: "rgba(20, 22, 30, 0.52)",
   haloRgba: "rgba(255, 255, 255, 0.14)",
-  glassTint: "rgba(12, 16, 18, 0.44)",
+  glassTint: "rgba(14, 16, 22, 0.44)",
   isFallback: true,
 };
 
-const GENERIC_INDIGO_HEXES = new Set(["#6366f1", "#4f46e5", "#6366f1ff"]);
+const GENERIC_FALLBACK_HEXES = new Set([
+  "#6366f1",
+  "#4f46e5",
+  "#6366f1ff",
+  "#1db954",
+  "#1db954ff",
+  "#1ed760",
+  "#1ed760ff",
+]);
 const paletteCache = new Map<string, CoverPalette>();
 const MAX_CACHE_ENTRIES = 64;
 
@@ -103,7 +111,25 @@ export function hexToRgb(hex: string): [number, number, number] | null {
 
 export function isGenericFallbackAccent(accent: string | undefined | null): boolean {
   if (!accent) return true;
-  return GENERIC_INDIGO_HEXES.has(accent.trim().toLowerCase());
+  return GENERIC_FALLBACK_HEXES.has(accent.trim().toLowerCase());
+}
+
+/**
+ * Safely overrides the alpha channel of an `rgba(...)` / `rgb(...)` / `#rrggbb` color string.
+ * Prevents invalid CSS like `rgba(r, g, b, 0.82)44` which browsers silently drop.
+ */
+export function withPaletteAlpha(color: string, alpha: number): string {
+  const a = clamp01(alpha).toFixed(3).replace(/\.?0+$/, "") || "0";
+  const trimmed = color.trim();
+  const rgbaMatch = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbaMatch) {
+    return `rgba(${rgbaMatch[1]}, ${rgbaMatch[2]}, ${rgbaMatch[3]}, ${a})`;
+  }
+  const rgb = hexToRgb(trimmed);
+  if (rgb) {
+    return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${a})`;
+  }
+  return trimmed;
 }
 
 function buildPaletteFromHsls(
@@ -118,9 +144,10 @@ function buildPaletteFromHsls(
   const sRgb = hslToRgb(h2, Math.min(0.82, Math.max(0.36, s2)), 0.42);
 
   // Deep atmospheric stops for Apple-style Liquid Glass backdrop (high mood, zero chalky wash)
-  const leftBg = hslToRgb(h1, Math.min(0.8, Math.max(0.42, s1 * 0.96)), 0.155);
-  const rightBg = hslToRgb(h2, Math.min(0.76, Math.max(0.38, s2 * 0.92)), 0.165);
-  const glassRgb = hslToRgb(h1, Math.min(0.58, Math.max(0.28, s1 * 0.75)), 0.13);
+  // Preserve muted/dark covers' natural restraint instead of over-saturating subtle hints into bright green/teal.
+  const leftBg = hslToRgb(h1, Math.min(0.76, Math.max(0.18, s1 * 0.92)), 0.15);
+  const rightBg = hslToRgb(h2, Math.min(0.72, Math.max(0.16, s2 * 0.88)), 0.16);
+  const glassRgb = hslToRgb(h1, Math.min(0.56, Math.max(0.14, s1 * 0.72)), 0.13);
 
   return {
     primaryHex: rgbToHex(...pRgb),
@@ -165,6 +192,7 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray): CoverPalette 
 
   let weightedNeutralSumL = 0;
   let neutralCount = 0;
+  let chromaticCount = 0;
 
   for (let p = 0; p < totalPixels; p += step) {
     const i = p * 4;
@@ -195,6 +223,7 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray): CoverPalette 
     binSatSum[bin] += s * weight;
     binLigSum[bin] += l * weight;
     binCount[bin] += weight;
+    chromaticCount += 1;
   }
 
   let bestBin = -1;
@@ -206,7 +235,11 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray): CoverPalette 
     }
   }
 
-  if (bestBin === -1 || bestWeight <= 0) {
+  const totalVisible = neutralCount + chromaticCount;
+  const dominatedByNeutral =
+    neutralCount >= 24 && totalVisible > 0 && chromaticCount / totalVisible < 0.06;
+
+  if (bestBin === -1 || bestWeight <= 0 || dominatedByNeutral) {
     if (neutralCount > 0) {
       const avgL = weightedNeutralSumL / neutralCount;
       const monoLevel = Math.round(14 + avgL * 18);
@@ -259,13 +292,47 @@ export function clearCoverPaletteCache(): void {
   paletteCache.clear();
 }
 
-export async function extractCoverPalette(coverUrl: string): Promise<CoverPalette | null> {
-  if (!coverUrl || typeof window === "undefined" || typeof document === "undefined") {
+/**
+ * Safely samples a single frame from an active Animated Canvas `<video>` element.
+ * Returns null if the video is not ready, nearly pitch-black (e.g. fade-in frame), or CORS-tainted.
+ */
+export function extractPaletteFromVideo(video: HTMLVideoElement | null): CoverPalette | null {
+  if (!video || typeof document === "undefined") return null;
+  if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return null;
+  try {
+    const size = 24;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, size, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+    // Ignore blank/unrendered black or fully transparent frames
+    let visibleCount = 0;
+    let lumaSum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      visibleCount += 1;
+      lumaSum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+    }
+    if (visibleCount < 16 || lumaSum / visibleCount < 0.03) return null;
+    return extractPaletteFromPixels(data);
+  } catch {
     return null;
   }
-  const cached = paletteCache.get(coverUrl);
-  if (cached) return cached;
+}
 
+function cacheAndReturnPalette(cacheKey: string, palette: CoverPalette): CoverPalette {
+  if (paletteCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = paletteCache.keys().next().value;
+    if (oldest) paletteCache.delete(oldest);
+  }
+  paletteCache.set(cacheKey, palette);
+  return palette;
+}
+
+function sampleImagePalette(srcUrl: string, allowCrossOrigin: boolean): Promise<CoverPalette | null> {
   return new Promise((resolve) => {
     const img = new Image();
     let settled = false;
@@ -275,16 +342,9 @@ export async function extractCoverPalette(coverUrl: string): Promise<CoverPalett
       resolve(result);
     };
 
-    const fullCoverUrl = resolveMediaUrl(coverUrl);
-    try {
-      const resolvedUrl = new URL(fullCoverUrl, window.location.origin);
-      if (resolvedUrl.origin !== window.location.origin) {
-        img.crossOrigin = "anonymous";
-      }
-    } catch {
-      // Relative or malformed URLs load directly as same-origin
+    if (allowCrossOrigin) {
+      img.crossOrigin = "anonymous";
     }
-
     img.decoding = "async";
     img.onload = () => {
       try {
@@ -299,18 +359,60 @@ export async function extractCoverPalette(coverUrl: string): Promise<CoverPalett
         }
         ctx.drawImage(img, 0, 0, size, size);
         const imageData = ctx.getImageData(0, 0, size, size);
-        const palette = extractPaletteFromPixels(imageData.data);
-        if (paletteCache.size >= MAX_CACHE_ENTRIES) {
-          const oldest = paletteCache.keys().next().value;
-          if (oldest) paletteCache.delete(oldest);
-        }
-        paletteCache.set(coverUrl, palette);
-        finish(palette);
+        finish(extractPaletteFromPixels(imageData.data));
       } catch {
         finish(null);
       }
     };
     img.onerror = () => finish(null);
-    img.src = fullCoverUrl;
+    img.src = srcUrl;
   });
+}
+
+export async function extractCoverPalette(coverUrl: string): Promise<CoverPalette | null> {
+  if (!coverUrl || typeof window === "undefined" || typeof document === "undefined") {
+    return null;
+  }
+  const cached = paletteCache.get(coverUrl);
+  if (cached) return cached;
+
+  const fullCoverUrl = resolveMediaUrl(coverUrl);
+  const isLocalDataOrBlob = fullCoverUrl.startsWith("data:") || fullCoverUrl.startsWith("blob:");
+  let isCrossOrigin = false;
+  let isRemoteHttp = false;
+  if (!isLocalDataOrBlob) {
+    try {
+      const resolvedUrl = new URL(fullCoverUrl, window.location.origin);
+      isCrossOrigin = resolvedUrl.origin !== window.location.origin;
+      isRemoteHttp =
+        (resolvedUrl.protocol === "http:" || resolvedUrl.protocol === "https:") &&
+        resolvedUrl.hostname !== "127.0.0.1" &&
+        resolvedUrl.hostname !== "localhost";
+    } catch {
+      // Relative or malformed URLs load directly as same-origin
+    }
+  }
+
+  const directPalette = await sampleImagePalette(fullCoverUrl, isCrossOrigin);
+  if (directPalette) {
+    return cacheAndReturnPalette(coverUrl, directPalette);
+  }
+
+  // Fallback for Chromium/WebView CORS cache poisoning (when OptimizedTrackImage previously cached
+  // the remote cover without crossOrigin="anonymous") or CDNs missing Access-Control-Allow-Origin.
+  if (isCrossOrigin && isRemoteHttp && !fullCoverUrl.includes("/api/stream/external-cover")) {
+    const proxiedUrl = resolveMediaUrl(`/api/stream/external-cover?url=${encodeURIComponent(fullCoverUrl)}`);
+    let proxyCrossOrigin = false;
+    try {
+      proxyCrossOrigin = new URL(proxiedUrl, window.location.origin).origin !== window.location.origin;
+    } catch {
+      proxyCrossOrigin = false;
+    }
+    const proxiedPalette = await sampleImagePalette(proxiedUrl, proxyCrossOrigin);
+    if (proxiedPalette) {
+      return cacheAndReturnPalette(coverUrl, proxiedPalette);
+    }
+  }
+
+  return null;
 }

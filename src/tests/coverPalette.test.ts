@@ -1,10 +1,15 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildPaletteFromHex,
   extractPaletteFromPixels,
+  extractPaletteFromVideo,
   isGenericFallbackAccent,
   rgbToHsl,
+  withPaletteAlpha,
 } from "../lib/coverPalette";
+import { isLoopbackCorsVideoUrl } from "../components/MotionCoverOverlay";
 
 function makePixelBlock(pixels: Array<[number, number, number, number?]>): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(pixels.length * 4);
@@ -110,5 +115,82 @@ describe("coverPalette", () => {
     const palette = extractPaletteFromPixels(mono);
     expect(palette.isFallback).toBe(false);
     expect(palette.ambientLeft).toMatch(/^rgba\(/);
+  });
+
+  it("treats Spotify brand green #1DB954 as a generic fallback and uses neutral slate instead of green", () => {
+    expect(isGenericFallbackAccent("#1DB954")).toBe(true);
+    expect(isGenericFallbackAccent("#1db954")).toBe(true);
+    const palette = buildPaletteFromHex("#1DB954");
+    expect(palette.isFallback).toBe(true);
+    const match = palette.ambientLeft.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    expect(match).not.toBeNull();
+    const r = Number(match![1]);
+    const g = Number(match![2]);
+    const b = Number(match![3]);
+    // Neutral cool slate (blue >= green >= red), never a green cast
+    expect(b).toBeGreaterThanOrEqual(g);
+    expect(g).toBeGreaterThanOrEqual(r);
+  });
+
+  it("does not over-saturate subtle dark teal/slate covers into vivid green", () => {
+    const pixels: Array<[number, number, number, number?]> = [];
+    for (let i = 0; i < 60; i++) pixels.push([18, 28, 28, 255]); // dark cool slate/teal parking garage
+    for (let i = 0; i < 40; i++) pixels.push([12, 16, 20, 255]);
+    const palette = extractPaletteFromPixels(makePixelBlock(pixels));
+    const match = palette.ambientLeft.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    expect(match).not.toBeNull();
+    const [, sat] = rgbToHsl(Number(match![1]), Number(match![2]), Number(match![3]));
+    expect(sat).toBeLessThan(0.35);
+  });
+
+  it("replaces alpha safely via withPaletteAlpha for rgba, rgb, and hex colors", () => {
+    expect(withPaletteAlpha("rgba(22, 30, 40, 0.82)", 0.27)).toBe("rgba(22, 30, 40, 0.27)");
+    expect(withPaletteAlpha("rgb(10, 20, 30)", 0.8)).toBe("rgba(10, 20, 30, 0.8)");
+    expect(withPaletteAlpha("#112233", 0.5)).toBe("rgba(17, 34, 51, 0.5)");
+  });
+
+  it("returns null safely from extractPaletteFromVideo when video is absent or unready", () => {
+    expect(extractPaletteFromVideo(null)).toBeNull();
+  });
+
+  it("treats Spotify secondary brand green #1ED760 as a generic fallback", () => {
+    expect(isGenericFallbackAccent("#1ED760")).toBe(true);
+    expect(buildPaletteFromHex("#1ED760").isFallback).toBe(true);
+  });
+
+  it("returns monochrome slate when a dark neutral frame contains only tiny green noise specks", () => {
+    const pixels: Array<[number, number, number, number?]> = [];
+    for (let i = 0; i < 200; i++) pixels.push([28, 30, 32, 255]); // dark neutral video/cover
+    for (let i = 0; i < 5; i++) pixels.push([18, 40, 24, 255]); // tiny 2.4% green compression artifact
+    const palette = extractPaletteFromPixels(makePixelBlock(pixels));
+    const match = palette.ambientLeft.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+)/);
+    expect(match).not.toBeNull();
+    const r = Number(match![1]);
+    const g = Number(match![2]);
+    const b = Number(match![3]);
+    expect(b).toBeGreaterThanOrEqual(g);
+    expect(g).toBeGreaterThanOrEqual(r);
+  });
+
+  it("enables crossOrigin='anonymous' only for loopback canvas servers and clears stale ambient prevBg layers", () => {
+    expect(isLoopbackCorsVideoUrl("http://127.0.0.1:49123/ytcanvas_v3_abc12345678.mp4")).toBe(true);
+    expect(isLoopbackCorsVideoUrl("http://localhost:8080/motion.mp4")).toBe(true);
+    expect(isLoopbackCorsVideoUrl("https://mvod.itunes.apple.com/itunes-assets/video.mp4")).toBe(false);
+
+    const overlaySrc = fs.readFileSync(
+      path.resolve(__dirname, "../components/MotionCoverOverlay.tsx"),
+      "utf8",
+    );
+    expect(overlaySrc).toContain('crossOrigin={isLoopbackVideo ? "anonymous" : undefined}');
+    expect(overlaySrc).toContain("markReadyIfRendering(e.currentTarget, !shouldPlay || e.currentTarget.currentTime > 0)");
+
+    const nowPlayingSrc = fs.readFileSync(
+      path.resolve(__dirname, "../liquidglass/LiquidGlassNowPlaying.tsx"),
+      "utf8",
+    );
+    expect(nowPlayingSrc).toContain("if (!trackId || !palette || palette.isFallback) return;");
+    expect(nowPlayingSrc).toContain("!sampledCanvasPalette.palette.isFallback");
+    expect(nowPlayingSrc).toContain('e.animationName !== "sf-ambient-fade-in"');
+    expect(nowPlayingSrc).toContain("prevBg: null");
   });
 });

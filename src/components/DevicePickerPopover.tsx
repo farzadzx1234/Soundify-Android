@@ -315,9 +315,10 @@ export function DevicePickerPopover() {
         <div className="relative flex justify-center pb-0.5 sm:hidden">
           <button
             type="button"
+            data-sheet-drag-handle="true"
             onClick={dismissSheet}
             aria-label={t("close")}
-            className="h-5 w-14 flex items-center justify-center cursor-pointer"
+            className="h-8 w-24 -my-1.5 flex items-center justify-center cursor-pointer touch-none"
           >
             <span className="h-[4.5px] w-10 rounded-full bg-white/28 hover:bg-white/45 transition-colors" aria-hidden="true" />
           </button>

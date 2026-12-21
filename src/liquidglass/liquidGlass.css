@@ -371,6 +371,56 @@
   );
 }
 
+dialog.sf-lg-now-playing-dialog {
+  border: 0 !important;
+  outline: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+}
+
+dialog.sf-lg-now-playing-dialog::backdrop {
+  background: transparent;
+}
+
+dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"],
+dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
+  will-change: transform, clip-path;
+}
+
+dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] .sf-lg-glass-action,
+dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] .sf-lg-glass-action {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Compositor-only opacity cross-fade for mobile sticky header frost (zero blur-radius animation) */
+.sf-lg-mobile-header-top-bg,
+.sf-lg-mobile-header-frost {
+  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  will-change: opacity;
+}
+
+.sf-lg-mobile-header-top-bg {
+  opacity: 1;
+}
+
+.sf-lg-mobile-header-frost {
+  opacity: 0;
+}
+
+.sf-lg-mobile-header[data-scrolled="true"] .sf-lg-mobile-header-top-bg {
+  opacity: 0;
+}
+
+.sf-lg-mobile-header[data-scrolled="true"] .sf-lg-mobile-header-frost {
+  opacity: 1;
+}
+
 .sf-lg-control-btn {
   transition:
     transform 0.26s cubic-bezier(0.22, 1.35, 0.36, 1),

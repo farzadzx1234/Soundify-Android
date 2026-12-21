@@ -143,10 +143,61 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {}
     }
 
+    private void applyHighestRefreshRateMode() {
+        try {
+            Display display = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display = getDisplay();
+            }
+            if (display == null) {
+                display = getWindowManager().getDefaultDisplay();
+            }
+            if (display == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+
+            Display.Mode curMode = display.getMode();
+            Display.Mode[] modes = display.getSupportedModes();
+            if (modes == null || modes.length == 0) return;
+
+            Display.Mode bestMode = null;
+            float maxRate = 0f;
+            for (Display.Mode mode : modes) {
+                if (mode == null) continue;
+                boolean sameRes = curMode == null || (
+                    mode.getPhysicalWidth() == curMode.getPhysicalWidth()
+                    && mode.getPhysicalHeight() == curMode.getPhysicalHeight()
+                );
+                if (sameRes && mode.getRefreshRate() > maxRate) {
+                    maxRate = mode.getRefreshRate();
+                    bestMode = mode;
+                }
+            }
+            if (bestMode != null) {
+                Window window = getWindow();
+                if (window == null) return;
+                WindowManager.LayoutParams lp = window.getAttributes();
+                if (lp.preferredDisplayModeId != bestMode.getModeId()
+                    || Math.abs(lp.preferredRefreshRate - maxRate) > 0.5f) {
+                    lp.preferredDisplayModeId = bestMode.getModeId();
+                    lp.preferredRefreshRate = maxRate;
+                    window.setAttributes(lp);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Non-fatal
+        }
+    }
+
+    @Override
+    public void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        applyHighestRefreshRateMode();
+    }
+
     @Override
     public void onResume() {
         mIsActivityForeground = true;
         super.onResume();
+        applyHighestRefreshRateMode();
         try {
             com.soundify.app.media.SoundifyMediaService mediaSvc = com.soundify.app.media.SoundifyMediaService.getInstance();
             if (mediaSvc != null) {
@@ -374,54 +425,7 @@ public class MainActivity extends BridgeActivity {
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
             );
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Display display = getDisplay();
-                if (display != null) {
-                    Display.Mode curMode = display.getMode();
-                    Display.Mode[] modes = display.getSupportedModes();
-                    Display.Mode bestMode = null;
-                    float maxRate = curMode != null ? curMode.getRefreshRate() : 60.0f;
-                    for (Display.Mode mode : modes) {
-                        boolean sameRes = curMode == null || (
-                            mode.getPhysicalWidth() == curMode.getPhysicalWidth()
-                            && mode.getPhysicalHeight() == curMode.getPhysicalHeight()
-                        );
-                        if (sameRes && mode.getRefreshRate() > maxRate) {
-                            maxRate = mode.getRefreshRate();
-                            bestMode = mode;
-                        }
-                    }
-                    if (bestMode != null) {
-                        WindowManager.LayoutParams lp = getWindow().getAttributes();
-                        lp.preferredDisplayModeId = bestMode.getModeId();
-                        lp.preferredRefreshRate = maxRate;
-                        getWindow().setAttributes(lp);
-                    }
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Display display = getWindowManager().getDefaultDisplay();
-                if (display != null) {
-                    Display.Mode curMode = display.getMode();
-                    Display.Mode[] modes = display.getSupportedModes();
-                    Display.Mode bestMode = null;
-                    float maxRate = curMode != null ? curMode.getRefreshRate() : 60.0f;
-                    for (Display.Mode mode : modes) {
-                        boolean sameRes = curMode == null || (
-                            mode.getPhysicalWidth() == curMode.getPhysicalWidth()
-                            && mode.getPhysicalHeight() == curMode.getPhysicalHeight()
-                        );
-                        if (sameRes && mode.getRefreshRate() > maxRate) {
-                            maxRate = mode.getRefreshRate();
-                            bestMode = mode;
-                        }
-                    }
-                    if (bestMode != null) {
-                        WindowManager.LayoutParams lp = getWindow().getAttributes();
-                        lp.preferredDisplayModeId = bestMode.getModeId();
-                        getWindow().setAttributes(lp);
-                    }
-                }
-            }
+            applyHighestRefreshRateMode();
         } catch (Exception ignored) {
             // Non-fatal
         }

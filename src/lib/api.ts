@@ -107,6 +107,7 @@ import {
   verifyGlobalSearchAccessFromServer,
   type ExternalPlaylistSearchItem,
 } from "./youtubeDirect";
+import { getDataSaverEnabled } from "./dataSaver";
 
 export class ApiError extends Error {
   status: number;
@@ -705,9 +706,10 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
     let candidates: Track[] = [];
     const hasDirectEngine = isYouTubeDirectAvailable();
     if (hasDirectEngine) {
+      const skipLosslessMono = getDataSaverEnabled();
       const [jioSettled, monoSettled, scSettled, ytSettled] = await Promise.allSettled([
         searchJioSaavnDirect(query, 6),
-        searchMonochromeDirect(query, 6),
+        skipLosslessMono ? Promise.resolve([] as Track[]) : searchMonochromeDirect(query, 6),
         searchSoundCloudDirect(query, 6),
         searchYouTubeDirect(query, 8),
       ]);
@@ -871,8 +873,8 @@ async function resolveSpotifyTrackStreamInternal(track: Track, queryOverride?: s
             } catch {}
           }
         }
-        // 3. Fall back to Monochrome Lossless ONLY as backup (avoids 6-13s cold-miss delay on initial play)
-        if (!verifiedMatch) {
+        // 3. Fall back to Monochrome Lossless ONLY as backup (skipped in Data Saver mode to save mobile data)
+        if (!verifiedMatch && !getDataSaverEnabled()) {
           const monoMatch = rankedCandidates.find(
             (cand) =>
               cand.audioUrl &&

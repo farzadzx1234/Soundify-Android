@@ -28,6 +28,10 @@ import {
   isAggregatorOrGenericChannel,
   toPhoneticSkeleton,
 } from "@/lib/artistResolver";
+import {
+  formatDiscographySummary,
+  splitArtistDiscography,
+} from "@/lib/artistDiscography";
 import { isSlowCoverCdn, optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
@@ -64,9 +68,14 @@ type SelectedCollectionState = {
   kind: "album" | "playlist" | "local-album";
   id: string;
   title: string;
+  coverUrl?: string;
+  releaseDate?: string;
+  recordType?: string;
   tracks: Track[];
   loading: boolean;
 };
+
+type DiscographyTab = "all" | "albums" | "singles";
 
 const GENERIC_ALBUM_LABELS = new Set([
   "single",
@@ -275,6 +284,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   const [profileLoading, setProfileLoading] = useState(Boolean(artistName));
   const [heroPhotoFailed, setHeroPhotoFailed] = useState(false);
   const [selectedCollection, setSelectedCollection] = useState<SelectedCollectionState | null>(null);
+  const [discographyTab, setDiscographyTab] = useState<DiscographyTab>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [overscrollY, setOverscrollY] = useState(0);
@@ -319,6 +329,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     setArtistProfile(null);
     setHeroPhotoFailed(false);
     setSelectedCollection(null);
+    setDiscographyTab("all");
     setSourceFilter("all");
     setActionMenuOpen(false);
     setOverscrollY(0);
@@ -695,6 +706,10 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
   const officialReleases = useMemo(() => {
     const seen = new Set<string>();
+    const normalizeReleaseKey = (raw: string) =>
+      canonicalizeArtistString(
+        (raw || "").replace(/\s*[-–—]\s*(?:single|ep|deluxe(?:\s+edition)?|expanded(?:\s+edition)?)\s*$/i, "").trim(),
+      ) || raw.toLowerCase();
     const combined: Array<{
       kind: "album" | "local-album";
       id: string;
@@ -707,7 +722,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     }> = [];
 
     for (const alb of artistProfile?.albums ?? ([] as ArtistReleaseItem[])) {
-      const norm = canonicalizeArtistString(alb.title) || alb.title.toLowerCase();
+      const norm = normalizeReleaseKey(alb.title);
       if (!norm || seen.has(norm)) continue;
       seen.add(norm);
       combined.push({
@@ -721,7 +736,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     }
 
     for (const local of localAlbums) {
-      const norm = canonicalizeArtistString(local.name) || local.name.toLowerCase();
+      const norm = normalizeReleaseKey(local.name);
       if (!norm || seen.has(norm)) continue;
       seen.add(norm);
       combined.push({
@@ -737,6 +752,17 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
     return combined;
   }, [artistProfile?.albums, localAlbums]);
+
+  const { albums: artistAlbums, singles: artistSingles } = useMemo(
+    () => splitArtistDiscography(officialReleases),
+    [officialReleases],
+  );
+
+  const visibleReleases = useMemo(() => {
+    if (discographyTab === "albums") return artistAlbums;
+    if (discographyTab === "singles") return artistSingles;
+    return officialReleases;
+  }, [artistAlbums, artistSingles, discographyTab, officialReleases]);
 
   const artistPlaylists = useMemo(() => {
     if (!artistName) return [] as ArtistPlaylistItem[];
@@ -821,6 +847,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     title: string;
     coverUrl?: string;
     releaseDate?: string;
+    recordType?: string;
     localTracks?: Track[];
   }) => {
     void triggerHapticFeedback("selection");
@@ -844,6 +871,9 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         kind: "local-album",
         id: opts.id,
         title: opts.title,
+        coverUrl: opts.coverUrl,
+        releaseDate: opts.releaseDate,
+        recordType: opts.recordType,
         tracks: sortExternalTracksByReleaseDate(opts.localTracks || []),
         loading: false,
       });
@@ -857,6 +887,9 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         kind: opts.kind,
         id: opts.id,
         title: opts.title,
+        coverUrl: opts.coverUrl,
+        releaseDate: opts.releaseDate,
+        recordType: opts.recordType,
         tracks: cached,
         loading: false,
       });
@@ -867,6 +900,9 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       kind: opts.kind,
       id: opts.id,
       title: opts.title,
+      coverUrl: opts.coverUrl,
+      releaseDate: opts.releaseDate,
+      recordType: opts.recordType,
       tracks: [],
       loading: true,
     });
@@ -1272,27 +1308,69 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             </section>
           )}
 
-          {/* Albums & Singles Horizontal Shelf */}
+          {/* Discography Split: Albums vs Singles & EPs */}
           {officialReleases.length > 0 && (
             <section className="mx-auto max-w-2xl pb-6 space-y-3">
-              <div className="flex items-center justify-between px-1">
+              <div className="flex items-center justify-between gap-2 px-1">
                 <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
-                  {lang === "fa" ? "آلبوم‌ها و تک‌آهنگ‌ها" : "Albums & Singles"}
+                  {lang === "fa" ? "آلبوم‌ها و تک‌آهنگ‌ها" : "Discography"}
                 </h2>
                 {selectedCollection && (
                   <button
                     type="button"
                     onClick={() => setSelectedCollection(null)}
-                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                    className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer shrink-0"
                   >
                     {lang === "fa" ? "نمایش همه" : "Show all"}
                   </button>
                 )}
               </div>
+
+              {artistAlbums.length > 0 && artistSingles.length > 0 && (
+                <div
+                  role="tablist"
+                  aria-label={lang === "fa" ? "فیلتر آثار" : "Discography filter"}
+                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  {(
+                    [
+                      { key: "all", label: lang === "fa" ? "همه" : "All", count: officialReleases.length },
+                      { key: "albums", label: lang === "fa" ? "آلبوم‌ها" : "Albums", count: artistAlbums.length },
+                      { key: "singles", label: lang === "fa" ? "تک‌آهنگ‌ها و EP" : "Singles & EPs", count: artistSingles.length },
+                    ] as const
+                  ).map((tab) => {
+                    const activeTab = discographyTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab}
+                        onClick={() => {
+                          void triggerHapticFeedback("selection");
+                          setDiscographyTab(tab.key);
+                        }}
+                        className={`shrink-0 min-h-[34px] rounded-full px-3 py-1 text-xs font-bold tabular-nums transition-colors cursor-pointer ${
+                          activeTab
+                            ? "bg-slate-950 text-white dark:bg-white dark:text-slate-950 shadow-sm"
+                            : "bg-white/75 dark:bg-white/[0.07] text-slate-700 dark:text-white/75 border border-black/[0.06] dark:border-white/[0.1]"
+                        }`}
+                      >
+                        {tab.label} ({formatNum(tab.count)})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <div className="flex gap-3.5 overflow-x-auto pb-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {officialReleases.map((alb, idx) => {
+                {visibleReleases.map((alb, idx) => {
                   const activeAlb =
                     selectedCollection?.kind === alb.kind && selectedCollection.id === alb.id;
+                  const isAlbum = artistAlbums.some((item) => item.id === alb.id && item.kind === alb.kind);
+                  const kindLabel = isAlbum
+                    ? lang === "fa" ? "آلبوم" : "Album"
+                    : lang === "fa" ? "تک‌آهنگ" : "Single";
                   return (
                     <button
                       key={`${alb.kind}:${alb.id}`}
@@ -1304,7 +1382,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                           : "bg-white/80 dark:bg-white/[0.05] border-black/[0.06] dark:border-white/[0.09] hover:bg-white dark:hover:bg-white/[0.08]"
                       }`}
                     >
-                      <div className="aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10">
+                      <div className="relative aspect-square w-full rounded-[14px] overflow-hidden mb-2 ring-1 ring-black/10 dark:ring-white/10">
                         {alb.coverTrack ? (
                           <OptimizedTrackImage
                             src={alb.coverTrack.coverUrl}
@@ -1327,14 +1405,23 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                             className="h-full w-full object-cover"
                           />
                         )}
+                        <span
+                          className={`absolute top-1.5 start-1.5 z-10 rounded-full px-2 py-0.5 text-[10px] font-bold backdrop-blur-md ${
+                            isAlbum
+                              ? "bg-indigo-600/85 text-white"
+                              : "bg-black/62 text-white"
+                          }`}
+                        >
+                          {kindLabel}
+                        </span>
                       </div>
-                      <p className="truncate text-xs font-bold">{alb.title}</p>
+                      <p className="truncate text-xs font-bold"><bdi>{alb.title}</bdi></p>
                       <p className="truncate text-[11px] opacity-65 tabular-nums">
                         {alb.releaseDate
-                          ? `${alb.releaseDate.slice(0, 4)}${alb.recordType ? ` · ${alb.recordType}` : ""}`
+                          ? `${alb.releaseDate.slice(0, 4)} · ${kindLabel}`
                           : alb.localTracks
                             ? formatTrackLabel(alb.localTracks.length)
-                            : ""}
+                            : kindLabel}
                       </p>
                     </button>
                   );
@@ -1343,16 +1430,130 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             </section>
           )}
 
-          {/* Crisp Numbered Songs Section */}
+          {/* Crisp Album / Collection Detail Header Card */}
+          {selectedCollection && (
+            <section className="mx-auto max-w-2xl pb-4">
+              <div className="rounded-[24px] bg-white/88 dark:bg-white/[0.06] border border-black/[0.07] dark:border-white/[0.11] p-3.5 shadow-[0_10px_28px_rgba(15,23,42,0.06)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.34)] flex flex-col gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="h-16 w-16 shrink-0 rounded-[14px] overflow-hidden bg-black/10 dark:bg-white/10 ring-1 ring-black/10 dark:ring-white/15">
+                    {selectedCollection.tracks[0] ? (
+                      <OptimizedTrackImage
+                        src={selectedCollection.coverUrl || selectedCollection.tracks[0].coverUrl}
+                        trackId={selectedCollection.tracks[0].id}
+                        trackTitle={selectedCollection.title}
+                        artistName={artistName}
+                        pageUrl={selectedCollection.tracks[0].pageUrl}
+                        alt={selectedCollection.title}
+                        priority
+                        size="card"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : selectedCollection.coverUrl ? (
+                      <img
+                        src={optimizeCoverUrlForDisplay(selectedCollection.coverUrl, "card")}
+                        alt={selectedCollection.title}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="h-full w-full flex items-center justify-center">
+                        <UserIcon size={24} className="opacity-45" aria-hidden="true" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1 text-start">
+                    <span className="inline-flex items-center rounded-full bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 text-[10.5px] font-bold">
+                      {selectedCollection.kind === "playlist"
+                        ? (lang === "fa" ? "پلی‌لیست" : "Playlist")
+                        : selectedCollection.recordType?.toLowerCase().includes("single")
+                          ? (lang === "fa" ? "تک‌آهنگ" : "Single")
+                          : (lang === "fa" ? "آلبوم" : "Album")}
+                    </span>
+                    <h3 className="text-base font-extrabold text-slate-950 dark:text-white truncate">
+                      <bdi>{selectedCollection.title}</bdi>
+                    </h3>
+                    <p className="text-[11.5px] font-medium text-slate-600 dark:text-white/65 tabular-nums truncate">
+                      {selectedCollection.releaseDate ? `${selectedCollection.releaseDate.slice(0, 4)} · ` : ""}
+                      {selectedCollection.loading
+                        ? (lang === "fa" ? "در حال دریافت آهنگ‌ها..." : "Loading tracks...")
+                        : formatDiscographySummary(selectedCollection.tracks, lang, formatNum).label}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={selectedCollection.loading || selectedCollection.tracks.length === 0}
+                    onClick={() => {
+                      if (selectedCollection.tracks.length === 0) return;
+                      void triggerHapticFeedback("medium");
+                      playTrack(
+                        selectedCollection.tracks[0],
+                        selectedCollection.tracks,
+                        0,
+                        true,
+                        `album:${selectedCollection.id}`,
+                      );
+                    }}
+                    className="sf-press flex-1 min-h-[44px] rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 px-4 text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-45 cursor-pointer"
+                  >
+                    <PlayIcon size={15} weight="fill" aria-hidden="true" />
+                    <span>
+                      {selectedCollection.kind === "playlist"
+                        ? (lang === "fa" ? "پخش پلی‌لیست" : "Play Playlist")
+                        : selectedCollection.recordType?.toLowerCase().includes("single") ||
+                            /\s[-–—]\s*single\s*$/i.test(selectedCollection.title)
+                          ? (lang === "fa" ? "پخش" : "Play")
+                          : (lang === "fa" ? "پخش آلبوم" : "Play Album")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedCollection.loading || selectedCollection.tracks.length === 0}
+                    onClick={() => {
+                      if (selectedCollection.tracks.length === 0) return;
+                      void triggerHapticFeedback("medium");
+                      const shuffled = [...selectedCollection.tracks].sort(() => Math.random() - 0.5);
+                      playTrack(shuffled[0], shuffled, 0, true, `album:${selectedCollection.id}`);
+                    }}
+                    className="sf-press min-h-[44px] rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-slate-900 dark:text-white px-4 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-45 cursor-pointer"
+                  >
+                    <ShuffleIcon size={15} weight="bold" aria-hidden="true" />
+                    <span>{lang === "fa" ? "تصادفی" : "Shuffle"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void triggerHapticFeedback("selection");
+                      setSelectedCollection(null);
+                    }}
+                    aria-label={lang === "fa" ? "بستن آلبوم" : "Close album"}
+                    className="sf-press h-11 w-11 min-h-[44px] min-w-[44px] rounded-full bg-black/[0.06] dark:bg-white/[0.1] text-slate-700 dark:text-white/80 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <XIcon size={17} weight="bold" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Crisp Numbered Top Songs Section */}
           <section className="mx-auto max-w-2xl space-y-2.5">
             <div className="flex items-center justify-between gap-2 px-1">
-              <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white truncate">
-                {selectedCollection
-                  ? selectedCollection.title
-                  : lang === "fa"
-                    ? "آهنگ‌ها"
-                    : "Songs"}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <h2 className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white truncate">
+                  {selectedCollection
+                    ? (lang === "fa" ? "آهنگ‌های مجموعه" : "Tracklist")
+                    : lang === "fa"
+                      ? "برترین آهنگ‌ها"
+                      : "Top Tracks"}
+                </h2>
+                {displayedTracks.length > 0 && (
+                  <span className="shrink-0 rounded-full bg-black/[0.06] dark:bg-white/[0.1] px-2 py-0.5 text-[11px] font-bold tabular-nums text-slate-600 dark:text-white/70">
+                    {formatNum(displayedTracks.length)}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2 shrink-0">
                 {selectedCollection && (
                   <button
@@ -1360,7 +1561,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                     onClick={() => setSelectedCollection(null)}
                     className="text-xs font-bold text-indigo-600 dark:text-indigo-400 cursor-pointer"
                   >
-                    {lang === "fa" ? "نمایش همه" : "Show all"}
+                    {lang === "fa" ? "همه آهنگ‌ها" : "All tracks"}
                   </button>
                 )}
                 {(loadingRemote || selectedCollection?.loading) && (

@@ -33,6 +33,7 @@ import {
 } from "@/lib/offlineAudioStorage";
 import { isDeviceLocalOnlyTrack } from "@/lib/trackIdentity";
 import { resolveTrackCoversBatch } from "@/lib/motionArtwork";
+import { getDataSaverEnabled } from "@/lib/dataSaver";
 
 interface OptimizedTrackImageProps {
   src?: string;
@@ -88,6 +89,7 @@ export function warmTrackCoverImage(
   size: CoverSizeHint = "card",
 ): void {
   if (typeof window === "undefined" || typeof Image === "undefined") return;
+  if (getDataSaverEnabled()) return;
   const raw = resolveMediaUrl(rawCoverUrl || "");
   if (!raw || raw === FALLBACK_PLACEHOLDER || raw.startsWith("data:") || raw.startsWith("blob:")) return;
   const { directUrl } = unwrapProxiedExternalCoverUrl(raw);
@@ -150,9 +152,13 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       : src;
   const rawResolvedTarget = resolveMediaUrl(sanitizedSrc) || FALLBACK_PLACEHOLDER;
   const { directUrl: unwrappedDirectTarget, proxyFallbackUrl } = unwrapProxiedExternalCoverUrl(rawResolvedTarget);
+  const dataSaver = getDataSaverEnabled();
+  const effectiveSize: CoverSizeHint = dataSaver
+    ? "thumb"
+    : size;
   const resolvedTarget =
     unwrappedDirectTarget !== FALLBACK_PLACEHOLDER
-      ? optimizeCoverUrlForDisplay(unwrappedDirectTarget, size)
+      ? optimizeCoverUrlForDisplay(unwrappedDirectTarget, effectiveSize)
       : FALLBACK_PLACEHOLDER;
   const cachedOfflineSync = resolvedOfflineTrackId
     ? getCachedCoverBlobUrl(resolvedOfflineTrackId) ||
@@ -199,7 +205,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     const { directUrl: unwrappedHttp } = unwrapProxiedExternalCoverUrl(rawHttpTarget);
     const httpTarget =
       unwrappedHttp !== FALLBACK_PLACEHOLDER
-        ? optimizeCoverUrlForDisplay(unwrappedHttp, size)
+        ? optimizeCoverUrlForDisplay(unwrappedHttp, effectiveSize)
         : FALLBACK_PLACEHOLDER;
 
     if (offlineSync) {
@@ -356,7 +362,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       active = false;
       observer?.disconnect();
     };
-  }, [src, sanitizedSrc, size, trackId, pageUrl, alt, trackTitle, artistName, audioUri, isDeviceLocalTrack, downloadIndexVersion, priority]);
+  }, [src, sanitizedSrc, size, effectiveSize, trackId, pageUrl, alt, trackTitle, artistName, audioUri, isDeviceLocalTrack, downloadIndexVersion, priority]);
 
   const handleLoad = () => {
     const el = imgRef.current;
@@ -379,6 +385,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     setIsLoaded(true);
     setHasError(false);
     if (
+      !dataSaver &&
       currentSrc &&
       !currentSrc.startsWith("data:") &&
       !currentSrc.startsWith("blob:") &&

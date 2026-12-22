@@ -91,7 +91,7 @@ export type ArtistStyleFamily =
   | "turkish-pop"
   | "unknown";
 
-interface KnownArtistEntry {
+export interface KnownArtistEntry {
   key: string;
   en: string;
   fa: string;
@@ -609,6 +609,10 @@ export function splitTrackArtists(rawArtist: string, rawTitle?: string): string[
  * Infers the musical style family from known artist taxonomy across Persian & international artists.
  * Used as a fallback when external streams (YouTube/SoundCloud/Spotify) lack reliable genre metadata.
  */
+export function getKnownArtistDictionary(): readonly KnownArtistEntry[] {
+  return KNOWN_ARTIST_DICTIONARY;
+}
+
 export function inferArtistStyleFamily(rawArtist: string, rawTitle?: string): ArtistStyleFamily {
   const candidates = splitTrackArtists(rawArtist || "", rawTitle);
   for (const name of candidates) {

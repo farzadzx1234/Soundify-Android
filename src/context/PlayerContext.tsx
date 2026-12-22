@@ -73,6 +73,7 @@ import {
 import { exportTrackToDeviceStorage, getLocalDeviceCoverDataUrl } from "@/lib/mediaExport";
 import { prebufferTrack, recordPlaybackSessionStep } from "@/lib/audioBufferManager";
 import { prefetchCover } from "@/lib/coverCacheManager";
+import { getDataSaverEnabled } from "@/lib/dataSaver";
 import { warmTrackCoverImage } from "@/components/OptimizedTrackImage";
 import {
   initAndroidMediaSession,
@@ -3843,7 +3844,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         !normalizedTrack.coverUrl.startsWith("data:") &&
         !normalizedTrack.coverUrl.startsWith("blob:")
       ) {
+        if (normalizedTrack.coverUrl && !getDataSaverEnabled()) {
         void prefetchCover(resolveMediaUrl(normalizedTrack.coverUrl)).catch(() => false);
+      }
       }
 
       void claimThisDevice({
@@ -4382,8 +4385,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           return nextQ;
         });
 
-        // Let the current decoder start before preparing upcoming streams.
-        if (isNativePlayer && isYouTubeDirectAvailable()) {
+        // Let the current decoder start before preparing upcoming streams (skipped in Data Saver mode).
+        if (isNativePlayer && isYouTubeDirectAvailable() && !getDataSaverEnabled()) {
           const trackId = trackToPlay.id;
           const request = playRequestIdRef.current;
           const prepareNext = (offset: number) => {

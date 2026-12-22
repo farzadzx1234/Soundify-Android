@@ -8,6 +8,7 @@ import {
   BroomIcon,
   CaretLeftIcon,
   CheckCircleIcon,
+  CloudArrowUpIcon,
   CloudCheckIcon,
   DeviceMobileIcon,
   DownloadSimpleIcon,
@@ -18,6 +19,7 @@ import {
   HardDriveIcon,
   InfoIcon,
   KeyIcon,
+  LeafIcon,
   MagnifyingGlassIcon,
   PaintBrushIcon,
   PencilSimpleIcon,
@@ -28,6 +30,7 @@ import {
   SpotifyLogoIcon,
   TrashIcon,
   TrophyIcon,
+  UploadSimpleIcon,
   UserCircleIcon,
   WarningCircleIcon,
   WaveformIcon,
@@ -70,6 +73,14 @@ import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { clearYouTubeSignIn, getYouTubeAuthStatus, openYouTubeSignIn } from "@/lib/youtubeDirect";
 import { clearConnectedAccountCache, notifyConnectedAccountsChanged, useConnectedAccounts } from "@/lib/connectedAccounts";
 import { setMotionArtworkEnabled, useMotionArtworkEnabled } from "@/lib/motionArtwork";
+import { setDataSaverEnabled, useDataSaverEnabled } from "@/lib/dataSaver";
+import {
+  exportBackupJsonFile,
+  getFollowedArtistsList,
+  restoreFullBackupJson,
+  syncPlaylistsWithCloudNow,
+} from "@/lib/backupRestore";
+import { useCustomPlaylists } from "@/lib/customPlaylists";
 import { LiquidGlassSettingsCard } from "@/liquidglass/LiquidGlassSettingsCard";
 
 const LOCAL_PREF_EVENT = "soundify-local-pref-change";
@@ -146,6 +157,24 @@ export default function SettingsPage() {
   };
   const autoMixEnabled = useAutoMixEnabled();
   const motionArtworkEnabled = useMotionArtworkEnabled();
+  const dataSaverEnabled = useDataSaverEnabled();
+  const customPlaylists = useCustomPlaylists();
+  const backupFileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [backupBusy, setBackupBusy] = useState<"sync" | "export" | "import" | null>(null);
+  const [backupStatusMsg, setBackupStatusMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const followedArtistsCount = useSyncExternalStore(
+    (onChange) => {
+      if (typeof window === "undefined") return () => {};
+      window.addEventListener("soundify:followed-artists-change", onChange);
+      window.addEventListener("storage", onChange);
+      return () => {
+        window.removeEventListener("soundify:followed-artists-change", onChange);
+        window.removeEventListener("storage", onChange);
+      };
+    },
+    () => getFollowedArtistsList().length,
+    () => 0,
+  );
   const [ytSignedIn, setYtSignedIn] = useState(false);
   const [ytBotBlocked, setYtBotBlocked] = useState(false);
   const [ytAuthBusy, setYtAuthBusy] = useState(false);
@@ -872,18 +901,49 @@ export default function SettingsPage() {
                   {lang === "fa" ? "کاور متحرک آهنگ (Canvas)" : "Animated Cover Artwork"}
                 </span>
                 <span className="block text-xs text-[var(--sf-muted)] truncate">
-                  {lang === "fa"
-                    ? "نمایش انیمیشن لوپ کاور در پلیر تمام‌صفحه هنگام پخش"
-                    : "Looping motion artwork behind cover in fullscreen player"}
+                  {dataSaverEnabled
+                    ? (lang === "fa"
+                        ? "در حالت کم‌مصرف اینترنت موقتاً غیرفعال است"
+                        : "Paused while Data Saver mode is enabled")
+                    : lang === "fa"
+                      ? "نمایش انیمیشن لوپ کاور در پلیر تمام‌صفحه هنگام پخش"
+                      : "Looping motion artwork behind cover in fullscreen player"}
                 </span>
               </div>
             </div>
             <Switch
               aria-label={lang === "fa" ? "کاور متحرک آهنگ (Canvas)" : "Animated Cover Artwork"}
-              checked={motionArtworkEnabled}
+              checked={motionArtworkEnabled && !dataSaverEnabled}
+              disabled={dataSaverEnabled}
               onCheckedChange={(checked) => {
                 void triggerHapticFeedback("selection");
                 setMotionArtworkEnabled(checked);
+              }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-teal-600 text-white shadow-sm shrink-0">
+                <LeafIcon size={17} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa" ? "حالت کم‌مصرف اینترنت" : "Data Saver Mode"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)]">
+                  {lang === "fa"
+                    ? "توقف کاور ویدیویی، کاهش کیفیت تصاویر و جلوگیری از پیش‌بارگذاری سنگین"
+                    : "Disable motion covers, lighter artwork & skip heavy prefetching"}
+                </span>
+              </div>
+            </div>
+            <Switch
+              aria-label={lang === "fa" ? "حالت کم‌مصرف اینترنت" : "Data Saver Mode"}
+              checked={dataSaverEnabled}
+              onCheckedChange={(checked) => {
+                void triggerHapticFeedback("selection");
+                setDataSaverEnabled(checked);
               }}
             />
           </div>
@@ -1173,6 +1233,213 @@ export default function SettingsPage() {
             ? "ساندیفای میکس فرکانس و ریتم ثانیه‌های پایانی را با آهنگ بعدی تطبیق می‌دهد؛ کش آفلاین نیز آخرین آهنگ‌ها را برای پخش فوری نگه می‌دارد."
             : "Soundify Mix matches rhythm and frequency across track endings, while offline cache keeps recent songs ready for instant replay."}
         </p>
+      </section>}
+
+      {/* Group 2.75: Cloud Sync & JSON Backup / Restore */}
+      {showStorage && <section id="backup-sync" aria-label={lang === "fa" ? "پشتیبان‌گیری و همگام‌سازی" : "Backup & Sync"} className="space-y-2 scroll-mt-24">
+        <div className="flex items-center justify-between px-3.5">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)]">
+            {lang === "fa" ? "پشتیبان‌گیری و همگام‌سازی" : "Backup & Sync"}
+          </h2>
+          <span className="text-[11px] font-semibold tabular-nums text-[var(--sf-muted)]">
+            {lang === "fa"
+              ? `${formatNum(customPlaylists.length)} پلی‌لیست · ${formatNum(followedArtistsCount)} هنرمند`
+              : `${formatNum(customPlaylists.length)} playlists · ${formatNum(followedArtistsCount)} artists`}
+          </span>
+        </div>
+        <div className={cardGroupClass}>
+          <input
+            ref={backupFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              setBackupBusy("import");
+              setBackupStatusMsg(null);
+              void file.text().then((raw) => {
+                const res = restoreFullBackupJson(raw);
+                if (res.ok) {
+                  void triggerHapticFeedback("selection");
+                  setBackupStatusMsg({
+                    kind: "ok",
+                    text: lang === "fa"
+                      ? `بازیابی انجام شد: ${formatNum(res.playlistsImported)} پلی‌لیست و ${formatNum(res.followedRestored)} هنرمند جدید`
+                      : `Restored ${formatNum(res.playlistsImported)} playlists & ${formatNum(res.followedRestored)} followed artists`,
+                  });
+                } else {
+                  setBackupStatusMsg({
+                    kind: "error",
+                    text: lang === "fa"
+                      ? "فایل پشتیبان معتبر نیست."
+                      : "Invalid backup JSON file.",
+                  });
+                }
+              }).catch(() => {
+                setBackupStatusMsg({
+                  kind: "error",
+                  text: lang === "fa"
+                    ? "خواندن فایل پشتیبان ناموفق بود."
+                    : "Could not read backup file.",
+                });
+              }).finally(() => setBackupBusy(null));
+            }}
+          />
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-500 text-white shadow-sm shrink-0">
+                <CloudArrowUpIcon size={17} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa" ? "همگام‌سازی ابری پلی‌لیست‌ها" : "Cloud Playlist Sync"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)] truncate">
+                  {user
+                    ? (lang === "fa" ? "ادغام خودکار با نسخه ابری حساب" : "Merge playlists with your cloud account")
+                    : (lang === "fa" ? "بررسی پشتیبان محلی (برای ابری وارد شوید)" : "Verify local backup (sign in for cloud)")}
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="glass"
+              disabled={backupBusy !== null}
+              onClick={() => {
+                void triggerHapticFeedback("selection");
+                setBackupBusy("sync");
+                setBackupStatusMsg(null);
+                void syncPlaylistsWithCloudNow(Boolean(user))
+                  .then((res) => {
+                    if (res.synced) {
+                      setBackupStatusMsg({
+                        kind: "ok",
+                        text: lang === "fa"
+                          ? `همگام‌سازی کامل شد (${formatNum(res.count)} پلی‌لیست)`
+                          : `Synced (${formatNum(res.count)} playlists)`,
+                      });
+                    } else {
+                      setBackupStatusMsg({
+                        kind: "error",
+                        text: lang === "fa" ? "همگام‌سازی انجام نشد." : "Sync failed.",
+                      });
+                    }
+                  })
+                  .finally(() => setBackupBusy(null));
+              }}
+              className="!min-h-[36px] !px-3 text-xs font-semibold shrink-0"
+            >
+              {backupBusy === "sync" ? (
+                <ArrowClockwiseIcon size={14} className="animate-spin" aria-hidden="true" />
+              ) : (
+                lang === "fa" ? "همگام‌سازی" : "Sync"
+              )}
+            </Button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+                <DownloadSimpleIcon size={17} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa" ? "خروجی فایل پشتیبان (JSON)" : "Export Backup (JSON)"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)] truncate">
+                  {lang === "fa"
+                    ? "ذخیره پلی‌لیست‌ها، هنرمندان و تنظیمات بدون رمز عبور"
+                    : "Save playlists, followed artists & preferences"}
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="glass"
+              disabled={backupBusy !== null}
+              onClick={() => {
+                void triggerHapticFeedback("selection");
+                setBackupBusy("export");
+                setBackupStatusMsg(null);
+                void exportBackupJsonFile()
+                  .then((res) => {
+                    setBackupStatusMsg({
+                      kind: "ok",
+                      text:
+                        res.method === "clipboard"
+                          ? (lang === "fa" ? "فایل پشتیبان در حافظه موقت کپی شد" : "Backup JSON copied to clipboard")
+                          : (lang === "fa" ? `فایل ${res.filename} آماده شد` : `Exported ${res.filename}`),
+                    });
+                  })
+                  .catch(() => {
+                    setBackupStatusMsg({
+                      kind: "error",
+                      text: lang === "fa" ? "خروجی گرفتن ناموفق بود." : "Export failed.",
+                    });
+                  })
+                  .finally(() => setBackupBusy(null));
+              }}
+              className="!min-h-[36px] !px-3 text-xs font-semibold shrink-0"
+            >
+              {backupBusy === "export"
+                ? "..."
+                : (lang === "fa" ? "دریافت" : "Export")}
+            </Button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-violet-500 text-white shadow-sm shrink-0">
+                <UploadSimpleIcon size={17} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa" ? "بازیابی از فایل پشتیبان" : "Restore from JSON"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)] truncate">
+                  {lang === "fa"
+                    ? "افزودن پلی‌لیست‌های ذخیره‌شده بدون حذف موارد فعلی"
+                    : "Merge saved backup without overwriting current items"}
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="glass"
+              disabled={backupBusy !== null}
+              onClick={() => {
+                void triggerHapticFeedback("selection");
+                backupFileInputRef.current?.click();
+              }}
+              className="!min-h-[36px] !px-3 text-xs font-semibold shrink-0"
+            >
+              {backupBusy === "import"
+                ? "..."
+                : (lang === "fa" ? "انتخاب فایل" : "Import")}
+            </Button>
+          </div>
+
+          {backupStatusMsg && (
+            <div
+              role="status"
+              className={`px-4 py-2.5 text-xs font-semibold flex items-center gap-2 ${
+                backupStatusMsg.kind === "ok"
+                  ? "text-emerald-700 dark:text-emerald-300 bg-emerald-500/[0.07]"
+                  : "text-rose-700 dark:text-rose-300 bg-rose-500/[0.07]"
+              }`}
+            >
+              {backupStatusMsg.kind === "ok" ? (
+                <CheckCircleIcon size={15} weight="fill" aria-hidden="true" />
+              ) : (
+                <WarningCircleIcon size={15} weight="fill" aria-hidden="true" />
+              )}
+              <span>{backupStatusMsg.text}</span>
+            </div>
+          )}
+        </div>
       </section>}
 
       {/* Group 3: Downloads & Device Storage */}

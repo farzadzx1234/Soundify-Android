@@ -367,9 +367,13 @@ export function AppUpdateDialog() {
           ? isFa
             ? "نصب خودکار..."
             : "Starting package installer..."
-          : isFa
-            ? "در حال دانلود درون‌برنامه‌ای..."
-            : "Downloading inside app...";
+          : dlState.resumed && (dlState.resumedFromBytes || 0) > 0
+            ? isFa
+              ? `ادامه دانلود از ${formatMegabytes(dlState.resumedFromBytes || 0)}...`
+              : `Resuming from ${formatMegabytes(dlState.resumedFromBytes || 0)}...`
+            : isFa
+              ? "در حال دانلود درون‌برنامه‌ای..."
+              : "Downloading inside app...";
 
   const eyebrowText = isForced
     ? isFa
@@ -753,9 +757,13 @@ export function AppUpdateDialog() {
                       ? `نصب نسخه v${targetVersion}`
                       : `Install v${targetVersion}`
                     : isError
-                      ? isFa
-                        ? "تلاش مجدد برای دانلود"
-                        : "Retry In-App Download"
+                      ? dlState.downloadedBytes > 0
+                        ? isFa
+                          ? `ادامه دانلود (${formatMegabytes(dlState.downloadedBytes)})`
+                          : `Resume Download (${formatMegabytes(dlState.downloadedBytes)})`
+                        : isFa
+                          ? "تلاش مجدد برای دانلود"
+                          : "Retry In-App Download"
                       : !hasUpdate
                         ? rechecking
                           ? isFa

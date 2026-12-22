@@ -18,14 +18,18 @@ import {
   MusicNotesSimpleIcon,
   PauseIcon,
   PlayIcon,
+  PlaylistIcon,
   PlusCircleIcon,
   SoundcloudLogoIcon,
   SparkleIcon,
   SpotifyLogoIcon,
+  UserIcon,
   XIcon,
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
-import { api, ApiError, extractYouTubeIdClient } from "@/lib/api";
+import { api, ApiError, extractYouTubeIdClient, getCachedCatalogTracks } from "@/lib/api";
+import { getDataSaverEnabled } from "@/lib/dataSaver";
+import { buildLiveAutocompleteSuggestions, type SearchAutocompleteSuggestion } from "@/lib/searchAutocomplete";
 import { isAppInForeground, registerBackButtonHandler, subscribeToAppState } from "@/lib/androidBridge";
 import {
   hasGlobalSearchPrivilege,
@@ -206,6 +210,7 @@ function SearchPageInner() {
   );
 
   const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const accessDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -537,7 +542,7 @@ function SearchPageInner() {
           }
           const cleanList = filterSensitiveTracks(res.results || []);
           setExternalTracks(cleanList);
-          if (isYouTubeDirectAvailable()) {
+          if (isYouTubeDirectAvailable() && !getDataSaverEnabled()) {
             for (const candidate of cleanList.slice(0, 2)) {
               const ytId = extractYouTubeIdClient(candidate.pageUrl || candidate.audioUrl || candidate.id);
               if (ytId) {
@@ -822,6 +827,41 @@ function SearchPageInner() {
     }
   };
 
+  const autocompleteSuggestions = useMemo(() => {
+    const trimmed = inputValue.trim();
+    if (trimmed.length < 2) return [] as SearchAutocompleteSuggestion[];
+    const catalogPool = localTracks.length > 0 ? localTracks : (getCachedCatalogTracks() || []);
+    return buildLiveAutocompleteSuggestions({
+      query: trimmed,
+      recentSearches,
+      catalogTracks: catalogPool,
+      lang: lang === "fa" ? "fa" : "en",
+      canSearchPlaylists: canAccessGlobal && searchSource === "external",
+      limit: 6,
+    });
+  }, [canAccessGlobal, inputValue, lang, localTracks, recentSearches, searchSource]);
+
+  const handleSelectAutocomplete = useCallback(
+    (item: SearchAutocompleteSuggestion) => {
+      setSearchFocused(false);
+      setInputValue(item.query);
+      saveRecentSearch(item.query);
+      if (item.preferredExtKind && canAccessGlobal && searchSource === "external") {
+        setExtSearchKind(item.preferredExtKind);
+      }
+      setDebouncedQuery(item.query);
+      setSubmitNonce((n) => n + 1);
+      syncUrl(item.query, searchSource, extSubSource);
+      inputRef.current?.blur();
+    },
+    [canAccessGlobal, extSubSource, saveRecentSearch, searchSource, syncUrl],
+  );
+
+  const showAutocomplete =
+    searchFocused &&
+    inputValue.trim().length >= 2 &&
+    autocompleteSuggestions.length > 0;
+
   return (
     <PullToRefresh onRefresh={handleRefresh}>
       <div className="mx-auto max-w-7xl space-y-8 sf-fade-up">
@@ -869,23 +909,101 @@ function SearchPageInner() {
           </div>
         )}
 
-        {/* Large Apple Search Pill */}
-        <form onSubmit={handleSearchSubmit} role="search" className="max-w-2xl">
-          <SearchField
-            ref={inputRef}
-            aria-label={t("navSearch")}
-            loading={
-              searchSource === "local"
-                ? localLoading
-                : extSearchKind === "playlists"
-                  ? externalPlaylistsLoading
-                  : externalLoading
-            }
-            placeholder={activePlaceholder}
-            value={inputValue}
-            onValueChange={handleInputChange}
-          />
-        </form>
+        {/* Large Apple Search Pill + Live Finglish/Persian Autocomplete */}
+        <div className="relative max-w-2xl z-30">
+          <form
+            onSubmit={(e) => {
+              setSearchFocused(false);
+              handleSearchSubmit(e);
+            }}
+            role="search"
+            onFocus={() => setSearchFocused(true)}
+            onBlur={(e) => {
+              if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) {
+                setSearchFocused(false);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSearchFocused(false);
+                inputRef.current?.blur();
+              }
+            }}
+          >
+            <SearchField
+              ref={inputRef}
+              aria-label={t("navSearch")}
+              loading={
+                searchSource === "local"
+                  ? localLoading
+                  : extSearchKind === "playlists"
+                    ? externalPlaylistsLoading
+                    : externalLoading
+              }
+              placeholder={activePlaceholder}
+              value={inputValue}
+              onValueChange={(val) => {
+                setSearchFocused(true);
+                handleInputChange(val);
+              }}
+            />
+          </form>
+
+          {showAutocomplete && (
+            <div
+              role="listbox"
+              aria-label={pickText("Search suggestions", "پیشنهادهای جستجو")}
+              className="mt-2 rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#141720]/96 backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:shadow-[0_22px_50px_rgba(0,0,0,0.55)] overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]"
+            >
+              {autocompleteSuggestions.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleSelectAutocomplete(item);
+                  }}
+                  onClick={() => handleSelectAutocomplete(item)}
+                  className="sf-row-press w-full min-h-[48px] px-3.5 py-2 flex items-center gap-3 text-start hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+                      item.kind === "artist"
+                        ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
+                        : item.kind === "playlist"
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                          : item.kind === "recent"
+                            ? "bg-slate-500/15 text-slate-600 dark:text-zinc-300"
+                            : "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                    }`}
+                  >
+                    {item.kind === "artist" ? (
+                      <UserIcon size={15} weight="bold" aria-hidden="true" />
+                    ) : item.kind === "playlist" ? (
+                      <PlaylistIcon size={15} weight="bold" aria-hidden="true" />
+                    ) : item.kind === "recent" ? (
+                      <ClockCounterClockwiseIcon size={15} weight="bold" aria-hidden="true" />
+                    ) : (
+                      <MusicNotesSimpleIcon size={15} weight="bold" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13.5px] font-bold text-slate-950 dark:text-white">
+                      <bdi>{item.label}</bdi>
+                    </p>
+                    {item.subtitle && (
+                      <p className="truncate text-[11px] font-medium text-[var(--sf-muted)]">
+                        <bdi>{item.subtitle}</bdi>
+                      </p>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Sub-Filters: Mood filter for Local, or Service filter for External */}
         {(!canAccessGlobal || searchSource === "local") ? (
@@ -1380,7 +1498,7 @@ function SearchPageInner() {
                             className="h-full w-full object-cover"
                           />
                           <span
-                            className={`absolute top-2 start-2 flex h-6 w-6 items-center justify-center rounded-full shadow-md backdrop-blur-md ${sourceBadgeColor}`}
+                            className={`absolute top-2 start-2 z-10 flex h-6 w-6 items-center justify-center rounded-full shadow-md backdrop-blur-md ${sourceBadgeColor}`}
                             aria-hidden="true"
                           >
                             {pl.source === "youtube" ? (
@@ -1396,7 +1514,7 @@ function SearchPageInner() {
                             )}
                           </span>
                           {pl.trackCount > 0 && (
-                            <span className="absolute bottom-2 end-2 rounded-full bg-black/68 backdrop-blur-md px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                            <span className="absolute bottom-2 end-2 z-10 rounded-full bg-black/68 backdrop-blur-md px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
                               {formatNum(pl.trackCount)}
                             </span>
                           )}

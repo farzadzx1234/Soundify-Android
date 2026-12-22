@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.3.37";
-export const APP_BUILD_NUMBER = 188;
+export const APP_VERSION = "1.3.38";
+export const APP_BUILD_NUMBER = 189;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -292,6 +292,8 @@ export interface AppUpdateDownloadState {
   percent: number;
   bytesPerSecond: number;
   errorMessage: string | null;
+  resumed?: boolean;
+  resumedFromBytes?: number;
 }
 
 interface NativeAppUpdaterPlugin {
@@ -324,6 +326,8 @@ interface NativeAppUpdaterPlugin {
       percent?: number;
       bytesPerSecond?: number;
       error?: string;
+      resumed?: boolean;
+      resumedFromBytes?: number;
     }) => void,
   ) => Promise<{ remove?: () => Promise<void> }> | { remove?: () => void };
 }
@@ -348,6 +352,8 @@ const initialDownloadState: AppUpdateDownloadState = {
   percent: 0,
   bytesPerSecond: 0,
   errorMessage: null,
+  resumed: false,
+  resumedFromBytes: 0,
 };
 
 let downloadState: AppUpdateDownloadState = { ...initialDownloadState };
@@ -421,6 +427,9 @@ async function ensureNativeProgressSubscription(plugin: NativeAppUpdaterPlugin):
         percent: nextPercent,
         bytesPerSecond: typeof ev.bytesPerSecond === "number" ? ev.bytesPerSecond : downloadState.bytesPerSecond,
         errorMessage: mappedPhase === "error" ? (ev.error || "Download failed") : null,
+        resumed: Boolean(ev.resumed),
+        resumedFromBytes:
+          typeof ev.resumedFromBytes === "number" ? ev.resumedFromBytes : downloadState.resumedFromBytes,
       });
     });
     if (handle && typeof (handle as Promise<unknown>).then === "function") {

@@ -7,6 +7,7 @@ import {
   lookupMotionArtwork,
   useMotionArtworkEnabled,
 } from "@/lib/motionArtwork";
+import { useDataSaverEnabled } from "@/lib/dataSaver";
 import {
   canLookupCrossSourceYouTubeCanvas,
   extractYouTubeVideoIdForCanvas,
@@ -70,7 +71,9 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   className = "",
   onPaletteExtracted,
 }: MotionCoverOverlayProps) {
-  const enabled = useMotionArtworkEnabled();
+  const motionArtworkEnabled = useMotionArtworkEnabled();
+  const dataSaverEnabled = useDataSaverEnabled();
+  const enabled = motionArtworkEnabled && !dataSaverEnabled;
   const [inForeground, setInForeground] = useState<boolean>(() => isAppInForeground());
   const [resolved, setResolved] = useState<{ trackId: string; candidates: string[] } | null>(null);
   const [candidateIdx, setCandidateIdx] = useState<{ trackId: string; idx: number }>({ trackId: "", idx: 0 });
@@ -396,7 +399,9 @@ export const ArtistMotionHeaderOverlay = memo(function ArtistMotionHeaderOverlay
   active,
   className = "",
 }: ArtistMotionHeaderOverlayProps) {
-  const enabled = useMotionArtworkEnabled();
+  const motionArtworkEnabled = useMotionArtworkEnabled();
+  const dataSaverEnabled = useDataSaverEnabled();
+  const enabled = motionArtworkEnabled && !dataSaverEnabled;
   const [inForeground, setInForeground] = useState<boolean>(() => isAppInForeground());
   const [resolved, setResolved] = useState<{ artistKey: string; url: string } | null>(null);
   const [playingArtistKey, setPlayingArtistKey] = useState<string>("");

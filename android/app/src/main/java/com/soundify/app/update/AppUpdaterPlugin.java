@@ -135,12 +135,35 @@ public class AppUpdaterPlugin extends Plugin {
     private void cleanupOldUpdates(File updatesDir, File keepFile) {
         File[] files = updatesDir.listFiles();
         if (files == null) return;
+        String keepPath = keepFile != null ? keepFile.getAbsolutePath() : null;
+        String keepPartPath = keepPath != null ? keepPath + ".part" : null;
         for (File f : files) {
-            if (keepFile != null && f.getAbsolutePath().equals(keepFile.getAbsolutePath())) {
+            String abs = f.getAbsolutePath();
+            if (keepPath != null && (abs.equals(keepPath) || abs.equals(keepPartPath))) {
                 continue;
             }
             //noinspection ResultOfMethodCallIgnored
             f.delete();
+        }
+    }
+
+    private static long parseTotalBytesFromContentRange(String contentRange, long fallbackTotal) {
+        if (contentRange == null || contentRange.trim().isEmpty()) {
+            return fallbackTotal;
+        }
+        int slashIdx = contentRange.indexOf('/');
+        if (slashIdx < 0 || slashIdx + 1 >= contentRange.length()) {
+            return fallbackTotal;
+        }
+        String totalPart = contentRange.substring(slashIdx + 1).trim();
+        if ("*".equals(totalPart)) {
+            return fallbackTotal;
+        }
+        try {
+            long parsed = Long.parseLong(totalPart);
+            return parsed > 0L ? parsed : fallbackTotal;
+        } catch (NumberFormatException ignored) {
+            return fallbackTotal;
         }
     }
 
@@ -204,12 +227,29 @@ public class AppUpdaterPlugin extends Plugin {
         long bytesPerSecond,
         String error
     ) {
+        emitProgress(state, downloadedBytes, totalBytes, percent, bytesPerSecond, error, false, 0L);
+    }
+
+    private void emitProgress(
+        String state,
+        long downloadedBytes,
+        long totalBytes,
+        int percent,
+        long bytesPerSecond,
+        String error,
+        boolean resumed,
+        long resumedFromBytes
+    ) {
         JSObject payload = new JSObject();
         payload.put("state", state);
         payload.put("downloadedBytes", downloadedBytes);
         payload.put("totalBytes", totalBytes);
         payload.put("percent", percent);
         payload.put("bytesPerSecond", bytesPerSecond);
+        if (resumed) {
+            payload.put("resumed", true);
+            payload.put("resumedFromBytes", resumedFromBytes);
+        }
         if (error != null && !error.isEmpty()) {
             payload.put("error", error);
         }
@@ -233,7 +273,7 @@ public class AppUpdaterPlugin extends Plugin {
         return true;
     }
 
-    private HttpURLConnection openTrustedConnection(String initialUrl) throws IOException {
+    private HttpURLConnection openTrustedConnection(String initialUrl, long resumeFromBytes) throws IOException {
         String currentUrl = initialUrl;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!isTrustedReleaseUrl(currentUrl)) {
@@ -250,6 +290,9 @@ public class AppUpdaterPlugin extends Plugin {
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*");
             conn.setRequestProperty("Accept-Encoding", "identity");
+            if (resumeFromBytes > 0L) {
+                conn.setRequestProperty("Range", "bytes=" + resumeFromBytes + "-");
+            }
             activeConnection = conn;
 
             int code = conn.getResponseCode();
@@ -268,7 +311,12 @@ public class AppUpdaterPlugin extends Plugin {
                 currentUrl = resolved.toString();
                 continue;
             }
-            if (code < 200 || code >= 300) {
+            if (code == 416 && resumeFromBytes > 0L) {
+                conn.disconnect();
+                activeConnection = null;
+                throw new RangeNotSatisfiableException("HTTP 416 Range Not Satisfiable");
+            }
+            if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL && (code < 200 || code >= 300)) {
                 conn.disconnect();
                 activeConnection = null;
                 throw new IOException("HTTP " + code);
@@ -282,6 +330,12 @@ public class AppUpdaterPlugin extends Plugin {
             return conn;
         }
         throw new IOException("Too many redirects");
+    }
+
+    private static final class RangeNotSatisfiableException extends IOException {
+        RangeNotSatisfiableException(String message) {
+            super(message);
+        }
     }
 
     @PluginMethod
@@ -387,17 +441,52 @@ public class AppUpdaterPlugin extends Plugin {
         cancelRequested.set(false);
         executor.execute(() -> {
             File updatesDir = getUpdatesCacheDir();
-            cleanupOldUpdates(updatesDir, null);
+            File finalFile = new File(updatesDir, fileName);
+            File partFile = new File(updatesDir, fileName + ".part");
+            // Preserve partial file for the same release so retries resume via HTTP Range
+            cleanupOldUpdates(updatesDir, finalFile);
             lastReadyApkPath = null;
 
-            File partFile = new File(updatesDir, fileName + ".part");
-            File finalFile = new File(updatesDir, fileName);
+            long existingBytes = (partFile.exists() && partFile.isFile()) ? Math.max(0L, partFile.length()) : 0L;
+            if (expectedBytesHint > 0L && existingBytes >= expectedBytesHint) {
+                //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
+                existingBytes = 0L;
+            }
             HttpURLConnection conn = null;
+            boolean shouldDeletePartOnError = false;
+            long lastKnownDownloaded = existingBytes;
+            long lastKnownTotal = expectedBytesHint;
 
-            emitProgress("connecting", 0L, expectedBytesHint, 0, 0L, null);
+            emitProgress(
+                "connecting",
+                existingBytes,
+                expectedBytesHint,
+                expectedBytesHint > 0L && existingBytes > 0L
+                    ? (int) Math.min(99L, Math.max(0L, (existingBytes * 100L) / expectedBytesHint))
+                    : 0,
+                0L,
+                null,
+                existingBytes > 0L,
+                existingBytes
+            );
 
             try {
-                conn = openTrustedConnection(url);
+                try {
+                    conn = openTrustedConnection(url, existingBytes);
+                } catch (RangeNotSatisfiableException rnse) {
+                    if (partFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                    }
+                    existingBytes = 0L;
+                    lastKnownDownloaded = 0L;
+                    conn = openTrustedConnection(url, 0L);
+                }
+                int responseCode = conn.getResponseCode();
+                boolean appendMode = existingBytes > 0L && responseCode == HttpURLConnection.HTTP_PARTIAL;
+                long resumedFrom = appendMode ? existingBytes : 0L;
+
                 long headerLength = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
                     ? conn.getContentLengthLong()
                     : conn.getContentLength();
@@ -409,20 +498,34 @@ public class AppUpdaterPlugin extends Plugin {
                         }
                     } catch (NumberFormatException ignored) {}
                 }
-                long totalBytes = headerLength > 0 ? headerLength : expectedBytesHint;
+                long totalBytes;
+                if (appendMode) {
+                    long fallbackTotal = headerLength > 0L ? (resumedFrom + headerLength) : expectedBytesHint;
+                    totalBytes = parseTotalBytesFromContentRange(conn.getHeaderField("Content-Range"), fallbackTotal);
+                } else {
+                    totalBytes = headerLength > 0L ? headerLength : expectedBytesHint;
+                }
+                lastKnownTotal = totalBytes;
 
-                long downloaded = 0L;
+                long downloaded = resumedFrom;
+                lastKnownDownloaded = downloaded;
                 long lastEmitTime = 0L;
-                int lastPercent = -1;
+                int lastPercent = totalBytes > 0L && downloaded > 0L
+                    ? (int) Math.min(99L, Math.max(0L, (downloaded * 100L) / totalBytes))
+                    : -1;
                 final long downloadStartMs = System.currentTimeMillis();
                 long speedWindowStart = downloadStartMs;
                 long speedWindowBytes = 0L;
                 long currentBps = 0L;
 
+                if (appendMode) {
+                    emitProgress("downloading", downloaded, totalBytes, Math.max(0, lastPercent), 0L, null, true, resumedFrom);
+                }
+
                 byte[] buffer = new byte[32 * 1024];
                 try (
                     InputStream in = new BufferedInputStream(conn.getInputStream(), 32 * 1024);
-                    FileOutputStream out = new FileOutputStream(partFile)
+                    FileOutputStream out = new FileOutputStream(partFile, appendMode)
                 ) {
                     int read;
                     while ((read = in.read(buffer)) != -1) {
@@ -431,9 +534,11 @@ public class AppUpdaterPlugin extends Plugin {
                         }
                         out.write(buffer, 0, read);
                         downloaded += read;
+                        lastKnownDownloaded = downloaded;
                         speedWindowBytes += read;
                         if (headerLength <= 0L && totalBytes > 0L && downloaded > totalBytes) {
                             totalBytes = downloaded;
+                            lastKnownTotal = totalBytes;
                         }
 
                         long now = System.currentTimeMillis();
@@ -444,7 +549,7 @@ public class AppUpdaterPlugin extends Plugin {
                             speedWindowStart = now;
                             speedWindowBytes = 0L;
                         } else if (currentBps == 0L && (now - downloadStartMs) >= 120L) {
-                            currentBps = Math.round((downloaded * 1000.0) / Math.max(1L, now - downloadStartMs));
+                            currentBps = Math.round(((downloaded - resumedFrom) * 1000.0) / Math.max(1L, now - downloadStartMs));
                         }
 
                         int percent = totalBytes > 0
@@ -455,7 +560,7 @@ public class AppUpdaterPlugin extends Plugin {
                         }
 
                         if (now - lastEmitTime >= PROGRESS_THROTTLE_MS || (percent >= 0 && percent > lastPercent)) {
-                            emitProgress("downloading", downloaded, totalBytes, percent, currentBps, null);
+                            emitProgress("downloading", downloaded, totalBytes, percent, currentBps, null, appendMode, resumedFrom);
                             lastEmitTime = now;
                             if (percent >= 0) {
                                 lastPercent = percent;
@@ -479,12 +584,14 @@ public class AppUpdaterPlugin extends Plugin {
                     throw new IOException("Failed to finalize downloaded APK");
                 }
                 if (!hasValidApkZipHeader(finalFile)) {
+                    shouldDeletePartOnError = true;
                     //noinspection ResultOfMethodCallIgnored
                     finalFile.delete();
                     throw new IOException("Downloaded file failed APK integrity verification");
                 }
                 String actualSha256 = computeFileSha256Hex(finalFile);
                 if (!expectedSha256.isEmpty() && (actualSha256.isEmpty() || !actualSha256.equalsIgnoreCase(expectedSha256))) {
+                    shouldDeletePartOnError = true;
                     //noinspection ResultOfMethodCallIgnored
                     finalFile.delete();
                     throw new SecurityException("APK SHA-256 verification failed");
@@ -520,11 +627,11 @@ public class AppUpdaterPlugin extends Plugin {
 
                 call.resolve(ret);
             } catch (Exception err) {
-                if (partFile.exists()) {
+                boolean wasCancelled = cancelRequested.get() || "CANCELLED".equals(err.getMessage());
+                if ((wasCancelled || shouldDeletePartOnError) && partFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     partFile.delete();
                 }
-                boolean wasCancelled = cancelRequested.get() || "CANCELLED".equals(err.getMessage());
                 if (wasCancelled) {
                     emitProgress("cancelled", 0L, expectedBytesHint, 0, 0L, null);
                     JSObject ret = new JSObject();
@@ -533,7 +640,11 @@ public class AppUpdaterPlugin extends Plugin {
                     call.resolve(ret);
                 } else {
                     String msg = err.getMessage() != null ? err.getMessage() : "APK download failed";
-                    emitProgress("error", 0L, expectedBytesHint, 0, 0L, msg);
+                    long keptBytes = (partFile.exists() && partFile.isFile()) ? Math.max(0L, partFile.length()) : lastKnownDownloaded;
+                    int keptPercent = lastKnownTotal > 0L && keptBytes > 0L
+                        ? (int) Math.min(99L, Math.max(0L, (keptBytes * 100L) / lastKnownTotal))
+                        : 0;
+                    emitProgress("error", keptBytes, lastKnownTotal, keptPercent, 0L, msg, keptBytes > 0L, keptBytes);
                     call.reject(msg, err);
                 }
             } finally {

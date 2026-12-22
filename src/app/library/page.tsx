@@ -1456,6 +1456,14 @@ export default function LibraryPage() {
               {pickText("Your Playlists", "پلی‌لیست‌های اختصاصی شما")}
             </h2>
             <div className="flex items-center gap-2">
+              <Link
+                href="/settings#backup-sync"
+                className="sf-press inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full bg-black/[0.05] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] px-3 text-xs font-bold text-[var(--sf-text)] shrink-0"
+                title={pickText("Backup & Sync", "پشتیبان‌گیری و همگام‌سازی")}
+              >
+                <HardDriveIcon size={15} weight="bold" className="text-sky-500" aria-hidden="true" />
+                <span>{pickText("Backup", "پشتیبان")}</span>
+              </Link>
               <Button
                 type="button"
                 variant="glass"

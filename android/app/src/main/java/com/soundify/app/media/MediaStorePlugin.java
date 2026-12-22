@@ -307,6 +307,9 @@ public class MediaStorePlugin extends Plugin {
 
         downloadExecutor.execute(() -> {
             File tempRaw = null;
+            File partMeta = null;
+            boolean downloadCompleted = false;
+            boolean usingDeterministicPart = false;
             try {
                 if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
                     call.reject("Download cancelled");
@@ -317,7 +320,57 @@ public class MediaStorePlugin extends Plugin {
                     //noinspection ResultOfMethodCallIgnored
                     cacheDir.mkdirs();
                 }
-                tempRaw = File.createTempFile("dl_direct_", ".tmp", cacheDir);
+                // Prune stale partial audio files older than 24 hours so cache stays bounded
+                try {
+                    File[] cachedParts = cacheDir.listFiles();
+                    if (cachedParts != null) {
+                        long cutoff = System.currentTimeMillis() - (24L * 60L * 60L * 1000L);
+                        for (File f : cachedParts) {
+                            if (f != null && f.isFile() && f.getName().startsWith("dl_part_") && f.lastModified() < cutoff) {
+                                //noinspection ResultOfMethodCallIgnored
+                                f.delete();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                String partSourceFingerprint = "";
+                try {
+                    Uri parsedPartUri = Uri.parse(urlStr.trim());
+                    String pHost = parsedPartUri.getHost() != null ? parsedPartUri.getHost().toLowerCase(Locale.ROOT) : "";
+                    String pPath = parsedPartUri.getPath() != null ? parsedPartUri.getPath() : "";
+                    partSourceFingerprint = pHost + "|" + pPath;
+                } catch (Exception ignored) {
+                    partSourceFingerprint = urlStr.trim();
+                }
+                if (!cleanTrackKey.isEmpty()) {
+                    String safeKey = cleanTrackKey.replaceAll("[^a-zA-Z0-9._-]", "_");
+                    if (safeKey.length() > 72) {
+                        safeKey = safeKey.substring(0, 72);
+                    }
+                    tempRaw = new File(cacheDir, "dl_part_" + safeKey + ".part");
+                    partMeta = new File(cacheDir, "dl_part_" + safeKey + ".meta");
+                    // Only resume partial bytes if the CDN host/path matches; never mix formats
+                    if (tempRaw.exists()) {
+                        String savedFp = "";
+                        if (partMeta.exists()) {
+                            try (BufferedInputStream bis = new BufferedInputStream(new FileInputStream(partMeta))) {
+                                byte[] fpBuf = new byte[1024];
+                                int n = bis.read(fpBuf);
+                                if (n > 0) savedFp = new String(fpBuf, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim();
+                            } catch (Throwable ignored) {}
+                        }
+                        if (savedFp.isEmpty() || !savedFp.equals(partSourceFingerprint)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            tempRaw.delete();
+                        }
+                    }
+                    try (FileOutputStream mfos = new FileOutputStream(partMeta, false)) {
+                        mfos.write(partSourceFingerprint.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    } catch (Throwable ignored) {}
+                    usingDeterministicPart = true;
+                } else {
+                    tempRaw = File.createTempFile("dl_direct_", ".tmp", cacheDir);
+                }
 
                 long totalBytes = -1L;
                 long receivedBytes = 0L;
@@ -372,6 +425,15 @@ public class MediaStorePlugin extends Plugin {
                     boolean switchedToHls = false;
                     try (RandomAccessFile raf = new RandomAccessFile(tempRaw, "rw")) {
                         long offset = 0L;
+                        if (usingDeterministicPart && tempRaw.exists() && tempRaw.length() > 0L) {
+                            long existingLen = tempRaw.length();
+                            if (totalBytes <= 0L || existingLen < totalBytes) {
+                                offset = existingLen;
+                                receivedBytes = existingLen;
+                            } else {
+                                raf.setLength(0L);
+                            }
+                        }
                         boolean done = false;
                         while (!done) {
                             if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
@@ -573,8 +635,12 @@ public class MediaStorePlugin extends Plugin {
                 }
 
                 if (fallbackToPlainGet) {
+                    long existingPlainBytes = (usingDeterministicPart && tempRaw.exists() && tempRaw.isFile())
+                        ? Math.max(0L, tempRaw.length())
+                        : 0L;
                     HttpURLConnection conn = null;
                     boolean redirectedToHls = false;
+                    boolean retriedWithoutRange = false;
                     for (int hop = 0; hop < 6; hop++) {
                         if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
                             call.reject("Download cancelled");
@@ -589,6 +655,9 @@ public class MediaStorePlugin extends Plugin {
                         conn.setInstanceFollowRedirects(false);
                         conn.setRequestProperty("Accept", isMono ? "application/octet-stream" : "audio/*, */*");
                         conn.setRequestProperty("User-Agent", effectiveUa);
+                        if (existingPlainBytes > 0L && !retriedWithoutRange) {
+                            conn.setRequestProperty("Range", "bytes=" + existingPlainBytes + "-");
+                        }
                         boolean isBrowserYtUa = effectiveUa == null
                             || (!effectiveUa.startsWith("com.google.") && !effectiveUa.contains("Safari/605.1.15"));
                         if (isYtMedia && isBrowserYtUa) {
@@ -609,6 +678,16 @@ public class MediaStorePlugin extends Plugin {
                             ACTIVE_DOWNLOAD_CONNS.put(cleanTrackKey, conn);
                         }
                         int code = conn.getResponseCode();
+                        if (code == 416 && existingPlainBytes > 0L && !retriedWithoutRange) {
+                            if (!cleanTrackKey.isEmpty()) ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey, conn);
+                            conn.disconnect();
+                            //noinspection ResultOfMethodCallIgnored
+                            tempRaw.delete();
+                            existingPlainBytes = 0L;
+                            retriedWithoutRange = true;
+                            hop--;
+                            continue;
+                        }
                         if (code >= 300 && code < 400) {
                             String loc = conn.getHeaderField("Location");
                             if (!cleanTrackKey.isEmpty()) {
@@ -706,14 +785,29 @@ public class MediaStorePlugin extends Plugin {
                             totalBytes = hlsRes.totalBytes;
                             contentType = hlsRes.mimeType;
                         } else {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                                totalBytes = conn.getContentLengthLong();
+                            boolean appendPlain = existingPlainBytes > 0L && status == HttpURLConnection.HTTP_PARTIAL;
+                            long contentLen = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                                ? conn.getContentLengthLong()
+                                : conn.getContentLength();
+                            if (appendPlain) {
+                                receivedBytes = existingPlainBytes;
+                                String cr = conn.getHeaderField("Content-Range");
+                                if (cr != null && cr.contains("/")) {
+                                    try {
+                                        long parsedTotal = Long.parseLong(cr.substring(cr.indexOf('/') + 1).trim());
+                                        if (parsedTotal > 0L) totalBytes = parsedTotal;
+                                    } catch (NumberFormatException ignored) {}
+                                }
+                                if (totalBytes <= 0L && contentLen > 0L) {
+                                    totalBytes = existingPlainBytes + contentLen;
+                                }
                             } else {
-                                totalBytes = conn.getContentLength();
+                                receivedBytes = 0L;
+                                totalBytes = contentLen;
                             }
 
                             try (InputStream is = new BufferedInputStream(conn.getInputStream(), 128 * 1024);
-                                 BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw), 128 * 1024)) {
+                                 BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(tempRaw, appendPlain), 128 * 1024)) {
                                 int n;
                                 while ((n = is.read(buf)) > 0) {
                                     if (cancelFlag.get() || Thread.currentThread().isInterrupted()) {
@@ -788,6 +882,7 @@ public class MediaStorePlugin extends Plugin {
                 );
                 result.put("sizeBytes", tempRaw.length());
                 result.put("durationSec", effectiveDuration);
+                downloadCompleted = true;
                 call.resolve(result);
             } catch (Throwable e) {
                 call.reject("Failed to download audio natively: " + e.getMessage());
@@ -796,9 +891,13 @@ public class MediaStorePlugin extends Plugin {
                     ACTIVE_DOWNLOAD_CANCEL_FLAGS.remove(cleanTrackKey, cancelFlag);
                     ACTIVE_DOWNLOAD_CONNS.remove(cleanTrackKey);
                 }
-                if (tempRaw != null) {
+                if (tempRaw != null && (downloadCompleted || cancelFlag.get() || !usingDeterministicPart || tempRaw.length() == 0L)) {
                     //noinspection ResultOfMethodCallIgnored
                     tempRaw.delete();
+                    if (partMeta != null) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partMeta.delete();
+                    }
                 }
             }
         });

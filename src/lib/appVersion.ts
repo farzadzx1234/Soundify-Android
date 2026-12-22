@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.3.36";
-export const APP_BUILD_NUMBER = 187;
+export const APP_VERSION = "1.3.37";
+export const APP_BUILD_NUMBER = 188;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -468,6 +468,16 @@ export function subscribeAppUpdateDownload(fn: (state: AppUpdateDownloadState) =
 }
 
 export function resetAppUpdateDownload(): void {
+  if (
+    downloadState.phase === "connecting" ||
+    downloadState.phase === "downloading" ||
+    downloadState.phase === "verifying" ||
+    downloadState.phase === "installing" ||
+    downloadState.phase === "ready" ||
+    downloadState.phase === "permission_required"
+  ) {
+    return;
+  }
   nativeProgressSubscribed = false;
   subscribedPluginRef = null;
   setDownloadState({ ...initialDownloadState });
@@ -496,6 +506,26 @@ export async function startInAppApkDownload(info: {
   }
 
   await ensureNativeProgressSubscription(plugin);
+
+  // Never interrupt or restart an active download if the user reopened the update sheet
+  if (
+    downloadState.phase === "connecting" ||
+    downloadState.phase === "downloading" ||
+    downloadState.phase === "verifying" ||
+    downloadState.phase === "installing"
+  ) {
+    return { mode: "native", started: true };
+  }
+
+  // Reuse already-verified ready APK for the same version instead of re-downloading
+  if (
+    downloadState.phase === "ready" &&
+    (!info.latestVersion || !downloadState.targetVersion || downloadState.targetVersion === info.latestVersion)
+  ) {
+    await installReadyApk();
+    return { mode: "native", started: true };
+  }
+
   setDownloadState({
     phase: "connecting",
     targetVersion: info.latestVersion || "",

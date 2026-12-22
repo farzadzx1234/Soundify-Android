@@ -33,7 +33,9 @@ import {
   isYouTubeDirectAvailable,
   prefetchExternalStreamDirect,
   resolveDirectPortalAudio,
+  type ExternalPlaylistSearchItem,
 } from "@/lib/youtubeDirect";
+import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
@@ -329,8 +331,8 @@ function SearchPageInner() {
   const activePlaceholder = useMemo(() => {
     if (canAccessGlobal && searchSource === "external") {
       return pickText(
-        "Search YouTube, SoundCloud & Spotify...",
-        "جستجو در یوتیوب، ساندکلود و اسپاتیفای...",
+        "Search tracks, artists, or playlists...",
+        "جستجوی آهنگ، خواننده یا پلی‌لیست...",
       );
     }
     const list = lang === "fa" ? PLACEHOLDER_SUGGESTIONS_FA : PLACEHOLDER_SUGGESTIONS_EN;
@@ -343,8 +345,12 @@ function SearchPageInner() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
 
   // External Search State
+  const [extSearchKind, setExtSearchKind] = useState<"tracks" | "playlists">("tracks");
   const [externalTracks, setExternalTracks] = useState<Track[]>([]);
   const [externalLoading, setExternalLoading] = useState(false);
+  const [externalPlaylists, setExternalPlaylists] = useState<ExternalPlaylistSearchItem[]>([]);
+  const [externalPlaylistsLoading, setExternalPlaylistsLoading] = useState(false);
+  const [selectedExternalPlaylistUrl, setSelectedExternalPlaylistUrl] = useState<string | null>(null);
   const [playlistImporterOpen, setPlaylistImporterOpen] = useState(false);
 
   const detectedPlaylistLink = useMemo(
@@ -473,9 +479,9 @@ function SearchPageInner() {
     };
   }, [debouncedQuery, mood, searchSource, submitNonce, user?.id]);
 
-  // External search effect (YouTube / SoundCloud / Spotify)
+  // External search effect (Tracks OR Playlists)
   useEffect(() => {
-    if (!canAccessGlobal || searchSource !== "external") return;
+    if (!canAccessGlobal || searchSource !== "external" || extSearchKind !== "tracks") return;
     const cleanQ = debouncedQuery.trim();
     let active = true;
 
@@ -585,7 +591,44 @@ function SearchPageInner() {
       active = false;
       clearTimeout(timer);
     };
-  }, [canAccessGlobal, debouncedQuery, searchSource, extSubSource, submitNonce, syncUrl, t]);
+  }, [canAccessGlobal, debouncedQuery, searchSource, extSearchKind, extSubSource, submitNonce, syncUrl, t]);
+
+  // External playlist search effect (YouTube / SoundCloud / Spotify / Deezer / Apple)
+  useEffect(() => {
+    if (!canAccessGlobal || searchSource !== "external" || extSearchKind !== "playlists") return;
+    const cleanQ = debouncedQuery.trim();
+    let active = true;
+
+    const timer = setTimeout(() => {
+      if (isSearchQuerySensitive(cleanQ) || !cleanQ || cleanQ.length < 2 || detectExternalMediaLink(cleanQ)) {
+        if (active) {
+          setExternalPlaylists([]);
+          setExternalPlaylistsLoading(false);
+        }
+        return;
+      }
+
+      setExternalPlaylistsLoading(true);
+      const plSource = extSubSource === "direct" ? "all" : extSubSource;
+      api
+        .searchExternalPlaylists(cleanQ, plSource, 24)
+        .then((res) => {
+          if (!active) return;
+          setExternalPlaylists(res.results || []);
+        })
+        .catch(() => {
+          if (active) setExternalPlaylists([]);
+        })
+        .finally(() => {
+          if (active) setExternalPlaylistsLoading(false);
+        });
+    }, 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [canAccessGlobal, debouncedQuery, searchSource, extSearchKind, extSubSource, submitNonce]);
 
   const handleSourceChange = (newSource: string) => {
     const next = newSource as SearchSource;
@@ -831,7 +874,13 @@ function SearchPageInner() {
           <SearchField
             ref={inputRef}
             aria-label={t("navSearch")}
-            loading={localLoading || externalLoading}
+            loading={
+              searchSource === "local"
+                ? localLoading
+                : extSearchKind === "playlists"
+                  ? externalPlaylistsLoading
+                  : externalLoading
+            }
             placeholder={activePlaceholder}
             value={inputValue}
             onValueChange={handleInputChange}
@@ -920,15 +969,19 @@ function SearchPageInner() {
                         </span>
                       ),
                     },
-                    {
-                      value: "direct",
-                      label: (
-                        <span className="inline-flex items-center gap-1 font-semibold text-cyan-700 dark:text-cyan-400">
-                          <LightningIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
-                          <span>{t("searchSourceDirect")}</span>
-                        </span>
-                      ),
-                    },
+                    ...(extSearchKind === "tracks"
+                      ? [
+                          {
+                            value: "direct",
+                            label: (
+                              <span className="inline-flex items-center gap-1 font-semibold text-cyan-700 dark:text-cyan-400">
+                                <LightningIcon size={13} weight="fill" className="shrink-0" aria-hidden="true" />
+                                <span>{t("searchSourceDirect")}</span>
+                              </span>
+                            ),
+                          },
+                        ]
+                      : []),
                   ]}
                 />
               </div>
@@ -1171,20 +1224,39 @@ function SearchPageInner() {
       {/* ========================================================================= */}
       {canAccessGlobal && searchSource === "external" && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center justify-between gap-2">
+            <GlassSegmented
+              aria-label={pickText("Result type", "نوع نتایج")}
+              size="sm"
+              value={extSearchKind}
+              onValueChange={(next) => {
+                const kind = next === "playlists" ? "playlists" : "tracks";
+                setExtSearchKind(kind);
+                setSelectedExternalPlaylistUrl(null);
+                if (kind === "playlists" && extSubSource === "direct") {
+                  setExtSubSource("all");
+                  syncUrl(inputValue, searchSource, "all");
+                }
+              }}
+              items={[
+                { value: "tracks", label: pickText("Tracks", "آهنگ‌ها") },
+                { value: "playlists", label: pickText("Playlists", "پلی‌لیست‌ها") },
+              ]}
+            />
+
             <button
               type="button"
-              onClick={() => setPlaylistImporterOpen((prev) => !prev)}
-              className="sf-press inline-flex items-center gap-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.1] dark:hover:bg-white/[0.12] border border-black/[0.06] dark:border-white/[0.1] px-3.5 py-2 min-h-[38px] text-xs font-bold text-[var(--sf-text)] cursor-pointer transition-colors"
+              onClick={() => {
+                setSelectedExternalPlaylistUrl(null);
+                setPlaylistImporterOpen((prev) => !prev);
+              }}
+              className="sf-press shrink-0 inline-flex items-center gap-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] hover:bg-black/[0.1] dark:hover:bg-white/[0.12] border border-black/[0.06] dark:border-white/[0.1] px-3.5 py-2 min-h-[38px] text-xs font-bold text-[var(--sf-text)] cursor-pointer transition-colors whitespace-nowrap"
             >
               <LinkIcon size={14} weight="bold" className="text-emerald-500 shrink-0" aria-hidden="true" />
               <span>
                 {playlistImporterOpen
-                  ? pickText("Hide Link Importer", "بستن بارگذار لینک")
-                  : pickText(
-                      "Load Apple Music / YouTube / Deezer / Spotify / SoundCloud Link",
-                      "بارگذاری لینک (اپل موزیک / یوتیوب / دیزر / اسپاتیفای / ساندکلود)",
-                    )}
+                  ? pickText("Close", "بستن")
+                  : pickText("Load Link", "بارگذاری لینک")}
               </span>
             </button>
           </div>
@@ -1197,6 +1269,24 @@ function SearchPageInner() {
               onRequestGlobalAccess={() => setAccessModalOpen(true)}
               onClear={() => handleInputChange("")}
             />
+          ) : selectedExternalPlaylistUrl ? (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => setSelectedExternalPlaylistUrl(null)}
+                className="sf-press inline-flex items-center gap-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] border border-black/[0.06] dark:border-white/[0.1] px-3.5 py-1.5 text-xs font-bold text-[var(--sf-text)] cursor-pointer"
+              >
+                <XIcon size={13} weight="bold" aria-hidden="true" />
+                <span>{pickText("Back to playlist results", "بازگشت به نتایج پلی‌لیست‌ها")}</span>
+              </button>
+              <ExternalPlaylistImporter
+                externalUrl={selectedExternalPlaylistUrl}
+                hideUrlInput={true}
+                onRequestAuth={openAuthDialog}
+                onRequestGlobalAccess={() => setAccessModalOpen(true)}
+                onClear={() => setSelectedExternalPlaylistUrl(null)}
+              />
+            </div>
           ) : playlistImporterOpen ? (
             <ExternalPlaylistImporter
               onRequestAuth={openAuthDialog}
@@ -1209,19 +1299,122 @@ function SearchPageInner() {
               </div>
               <div className="space-y-1">
                 <h2 className="text-lg sm:text-xl font-black">
-                  {pickText(
-                    "Search Worldwide Music (YouTube, SoundCloud & Spotify)",
-                    "کاوش نامحدود در یوتیوب، ساندکلود و اسپاتیفای",
-                  )}
+                  {pickText("Global Music Search", "جستجو در پخش جهانی")}
                 </h2>
                 <p className="text-xs text-[var(--sf-muted)] max-w-md mx-auto">
-                  {pickText(
-                    "Type the name of any track or artist. You can play them instantly right here inside Soundify!",
-                    "نام هر آهنگ یا خواننده دلخواه را تایپ کنید؛ موزیک‌ها به صورت زنده استخراج شده و مستقیماً داخل سایت پخش می‌شوند.",
-                  )}
+                  {extSearchKind === "playlists"
+                    ? pickText(
+                        "Search public playlists and open them straight inside Soundify.",
+                        "نام موضوع، خواننده یا سبک را وارد کنید تا پلی‌لیست‌های عمومی پیدا شوند.",
+                      )
+                    : pickText(
+                        "Type any track or artist name to stream live inside Soundify.",
+                        "نام هر آهنگ یا خواننده دلخواه را تایپ کنید تا مستقیماً پخش شود.",
+                      )}
                 </p>
               </div>
             </Glass>
+          ) : extSearchKind === "playlists" ? (
+            externalPlaylistsLoading && externalPlaylists.length === 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="sf-content-card rounded-[22px] p-2.5 flex flex-col gap-2.5 animate-pulse">
+                    <div className="aspect-square w-full rounded-[15px] bg-black/10 dark:bg-white/10" />
+                    <div className="h-3.5 w-3/4 rounded-full bg-black/10 dark:bg-white/10" />
+                    <div className="h-3 w-1/2 rounded-full bg-black/5 dark:bg-white/5" />
+                  </div>
+                ))}
+              </div>
+            ) : externalPlaylists.length === 0 ? (
+              <Glass className="rounded-3xl p-10 text-center space-y-3 opacity-85">
+                <MagnifyingGlassIcon size={40} weight="duotone" className="mx-auto text-[var(--sf-muted)]" aria-hidden="true" />
+                <p className="text-base font-bold">{pickText("No playlists found", "پلی‌لیستی یافت نشد")}</p>
+                <p className="text-xs text-[var(--sf-muted)]">
+                  {pickText("Try another keyword or switch source filter.", "عبارت دیگری جستجو کنید یا فیلتر منبع را تغییر دهید.")}
+                </p>
+              </Glass>
+            ) : (
+              <section aria-label="External Playlist Results" className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+                    <GlobeHemisphereWestIcon size={20} weight="duotone" className="text-emerald-500" aria-hidden="true" />
+                    <span>{pickText("Playlists", "پلی‌لیست‌ها")}</span>
+                  </h2>
+                  <span className="text-xs text-[var(--sf-muted)] font-medium">
+                    {formatNum(externalPlaylists.length)} {pickText("playlists", "پلی‌لیست")}
+                  </span>
+                </div>
+
+                <div
+                  className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 transition-opacity duration-200 ${
+                    externalPlaylistsLoading ? "opacity-60" : "opacity-100"
+                  }`}
+                >
+                  {externalPlaylists.map((pl) => {
+                    const sourceBadgeColor =
+                      pl.source === "youtube"
+                        ? "bg-red-600/90 text-white"
+                        : pl.source === "soundcloud"
+                          ? "bg-orange-500/90 text-white"
+                          : pl.source === "spotify"
+                            ? "bg-emerald-600/90 text-white"
+                            : pl.source === "deezer"
+                              ? "bg-purple-600/90 text-white"
+                              : "bg-rose-600/90 text-white";
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => setSelectedExternalPlaylistUrl(pl.pageUrl)}
+                        className="sf-press group rounded-[22px] p-2.5 flex flex-col gap-2 text-start bg-white/88 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_rgba(0,0,0,0.28)] cursor-pointer"
+                      >
+                        <div className="relative aspect-square w-full overflow-hidden rounded-[15px] bg-black/20">
+                          <OptimizedTrackImage
+                            src={pl.coverUrl}
+                            alt={pl.title}
+                            trackId={pl.id}
+                            trackTitle={pl.title}
+                            artistName={pl.creator}
+                            pageUrl={pl.pageUrl}
+                            size="card"
+                            className="h-full w-full object-cover"
+                          />
+                          <span
+                            className={`absolute top-2 start-2 flex h-6 w-6 items-center justify-center rounded-full shadow-md backdrop-blur-md ${sourceBadgeColor}`}
+                            aria-hidden="true"
+                          >
+                            {pl.source === "youtube" ? (
+                              <YoutubeLogoIcon size={13} weight="fill" />
+                            ) : pl.source === "soundcloud" ? (
+                              <SoundcloudLogoIcon size={13} weight="fill" />
+                            ) : pl.source === "spotify" ? (
+                              <SpotifyLogoIcon size={13} weight="fill" />
+                            ) : pl.source === "deezer" ? (
+                              <DiscIcon size={13} weight="fill" />
+                            ) : (
+                              <AppleLogoIcon size={13} weight="fill" />
+                            )}
+                          </span>
+                          {pl.trackCount > 0 && (
+                            <span className="absolute bottom-2 end-2 rounded-full bg-black/68 backdrop-blur-md px-2 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                              {formatNum(pl.trackCount)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 px-0.5 space-y-0.5 w-full">
+                          <h3 className="font-bold text-[13px] truncate text-slate-950 dark:text-white">
+                            <bdi>{pl.title}</bdi>
+                          </h3>
+                          <p className="text-[11px] truncate text-[var(--sf-muted)] dark:text-zinc-400">
+                            <bdi>{pl.creator}</bdi>
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )
           ) : externalLoading && externalTracks.length === 0 ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs text-[var(--sf-muted)]">

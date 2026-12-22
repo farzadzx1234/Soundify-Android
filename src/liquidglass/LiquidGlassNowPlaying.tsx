@@ -1296,7 +1296,7 @@ export function LiquidGlassNowPlaying() {
     }
     if (swipePillRef.current) {
       const progress = Math.min(1, Math.abs(s.rawDeltaX) / 38);
-      swipePillRef.current.style.opacity = String(0.45 + 0.55 * progress);
+      swipePillRef.current.style.opacity = String(0.86 + 0.14 * progress);
       swipePillRef.current.style.transform = `translate3d(0, -50%, 0) scale3d(${0.92 + 0.08 * progress}, ${0.92 + 0.08 * progress}, 1)`;
     }
   }, []);
@@ -2351,23 +2351,28 @@ export function LiquidGlassNowPlaying() {
                       data-swipe-armed={armed ? "true" : "false"}
                       aria-live="polite"
                       style={{
-                        opacity: armed ? 1 : 0.72,
+                        opacity: armed ? 1 : 0.9,
+                        backgroundColor: armed ? "rgba(255, 255, 255, 0.96)" : "rgba(15, 18, 26, 0.88)",
+                        borderColor: armed ? "#ffffff" : "rgba(255, 255, 255, 0.30)",
+                        color: armed ? "#09090b" : "#ffffff",
                         transform: armed
                           ? "translate3d(0, -50%, 0) scale3d(1, 1, 1)"
                           : "translate3d(0, -50%, 0) scale3d(0.95, 0.95, 1)",
                       }}
-                      className={`sf-swipe-pill-enter pointer-events-none absolute top-[32%] z-30 flex items-center gap-2.5 max-w-[66vw] rounded-full px-3.5 py-2 backdrop-blur-2xl border transition-colors duration-150 ${
+                      className={`sf-swipe-pill-enter pointer-events-none absolute top-[32%] z-30 flex items-center gap-2.5 max-w-[66vw] rounded-full px-3.5 py-2 backdrop-blur-2xl border ${
                         swipeDir === "next" ? "right-4" : "left-4 flex-row-reverse"
                       } ${
                         armed
-                          ? "bg-white/95 text-slate-950 border-white shadow-[0_14px_40px_rgba(255,255,255,0.28)]"
-                          : "bg-black/68 text-white border-white/25 shadow-[0_12px_32px_rgba(0,0,0,0.52)]"
+                          ? "shadow-[0_14px_40px_rgba(255,255,255,0.28)]"
+                          : "shadow-[0_12px_32px_rgba(0,0,0,0.52)]"
                       }`}
                     >
                       <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
-                          armed ? "bg-slate-950 text-white" : "bg-white/15 text-white"
-                        }`}
+                        style={{
+                          backgroundColor: armed ? "#09090b" : "rgba(255, 255, 255, 0.18)",
+                          color: "#ffffff",
+                        }}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
                       >
                         {swipeDir === "next" ? (
                           <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />
@@ -2390,14 +2395,16 @@ export function LiquidGlassNowPlaying() {
                         </div>
                       )}
                       <div className="min-w-0 flex flex-col text-start">
-                        <span className="text-[11px] font-extrabold leading-tight whitespace-nowrap">
+                        <span
+                          style={{ color: armed ? "#09090b" : "#ffffff" }}
+                          className="text-[11px] font-extrabold leading-tight whitespace-nowrap"
+                        >
                           {label}
                         </span>
                         {previewTitle && (
                           <span
-                            className={`truncate text-[10px] font-medium leading-tight max-w-[140px] ${
-                              armed ? "text-slate-700" : "text-white/75"
-                            }`}
+                            style={{ color: armed ? "#334155" : "rgba(255, 255, 255, 0.84)" }}
+                            className="truncate text-[10px] font-medium leading-tight max-w-[140px]"
                           >
                             {previewTitle}
                           </span>

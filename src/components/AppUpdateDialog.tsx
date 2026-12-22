@@ -175,10 +175,17 @@ export function AppUpdateDialog() {
   const needsInstallPermission = dlState.phase === "permission_required";
   const isError = dlState.phase === "error";
 
-  const finalizeDismiss = useCallback(() => {
-    if (isDownloading) {
-      void cancelInAppApkDownload();
+  const prevDlPhaseRef = useRef<AppUpdateDownloadState["phase"]>(dlState.phase);
+  useEffect(() => {
+    const prevPhase = prevDlPhaseRef.current;
+    prevDlPhaseRef.current = dlState.phase;
+    if (dlState.phase === "permission_required" && prevPhase !== "permission_required") {
+      setManualOpen(true);
     }
+  }, [dlState.phase]);
+
+  const finalizeDismiss = useCallback(() => {
+    // Keep active / ready / permission_required downloads running smoothly in background
     setManualOpen(false);
     if (isForced) {
       clearAppUpdateRequired();
@@ -189,8 +196,10 @@ export function AppUpdateDialog() {
       dismissAvailableReleaseVersion(releaseInfo.latestVersion);
       setDismissedVersion(releaseInfo.latestVersion);
     }
-    resetAppUpdateDownload();
-  }, [isDownloading, isForced, releaseInfo]);
+    if (dlState.phase === "error") {
+      resetAppUpdateDownload();
+    }
+  }, [dlState.phase, isForced, releaseInfo]);
 
   // Promote sheet into Browser Top Layer via showModal() BEFORE WAAPI entrance starts,
   // and lock scrollTop to 0 so Chromium dialog auto-focus never scrolls the offscreen sheet upward.
@@ -225,7 +234,7 @@ export function AppUpdateDialog() {
     dragHandlers,
   } = useSmoothSheetMotion({
     isOpen,
-    canDismiss: !isForced && !isDownloading,
+    canDismiss: !isForced,
     onDismissComplete: finalizeDismiss,
     dialogRef,
   });
@@ -239,11 +248,11 @@ export function AppUpdateDialog() {
   useEffect(() => {
     if (!isOpen) return;
     return registerBackButtonHandler(() => {
-      if (isForced || isDownloading) return true;
+      if (isForced) return true;
       requestClose();
       return true;
     });
-  }, [isOpen, isForced, isDownloading, requestClose]);
+  }, [isOpen, isForced, requestClose]);
 
   const targetVersion =
     releaseInfo?.latestVersion || requiredInfo?.minSupportedVersion || MIN_SERVER_SUPPORTED_VERSION;
@@ -396,7 +405,7 @@ export function AppUpdateDialog() {
       dir={isFa ? "rtl" : "ltr"}
       onCancel={(e) => {
         e.preventDefault();
-        if (!isForced && !isDownloading) {
+        if (!isForced) {
           requestClose();
         }
       }}
@@ -407,7 +416,7 @@ export function AppUpdateDialog() {
         ref={backdropRef}
         data-sheet-backdrop="true"
         className="sf-backdrop-in fixed inset-0 bg-black/52 backdrop-blur-md transition-opacity motion-reduce:transition-none"
-        onClick={!isForced && !isDownloading ? requestClose : undefined}
+        onClick={!isForced ? requestClose : undefined}
         aria-hidden="true"
       />
 
@@ -765,13 +774,24 @@ export function AppUpdateDialog() {
               </span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={() => void cancelInAppApkDownload()}
-              className="flex h-12 min-h-[48px] w-full items-center justify-center rounded-[18px] bg-black/[0.06] dark:bg-white/[0.11] px-5 text-[14px] font-semibold text-slate-800 dark:text-white transition active:scale-[0.975] hover:bg-black/[0.1] dark:hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
-            >
-              {isFa ? "لغو دانلود" : "Cancel Download"}
-            </button>
+            <div className="flex flex-col gap-2">
+              {!isForced && (
+                <button
+                  type="button"
+                  onClick={requestClose}
+                  className="flex h-12 min-h-[48px] w-full items-center justify-center rounded-[18px] bg-slate-950 dark:bg-white px-5 text-[14px] font-bold text-white dark:text-slate-950 transition active:scale-[0.975] hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/50 dark:focus-visible:ring-white/60 cursor-pointer"
+                >
+                  {isFa ? "ادامه دانلود در پس‌زمینه" : "Continue in Background"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void cancelInAppApkDownload()}
+                className="flex h-11 min-h-[44px] w-full items-center justify-center rounded-[16px] bg-black/[0.06] dark:bg-white/[0.11] px-5 text-[13.5px] font-semibold text-slate-800 dark:text-white transition active:scale-[0.975] hover:bg-black/[0.1] dark:hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
+              >
+                {isFa ? "لغو دانلود" : "Cancel Download"}
+              </button>
+            </div>
           )}
 
           {!isDownloading && !isForced && (

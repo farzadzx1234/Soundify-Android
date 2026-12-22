@@ -57,6 +57,8 @@ const RAW_FALLBACK_SVG = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5
 const FALLBACK_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(RAW_FALLBACK_SVG)}`;
 
 const decodedCoverUrls = new Set<string>();
+const lastDecodedCoverByTrackId = new Map<string, string>();
+const warmingCoverUrls = new Set<string>();
 
 function rememberDecodedCover(url: string) {
   if (!url) return;
@@ -65,6 +67,54 @@ function rememberDecodedCover(url: string) {
     if (first) decodedCoverUrls.delete(first);
   }
   decodedCoverUrls.add(url);
+}
+
+function rememberDecodedTrackCover(trackId: string, url: string) {
+  if (!trackId || !url || url === FALLBACK_PLACEHOLDER || url === FALLBACK_SVG) return;
+  if (lastDecodedCoverByTrackId.size > 300) {
+    const firstKey = lastDecodedCoverByTrackId.keys().next().value;
+    if (firstKey) lastDecodedCoverByTrackId.delete(firstKey);
+  }
+  lastDecodedCoverByTrackId.set(trackId, url);
+}
+
+/**
+ * Lightweight image decoder warmer for Player active & next-in-queue tracks.
+ * Deduplicates URLs and records decoded entries so NowPlaying paints artwork immediately.
+ */
+export function warmTrackCoverImage(
+  rawCoverUrl: string | null | undefined,
+  trackId?: string,
+  size: CoverSizeHint = "card",
+): void {
+  if (typeof window === "undefined" || typeof Image === "undefined") return;
+  const raw = resolveMediaUrl(rawCoverUrl || "");
+  if (!raw || raw === FALLBACK_PLACEHOLDER || raw.startsWith("data:") || raw.startsWith("blob:")) return;
+  const { directUrl } = unwrapProxiedExternalCoverUrl(raw);
+  const optimized = directUrl ? optimizeCoverUrlForDisplay(directUrl, size) : "";
+  if (!optimized || optimized === FALLBACK_PLACEHOLDER) return;
+  if (decodedCoverUrls.has(optimized)) {
+    if (trackId) rememberDecodedTrackCover(trackId, optimized);
+    return;
+  }
+  if (warmingCoverUrls.has(optimized)) return;
+  if (warmingCoverUrls.size > 160) {
+    const first = warmingCoverUrls.values().next().value;
+    if (first) warmingCoverUrls.delete(first);
+  }
+  warmingCoverUrls.add(optimized);
+  const img = new Image();
+  img.referrerPolicy = "no-referrer";
+  img.decoding = "sync";
+  img.onload = () => {
+    warmingCoverUrls.delete(optimized);
+    rememberDecodedCover(optimized);
+    if (trackId) rememberDecodedTrackCover(trackId, optimized);
+  };
+  img.onerror = () => {
+    warmingCoverUrls.delete(optimized);
+  };
+  img.src = optimized;
 }
 
 export const OptimizedTrackImage = memo(function OptimizedTrackImage({
@@ -153,6 +203,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         : FALLBACK_PLACEHOLDER;
 
     if (offlineSync) {
+      rememberDecodedTrackCover(trackId, offlineSync);
       setCurrentSrc(offlineSync);
       setHasError(false);
       setIsLoaded(true);
@@ -244,6 +295,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
 
     const memSync = getCachedCoverUrlSync(httpTarget);
     if (memSync) {
+      rememberDecodedTrackCover(trackId, memSync);
       setCurrentSrc(memSync);
       setHasError(false);
       setIsLoaded(true);
@@ -323,6 +375,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       }
     }
     rememberDecodedCover(currentSrc);
+    rememberDecodedTrackCover(trackId, currentSrc);
     setIsLoaded(true);
     setHasError(false);
     if (
@@ -455,6 +508,10 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     };
   }, [showFallbackDisc, trackId, trackTitle, alt, artistName, size]);
 
+  const prevDecodedForTrack =
+    !isLoaded && !showFallbackDisc && trackId ? lastDecodedCoverByTrackId.get(trackId) : undefined;
+  const showWarmBackdrop = Boolean(prevDecodedForTrack && prevDecodedForTrack !== currentSrc);
+
   return (
     <div
       className="relative aspect-square w-full h-full overflow-hidden select-none"
@@ -463,13 +520,26 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       }}
     >
       {/* Static radial placeholder (zero idle GPU pulse/shimmer across scroll grids) */}
-      {!isLoaded && !showFallbackDisc && (
+      {!isLoaded && !showFallbackDisc && !showWarmBackdrop && (
         <div
           aria-hidden="true"
           className="absolute inset-0 z-0"
           style={{
             background: `radial-gradient(circle at 50% 50%, ${accentColor}38 0%, rgba(15, 23, 42, 0.55) 100%)`,
           }}
+        />
+      )}
+
+      {/* Already-decoded lower-res artwork kept visible while higher-res cover paints */}
+      {showWarmBackdrop && (
+        <img
+          src={prevDecodedForTrack}
+          alt=""
+          aria-hidden="true"
+          decoding="sync"
+          className={`absolute inset-0 z-[0] h-full w-full ${
+            coverShapeMode === "letterboxed" ? "object-cover scale-[1.35]" : "object-cover"
+          } ${className}`}
         />
       )}
 
@@ -518,7 +588,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
             height={320}
             referrerPolicy="no-referrer"
             loading={priority ? "eager" : "lazy"}
-            decoding="async"
+            decoding={priority ? "sync" : "async"}
             fetchPriority={priority ? "high" : "auto"}
             onLoad={handleLoad}
             onError={handleError}

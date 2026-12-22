@@ -9,6 +9,16 @@
 import { isAndroidNative } from "./androidBridge";
 import type { Track, User } from "./types";
 
+export interface ExternalPlaylistSearchItem {
+  id: string;
+  title: string;
+  creator: string;
+  coverUrl: string;
+  trackCount: number;
+  pageUrl: string;
+  source: "youtube" | "soundcloud" | "spotify" | "deezer" | "apple";
+}
+
 export interface YouTubeDirectSearchItem {
   id: string;
   videoId: string;
@@ -149,6 +159,22 @@ interface YouTubeDirectNativePlugin {
       isExplicit?: boolean;
       source?: string;
     }>;
+  }>;
+  searchPlaylistsDirect?: (options: { query: string; source?: string; limit?: number }) => Promise<{
+    ok?: boolean;
+    results?: ExternalPlaylistSearchItem[];
+  }>;
+  resolveYouTubePlaylistDirect?: (options: { playlistId: string }) => Promise<{
+    ok?: boolean;
+    playlist?: {
+      id?: string;
+      title?: string;
+      creator?: string;
+      coverUrl?: string;
+      source?: string;
+      sourceUrl?: string;
+    };
+    tracks?: YouTubeDirectSearchItem[];
   }>;
   searchDirectPortals?: (options: { query: string; limit?: number }) => Promise<{
     ok?: boolean;
@@ -1366,4 +1392,64 @@ export async function resolveYouTubeVideoCanvas(options: {
     });
   }
   return promise;
+}
+
+export async function searchPlaylistsDirect(
+  query: string,
+  source: "all" | "youtube" | "soundcloud" | "spotify" | "deezer" | "apple" = "all",
+  limit = 18,
+): Promise<ExternalPlaylistSearchItem[] | null> {
+  const cleanQ = (query || "").trim();
+  if (cleanQ.length < 2) return [];
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.searchPlaylistsDirect) return null;
+  try {
+    const res = await Promise.race([
+      plugin.searchPlaylistsDirect({ query: cleanQ, source, limit }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+    ]);
+    if (!res || !Array.isArray(res.results)) return null;
+    return res.results.filter((p): p is ExternalPlaylistSearchItem => Boolean(p && p.id && p.title && p.pageUrl));
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveYouTubePlaylistDirect(
+  playlistId: string,
+): Promise<{
+  playlist: {
+    id: string;
+    title: string;
+    creator: string;
+    coverUrl: string;
+    source: "youtube";
+    sourceUrl: string;
+  };
+  tracks: YouTubeDirectSearchItem[];
+} | null> {
+  const cleanId = (playlistId || "").trim();
+  if (!cleanId) return null;
+  const plugin = getYouTubeDirectNativePlugin();
+  if (!plugin?.resolveYouTubePlaylistDirect) return null;
+  try {
+    const res = await Promise.race([
+      plugin.resolveYouTubePlaylistDirect({ playlistId: cleanId }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+    ]);
+    if (!res?.ok || !Array.isArray(res.tracks) || res.tracks.length === 0) return null;
+    return {
+      playlist: {
+        id: res.playlist?.id || `ext-pl-youtube-${cleanId}`,
+        title: res.playlist?.title || "YouTube Playlist",
+        creator: res.playlist?.creator || "YouTube",
+        coverUrl: res.playlist?.coverUrl || res.tracks[0]?.coverUrl || "",
+        source: "youtube",
+        sourceUrl: res.playlist?.sourceUrl || `https://www.youtube.com/playlist?list=${encodeURIComponent(cleanId)}`,
+      },
+      tracks: res.tracks,
+    };
+  } catch {
+    return null;
+  }
 }

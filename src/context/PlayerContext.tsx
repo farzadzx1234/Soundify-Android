@@ -73,6 +73,7 @@ import {
 import { exportTrackToDeviceStorage, getLocalDeviceCoverDataUrl } from "@/lib/mediaExport";
 import { prebufferTrack, recordPlaybackSessionStep } from "@/lib/audioBufferManager";
 import { prefetchCover } from "@/lib/coverCacheManager";
+import { warmTrackCoverImage } from "@/components/OptimizedTrackImage";
 import {
   initAndroidMediaSession,
   setAndroidSyncedLyrics,
@@ -3742,6 +3743,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         recordedPlayForIdRef.current = null;
         currentTrackRef.current = normalizedTrack;
         setCurrentTrack(normalizedTrack);
+        warmTrackCoverImage(normalizedTrack.coverUrl, normalizedTrack.id, "card");
+        const activeQ = normalizedQueue ?? queueRef.current;
+        const activeIdx = activeQ.findIndex((t) => t.id === normalizedTrack.id);
+        if (activeIdx >= 0 && activeIdx + 1 < activeQ.length) {
+          const nextQTrack = activeQ[activeIdx + 1];
+          if (nextQTrack?.coverUrl) {
+            warmTrackCoverImage(nextQTrack.coverUrl, nextQTrack.id, "card");
+          }
+        }
         currentTimeRef.current = startSec;
         lastAdvancingPlaybackPosRef.current = startSec;
         lastValidProgressRef.current = { trackId: normalizedTrack.id, sec: startSec };

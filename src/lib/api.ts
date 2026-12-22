@@ -86,6 +86,7 @@ import { isNativeAudioAvailable } from "./nativeAudioBridge";
 import { detectExternalMediaLink } from "./externalPlaylist";
 import { resolveExternalLinkNative, resolveTrackCoversBatch } from "./motionArtwork";
 import { restoreHistoryMetadata } from "./listeningPersonalization";
+import { CapacitorHttp } from "@capacitor/core";
 import {
   clearGlobalAccessCache,
   hasPersistedGlobalAccess,
@@ -93,15 +94,18 @@ import {
   normalizeYouTubeDirectItemToTrack,
   prefetchExternalStreamDirect,
   resolveSoundCloudLinkDirect,
+  resolveYouTubePlaylistDirect,
   resolveYouTubeStreamDirect,
   searchAppleDirect,
   searchDeezerDirect,
   searchDirectPortals,
   searchJioSaavnDirect,
   searchMonochromeDirect,
+  searchPlaylistsDirect,
   searchSoundCloudDirect,
   searchYouTubeDirect,
   verifyGlobalSearchAccessFromServer,
+  type ExternalPlaylistSearchItem,
 } from "./youtubeDirect";
 
 export class ApiError extends Error {
@@ -2698,6 +2702,75 @@ export const api = {
       },
     );
   },
+  async searchExternalPlaylists(
+    query: string,
+    source: "all" | "youtube" | "soundcloud" | "spotify" | "deezer" | "apple" = "all",
+    limit = 20,
+  ): Promise<{ results: ExternalPlaylistSearchItem[] }> {
+    const cleanQ = (query || "").trim();
+    if (cleanQ.length < 2) return { results: [] };
+
+    if (isYouTubeDirectAvailable()) {
+      const nativeResults = await searchPlaylistsDirect(cleanQ, source, limit);
+      if (nativeResults && nativeResults.length > 0) {
+        return { results: nativeResults };
+      }
+      if (source === "deezer" || source === "all") {
+        try {
+          const res = await CapacitorHttp.get({
+            url: `https://api.deezer.com/search/playlist?q=${encodeURIComponent(cleanQ)}&limit=${limit}`,
+            responseType: "json",
+            connectTimeout: 5000,
+            readTimeout: 7000,
+          });
+          const rows = res.data?.data;
+          if (res.status === 200 && Array.isArray(rows) && rows.length > 0) {
+            return {
+              results: rows
+                .filter((p) => Number.isSafeInteger(p?.id) && p?.title)
+                .map((p) => ({
+                  id: `ext-pl-deezer-${p.id}`,
+                  title: String(p.title),
+                  creator: String(p.user?.name || "Deezer"),
+                  coverUrl: String(p.picture_big || p.picture_medium || ""),
+                  trackCount: Number(p.nb_tracks || 0),
+                  pageUrl: String(p.link || `https://www.deezer.com/playlist/${p.id}`),
+                  source: "deezer" as const,
+                })),
+            };
+          }
+        } catch {}
+      }
+      return { results: nativeResults || [] };
+    }
+
+    // Web fallback: Deezer public playlist search when available
+    try {
+      const res = await CapacitorHttp.get({
+        url: `https://api.deezer.com/search/playlist?q=${encodeURIComponent(cleanQ)}&limit=${limit}`,
+        responseType: "json",
+        connectTimeout: 5000,
+        readTimeout: 7000,
+      });
+      const rows = res.data?.data;
+      if (res.status === 200 && Array.isArray(rows)) {
+        return {
+          results: rows
+            .filter((p) => Number.isSafeInteger(p?.id) && p?.title)
+            .map((p) => ({
+              id: `ext-pl-deezer-${p.id}`,
+              title: String(p.title),
+              creator: String(p.user?.name || "Deezer"),
+              coverUrl: String(p.picture_big || p.picture_medium || ""),
+              trackCount: Number(p.nb_tracks || 0),
+              pageUrl: String(p.link || `https://www.deezer.com/playlist/${p.id}`),
+              source: "deezer" as const,
+            })),
+        };
+      }
+    } catch {}
+    return { results: [] };
+  },
   async fetchExternalPlaylist(
     url: string,
     options?: { limit?: number; forceRefresh?: boolean },
@@ -2764,6 +2837,101 @@ export const api = {
             total: safeTracks.length,
           };
         }
+      }
+    }
+
+    // Native fast-path for YouTube playlists (?list=...)
+    if (detected?.source === "youtube" && isYouTubeDirectAvailable() && /[?&]list=/i.test(cleanUrl)) {
+      const listMatch = cleanUrl.match(/[?&]list=([a-zA-Z0-9_-]{8,})/i);
+      if (listMatch?.[1]) {
+        const ytPl = await resolveYouTubePlaylistDirect(listMatch[1]);
+        if (ytPl && ytPl.tracks.length > 0) {
+          const safeTracks = filterSensitiveTracks(
+            ytPl.tracks.map((tr) => normalizeTrack(normalizeYouTubeDirectItemToTrack(tr))),
+          );
+          safeTracks.forEach((tr) => externalTracksCache.set(tr.id, tr));
+          const covers = Array.from(new Set(safeTracks.map((t) => resolveMediaUrl(t.coverUrl)).filter(Boolean))).slice(0, 4);
+          return {
+            playlist: {
+              id: ytPl.playlist.id,
+              title: ytPl.playlist.title,
+              titleFa: ytPl.playlist.title,
+              description: ytPl.playlist.creator,
+              descriptionFa: ytPl.playlist.creator,
+              creator: ytPl.playlist.creator,
+              source: "youtube",
+              sourceUrl: ytPl.playlist.sourceUrl,
+              coverUrl: resolveMediaUrl(ytPl.playlist.coverUrl || covers[0] || ""),
+              coverUrls: covers,
+              accentColor: "#EF4444",
+              trackCount: safeTracks.length,
+            },
+            tracks: safeTracks,
+            total: safeTracks.length,
+          };
+        }
+      }
+    }
+
+    // Native fast-path for Deezer playlists / albums via CapacitorHttp
+    if (detected?.source === "deezer" && isYouTubeDirectAvailable()) {
+      const dzMatch = detected.normalizedUrl.match(/deezer\.com\/(playlist|album)\/(\d+)/i);
+      if (dzMatch?.[1] && dzMatch?.[2]) {
+        try {
+          const dzKind = dzMatch[1].toLowerCase();
+          const dzId = dzMatch[2];
+          const res = await CapacitorHttp.get({
+            url: `https://api.deezer.com/${dzKind}/${dzId}`,
+            responseType: "json",
+            connectTimeout: 6000,
+            readTimeout: 9000,
+          });
+          const data = res.data;
+          const rows = data?.tracks?.data;
+          if (res.status === 200 && Array.isArray(rows) && rows.length > 0) {
+            const albumCover = String(data?.cover_big || data?.cover_medium || data?.picture_big || data?.picture_medium || "");
+            const mapped = rows
+              .filter((r) => Number.isSafeInteger(r?.id) && r?.title && (r?.artist?.name || data?.artist?.name))
+              .slice(0, options?.limit ?? 80)
+              .map((r) =>
+                normalizeTrack(
+                  synthesizeExternalTrack(`ext-deezer-${r.id}`, {
+                    source: "deezer",
+                    title: String(r.title),
+                    artistName: String(r.artist?.name || data?.artist?.name || "Deezer"),
+                    album: String(r.album?.title || data?.title || "Deezer"),
+                    albumFa: String(r.album?.title || data?.title || "دیزر"),
+                    coverUrl: String(r.album?.cover_big || r.album?.cover_medium || albumCover),
+                    durationSec: Number(r.duration || 180),
+                    pageUrl: String(r.link || `https://www.deezer.com/track/${r.id}`),
+                    explicit: Boolean(r.explicit_lyrics),
+                  }),
+                ),
+              );
+            const safeTracks = filterSensitiveTracks(mapped);
+            safeTracks.forEach((tr) => externalTracksCache.set(tr.id, tr));
+            const covers = Array.from(new Set(safeTracks.map((t) => resolveMediaUrl(t.coverUrl)).filter(Boolean))).slice(0, 4);
+            const mainCover = resolveMediaUrl(albumCover || covers[0] || "");
+            return {
+              playlist: {
+                id: `ext-pl-deezer-${dzId}`,
+                title: String(data?.title || "Deezer Playlist"),
+                titleFa: String(data?.title || "پلی‌لیست دیزر"),
+                description: String(data?.creator?.name || data?.artist?.name || "Deezer"),
+                descriptionFa: String(data?.creator?.name || data?.artist?.name || "دیزر"),
+                creator: String(data?.creator?.name || data?.artist?.name || "Deezer"),
+                source: "deezer",
+                sourceUrl: detected.normalizedUrl,
+                coverUrl: mainCover,
+                coverUrls: mainCover ? [mainCover, ...covers.filter((c) => c !== mainCover)].slice(0, 4) : covers,
+                accentColor: "#A855F7",
+                trackCount: safeTracks.length,
+              },
+              tracks: safeTracks,
+              total: safeTracks.length,
+            };
+          }
+        } catch {}
       }
     }
 

@@ -660,16 +660,16 @@ export default function LibraryPage() {
                   icon: <DeviceMobileIcon size={15} weight="bold" />,
                 },
                 {
-                  id: "liked" as const,
-                  label: t("likedTracksTab"),
-                  count: likedTracks.length,
-                  icon: <HeartIcon size={15} weight="bold" />,
-                },
-                {
                   id: "playlists" as const,
                   label: t("playlistsTab"),
                   count: customPlaylists.length + playlists.length,
                   icon: <PlaylistIcon size={15} weight="bold" />,
+                },
+                {
+                  id: "liked" as const,
+                  label: t("likedTracksTab"),
+                  count: likedTracks.length,
+                  icon: <HeartIcon size={15} weight="bold" />,
                 },
                 {
                   id: "reposts" as const,

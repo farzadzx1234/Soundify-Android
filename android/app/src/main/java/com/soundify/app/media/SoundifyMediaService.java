@@ -110,8 +110,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.39";
-    private static final String APP_VERSION_HEADER = "1.3.39";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.40";
+    private static final String APP_VERSION_HEADER = "1.3.40";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -129,6 +129,7 @@ public class SoundifyMediaService extends Service {
     private WifiManager.WifiLock wifiLock;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
+    private final ExecutorService artworkExecutor = Executors.newFixedThreadPool(2);
     private final ExecutorService queueResolverExecutor = Executors.newCachedThreadPool();
     private final ExecutorService autoMixAnalyzerExecutor = Executors.newSingleThreadExecutor();
 
@@ -1928,6 +1929,9 @@ public class SoundifyMediaService extends Service {
             executorService.shutdownNow();
         } catch (Exception ignored) {}
         try {
+            artworkExecutor.shutdownNow();
+        } catch (Exception ignored) {}
+        try {
             queueResolverExecutor.shutdownNow();
         } catch (Exception ignored) {}
         try {
@@ -2679,13 +2683,24 @@ public class SoundifyMediaService extends Service {
                     }
                 }
             }
-            this.cachedArtworkBitmap = null;
-            this.cachedArtworkJpegBytes = null;
-            this.cachedArtworkContentUri = "";
-            artworkRequestSeq.incrementAndGet();
-            applyMediaMetadata(false);
-            updateNotification();
-            loadArtworkAsync(this.currentCoverUrl);
+            if (trackChanged) {
+                this.cachedArtworkBitmap = null;
+                this.cachedArtworkJpegBytes = null;
+                this.cachedArtworkContentUri = "";
+                artworkRequestSeq.incrementAndGet();
+                applyMediaMetadata(false);
+                updateNotification();
+                loadArtworkAsync(this.currentCoverUrl);
+            } else if ((safeCoverUrl.isEmpty() || safeCoverUrl.startsWith("blob:"))
+                && this.cachedArtworkBitmap != null && !this.cachedArtworkBitmap.isRecycled()) {
+                // Keep existing decoded cover when same track emits a transient empty/blob URL.
+                applyMediaMetadata(false);
+                updateNotification();
+            } else {
+                // Keep previous valid bitmap for this track until the new URL finishes decoding.
+                artworkRequestSeq.incrementAndGet();
+                loadArtworkAsync(this.currentCoverUrl);
+            }
         } else {
             applyMediaMetadata(false);
             updateNotification();
@@ -3164,10 +3179,19 @@ public class SoundifyMediaService extends Service {
                 .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, effectiveAlbum)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, (long) (currentDurationSec * 1000));
 
+            // Always attach compact content:// artwork URIs even on car lyric updates so HyperOS
+            // lockscreen/control center keep the cover art with zero heavy Bitmap Binder/AVRCP load.
+            if (cachedArtworkContentUri != null && !cachedArtworkContentUri.isEmpty()) {
+                builder.putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, cachedArtworkContentUri);
+                builder.putString(MediaMetadata.METADATA_KEY_ART_URI, cachedArtworkContentUri);
+                builder.putString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI, cachedArtworkContentUri);
+            }
+
             // Never push heavy Bitmap artwork repeatedly on lyric updates: re-sending artwork over
             // Bluetooth AVRCP triggers BIP cover image invalidations/allocations that crash car stereos.
             if (!isLyricUpdate && cachedArtworkBitmap != null && !cachedArtworkBitmap.isRecycled()) {
                 builder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cachedArtworkBitmap);
+                builder.putBitmap(MediaMetadata.METADATA_KEY_ART, cachedArtworkBitmap);
             }
 
             mediaSession.setMetadata(builder.build());
@@ -3254,66 +3278,255 @@ public class SoundifyMediaService extends Service {
         return bos.toByteArray();
     }
 
+    private static final String ARTWORK_BROWSER_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36";
+
+    private static Bitmap decodeSampledFile(File file, int maxDim) {
+        if (file == null || !file.exists() || !file.isFile() || file.length() <= 0L) return null;
+        BitmapFactory.Options boundsOpts = new BitmapFactory.Options();
+        boundsOpts.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), boundsOpts);
+        int rawW = boundsOpts.outWidth;
+        int rawH = boundsOpts.outHeight;
+        if (rawW <= 0 || rawH <= 0) return null;
+
+        int inSampleSize = 1;
+        while ((rawW / inSampleSize) > maxDim * 2 || (rawH / inSampleSize) > maxDim * 2) {
+            inSampleSize *= 2;
+        }
+        BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+        decodeOpts.inSampleSize = Math.max(1, inSampleSize);
+        decodeOpts.inPreferredConfig = Bitmap.Config.RGB_565;
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), decodeOpts);
+    }
+
+    private static Bitmap scaleBitmapMaxDim(Bitmap source, int maxDim) {
+        if (source == null || source.isRecycled()) return null;
+        int width = source.getWidth();
+        int height = source.getHeight();
+        if (width <= 0 || height <= 0) return null;
+        if (width <= maxDim && height <= maxDim) return source;
+        float ratio = Math.min((float) maxDim / width, (float) maxDim / height);
+        int targetW = Math.max(1, Math.round(ratio * width));
+        int targetH = Math.max(1, Math.round(ratio * height));
+        return Bitmap.createScaledBitmap(source, targetW, targetH, true);
+    }
+
+    private String sanitizeArtworkKey(String trackId, String fallbackSeed) {
+        if (trackId != null && !trackId.trim().isEmpty()) {
+            return trackId.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        }
+        return "cover_" + Integer.toHexString((fallbackSeed != null ? fallbackSeed : "").hashCode());
+    }
+
+    private Bitmap loadLocalCachedArtwork(String trackId) {
+        if (trackId == null || trackId.trim().isEmpty()) return null;
+        String safeId = trackId.trim().replaceAll("[^a-zA-Z0-9._-]", "_");
+        File[] candidates = new File[]{
+            new File(new File(getFilesDir(), "soundify_offline"), safeId + ".jpg"),
+            new File(new File(getCacheDir(), "auto_covers"), safeId + ".jpg")
+        };
+        for (File candidate : candidates) {
+            try {
+                if (candidate.exists() && candidate.isFile() && candidate.length() > 128L) {
+                    Bitmap decoded = decodeSampledFile(candidate, 512);
+                    if (decoded != null) {
+                        return decoded;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private void grantArtworkUriPermissions(android.net.Uri contentUri) {
+        if (contentUri == null) return;
+        String[] targetPackages = new String[]{
+            "com.android.systemui",
+            "com.google.android.projection.gearhead",
+            "com.google.android.apps.automotive.templates.host"
+        };
+        for (String pkg : targetPackages) {
+            try {
+                grantUriPermission(pkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void addUniqueCandidate(List<String> list, String url) {
+        if (url == null) return;
+        String trimmed = url.trim();
+        if (trimmed.isEmpty() || list.contains(trimmed)) return;
+        list.add(trimmed);
+    }
+
+    private Bitmap fetchArtworkBitmapFollowingRedirects(String initialUrl) {
+        String currentUrl = initialUrl;
+        for (int hops = 0; hops < 6; hops++) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(currentUrl);
+                String protocol = url.getProtocol() != null ? url.getProtocol().toLowerCase(java.util.Locale.US) : "";
+                if (!"http".equals(protocol) && !"https".equals(protocol)) {
+                    return null;
+                }
+                conn = (HttpURLConnection) url.openConnection();
+                boolean isBackend = YouTubeDirectPlugin.isSoundifyBackendUrl(currentUrl);
+                // Fail fast on direct third-party CDNs so VPN-blocked hosts fall back to backend proxy promptly.
+                conn.setConnectTimeout(isBackend ? 7000 : 4500);
+                conn.setReadTimeout(isBackend ? 8000 : 6000);
+                conn.setInstanceFollowRedirects(false);
+                if (isBackend) {
+                    conn.setRequestProperty("User-Agent", APP_USER_AGENT);
+                    conn.setRequestProperty("X-App-Version", APP_VERSION_HEADER);
+                    String tok = lastNativeAuthToken;
+                    if (tok != null && !tok.trim().isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + tok.trim());
+                    }
+                } else {
+                    conn.setRequestProperty("User-Agent", ARTWORK_BROWSER_USER_AGENT);
+                }
+                conn.setRequestProperty("Accept", "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8");
+                conn.connect();
+                int code = conn.getResponseCode();
+                if (code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307
+                    || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    if (location == null || location.trim().isEmpty()) {
+                        return null;
+                    }
+                    currentUrl = new URL(url, location.trim()).toString();
+                    continue;
+                }
+                if (code == HttpURLConnection.HTTP_OK) {
+                    try (InputStream is = conn.getInputStream()) {
+                        byte[] imgBytes = readArtworkBytesCapped(is, 4 * 1024 * 1024);
+                        if (imgBytes != null && imgBytes.length > 0) {
+                            return decodeSampledBitmap(imgBytes, 512);
+                        }
+                    }
+                } else {
+                    android.util.Log.w("SoundifyArtwork", "HTTP " + code + " for " + currentUrl);
+                }
+                return null;
+            } catch (Throwable err) {
+                android.util.Log.w("SoundifyArtwork", "Fetch failed for " + currentUrl + ": " + err.getMessage());
+                return null;
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        }
+        return null;
+    }
+
     private void loadArtworkAsync(final String rawCoverUrl) {
         final int reqSeq = artworkRequestSeq.incrementAndGet();
-        if (rawCoverUrl == null || rawCoverUrl.isEmpty() || rawCoverUrl.startsWith("blob:")) {
-            mainHandler.post(() -> {
-                if (reqSeq == artworkRequestSeq.get()) {
-                    cachedArtworkBitmap = null;
-                    cachedArtworkJpegBytes = null;
-                    cachedArtworkContentUri = "";
-                    applyMediaMetadata();
-                    updateNotification();
-                    notifyAutoStateListeners();
-                }
-            });
-            return;
-        }
-
-        final String coverUrl;
-        if (rawCoverUrl.startsWith("http://localhost") || rawCoverUrl.startsWith("https://localhost")) {
-            coverUrl = rawCoverUrl.replaceFirst("^https?://localhost(:[0-9]+)?", DEFAULT_BASE_URL);
-        } else if (rawCoverUrl.startsWith("/")) {
-            coverUrl = DEFAULT_BASE_URL + rawCoverUrl;
-        } else if (!rawCoverUrl.startsWith("http://") && !rawCoverUrl.startsWith("https://") && !rawCoverUrl.startsWith("data:")) {
-            coverUrl = DEFAULT_BASE_URL + "/" + rawCoverUrl;
-        } else {
-            coverUrl = rawCoverUrl;
-        }
+        final String capturedTrackId = currentTrackId != null ? currentTrackId : "";
+        final String safeRawUrl = rawCoverUrl != null ? rawCoverUrl.trim() : "";
 
         try {
-            executorService.execute(() -> {
+            artworkExecutor.execute(() -> {
                 if (reqSeq != artworkRequestSeq.get()) {
                     return;
                 }
                 try {
                     Bitmap bitmap = null;
-                    if (coverUrl.startsWith("data:image/")) {
-                        int commaIndex = coverUrl.indexOf(',');
+                    boolean loadedFromLocalCache = false;
+
+                    // Serve locally persisted offline/auto-cached artwork immediately when URL is absent/blob,
+                    // or as a fast check before remote fetches when offline covers exist.
+                    if (safeRawUrl.isEmpty() || safeRawUrl.startsWith("blob:")) {
+                        bitmap = loadLocalCachedArtwork(capturedTrackId);
+                        loadedFromLocalCache = (bitmap != null);
+                    }
+
+                    if (bitmap == null && safeRawUrl.startsWith("data:image/")) {
+                        int commaIndex = safeRawUrl.indexOf(',');
                         if (commaIndex != -1) {
-                            byte[] decoded = Base64.decode(coverUrl.substring(commaIndex + 1), Base64.DEFAULT);
+                            byte[] decoded = Base64.decode(safeRawUrl.substring(commaIndex + 1), Base64.DEFAULT);
                             bitmap = decodeSampledBitmap(decoded, 512);
                         }
-                    } else if (coverUrl.startsWith("http://") || coverUrl.startsWith("https://")) {
-                        URL url = new URL(coverUrl);
-                        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                        conn.setConnectTimeout(5000);
-                        conn.setReadTimeout(5000);
-                        conn.setRequestProperty("User-Agent", APP_USER_AGENT);
-                        conn.setRequestProperty("X-App-Version", APP_VERSION_HEADER);
-                        conn.setInstanceFollowRedirects(true);
-                        try {
-                            conn.connect();
-                            if (conn.getResponseCode() == 200) {
-                                try (InputStream is = conn.getInputStream()) {
-                                    byte[] imgBytes = readArtworkBytesCapped(is, 4 * 1024 * 1024);
-                                    if (imgBytes != null) {
-                                        bitmap = decodeSampledBitmap(imgBytes, 512);
-                                    }
+                    } else if (bitmap == null && safeRawUrl.startsWith("file://")) {
+                        String filePath = android.net.Uri.parse(safeRawUrl).getPath();
+                        if (filePath != null && !filePath.isEmpty()) {
+                            bitmap = decodeSampledFile(new File(filePath), 512);
+                        }
+                    } else if (bitmap == null && safeRawUrl.startsWith("content://")) {
+                        try (InputStream is = getContentResolver().openInputStream(android.net.Uri.parse(safeRawUrl))) {
+                            byte[] imgBytes = readArtworkBytesCapped(is, 4 * 1024 * 1024);
+                            if (imgBytes != null) {
+                                bitmap = decodeSampledBitmap(imgBytes, 512);
+                            }
+                        } catch (Throwable err) {
+                            android.util.Log.w("SoundifyArtwork", "content:// read failed: " + err.getMessage());
+                        }
+                    } else if (bitmap == null && !safeRawUrl.isEmpty() && !safeRawUrl.startsWith("blob:")) {
+                        String normalizedUrl;
+                        if (safeRawUrl.startsWith("http://localhost") || safeRawUrl.startsWith("https://localhost")) {
+                            normalizedUrl = safeRawUrl.replaceFirst("^https?://localhost(:[0-9]+)?", DEFAULT_BASE_URL);
+                        } else if (safeRawUrl.startsWith("/")) {
+                            normalizedUrl = DEFAULT_BASE_URL + safeRawUrl;
+                        } else if (!safeRawUrl.startsWith("http://") && !safeRawUrl.startsWith("https://")) {
+                            normalizedUrl = DEFAULT_BASE_URL + "/" + safeRawUrl;
+                        } else {
+                            normalizedUrl = safeRawUrl;
+                        }
+
+                        List<String> candidates = new ArrayList<>();
+                        // Unwrap backend external-cover proxy so direct CDN URLs are tried first.
+                        if (normalizedUrl.contains("/api/stream/external-cover")) {
+                            try {
+                                String directParam = android.net.Uri.parse(normalizedUrl).getQueryParameter("url");
+                                if (directParam != null && (directParam.startsWith("http://") || directParam.startsWith("https://"))) {
+                                    addUniqueCandidate(candidates, directParam);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        addUniqueCandidate(candidates, normalizedUrl);
+
+                        // Add hqdefault.jpg fallback for YouTube thumbnails missing high-res variants.
+                        int initialSize = candidates.size();
+                        for (int i = 0; i < initialSize; i++) {
+                            String cand = candidates.get(i);
+                            if (cand.contains("i.ytimg.com/vi/") && !cand.contains("/hqdefault.jpg")) {
+                                String qStripped = cand.contains("?") ? cand.substring(0, cand.indexOf('?')) : cand;
+                                int lastSlash = qStripped.lastIndexOf('/');
+                                if (lastSlash > 0) {
+                                    addUniqueCandidate(candidates, qStripped.substring(0, lastSlash + 1) + "hqdefault.jpg");
                                 }
                             }
-                        } finally {
-                            conn.disconnect();
+                        }
+
+                        // Always add backend external-cover proxy fallback for direct third-party CDNs
+                        // (e.g. Apple Music is1-ssl.mzstatic.com timing out over VPN/filtered networks).
+                        if (!YouTubeDirectPlugin.isSoundifyBackendUrl(normalizedUrl)
+                            && (normalizedUrl.startsWith("http://") || normalizedUrl.startsWith("https://"))) {
+                            try {
+                                String encoded = java.net.URLEncoder.encode(normalizedUrl, "UTF-8");
+                                addUniqueCandidate(candidates, DEFAULT_BASE_URL + "/api/stream/external-cover?url=" + encoded);
+                            } catch (Throwable ignored) {}
+                        }
+
+                        // Check cached disk artwork immediately if we've already fetched this track before.
+                        Bitmap cachedBeforeNet = loadLocalCachedArtwork(capturedTrackId);
+                        if (cachedBeforeNet != null && reqSeq == artworkRequestSeq.get()) {
+                            bitmap = cachedBeforeNet;
+                            loadedFromLocalCache = true;
+                        } else {
+                            for (String candidateUrl : candidates) {
+                                if (reqSeq != artworkRequestSeq.get()) {
+                                    return;
+                                }
+                                bitmap = fetchArtworkBitmapFollowingRedirects(candidateUrl);
+                                if (bitmap != null) {
+                                    break;
+                                }
+                            }
                         }
                     }
 
@@ -3321,62 +3534,65 @@ public class SoundifyMediaService extends Service {
                         return;
                     }
 
+                    // Fallback to locally persisted offline/cache artwork before app icon.
+                    if (bitmap == null && !loadedFromLocalCache) {
+                        bitmap = loadLocalCachedArtwork(capturedTrackId);
+                    }
+
+                    if (reqSeq != artworkRequestSeq.get()) {
+                        return;
+                    }
+
+                    boolean usingFallbackIcon = false;
                     if (bitmap == null) {
+                        if (capturedTrackId.equals(currentTrackId)
+                            && cachedArtworkBitmap != null
+                            && !cachedArtworkBitmap.isRecycled()) {
+                            return;
+                        }
+                        usingFallbackIcon = true;
                         try {
                             bitmap = BitmapFactory.decodeResource(getResources(), com.soundify.app.R.mipmap.ic_launcher);
                         } catch (Throwable ignored) {}
                     }
 
-                    if (bitmap != null && reqSeq == artworkRequestSeq.get() && rawCoverUrl.equals(currentCoverUrl)) {
-                        int maxDim = 512;
-                        int width = bitmap.getWidth();
-                        int height = bitmap.getHeight();
-                        if (width > maxDim || height > maxDim) {
-                            float ratio = Math.min((float) maxDim / width, (float) maxDim / height);
-                            int targetW = Math.max(1, Math.round(ratio * width));
-                            int targetH = Math.max(1, Math.round(ratio * height));
-                            bitmap = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true);
-                        }
+                    if (bitmap != null && reqSeq == artworkRequestSeq.get() && capturedTrackId.equals(currentTrackId)) {
+                        Bitmap fileBitmap = scaleBitmapMaxDim(bitmap, 512);
+                        Bitmap mediaBitmap = scaleBitmapMaxDim(fileBitmap != null ? fileBitmap : bitmap, 384);
                         byte[] encodedJpeg = null;
                         String contentUriStr = "";
                         try {
+                            Bitmap jpegSource = fileBitmap != null ? fileBitmap : mediaBitmap;
                             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, baos);
+                            jpegSource.compress(Bitmap.CompressFormat.JPEG, 88, baos);
                             encodedJpeg = baos.toByteArray();
-                            File coverDir = new File(getCacheDir(), "auto_covers");
-                            if (!coverDir.exists()) {
-                                //noinspection ResultOfMethodCallIgnored
-                                coverDir.mkdirs();
+                            if (!usingFallbackIcon) {
+                                File coverDir = new File(getCacheDir(), "auto_covers");
+                                if (!coverDir.exists()) {
+                                    //noinspection ResultOfMethodCallIgnored
+                                    coverDir.mkdirs();
+                                }
+                                String safeKey = sanitizeArtworkKey(capturedTrackId, safeRawUrl);
+                                File coverFile = new File(coverDir, safeKey + ".jpg");
+                                try (FileOutputStream fos = new FileOutputStream(coverFile)) {
+                                    fos.write(encodedJpeg);
+                                }
+                                android.net.Uri contentUri = FileProvider.getUriForFile(
+                                    SoundifyMediaService.this,
+                                    getPackageName() + ".fileprovider",
+                                    coverFile
+                                );
+                                grantArtworkUriPermissions(contentUri);
+                                contentUriStr = contentUri.toString();
                             }
-                            String safeKey = (currentTrackId != null && !currentTrackId.isEmpty())
-                                ? currentTrackId.trim().replaceAll("[^a-zA-Z0-9._-]", "_")
-                                : ("cover_" + Integer.toHexString(rawCoverUrl.hashCode()));
-                            File coverFile = new File(coverDir, safeKey + ".jpg");
-                            try (FileOutputStream fos = new FileOutputStream(coverFile)) {
-                                fos.write(encodedJpeg);
-                            }
-                            android.net.Uri contentUri = FileProvider.getUriForFile(
-                                SoundifyMediaService.this,
-                                getPackageName() + ".fileprovider",
-                                coverFile
-                            );
-                            grantUriPermission(
-                                "com.google.android.projection.gearhead",
-                                contentUri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            );
-                            grantUriPermission(
-                                "com.google.android.apps.automotive.templates.host",
-                                contentUri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            );
-                            contentUriStr = contentUri.toString();
-                        } catch (Throwable ignored) {}
-                        final Bitmap finalBitmap = bitmap;
+                        } catch (Throwable err) {
+                            android.util.Log.w("SoundifyArtwork", "Cache/FileProvider write failed: " + err.getMessage());
+                        }
+                        final Bitmap finalBitmap = mediaBitmap != null ? mediaBitmap : bitmap;
                         final byte[] finalJpegBytes = encodedJpeg;
                         final String finalContentUri = contentUriStr;
                         mainHandler.post(() -> {
-                            if (reqSeq == artworkRequestSeq.get() && rawCoverUrl.equals(currentCoverUrl)) {
+                            if (reqSeq == artworkRequestSeq.get() && capturedTrackId.equals(currentTrackId)) {
                                 cachedArtworkBitmap = finalBitmap;
                                 cachedArtworkJpegBytes = finalJpegBytes;
                                 cachedArtworkContentUri = finalContentUri;
@@ -3385,31 +3601,9 @@ public class SoundifyMediaService extends Service {
                                 notifyAutoStateListeners();
                             }
                         });
-                    } else if (reqSeq == artworkRequestSeq.get()) {
-                        mainHandler.post(() -> {
-                            if (reqSeq == artworkRequestSeq.get()) {
-                                cachedArtworkBitmap = null;
-                                cachedArtworkJpegBytes = null;
-                                cachedArtworkContentUri = "";
-                                applyMediaMetadata();
-                                updateNotification();
-                                notifyAutoStateListeners();
-                            }
-                        });
                     }
-                } catch (Throwable ignored) {
-                    if (reqSeq == artworkRequestSeq.get()) {
-                        mainHandler.post(() -> {
-                            if (reqSeq == artworkRequestSeq.get()) {
-                                cachedArtworkBitmap = null;
-                                cachedArtworkJpegBytes = null;
-                                cachedArtworkContentUri = "";
-                                applyMediaMetadata();
-                                updateNotification();
-                                notifyAutoStateListeners();
-                            }
-                        });
-                    }
+                } catch (Throwable err) {
+                    android.util.Log.w("SoundifyArtwork", "loadArtworkAsync error: " + err.getMessage());
                 }
             });
         } catch (Throwable ignored) {}
@@ -3499,6 +3693,7 @@ public class SoundifyMediaService extends Service {
                 (currentArtist != null ? currentArtist : "") + "|" +
                 (currentAlbum != null ? currentAlbum : "") + "|" +
                 (currentCoverUrl != null ? currentCoverUrl : "") + "|" +
+                (cachedArtworkContentUri != null ? cachedArtworkContentUri : "") + "|" +
                 (cachedArtworkBitmap != null && !cachedArtworkBitmap.isRecycled() ? cachedArtworkBitmap.hashCode() : 0);
             if (isPlaying && isForeground && nextSignature.equals(lastNotificationSignature)) {
                 return;

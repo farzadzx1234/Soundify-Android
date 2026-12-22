@@ -28,9 +28,11 @@ import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { FALLBACK_PLAYLISTS, FALLBACK_TRACKS } from "@/lib/fallbackSeedData";
 import type { Playlist, Track } from "@/lib/types";
+import { mixes, getDiscoveryMix } from "@/lib/discoveryMixes";
 
 const EXPLORE_CATEGORIES = [
   { id: "all", label: "All Curations", labelFa: "تمام بخش‌ها" },
+  ...mixes,
   { id: "trending", label: "Trending Now", labelFa: "ترندهای برتر" },
   { id: "new", label: "Fresh Drops", labelFa: "تازه‌ترین‌ها" },
   { id: "persian", label: "Persian Wave", labelFa: "موج پارسی" },
@@ -46,8 +48,30 @@ export default function ExplorePage() {
   const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [loading, setLoading] = useState(false);
+  const [mixResult, setMixResult] = useState<{id: string; tracks: Track[]; stale: boolean} | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  const mix = mixes.find(m => m.id === selectedCategory);
+  useEffect(() => {
+    if (!mix) return;
+    let active = true;
+    const update = (force: boolean) => {
+      void getDiscoveryMix(mix.id, force).then(result => {
+        if (active && result) setMixResult({id: mix.id, ...result});
+      });
+    };
+    update(refresh > 0);
+    const resume = () => { if (!document.hidden) update(false); };
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      active = false;
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [mix, refresh]);
 
   const handleRefresh = async () => {
+    setRefresh(n => n + 1);
     try {
       const [tRes, pRes] = await Promise.all([
         api.getTracks(),
@@ -78,6 +102,7 @@ export default function ExplorePage() {
   }, [user?.id]);
 
   const filteredTracks = useMemo(() => {
+    if (mix) return mixResult?.id === mix.id ? mixResult.tracks : [];
     if (selectedCategory === "trending") {
       return [...tracks].sort((a, b) => (b.playsCount ?? 0) - (a.playsCount ?? 0));
     }
@@ -89,11 +114,7 @@ export default function ExplorePage() {
     if (selectedCategory === "persian") {
       return tracks.filter(
         (tr) =>
-          tr.genre.toLowerCase().includes("pop") ||
-          tr.genre.toLowerCase().includes("traditional") ||
-          tr.genre.toLowerCase().includes("fusion") ||
-          tr.titleFa ||
-          tr.artistNameFa,
+          /[\u0600-\u06ff]/.test(`${tr.title || ""} ${tr.artistName || ""} ${tr.titleFa || ""} ${tr.artistNameFa || ""}`),
       );
     }
     if (selectedCategory === "chill") {
@@ -106,11 +127,11 @@ export default function ExplorePage() {
       );
     }
     return tracks;
-  }, [selectedCategory, tracks]);
+  }, [selectedCategory, tracks, mix, mixResult]);
 
   const heroTrack = useMemo(() => {
-    return filteredTracks[0] ?? tracks[0] ?? null;
-  }, [filteredTracks, tracks]);
+    return filteredTracks[0] ?? null;
+  }, [filteredTracks]);
 
   const isHeroPlaying = heroTrack && currentTrack?.id === heroTrack.id && isPlaying;
 
@@ -164,7 +185,7 @@ export default function ExplorePage() {
                 </button>
                 <Link
                   href="/search"
-                  className="sf-btn inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full text-sm font-semibold bg-white/12 hover:bg-white/18 text-white border border-white/15 backdrop-blur-md active:scale-[0.96] transition-all cursor-pointer select-none"
+                  className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full text-sm font-semibold bg-slate-950/35 hover:bg-slate-950/50 dark:bg-white/12 dark:hover:bg-white/18 text-white border border-white/25 backdrop-blur-md active:scale-[0.96] transition-all cursor-pointer select-none"
                 >
                   <MagnifyingGlassIcon size={17} className="text-white shrink-0" aria-hidden="true" />
                   <span>{t("navSearch")}</span>
@@ -212,11 +233,14 @@ export default function ExplorePage() {
           <div className="flex items-center justify-between">
             <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2 text-slate-900 dark:text-white">
               <FireIcon size={20} className="text-rose-500" weight="fill" />
-              <span>{lang === "fa" ? "آهنگ‌های منتخب" : "Selected Tracks"}</span>
+              <span>{mix ? (lang === "fa" ? mix.labelFa : mix.label) : lang === "fa" ? "آهنگ‌های منتخب" : "Selected Tracks"}</span>
             </h2>
           </div>
 
-          {loading ? (
+          {mix && mixResult?.id === mix.id && mixResult.stale && (
+            <p role="status">{lang === "fa" ? "دریافت از دیزر انجام نشد. برای تلاش دوباره صفحه را پایین بکشید." : "Deezer unavailable. Pull down to retry."}</p>
+          )}
+          {loading || (mix && mixResult?.id !== mix.id) ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {Array.from({ length: 10 }).map((_, i) => (
                 <div

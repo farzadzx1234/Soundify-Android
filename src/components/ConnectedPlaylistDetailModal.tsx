@@ -170,7 +170,9 @@ export function ConnectedPlaylistDetailModal({
             updateCachedConnectedPlaylistCovers(pl.id, patchMap);
           }
         }
-      } else if (!cached.length && !res.ok) {
+      } else if (res.ok) {
+        setTracks([]);
+      } else if (!cached.length) {
         setErrorMsg(
           res.error ||
             pickText(

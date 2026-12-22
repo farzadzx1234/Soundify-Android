@@ -111,6 +111,7 @@ describe("Soundify v1.2.7 Regression & Bugfix Verification", () => {
     mockSearchExternal.mockResolvedValue({ results: [] });
 
     const existingPool = [
+      makeTrack({ id: "wrong-style", title: "Metal Live", artistName: "Ali Yasini", genre: "Heavy Metal" }),
       makeTrack({ id: "pool-rap", title: "Look At Me!", artistName: "XXXTENTACION", genre: "Hip-Hop", mood: "Aggressive" }),
       makeTrack({ id: "pool-same-artist", title: "Nafahmidam", artistName: "Ali Yasini", genre: "Pop", mood: "Sad" }),
     ];
@@ -119,6 +120,7 @@ describe("Soundify v1.2.7 Regression & Bugfix Verification", () => {
     const ids = radio.map((t) => t.id);
     expect(ids).toContain("match-pop");
     expect(ids).toContain("pool-same-artist");
+    expect(ids).not.toContain("wrong-style");
     expect(ids).not.toContain("bad-metal");
     expect(ids).not.toContain("bad-trad");
     expect(ids).not.toContain("pool-rap");
@@ -150,5 +152,189 @@ describe("Soundify v1.2.7 Regression & Bugfix Verification", () => {
     expect(ytSrc).toContain('"EgIQAQ=="');
     expect(ytSrc).toContain("getInvidiousHosts");
     expect(ytSrc).toContain("invalidateCachedUrl");
+  });
+
+  it("6. deduplicates cross-script Yas/یاس seed song Sefareshi/سفارشی while keeping peer Persian rap artists", async () => {
+    const seed = makeTrack({
+      id: "yt-yas-1",
+      title: "Sefareshi",
+      titleFa: "Sefareshi",
+      artistName: "Yas",
+      artistNameFa: "Yas",
+      genre: "Persian Rap",
+    });
+
+    mockGetTracks.mockResolvedValue({
+      tracks: [
+        makeTrack({ id: "yt-yas-dup", title: "سفارشی", titleFa: "سفارشی", artistName: "یاس", artistNameFa: "یاس", genre: "Persian Rap" }),
+        makeTrack({ id: "rap-shayea", title: "Ye Moghehayi", artistName: "Shayea", genre: "Persian Rap" }),
+        makeTrack({ id: "rap-ho3ein", title: "Sobh Zohr Shab", artistName: "Ho3ein", genre: "Persian Rap" }),
+      ],
+    });
+    mockSearchExternal.mockResolvedValue({ results: [] });
+
+    const radio = await buildSongRadioQueue(seed, [], 15);
+    const ids = radio.map((t) => t.id);
+    expect(ids).not.toContain("yt-yas-dup");
+    expect(ids).toContain("rap-shayea");
+    expect(ids).toContain("rap-ho3ein");
+  });
+
+  it("7. isolates Ebi from Ebi Aali and EBIRAM while keeping Dariush and Moein", async () => {
+    const seed = makeTrack({
+      id: "ebi-khalij",
+      title: "Khalij",
+      artistName: "Ebi",
+      artistNameFa: "ابی",
+      genre: "Persian Pop",
+    });
+
+    mockGetTracks.mockResolvedValue({
+      tracks: [
+        makeTrack({ id: "bad-ebi-aali", title: "Sample", artistName: "Ebi Aali", genre: "unknown" }),
+        makeTrack({ id: "bad-ebiram", title: "Another", artistName: "EBIRAM", genre: "unknown" }),
+        makeTrack({ id: "good-dariush", title: "Yavare Hamisheh Momen", artistName: "Dariush", artistNameFa: "داریوش", genre: "Persian Pop" }),
+        makeTrack({ id: "good-moein", title: "Isfahan", artistName: "Moein", artistNameFa: "معین", genre: "Persian Pop" }),
+      ],
+    });
+    mockSearchExternal.mockResolvedValue({ results: [] });
+
+    const radio = await buildSongRadioQueue(
+      seed,
+      [
+        makeTrack({ id: "pool-ebi-aali", title: "Pool Sample", artistName: "Ebi Aali", genre: "unknown" }),
+        makeTrack({ id: "pool-ebiram", title: "Pool Other", artistName: "EBIRAM", genre: "unknown" }),
+      ],
+      15,
+    );
+    const ids = radio.map((t) => t.id);
+    expect(ids).toContain("good-dariush");
+    expect(ids).toContain("good-moein");
+    expect(ids).not.toContain("bad-ebi-aali");
+    expect(ids).not.toContain("bad-ebiram");
+    expect(ids).not.toContain("pool-ebi-aali");
+    expect(ids).not.toContain("pool-ebiram");
+  });
+
+  it("8. blocks Turkish rap and Persian tracks from Michael Jackson radio while keeping Prince and Madonna", async () => {
+    const seed = makeTrack({
+      id: "mj-billie",
+      title: "Billie Jean",
+      titleFa: "Billie Jean",
+      artistName: "Michael Jackson",
+      artistNameFa: "Michael Jackson",
+      genre: "Pop",
+    });
+
+    mockGetTracks.mockResolvedValue({
+      tracks: [
+        makeTrack({ id: "bad-tr-rap", title: "Havhavhav", titleFa: "Havhavhav", artistName: "Lvbel C5", artistNameFa: "Lvbel C5", genre: "Rap" }),
+        makeTrack({ id: "bad-tr-script", title: "Aşk Şarkısı", titleFa: "Aşk Şarkısı", artistName: "Sanatçı", artistNameFa: "Sanatçı", genre: "Pop" }),
+        makeTrack({ id: "bad-fa", title: "تقدیر", titleFa: "تقدیر", artistName: "شادمهر", artistNameFa: "شادمهر", genre: "Pop" }),
+        makeTrack({ id: "good-prince", title: "Kiss", titleFa: "Kiss", artistName: "Prince", artistNameFa: "Prince", genre: "Pop" }),
+        makeTrack({ id: "good-madonna", title: "Like a Virgin", titleFa: "Like a Virgin", artistName: "Madonna", artistNameFa: "Madonna", genre: "Pop" }),
+      ],
+    });
+    mockSearchExternal.mockResolvedValue({ results: [] });
+
+    const radio = await buildSongRadioQueue(seed, [], 15);
+    const ids = radio.map((t) => t.id);
+    expect(ids).toContain("good-prince");
+    expect(ids).toContain("good-madonna");
+    expect(ids).not.toContain("bad-tr-rap");
+    expect(ids).not.toContain("bad-tr-script");
+    expect(ids).not.toContain("bad-fa");
+  });
+
+  it("9. deduplicates Eagles Hotel California remaster variants while keeping Queen and Pink Floyd", async () => {
+    const seed = makeTrack({
+      id: "eagles-hc",
+      title: "Hotel California",
+      titleFa: "Hotel California",
+      artistName: "Eagles",
+      artistNameFa: "Eagles",
+      genre: "Rock",
+    });
+
+    mockGetTracks.mockResolvedValue({
+      tracks: [
+        makeTrack({ id: "eagles-remaster-1", title: "Hotel California (2013 Remaster)", titleFa: "Hotel California (2013 Remaster)", artistName: "Eagles", artistNameFa: "Eagles", genre: "Rock" }),
+        makeTrack({ id: "eagles-remaster-2", title: "Hotel California - Remastered", titleFa: "Hotel California - Remastered", artistName: "Eagles", artistNameFa: "Eagles", genre: "Rock" }),
+        makeTrack({ id: "good-queen", title: "Bohemian Rhapsody", titleFa: "Bohemian Rhapsody", artistName: "Queen", artistNameFa: "Queen", genre: "Rock" }),
+        makeTrack({ id: "good-floyd", title: "Wish You Were Here", titleFa: "Wish You Were Here", artistName: "Pink Floyd", artistNameFa: "Pink Floyd", genre: "Rock" }),
+      ],
+    });
+    mockSearchExternal.mockResolvedValue({ results: [] });
+
+    const radio = await buildSongRadioQueue(seed, [], 15);
+    const ids = radio.map((t) => t.id);
+    expect(ids).not.toContain("eagles-remaster-1");
+    expect(ids).not.toContain("eagles-remaster-2");
+    expect(ids).toContain("good-queen");
+    expect(ids).toContain("good-floyd");
+  });
+
+  it("10. interleaves diverse Persian Pop artists with zero consecutive same-artist tracks for Ali Yasini", async () => {
+    const seed = makeTrack({
+      id: "yasini-seed",
+      title: "Behtar Az Mane",
+      artistName: "Ali Yasini",
+      genre: "Persian Pop",
+    });
+
+    mockGetTracks.mockResolvedValue({
+      tracks: [
+        makeTrack({ id: "yasini-2", title: "Nafahmidam", artistName: "Ali Yasini", genre: "Persian Pop" }),
+        makeTrack({ id: "yasini-3", title: "Nemitoonam", artistName: "Ali Yasini", genre: "Persian Pop" }),
+        makeTrack({ id: "yasini-4", title: "Behtar Az Mane Live", artistName: "Ali Yasini", genre: "Persian Pop" }),
+        makeTrack({ id: "bani-1", title: "Kojaye In Shahri", artistName: "Behnam Bani", genre: "Persian Pop" }),
+        makeTrack({ id: "yeganeh-1", title: "Behet Ghol Midam", artistName: "Mohsen Yeganeh", genre: "Persian Pop" }),
+        makeTrack({ id: "talischi-1", title: "Divooneh Doost Dashtani", artistName: "Alireza Talischi", genre: "Persian Pop" }),
+        makeTrack({ id: "razavi-1", title: "Dastkhat", artistName: "Majid Razavi", genre: "Persian Pop" }),
+      ],
+    });
+    mockSearchExternal.mockResolvedValue({ results: [] });
+
+    const radio = await buildSongRadioQueue(seed, [], 15);
+    const ids = radio.map((t) => t.id);
+    expect(ids).toContain("bani-1");
+    expect(ids).toContain("yeganeh-1");
+    expect(ids).toContain("talischi-1");
+    expect(ids).toContain("razavi-1");
+    for (let i = 1; i < radio.length; i++) {
+      expect(radio[i].artistName).not.toBe(radio[i - 1].artistName);
+    }
+    const seedArtistCount = radio.slice(1).filter((t) => t.artistName === "Ali Yasini").length;
+    expect(seedArtistCount).toBeLessThanOrEqual(2);
+  });
+
+  it("11. prioritizes artist taxonomy over noisy Deezer genre tags so Shayea radio blocks Persian Pop", async () => {
+    const seed = makeTrack({
+      id: "shayea-pishe-to",
+      title: "Shayea - Pishe To | Official Audio",
+      titleFa: "Shayea - Pishe To | Official Audio",
+      artistName: "Shayea",
+      artistNameFa: "شایع",
+      genre: "Pop",
+    });
+
+    mockGetTracks.mockResolvedValue({
+      tracks: [
+        makeTrack({ id: "bad-afshin", title: "Sheytoonak", artistName: "Afshin", genre: "Pop" }),
+        makeTrack({ id: "bad-fataneh", title: "Bezarin Beram Man", artistName: "Fataneh", genre: "unknown" }),
+        makeTrack({ id: "bad-razavi-mislabeled", title: "Mesle To", artistName: "Majid Razavi", genre: "Rap" }),
+        makeTrack({ id: "good-hidden", title: "Bekhand", artistName: "Mehrad Hidden", genre: "unknown" }),
+        makeTrack({ id: "good-mahyar", title: "Har Ki Mikhad Bere", artistName: "MahyaR", genre: "unknown" }),
+      ],
+    });
+    mockSearchExternal.mockResolvedValue({ results: [] });
+
+    const radio = await buildSongRadioQueue(seed, [], 15);
+    const ids = radio.map((t) => t.id);
+    expect(ids).toContain("good-hidden");
+    expect(ids).toContain("good-mahyar");
+    expect(ids).not.toContain("bad-afshin");
+    expect(ids).not.toContain("bad-fataneh");
+    expect(ids).not.toContain("bad-razavi-mislabeled");
   });
 });

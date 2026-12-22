@@ -527,8 +527,8 @@ export function synthesizeExternalTrack(id: string, partial?: Partial<Track>): T
     artistNameFa: resolvedArtistFa,
     audioUrl: resolveMediaUrl(audioUrl),
     coverUrl: resolveMediaUrl(resolvedCover),
-    genre: partial?.genre || existingCached?.genre || (source === "youtube" ? "YouTube Stream" : source === "soundcloud" ? "SoundCloud Stream" : "Spotify"),
-    qualityLabel: source === "youtube" ? "YouTube High" : source === "soundcloud" ? "SoundCloud HQ" : "Spotify High",
+    genre: partial?.genre || existingCached?.genre || (source === "youtube" ? "YouTube Stream" : source === "soundcloud" ? "SoundCloud Stream" : source === "deezer" ? "Deezer" : "Spotify"),
+    qualityLabel: source === "youtube" ? "YouTube High" : source === "soundcloud" ? "SoundCloud HQ" : source === "deezer" ? "Deezer" : "Spotify High",
   };
 
   if (partialHasRealTitle || !existingHasRealTitle) {

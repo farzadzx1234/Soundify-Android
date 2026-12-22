@@ -77,6 +77,7 @@ interface NativeConnectedAccountsPlugin {
     ok?: boolean;
     error?: string;
     tracks?: Array<Record<string, unknown>>;
+    confirmedEmpty?: boolean;
   }>;
   enrichSpotifyTrackCovers?: (options: {
     trackIds: string[];
@@ -257,7 +258,7 @@ function saveCachedConnectedPlaylistTracks(playlistId: string, tracks: Track[]):
       const covers = Array.from(
         new Set(tracks.map((t) => t.coverUrl).filter((u): u is string => Boolean(u && u.startsWith("https://")))),
       ).slice(0, 4);
-      if (covers.length > 0 && (!existingPls[idx].coverUrl || !existingPls[idx].previewCovers?.length)) {
+      if (covers.length > 0) {
         const next = [...existingPls];
         next[idx] = {
           ...next[idx],
@@ -445,7 +446,7 @@ export function mergeConnectedPlaylistsSafely(
       ...inc,
       coverUrl: inc.coverUrl || old.coverUrl || "",
       previewCovers: inc.previewCovers?.length ? inc.previewCovers : old.previewCovers,
-      trackCount: inc.trackCount > 0 ? inc.trackCount : old.trackCount,
+      trackCount: inc.trackCount > 0 || platformStatus?.[inc.source]?.authoritative === true ? inc.trackCount : old.trackCount,
     };
   };
 
@@ -510,9 +511,10 @@ export async function fetchConnectedPlaylistsNative(
   }
 
   const revision = accountRevision;
+  const isLatest = (): boolean => inFlightPlaylistSyncs.get(key) === run;
   const run = (async () => {
     const res = await plugin.fetchConnectedPlaylists!({ platform, force: Boolean(options?.force) });
-    if (revision !== accountRevision || !res.accounts || res.ok === false) {
+    if (revision !== accountRevision || !isLatest() || !res.accounts || res.ok === false) {
       const cached = readCachedPlaylists();
       return { accounts: readCachedAccounts(), playlists: cached.filter(p => platform === "all" || p.source === platform), platformStatus: undefined };
     }
@@ -554,6 +556,12 @@ export async function fetchConnectedPlaylistTracksNative(
     pageUrl: playlist.pageUrl,
   });
   if (revision !== accountRevision) return { ok: false, tracks: [] };
+  if (res.ok && res.confirmedEmpty && res.tracks?.length === 0) {
+    try { window.localStorage.removeItem(TRACKS_CACHE_PREFIX + playlist.id); } catch {}
+    writeCachedPlaylists(readCachedPlaylists().map(p => p.id === playlist.id
+      ? { ...p, trackCount: 0, previewCovers: [] } : p));
+    return { ok: true, tracks: [] };
+  }
   const tracks = Array.isArray(res?.tracks)
     ? res.tracks.map(normalizeConnectedTrackItem).filter((t): t is Track => Boolean(t))
     : [];
@@ -627,7 +635,8 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
       }
 
       const missingCovers = currentList
-        .filter((p) => (!p.coverUrl || !p.previewCovers?.length) && getCachedConnectedPlaylistTracks(p.id).length === 0)
+        .filter((p) => (platform === "all" || p.source === platform) &&
+          (force || ((!p.coverUrl || !p.previewCovers?.length) && getCachedConnectedPlaylistTracks(p.id).length === 0)))
         .slice(0, 4);
       if (missingCovers.length > 0) {
         void Promise.allSettled(
@@ -695,11 +704,18 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
         }
       });
     };
+    const resume = () => {
+      if (autoSyncPlaylists && !document.hidden && navigator.onLine) onChanged();
+    };
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
     window.addEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onChanged);
     return () => {
       cancelled = true;
       if (initialTimer !== null) window.clearTimeout(initialTimer);
       window.removeEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onChanged);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, [autoSyncPlaylists, refreshStatus, syncPlaylists]);
 

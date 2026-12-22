@@ -392,12 +392,6 @@ dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
   will-change: transform;
 }
 
-dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] .sf-lg-glass-action,
-dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] .sf-lg-glass-action {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
 /* Compositor-only opacity cross-fade for mobile sticky header frost (zero blur-radius animation) */
 .sf-lg-mobile-header-top-bg,
 .sf-lg-mobile-header-frost {

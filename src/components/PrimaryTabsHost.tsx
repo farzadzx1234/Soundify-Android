@@ -165,18 +165,25 @@ export function PrimaryTabsHost({
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     let cancelled = false;
+    const tabs = [
+      () => import("@/app/library/page"),
+      () => import("@/app/search/page"),
+      () => import("@/app/explore/page"),
+      () => import("@/app/settings/page"),
+    ];
     const warmTabs = () => {
       if (cancelled) return;
-      void import("@/app/library/page");
-      void import("@/app/search/page");
-      void import("@/app/explore/page");
-      void import("@/app/settings/page");
+      if (document.hidden) return;
+      const load = tabs.shift();
+      if (load) void load().catch(() => undefined).finally(() => {
+        if (!cancelled && tabs.length) window.setTimeout(warmTabs, 500);
+      });
     };
     const timer = window.setTimeout(() => {
       const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
         .requestIdleCallback;
       if (typeof ric === "function") {
-        ric(warmTabs, { timeout: 2000 });
+        ric.call(window, warmTabs, { timeout: 2000 });
       } else {
         warmTabs();
       }

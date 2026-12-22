@@ -32,6 +32,18 @@ function setup(plugin: object = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Connected account cache lifecycle", () => {
+  it("keeps cached tracks on an ambiguous empty response and clears a confirmed empty playlist", async () => {
+    const fetchConnectedPlaylistTracks = vi.fn()
+      .mockResolvedValueOnce({ ok: false, tracks: [] })
+      .mockResolvedValueOnce({ ok: true, tracks: [], confirmedEmpty: true });
+    const data = setup({ fetchConnectedPlaylistTracks });
+    const key = tracksKey + playlists[2].id;
+    data.set(key, JSON.stringify([{ id: "old", title: "Example" }]));
+    await fetchConnectedPlaylistTracksNative(playlists[2]);
+    expect(data.has(key)).toBe(true);
+    await fetchConnectedPlaylistTracksNative(playlists[2]);
+    expect(data.has(key)).toBe(false);
+  });
   it.each(["spotify", "soundcloud"] as const)("handles cancellation and saves only profile fields for %s", async platform => {
     const connectAccount = vi.fn()
       .mockResolvedValueOnce({ ok: true, signedIn: false, accounts: {} })

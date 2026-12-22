@@ -1,4 +1,4 @@
-const CACHE_VERSION = "soundify-v1.3.35-b186";
+const CACHE_VERSION = "soundify-v1.3.36-b187";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const MEDIA_CACHE = `${CACHE_VERSION}-media`;
 const PRESERVED_COVER_CACHE = "soundify-covers-v1";

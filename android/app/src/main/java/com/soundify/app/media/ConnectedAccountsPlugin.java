@@ -3163,10 +3163,11 @@ public class ConnectedAccountsPlugin extends Plugin {
                                 int count = tracksMeta != null ? tracksMeta.optInt("total", 0) : 0;
                                 JSObject existing = out.get(pid);
                                 if (existing != null) {
-                                    if (existing.optString("coverUrl", "").isEmpty() && !cover.isEmpty()) {
+                                    existing.put("title", title);
+                                    if (!cover.isEmpty()) {
                                         existing.put("coverUrl", cover);
                                     }
-                                    if (count > existing.optInt("trackCount", 0)) {
+                                    if (tracksMeta != null && tracksMeta.has("total")) {
                                         existing.put("trackCount", count);
                                     }
                                     if (isPersonalized) {
@@ -3256,6 +3257,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             try {
                 JSArray tracks = new JSArray();
+                AtomicBoolean confirmedEmpty = new AtomicBoolean();
                 if ("youtube".equals(platform)) {
                     tracks = fetchYouTubePlaylistTracksInternal(externalId);
                 } else if ("soundcloud".equals(platform)) {
@@ -3270,13 +3272,14 @@ public class ConnectedAccountsPlugin extends Plugin {
                     }
                     tracks = fetchSoundCloudPlaylistTracksInternal(ctx, externalId, secretToken);
                 } else if ("spotify".equals(platform)) {
-                    tracks = fetchSpotifyPlaylistTracksInternal(ctx, externalId, pageUrl);
+                    tracks = fetchSpotifyPlaylistTracksInternal(ctx, externalId, pageUrl, confirmedEmpty);
                 }
 
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("platform", platform);
                 ret.put("externalId", externalId);
+                ret.put("confirmedEmpty", confirmedEmpty.get());
                 ret.put("tracks", tracks);
                 call.resolve(ret);
             } catch (Throwable ex) {
@@ -3692,7 +3695,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         out.put(tr);
     }
 
-    private JSArray fetchSpotifyPlaylistTracksInternal(Context ctx, String externalId, String pageUrl) throws Exception {
+    private JSArray fetchSpotifyPlaylistTracksInternal(Context ctx, String externalId, String pageUrl, AtomicBoolean confirmedEmpty) throws Exception {
         String bearer = ensureSpotifyBearerToken(ctx, false);
         JSArray out = new JSArray();
 
@@ -3718,6 +3721,10 @@ public class ConnectedAccountsPlugin extends Plugin {
                     JSONObject obj = new JSONObject(raw);
                     JSONArray items = obj.optJSONArray("items");
                     if (items != null) {
+                        if (items.length() == 0 && obj.optInt("total", -1) == 0) {
+                            confirmedEmpty.set(true);
+                            return out;
+                        }
                         for (int i = 0; i < items.length(); i++) {
                             JSONObject entry = items.optJSONObject(i);
                             if (entry == null) continue;

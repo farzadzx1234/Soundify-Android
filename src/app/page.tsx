@@ -77,7 +77,7 @@ class HomeSectionErrorBoundary extends React.Component<
 }
 
 export default function HomePage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { t, pickText, formatNum, lang } = useI18n();
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
@@ -90,6 +90,11 @@ export default function HomePage() {
   const [homePageTab, setHomePageTab] = useState(0);
   const HOME_TRACKS_PER_TAB = 16;
   const trendingSectionRef = useRef<HTMLElement | null>(null);
+  const hasCachedCatalogRef = useRef<boolean>(Boolean(getCachedCatalogTracks()?.length));
+  const hybridAnchorRef = useRef<HTMLDivElement | null>(null);
+  const [hybridSectionNearViewport, setHybridSectionNearViewport] = useState(
+    () => typeof window !== "undefined" && typeof IntersectionObserver === "undefined",
+  );
 
   const safeTracks = useMemo(
     () =>
@@ -120,23 +125,27 @@ export default function HomePage() {
         .catch(() => {});
     };
 
-    let fetchTimer = 0;
-    const rafId = window.requestAnimationFrame(() => {
-      fetchTimer = window.setTimeout(fetchCatalog, 140);
-    });
-
     const onServerChanged = () => {
       fetchCatalog();
     };
     window.addEventListener("soundify-server-changed", onServerChanged);
 
+    let fetchTimer = 0;
+    let rafId = 0;
+    if (!(hasCachedCatalogRef.current && authLoading)) {
+      const delayMs = hasCachedCatalogRef.current ? 320 : 140;
+      rafId = window.requestAnimationFrame(() => {
+        fetchTimer = window.setTimeout(fetchCatalog, delayMs);
+      });
+    }
+
     return () => {
       active = false;
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(fetchTimer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (fetchTimer) window.clearTimeout(fetchTimer);
       window.removeEventListener("soundify-server-changed", onServerChanged);
     };
-  }, [user?.id]);
+  }, [user?.id, authLoading]);
 
   const genres = useMemo(
     () => [
@@ -206,7 +215,24 @@ export default function HomePage() {
   }, [safeTracks, user, userTasteProfile]);
 
   useEffect(() => {
-    if (!user || !userTasteProfile || userTasteProfile.totalListens < 2) {
+    if (hybridSectionNearViewport || typeof IntersectionObserver === "undefined") return;
+    const anchor = hybridAnchorRef.current;
+    if (!anchor) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setHybridSectionNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "320px 0px" },
+    );
+    observer.observe(anchor);
+    return () => observer.disconnect();
+  }, [hybridSectionNearViewport]);
+
+  useEffect(() => {
+    if (!hybridSectionNearViewport || !user || !userTasteProfile || userTasteProfile.totalListens < 2) {
       return;
     }
     const topStyle = userTasteProfile.topStyle;
@@ -246,12 +272,12 @@ export default function HomePage() {
           // Non-blocking background discovery
         }
       })();
-    }, 1800);
+    }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [user, userTasteProfile, styleMatchedCatalogRecs]);
+  }, [hybridSectionNearViewport, user, userTasteProfile, styleMatchedCatalogRecs]);
 
   const hybridTasteShelfTracks = useMemo(() => {
     if (!user || !userTasteProfile || userTasteProfile.totalListens < 2) return [];
@@ -590,6 +616,8 @@ export default function HomePage() {
             </section>
           </HomeSectionErrorBoundary>
         )}
+
+        <div ref={hybridAnchorRef} className="h-0 w-full" aria-hidden="true" />
 
         {/* 3.5 Smart Hybrid Taste Shelf (Logged-in users with listening history) */}
         {hybridTasteShelfTracks.length > 0 && (

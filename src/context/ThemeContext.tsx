@@ -139,6 +139,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (/; wv\)/.test(window.navigator?.userAgent || "")) {
+        root.dataset.themeSnapshot = String(change);
+        commit();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (root.dataset.themeSnapshot === String(change)) delete root.dataset.themeSnapshot;
+        }));
+        return;
+      }
       if (typeof document.startViewTransition === "function") {
         try {
           const transition = document.startViewTransition(() => {

@@ -13,7 +13,7 @@ describe("v1.2.27 Track ping-pong guard and Deezer/Apple resolver retries", () =
     expect(java).toContain("currentDurationSec >= 30.0");
     expect(java).toMatch(/autoMixWindowOpen &&\s+nativeAutoMixEnabled &&\s+!isCrossfading &&\s+!pendingCrossfade &&\s+!"one"\.equals\(nativeRepeatMode\) &&\s+!lrcVocalsStillActive/);
     expect(java).toMatch(/Live DSP Fade-Out & Seamless DJ Blend Trigger\s+if \(\s+autoMixWindowOpen &&/);
-    expect(java).toContain("lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();\n\n        long initialPosMs");
+    expect(java).toContain("lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();");
   });
 
   it("JS AutoMix planner ignores the first 10s of a track", () => {

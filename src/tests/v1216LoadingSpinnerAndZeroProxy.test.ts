@@ -24,8 +24,9 @@ describe("v1.2.16 Loading Spinner Cleanup, Zero-Proxy Native Queue, ChunkedDataS
 
   it("2. SoundifyMediaService enforces isPlayableDirectQueueUrl, strips /api/stream/external in syncNativeQueue, and resolves/delegates unresolved transitions safely", () => {
     const svc = readRel("android/app/src/main/java/com/soundify/app/media/SoundifyMediaService.java");
-    expect(svc).toContain("private static boolean isPlayableDirectQueueUrl(final String url)");
-    expect(svc).toContain('!url.contains("/api/stream/external")');
+    expect(svc).toContain("private boolean isPlayableDirectQueueUrl(final String url)");
+    expect(svc).toContain('trimmed.contains("/api/stream/external")');
+    expect(svc).toContain("isFailedStreamUrl(trimmed)");
     expect(svc).toContain('if (url.contains("/api/stream/external")) {\n                    url = "";');
     expect(svc).toContain("if (entry == null || !isPlayableDirectQueueUrl(entry.url)) return;");
     expect(svc).toContain("if (isPlayableDirectQueueUrl(target.url))");

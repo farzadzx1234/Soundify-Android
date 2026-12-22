@@ -74,6 +74,7 @@ import { exportTrackToDeviceStorage, getLocalDeviceCoverDataUrl } from "@/lib/me
 import { prebufferTrack, recordPlaybackSessionStep } from "@/lib/audioBufferManager";
 import { prefetchCover } from "@/lib/coverCacheManager";
 import { getDataSaverEnabled } from "@/lib/dataSaver";
+import { createAutoSkipGuard } from "@/lib/autoSkipGuard";
 import { warmTrackCoverImage } from "@/components/OptimizedTrackImage";
 import {
   initAndroidMediaSession,
@@ -1589,6 +1590,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const nativeLoadedTrackIdRef = useRef<string | null>(null);
   const nativeStopIssuedAtRef = useRef<number>(0);
   const lastUserTrackSwitchAtRef = useRef<number>(0);
+  const lastForegroundNativeSyncAtRef = useRef<number>(0);
+  const autoSkipGuardRef = useRef(createAutoSkipGuard({ maxSkips: 3, windowMs: 12_000 }));
   const lyricsRequestSeqRef = useRef(0);
   const lyricsTrackIdRef = useRef<string | null>(null);
   const remotePlayStateLockUntilRef = useRef(0);
@@ -3662,6 +3665,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const startSec = typeof startTime === "number" && startTime > 0 ? startTime : 0;
       const isUiToggleCall = startTime === undefined && autoPlay === undefined;
       const resolvedAutoPlay = autoPlay ?? true;
+      if (startTime !== undefined || autoPlay !== undefined || currentTrackRef.current?.id !== normalizedTrack.id) {
+        autoSkipGuardRef.current.reset();
+      }
       const targetContextId = nextPlaybackContextId ?? null;
       const sameContextOrUnspecified =
         nextPlaybackContextId === undefined || nextPlaybackContextId === playbackContextIdRef.current;
@@ -7887,6 +7893,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (isNativeAudioAvailable()) {
+        const nowMs = Date.now();
+        if (nowMs - lastForegroundNativeSyncAtRef.current < 1_000) {
+          return;
+        }
+        lastForegroundNativeSyncAtRef.current = nowMs;
         const syncSeq = playRequestIdRef.current;
         void nativeAudioGetState().then((st) => {
           if (playRequestIdRef.current !== syncSeq) return;
@@ -7938,6 +7949,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ) {
           return;
         }
+        const nowMs = Date.now();
+        if (nowMs - lastForegroundNativeSyncAtRef.current < 1_000) {
+          return;
+        }
+        lastForegroundNativeSyncAtRef.current = nowMs;
         const syncSeq = playRequestIdRef.current;
         void nativeAudioGetState()
           .then((st) => {
@@ -8218,6 +8234,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         void (handlersRef.current?.togglePlay?.() ?? mediaActionsRef.current.togglePlay());
       },
       onNext: () => {
+        autoSkipGuardRef.current.reset();
         if (shouldActAsRemoteControllerRef.current()) {
           void sendRemoteCommandRef.current("NEXT");
           return;
@@ -8229,6 +8246,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       },
       onPrev: (forcePrev) => {
+        autoSkipGuardRef.current.reset();
         if (shouldActAsRemoteControllerRef.current()) {
           void sendRemoteCommandRef.current("PREV");
           return;
@@ -8480,11 +8498,32 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         autoMixModeRef.current = null;
         setIsCrossfading(false);
         setCrossfadeFromTrack(null);
+        const matchesActiveOrTarget =
+          !state.trackId ||
+          state.trackId === currentTrackRef.current?.id ||
+          state.trackId === failedTarget?.id;
         if (
+          matchesActiveOrTarget &&
+          !userPausedIntentRef.current &&
+          Date.now() - lastUserTrackSwitchAtRef.current >= 2_000 &&
           !state.isPlaying &&
           durationRef.current > 0 &&
           currentTimeRef.current >= durationRef.current - 1.5
         ) {
+          if (!autoSkipGuardRef.current.canAutoSkip(Date.now())) {
+            void nativeAudioPause().catch(() => {});
+            setIsPlaying(false);
+            isPlayingRef.current = false;
+            setIsBuffering(false);
+            isBufferingRef.current = false;
+            noticeTypeRef.current = "stream";
+            setOfflineNotice(
+              lang === "fa"
+                ? "تغییر خودکار آهنگ به‌دلیل خطای مکرر متوقف شد — برای ادامه دوباره امتحان کنید"
+                : "Auto-skip paused after repeated playback errors — tap play to retry",
+            );
+            return;
+          }
           handlersRef.current.next(true);
         }
         return;
@@ -8545,8 +8584,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             !getVerifiedPlayableStream(promoted.id)
           ) {
             const promotedId = promoted.id;
+            const capturedPlayReqId = playRequestIdRef.current;
             setTimeout(() => {
               if (
+                playRequestIdRef.current !== capturedPlayReqId ||
                 userPausedIntentRef.current ||
                 currentTrackRef.current?.id !== promotedId ||
                 !isBufferingRef.current ||
@@ -8593,6 +8634,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const webAudioActive = Boolean(activeWebAudio && !activeWebAudio.paused && !activeWebAudio.ended);
         if (
           state.active &&
+          state.event !== "error" &&
+          state.event !== "ended" &&
           (state.isPlaying || state.isBuffering) &&
           !webAudioActive &&
           !inFlightPlayTrackIdRef.current &&
@@ -8676,6 +8719,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (isPlayingRef.current && !userPausedIntentRef.current) {
             preservePlaybackIntent(curr.id, stablePos, true);
           }
+        }
+        if (stablePos >= 10 && state.isPlaying !== false && isPlayingRef.current) {
+          autoSkipGuardRef.current.reset();
         }
         const inForeground = isAppInForeground() && (typeof document === "undefined" || !document.hidden);
         if (inForeground) {
@@ -8812,6 +8858,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         autoMixTargetTrackRef.current = null;
         setIsBuffering(false);
         isBufferingRef.current = false;
+        if (!autoSkipGuardRef.current.canAutoSkip(Date.now())) {
+          void nativeAudioPause().catch(() => {});
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          noticeTypeRef.current = "stream";
+          setOfflineNotice(
+            lang === "fa"
+              ? "تغییر خودکار آهنگ به‌دلیل خطای مکرر متوقف شد — برای ادامه دوباره امتحان کنید"
+              : "Auto-skip paused after repeated playback errors — tap play to retry",
+          );
+          return;
+        }
         handlersRef.current.next(true);
       } else if (state.event === "error") {
         if (
@@ -8822,6 +8880,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
         setIsBuffering(false);
         isBufferingRef.current = false;
+        if (state.autoSkipHalted) {
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          noticeTypeRef.current = "stream";
+          setOfflineNotice(
+            lang === "fa"
+              ? "تغییر خودکار آهنگ به‌دلیل خطای مکرر متوقف شد — برای ادامه دوباره امتحان کنید"
+              : "Auto-skip paused after repeated playback errors — tap play to retry",
+          );
+          return;
+        }
         const savedValid =
           curr && lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0;
         const resumePos = Math.max(savedValid, currentTimeRef.current > 1.2 ? currentTimeRef.current : 0);

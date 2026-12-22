@@ -72,7 +72,8 @@ describe("v1.2.25 Android Direct Downloads, Offline-Independent Global Downloads
 
     // Java: clear previous media items before setMediaItem and guard STATE_ENDED during switches/startup
     expect(javaSrc).toContain("lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();");
-    expect(javaSrc).toContain("if (SystemClock.elapsedRealtime() - lastNativeStreamStartElapsedMs < 1500L && currentPositionSec < 1.5)");
+    expect(javaSrc).toContain("endedTooSoon");
+    expect(javaSrc).toContain("endedFarBeforeDuration");
     expect(javaSrc).toContain("nativePlayer.clearMediaItems();\n                    nativePlayer.setAudioAttributes");
 
     // JS: guard HTML5 onEnded when native ExoPlayer or switch is active, guard native "ended", and guard inactive-native hydration

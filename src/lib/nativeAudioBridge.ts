@@ -41,6 +41,7 @@ export interface NativeAudioStateEvent {
   playbackRate?: number;
   errorCode?: number;
   errorMessage?: string;
+  autoSkipHalted?: boolean;
 }
 
 export interface NativeQueueTrackItem {

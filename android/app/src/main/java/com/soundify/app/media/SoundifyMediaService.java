@@ -68,11 +68,14 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -107,8 +110,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.37";
-    private static final String APP_VERSION_HEADER = "1.3.37";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.39";
+    private static final String APP_VERSION_HEADER = "1.3.39";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -338,6 +341,74 @@ public class SoundifyMediaService extends Service {
     private volatile boolean isSwitchingNativeTrack = false;
     private volatile long lastNativeStreamStartElapsedMs = 0L;
     private volatile long lastSkipPrevReplayElapsedMs = 0L;
+    private static final int MAX_CONSECUTIVE_AUTO_SKIPS = 3;
+    private static final long AUTO_SKIP_WINDOW_MS = 12_000L;
+    private int consecutiveAutoSkipCount = 0;
+    private long autoSkipWindowStartMs = 0L;
+    private final Set<String> failedStreamUrls = Collections.synchronizedSet(new LinkedHashSet<>());
+
+    private void recordFailedStreamUrl(final String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        String trimmed = url.trim();
+        synchronized (failedStreamUrls) {
+            if (failedStreamUrls.size() >= 64) {
+                java.util.Iterator<String> it = failedStreamUrls.iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                }
+            }
+            failedStreamUrls.add(trimmed);
+        }
+    }
+
+    private void clearFailedStreamUrl(final String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        failedStreamUrls.remove(url.trim());
+    }
+
+    private boolean isFailedStreamUrl(final String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        return failedStreamUrls.contains(url.trim());
+    }
+
+    private void resetAutoSkipGuard() {
+        consecutiveAutoSkipCount = 0;
+        autoSkipWindowStartMs = 0L;
+    }
+
+    private boolean canAutoSkipNow() {
+        long now = SystemClock.elapsedRealtime();
+        if (autoSkipWindowStartMs <= 0L || (now - autoSkipWindowStartMs) > AUTO_SKIP_WINDOW_MS) {
+            autoSkipWindowStartMs = now;
+            consecutiveAutoSkipCount = 1;
+            return true;
+        }
+        consecutiveAutoSkipCount += 1;
+        return consecutiveAutoSkipCount <= MAX_CONSECUTIVE_AUTO_SKIPS;
+    }
+
+    private void haltAutoSkipOnMainThread(final String reason) {
+        mainHandler.removeCallbacks(nativeProgressTicker);
+        cancelCrossfadeOnMainThread();
+        isPlaying = false;
+        nativeSnapshotPlaying = false;
+        nativeSnapshotBuffering = false;
+        if (nativePlayer != null) {
+            try {
+                nativePlayer.setPlayWhenReady(false);
+                nativePlayer.pause();
+            } catch (Throwable ignored) {}
+        }
+        releaseWakeLock();
+        playbackStateForceNext = true;
+        updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
+        JSObject payload = getNativeStateSnapshot();
+        payload.put("event", "error");
+        payload.put("autoSkipHalted", true);
+        payload.put("errorMessage", reason != null ? reason : "Auto-skip halted after repeated playback errors");
+        NativeAudioPlugin.emitState(payload);
+    }
     private int quietOutroTicks = 0;
     private int silenceOutroTicks = 0;
     private int instrumentalOutroTicks = 0;
@@ -680,6 +751,9 @@ public class SoundifyMediaService extends Service {
                 if (posMs > 500L && currentTrackId != null && !currentTrackId.isEmpty() && !isSwitchingNativeTrack) {
                     lastKnownGoodTrackId = currentTrackId;
                     lastKnownGoodPositionMs = posMs;
+                }
+                if (posMs >= 10_000L && consecutiveAutoSkipCount > 0) {
+                    resetAutoSkipGuard();
                 }
                 long durMs = nativePlayer.getDuration();
                 currentPositionSec = posMs / 1000.0;
@@ -1049,7 +1123,27 @@ public class SoundifyMediaService extends Service {
                     if (isSwitchingNativeTrack) {
                         return;
                     }
-                    if (SystemClock.elapsedRealtime() - lastNativeStreamStartElapsedMs < 1500L && currentPositionSec < 1.5) {
+                    long actualEndedPosMs = 0L;
+                    long actualEndedDurMs = 0L;
+                    try {
+                        actualEndedPosMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                        long rawDur = nativePlayer.getDuration();
+                        if (rawDur > 0L && rawDur != androidx.media3.common.C.TIME_UNSET) {
+                            actualEndedDurMs = rawDur;
+                        }
+                    } catch (Throwable ignored) {}
+                    boolean endedTooSoon =
+                        (SystemClock.elapsedRealtime() - lastNativeStreamStartElapsedMs < 3500L) &&
+                        actualEndedPosMs < 5000L;
+                    boolean endedFarBeforeDuration =
+                        actualEndedDurMs >= 30_000L &&
+                        actualEndedPosMs < 5000L;
+                    if (endedTooSoon || endedFarBeforeDuration) {
+                        if (lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty() && YouTubeDirectPlugin.isExternalCdnUrl(lastNativeStreamUrl)) {
+                            recordFailedStreamUrl(lastNativeStreamUrl);
+                            YouTubeDirectPlugin.invalidateCachedUrl(lastNativeStreamUrl);
+                        }
+                        haltAutoSkipOnMainThread("Stream ended prematurely before playback completed");
                         return;
                     }
                     if (isCrossfading) {
@@ -1065,10 +1159,15 @@ public class SoundifyMediaService extends Service {
                         nativeReplayOnMainThread();
                         return;
                     }
+                    if (!canAutoSkipNow()) {
+                        haltAutoSkipOnMainThread("Auto-skip halted after repeated track endings");
+                        return;
+                    }
                     if (
                         nextDeckPlayer != null &&
                         !nextDeckTrackId.isEmpty() &&
                         (nextDeckPlayer.getPlaybackState() == Player.STATE_READY || nextDeckPlayer.getPlaybackState() == Player.STATE_BUFFERING) &&
+                        nextDeckPlayer.getPlaybackState() != Player.STATE_ENDED &&
                         nextDeckPlayer.getPlayerError() == null
                     ) {
                         mainHandler.removeCallbacks(nativeProgressTicker);
@@ -1089,7 +1188,7 @@ public class SoundifyMediaService extends Service {
                     }
                     int nextIdx = resolveNextQueueIndex(true);
                     if (nextIdx >= 0 && nextIdx < nativeQueue.size()) {
-                        advanceOrResolveQueueEntryOnMainThread(nextIdx, true, "next");
+                        advanceOrResolveQueueEntryOnMainThread(nextIdx, false, "next", true);
                         return;
                     }
                     mainHandler.removeCallbacks(nativeProgressTicker);
@@ -1146,8 +1245,11 @@ public class SoundifyMediaService extends Service {
         @Override
         public void onPlayerError(PlaybackException error) {
             try {
-                if (lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty() && YouTubeDirectPlugin.isExternalCdnUrl(lastNativeStreamUrl)) {
-                    YouTubeDirectPlugin.invalidateCachedUrl(lastNativeStreamUrl);
+                if (lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty()) {
+                    recordFailedStreamUrl(lastNativeStreamUrl);
+                    if (YouTubeDirectPlugin.isExternalCdnUrl(lastNativeStreamUrl)) {
+                        YouTubeDirectPlugin.invalidateCachedUrl(lastNativeStreamUrl);
+                    }
                 }
             } catch (Throwable ignored) {}
             try {
@@ -4069,6 +4171,8 @@ public class SoundifyMediaService extends Service {
         nativeQueueResolveSeq.incrementAndGet();
         lastAutoErrorRecoveryTrackId = "";
         lastFailedResolveTrackId = "";
+        resetAutoSkipGuard();
+        clearFailedStreamUrl(url);
         final long myEpoch = nativeStreamEpoch.incrementAndGet();
         mainHandler.post(() -> {
             if (nativeStreamEpoch.get() != myEpoch) {
@@ -4322,6 +4426,17 @@ public class SoundifyMediaService extends Service {
             emitNativeState("crossfadeFailed", null);
             return;
         }
+        int incomingCheckState = nextDeckPlayer.getPlaybackState();
+        PlaybackException incomingCheckErr = nextDeckPlayer.getPlayerError();
+        if (
+            incomingCheckErr != null ||
+            incomingCheckState == Player.STATE_IDLE ||
+            incomingCheckState == Player.STATE_ENDED
+        ) {
+            cancelCrossfadeOnMainThread();
+            emitNativeState("crossfadeFailed", incomingCheckErr);
+            return;
+        }
         abortNextDeckIntroScanOnMainThread();
         crossfadeTitle = (title != null && !title.isEmpty()) ? title : "Soundify";
         crossfadeArtist = artist != null ? artist : "";
@@ -4455,8 +4570,15 @@ public class SoundifyMediaService extends Service {
         }
         pendingNextQueueIndex = -1;
         lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();
+        lastAutoErrorRecoveryTrackId = "";
+        lastFailedResolveTrackId = "";
+        lastErrorTrackId = "";
+        lastErrorResumeMs = 0L;
+        pendingInitialSeekMs = 0L;
 
         long initialPosMs = Math.max(0L, nextDeckStartMs);
+        lastKnownGoodTrackId = safeTrackId != null ? safeTrackId : "";
+        lastKnownGoodPositionMs = initialPosMs;
         crossfadePositionFloorMs = initialPosMs;
         crossfadePositionGuardUntilMs = SystemClock.elapsedRealtime() + 750L;
         long durMs = nativePlayer.getDuration();
@@ -4874,6 +4996,7 @@ public class SoundifyMediaService extends Service {
     }
 
     private void nativeSkipNextFromServiceOnMainThread() {
+        resetAutoSkipGuard();
         playbackStateForceNext = true;
         lastAutoErrorRecoveryTrackId = "";
         lastFailedResolveTrackId = "";
@@ -4913,6 +5036,7 @@ public class SoundifyMediaService extends Service {
     }
 
     private void nativeSkipPrevFromServiceOnMainThread() {
+        resetAutoSkipGuard();
         playbackStateForceNext = true;
         lastAutoErrorRecoveryTrackId = "";
         lastFailedResolveTrackId = "";
@@ -4955,6 +5079,7 @@ public class SoundifyMediaService extends Service {
     public void playFromCarMediaId(final String mediaId) {
         if (mediaId == null || mediaId.trim().isEmpty()) return;
         mainHandler.post(() -> {
+            resetAutoSkipGuard();
             String rawId = mediaId;
             if (rawId.startsWith("queue:")) {
                 String tid = rawId.substring("queue:".length());
@@ -5225,6 +5350,15 @@ public class SoundifyMediaService extends Service {
         final boolean allowJsFallbackOnFail,
         final String jsFallbackAction
     ) {
+        advanceOrResolveQueueEntryOnMainThread(targetIdx, allowJsFallbackOnFail, jsFallbackAction, false);
+    }
+
+    private void advanceOrResolveQueueEntryOnMainThread(
+        final int targetIdx,
+        final boolean allowJsFallbackOnFail,
+        final String jsFallbackAction,
+        final boolean isAutoAdvance
+    ) {
         if (targetIdx < 0 || targetIdx >= nativeQueue.size()) return;
         final NativeQueueEntry target = nativeQueue.get(targetIdx);
         if (target == null) return;
@@ -5326,7 +5460,14 @@ public class SoundifyMediaService extends Service {
                 }
 
                 lastFailedResolveTrackId = target.id;
-                if (allowJsFallbackOnFail) {
+                nativeSnapshotBuffering = false;
+                nativeSnapshotPlaying = false;
+                isPlaying = false;
+                releaseWakeLock();
+                playbackStateForceNext = true;
+                updatePlaybackState(false, 0.0, currentDurationSec, currentPlaybackRate);
+                if (!isAutoAdvance && allowJsFallbackOnFail) {
+                    // For explicit user Next/Prev only: delegate once to JS without also emitting error (avoids double-skip).
                     if ("prev".equals(jsFallbackAction)) {
                         JSObject prevData = new JSObject();
                         prevData.put("forcePrev", true);
@@ -5334,22 +5475,18 @@ public class SoundifyMediaService extends Service {
                     } else {
                         MediaSessionPlugin.sendMediaAction("next", null);
                     }
+                    return;
                 }
-                nativeSnapshotBuffering = false;
-                nativeSnapshotPlaying = false;
-                isPlaying = false;
-                releaseWakeLock();
-                playbackStateForceNext = true;
-                updatePlaybackState(false, 0.0, currentDurationSec, currentPlaybackRate);
                 emitNativeState("error", null);
             });
         });
     }
 
-    private static boolean isPlayableDirectQueueUrl(final String url) {
+    private boolean isPlayableDirectQueueUrl(final String url) {
         if (url == null || url.trim().isEmpty()) return false;
-        if (!url.contains("/api/stream/external") == false) return false;
         String trimmed = url.trim();
+        if (trimmed.contains("/api/stream/external")) return false;
+        if (isFailedStreamUrl(trimmed)) return false;
         if (trimmed.startsWith("file://")) {
             try {
                 String path = android.net.Uri.parse(trimmed).getPath();
@@ -5373,7 +5510,13 @@ public class SoundifyMediaService extends Service {
         nativeAudioActive = true;
         lastNativeStreamUrl = entry.url;
         lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();
+        lastAutoErrorRecoveryTrackId = "";
+        lastFailedResolveTrackId = "";
+        lastErrorTrackId = "";
+        lastErrorResumeMs = 0L;
         pendingInitialSeekMs = 0L;
+        lastKnownGoodTrackId = entry.id != null ? entry.id : "";
+        lastKnownGoodPositionMs = 0L;
         currentPositionSec = 0.0;
         if (entry.durationSec > 0) {
             currentDurationSec = entry.durationSec;

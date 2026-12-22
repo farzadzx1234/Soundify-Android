@@ -192,6 +192,32 @@ export function AppUpdateDialog() {
     resetAppUpdateDownload();
   }, [isDownloading, isForced, releaseInfo]);
 
+  // Promote sheet into Browser Top Layer via showModal() BEFORE WAAPI entrance starts,
+  // and lock scrollTop to 0 so Chromium dialog auto-focus never scrolls the offscreen sheet upward.
+  useLayoutEffect(() => {
+    const dlg = dialogRef.current;
+    if (!isOpen || !dlg) return;
+    if (!dlg.open) {
+      try {
+        dlg.showModal();
+      } catch {
+        dlg.setAttribute("open", "");
+      }
+      dlg.scrollTop = 0;
+      dlg.scrollLeft = 0;
+      try {
+        dlg.focus({ preventScroll: true });
+      } catch {}
+    }
+    return () => {
+      if (dlg.open) {
+        try {
+          dlg.close();
+        } catch {}
+      }
+    };
+  }, [isOpen]);
+
   const {
     sheetRef,
     backdropRef,
@@ -208,29 +234,6 @@ export function AppUpdateDialog() {
     void triggerHapticFeedback("light");
     closeSheet();
   }, [closeSheet]);
-
-  // Promote sheet into Browser Top Layer via showModal() so it sits above Now Playing <dialog>
-  useLayoutEffect(() => {
-    const dlg = dialogRef.current;
-    if (!isOpen || !dlg) return;
-    if (!dlg.open) {
-      try {
-        dlg.showModal();
-      } catch {
-        dlg.setAttribute("open", "");
-      }
-      try {
-        dlg.focus({ preventScroll: true });
-      } catch {}
-    }
-    return () => {
-      if (dlg.open) {
-        try {
-          dlg.close();
-        } catch {}
-      }
-    };
-  }, [isOpen]);
 
   // Register Android hardware back button handler when sheet is open
   useEffect(() => {
@@ -386,8 +389,10 @@ export function AppUpdateDialog() {
   return (
     <dialog
       ref={dialogRef}
+      tabIndex={-1}
       aria-modal="true"
       aria-labelledby="sf-update-title"
+      data-custom-backdrop="true"
       dir={isFa ? "rtl" : "ltr"}
       onCancel={(e) => {
         e.preventDefault();
@@ -395,13 +400,13 @@ export function AppUpdateDialog() {
           requestClose();
         }
       }}
-      className="sf-update-dialog fixed inset-0 z-[1200] items-end justify-center sm:items-center sm:p-5 bg-transparent outline-none"
+      className="sf-update-dialog fixed inset-0 z-[1200] overflow-hidden items-end justify-center sm:items-center sm:p-5 bg-transparent outline-none"
     >
-      {/* Dimming scrim beneath functional sheet — no backdrop-blur here to keep 60fps on Android */}
+      {/* Frosted dimming scrim beneath functional sheet — sibling with data-sheet-backdrop so Liquid Glass CSS never paints it solid */}
       <div
         ref={backdropRef}
-        className="absolute inset-0 bg-black/68 transition-opacity motion-reduce:transition-none"
-        style={{ animation: "sf-backdrop-in 0.24s cubic-bezier(0.23, 1, 0.32, 1) both" }}
+        data-sheet-backdrop="true"
+        className="sf-backdrop-in fixed inset-0 bg-black/52 backdrop-blur-md transition-opacity motion-reduce:transition-none"
         onClick={!isForced && !isDownloading ? requestClose : undefined}
         aria-hidden="true"
       />
@@ -410,7 +415,7 @@ export function AppUpdateDialog() {
       <div
         ref={sheetRef}
         style={{ backfaceVisibility: "hidden" }}
-        className="sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] backdrop-blur-2xl shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
+        className="sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
       >
         {/* Whisper-soft ambient top sheen */}
         <div
@@ -437,6 +442,7 @@ export function AppUpdateDialog() {
         >
           {/* Mobile sheet grabber handle */}
           <div
+            data-sheet-drag-handle="true"
             className="mx-auto mb-4 h-1.5 w-10 rounded-full bg-slate-900/[0.18] dark:bg-white/25 sm:hidden"
             aria-hidden="true"
           />

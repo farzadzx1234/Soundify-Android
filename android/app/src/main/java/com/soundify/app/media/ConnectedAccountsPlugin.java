@@ -99,12 +99,14 @@ public class ConnectedAccountsPlugin extends Plugin {
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
 
-    private static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{11}$");
-    private static final Pattern DURATION_COLON_PATTERN = Pattern.compile("(\\d+):(\\d{2})(?::(\\d{2}))?");
-    private static final Pattern SP_SESSION_JSON_PATTERN =
-        Pattern.compile("<script[^>]*id=[\"']session[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE);
-    private static final Pattern SP_EMBED_NEXT_DATA_PATTERN =
-        Pattern.compile("<script[^>]*id=[\"']__NEXT_DATA__[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE);
+    private static final class LazyPatterns {
+        static final Pattern YT_VIDEO_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{11}$");
+        static final Pattern DURATION_COLON_PATTERN = Pattern.compile("(\\d+):(\\d{2})(?::(\\d{2}))?");
+        static final Pattern SP_SESSION_JSON_PATTERN =
+            Pattern.compile("<script[^>]*id=[\"']session[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE);
+        static final Pattern SP_EMBED_NEXT_DATA_PATTERN =
+            Pattern.compile("<script[^>]*id=[\"']__NEXT_DATA__[\"'][^>]*>([\\s\\S]*?)</script>", Pattern.CASE_INSENSITIVE);
+    }
 
     private static final Set<String> ALLOWED_API_HOSTS = Set.of(
         "music.youtube.com",
@@ -3408,7 +3410,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                 }
             }
         }
-        if (!YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
+        if (!LazyPatterns.YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
 
         String title = "";
         String artist = "";
@@ -3455,7 +3457,7 @@ public class ConnectedAccountsPlugin extends Plugin {
     private void parseYouTubeWebVideoRow(JSONObject row, JSArray out, Set<String> seen) {
         if (row == null) return;
         String videoId = row.optString("videoId", "").trim();
-        if (!YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
+        if (!LazyPatterns.YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
         String title = readRunsText(row.optJSONObject("title"));
         if (title.isEmpty()) title = row.optString("title", "").trim();
         if (title.isEmpty() || "[Private video]".equals(title) || "[Deleted video]".equals(title)) return;
@@ -3486,10 +3488,10 @@ public class ConnectedAccountsPlugin extends Plugin {
         if (row == null) return;
         String videoId = row.optString("contentId", "").trim();
         String ctype = row.optString("contentType", "").trim();
-        if (!"LOCKUP_CONTENT_TYPE_VIDEO".equals(ctype) && !ctype.isEmpty() && !YT_VIDEO_ID_PATTERN.matcher(videoId).matches()) {
+        if (!"LOCKUP_CONTENT_TYPE_VIDEO".equals(ctype) && !ctype.isEmpty() && !LazyPatterns.YT_VIDEO_ID_PATTERN.matcher(videoId).matches()) {
             return;
         }
-        if (!YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
+        if (!LazyPatterns.YT_VIDEO_ID_PATTERN.matcher(videoId).matches() || !seen.add(videoId)) return;
 
         JSONObject meta = row.optJSONObject("metadata");
         JSONObject lvm = meta != null ? meta.optJSONObject("lockupMetadataViewModel") : null;
@@ -3785,7 +3787,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                     h.put("Cookie", "sp_dc=" + spDc);
                 }
                 String html = httpRequest("GET", "https://open.spotify.com/embed/playlist/" + urlEncode(externalId), h, null, 5500, 8500);
-                Matcher nd = SP_EMBED_NEXT_DATA_PATTERN.matcher(html);
+                Matcher nd = LazyPatterns.SP_EMBED_NEXT_DATA_PATTERN.matcher(html);
                 if (nd.find()) {
                     JSONObject root = new JSONObject(nd.group(1));
                     JSONObject ent = root.optJSONObject("props");
@@ -4176,7 +4178,7 @@ public class ConnectedAccountsPlugin extends Plugin {
 
     private static int parseDurationSeconds(String raw) {
         if (raw == null || raw.isEmpty()) return 0;
-        Matcher m = DURATION_COLON_PATTERN.matcher(raw);
+        Matcher m = LazyPatterns.DURATION_COLON_PATTERN.matcher(raw);
         if (m.find()) {
             try {
                 int a = Integer.parseInt(m.group(1));

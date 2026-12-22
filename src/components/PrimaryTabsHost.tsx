@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import HomePage from "@/app/page";
-import ExplorePage from "@/app/explore/page";
-import SearchPage from "@/app/search/page";
-import LibraryPage from "@/app/library/page";
-import SettingsPage from "@/app/settings/page";
+
+const ExplorePage = dynamic(() => import("@/app/explore/page"), { ssr: false });
+const SearchPage = dynamic(() => import("@/app/search/page"), { ssr: false });
+const LibraryPage = dynamic(() => import("@/app/library/page"), { ssr: false });
+const SettingsPage = dynamic(() => import("@/app/settings/page"), { ssr: false });
 
 export type PrimaryTabRoute = "/" | "/explore" | "/search" | "/library" | "/settings";
 
@@ -158,6 +160,32 @@ export function PrimaryTabsHost({
     window.addEventListener("soundify-tab-reselect", onTabReselect);
     return () => window.removeEventListener("soundify-tab-reselect", onTabReselect);
   }, [activeTab]);
+
+  // Quietly warm secondary tab chunks after cold launch settles so tab switches remain instant
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    let cancelled = false;
+    const warmTabs = () => {
+      if (cancelled) return;
+      void import("@/app/library/page");
+      void import("@/app/search/page");
+      void import("@/app/explore/page");
+      void import("@/app/settings/page");
+    };
+    const timer = window.setTimeout(() => {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+        .requestIdleCallback;
+      if (typeof ric === "function") {
+        ric(warmTabs, { timeout: 2000 });
+      } else {
+        warmTabs();
+      }
+    }, 2800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   return (
     <>

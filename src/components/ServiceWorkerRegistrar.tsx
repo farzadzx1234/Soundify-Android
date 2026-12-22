@@ -14,6 +14,15 @@ export function ServiceWorkerRegistrar() {
       const purgeKey = `soundify_sw_purged_${APP_VERSION}_${APP_BUILD_NUMBER}`;
       const hadController = Boolean(navigator.serviceWorker.controller);
 
+      // Skip redundant SW + CacheStorage IPC on repeat cold boots once verified clean for this APK version
+      try {
+        if (!hadController && window.localStorage.getItem(purgeKey) === "1") {
+          return;
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+
       void (async () => {
         try {
           const regs = await navigator.serviceWorker.getRegistrations();
@@ -28,6 +37,12 @@ export function ServiceWorkerRegistrar() {
             await Promise.all(
               staleKeys.map((k) => window.caches.delete(k).catch(() => false)),
             );
+          }
+
+          try {
+            window.localStorage.setItem(purgeKey, "1");
+          } catch {
+            // Ignore storage write errors
           }
 
           if ((hadController || regs.length > 0 || purgedCaches > 0) && !sessionStorage.getItem(purgeKey)) {

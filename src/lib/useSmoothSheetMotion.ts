@@ -20,7 +20,7 @@ export const SHEET_BACKDROP_OPEN_MS = 300;
 export const SHEET_BACKDROP_CLOSE_MS = 260;
 export const SHEET_SNAPBACK_DURATION_MS = 360;
 
-export const SHEET_OPEN_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
+export const SHEET_OPEN_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 export const SHEET_CLOSE_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 export const SHEET_BACKDROP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 
@@ -181,8 +181,18 @@ export function useSmoothSheetMotion({
 
     const sheet = sheetRef.current;
     const backdrop = backdropRef.current;
+    const dlg = dialogRef?.current;
     const reduced = getPrefersReducedMotion();
     const mobile = isMobileViewport();
+
+    // Prevent Chromium dialog showModal() auto-focus from scrolling the dialog scrollport
+    // while the sheet starts offscreen at translate3d(0, 100%, 0).
+    if (dlg && typeof dlg.scrollTo === "function") {
+      dlg.scrollTo(0, 0);
+      queueMicrotask(() => {
+        dialogRef?.current?.scrollTo?.(0, 0);
+      });
+    }
 
     if (sheet) {
       sheet.dataset.sheetMoving = "true";
@@ -294,7 +304,7 @@ export function useSmoothSheetMotion({
       cancelAnim(sheetAnimRef);
       cancelAnim(backdropAnimRef);
     };
-  }, [clearScheduledWork, isMobileViewport, isOpen]);
+  }, [clearScheduledWork, dialogRef, isMobileViewport, isOpen]);
 
   // Clean up timers on unmount
   useEffect(() => {

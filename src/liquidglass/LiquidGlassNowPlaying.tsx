@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ArrowsInSimpleIcon,
@@ -45,10 +46,14 @@ import { setKeepScreenOn } from "@/lib/androidBridge";
 import { openAudioEffectsSheet } from "@/lib/audioEffects";
 import { ExplicitBadge } from "@/components/ExplicitBadge";
 import { GlassSegmented } from "@/components/GlassControls";
-import { LyricsPanel } from "@/components/LyricsPanel";
 import { MotionCoverOverlay } from "@/components/MotionCoverOverlay";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { openPlaylistPicker } from "@/components/PlaylistPickerSheet";
+
+const LyricsPanel = dynamic(
+  () => import("@/components/LyricsPanel").then((m) => m.LyricsPanel),
+  { ssr: false },
+);
 import { useAuth } from "@/context/AuthContext";
 import { useDeviceSync } from "@/context/DeviceSyncContext";
 import { useI18n } from "@/context/I18nContext";
@@ -919,6 +924,15 @@ export function LiquidGlassNowPlaying() {
   }, [isPanelOpen, panelReady, reducedMotion]);
 
   useEffect(() => {
+    if (!expanded) return;
+    // Warm LyricsPanel chunk after the open transition settles so opening lyrics is instant
+    const timer = window.setTimeout(() => {
+      void import("@/components/LyricsPanel");
+    }, 480);
+    return () => window.clearTimeout(timer);
+  }, [expanded]);
+
+  useEffect(() => {
     const shouldKeepOn = expanded && mobileTab === "lyrics" && keepLyricsScreenOn;
     void setKeepScreenOn(shouldKeepOn);
     return () => {
@@ -1104,6 +1118,7 @@ export function LiquidGlassNowPlaying() {
               if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
               isClosingRef.current = false;
               setIsLyricsFullscreen(false);
+              setQueueOpen(false);
               setExpanded(false);
               setIsClosing(false);
               lastDragYRef.current = 0;
@@ -1139,6 +1154,7 @@ export function LiquidGlassNowPlaying() {
             if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
             isClosingRef.current = false;
             setIsLyricsFullscreen(false);
+            setQueueOpen(false);
             setExpanded(false);
             setIsClosing(false);
             lastDragYRef.current = 0;
@@ -1161,12 +1177,13 @@ export function LiquidGlassNowPlaying() {
       runSheetSpring(travel, Math.max(0, initialVelPxPerSec), () => {
         isClosingRef.current = false;
         setIsLyricsFullscreen(false);
+        setQueueOpen(false);
         setExpanded(false);
         setIsClosing(false);
         lastDragYRef.current = 0;
       });
     },
-    [isDesktop, reducedMotion, runSheetSpring, setExpanded, stopSheetSpring],
+    [isDesktop, reducedMotion, runSheetSpring, setExpanded, setQueueOpen, stopSheetSpring],
   );
 
   useEffect(() => {

@@ -91,23 +91,34 @@ import java.util.regex.Pattern;
 @CapacitorPlugin(name = "YouTubeDirect")
 public class YouTubeDirectPlugin extends Plugin {
 
+    private static final AtomicBoolean sBootPrewarmScheduled = new AtomicBoolean(false);
+
     @Override
     public void load() {
         super.load();
         if (getContext() != null) {
             final Context appCtx = getContext().getApplicationContext();
             sAppContext = appCtx;
-            YouTubeBotGuardEngine.prewarmAsync(appCtx);
-            PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(appCtx, false));
-            PREFETCH_EXECUTOR.execute(() -> refillSwVisitorPool(appCtx, 2));
-            PREFETCH_EXECUTOR.execute(() -> getSoundCloudClientId(appCtx, false));
+            // Defer heavy BotGuard/cookie/visitor prewarm until after initial WebView paint
+            // so cold boot does not contend on CookieManager IPC or CPU/network during launch.
+            if (sBootPrewarmScheduled.compareAndSet(false, true)) {
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                    YouTubeBotGuardEngine.prewarmAsync(appCtx);
+                    PREFETCH_EXECUTOR.execute(() -> getYouTubeVisitorData(appCtx, false));
+                    PREFETCH_EXECUTOR.execute(() -> refillSwVisitorPool(appCtx, 2));
+                    PREFETCH_EXECUTOR.execute(() -> getSoundCloudClientId(appCtx, false));
+                }, 2400L);
+            }
         }
+    }
+
+    private static final class LazySslHolder {
+        static final SSLSocketFactory DEFAULT_SSL_FACTORY = HttpsURLConnection.getDefaultSSLSocketFactory();
     }
 
     private static volatile Context sAppContext;
     private static final Set<String> IPV4_REQUIRED_NETWORK_KEYS =
         Collections.newSetFromMap(new ConcurrentHashMap<>());
-    private static final SSLSocketFactory DEFAULT_SSL_FACTORY = HttpsURLConnection.getDefaultSSLSocketFactory();
     private static final SSLSocketFactory IPV4_SSL_SOCKET_FACTORY = new SSLSocketFactory() {
         private InetAddress resolveIpv4(String host) throws UnknownHostException {
             InetAddress[] all = InetAddress.getAllByName(host);
@@ -121,41 +132,41 @@ public class YouTubeDirectPlugin extends Plugin {
 
         @Override
         public String[] getDefaultCipherSuites() {
-            return DEFAULT_SSL_FACTORY.getDefaultCipherSuites();
+            return LazySslHolder.DEFAULT_SSL_FACTORY.getDefaultCipherSuites();
         }
 
         @Override
         public String[] getSupportedCipherSuites() {
-            return DEFAULT_SSL_FACTORY.getSupportedCipherSuites();
+            return LazySslHolder.DEFAULT_SSL_FACTORY.getSupportedCipherSuites();
         }
 
         @Override
         public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-            return DEFAULT_SSL_FACTORY.createSocket(s, host, port, autoClose);
+            return LazySslHolder.DEFAULT_SSL_FACTORY.createSocket(s, host, port, autoClose);
         }
 
         @Override
         public Socket createSocket(String host, int port) throws IOException {
             InetAddress v4 = resolveIpv4(host);
             Socket raw = new Socket(v4, port);
-            return DEFAULT_SSL_FACTORY.createSocket(raw, host, port, true);
+            return LazySslHolder.DEFAULT_SSL_FACTORY.createSocket(raw, host, port, true);
         }
 
         @Override
         public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
             InetAddress v4 = resolveIpv4(host);
             Socket raw = new Socket(v4, port, localHost, localPort);
-            return DEFAULT_SSL_FACTORY.createSocket(raw, host, port, true);
+            return LazySslHolder.DEFAULT_SSL_FACTORY.createSocket(raw, host, port, true);
         }
 
         @Override
         public Socket createSocket(InetAddress host, int port) throws IOException {
-            return DEFAULT_SSL_FACTORY.createSocket(host, port);
+            return LazySslHolder.DEFAULT_SSL_FACTORY.createSocket(host, port);
         }
 
         @Override
         public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
-            return DEFAULT_SSL_FACTORY.createSocket(address, port, localAddress, localPort);
+            return LazySslHolder.DEFAULT_SSL_FACTORY.createSocket(address, port, localAddress, localPort);
         }
     };
 

@@ -120,7 +120,10 @@ export default function HomePage() {
         .catch(() => {});
     };
 
-    fetchCatalog();
+    let fetchTimer = 0;
+    const rafId = window.requestAnimationFrame(() => {
+      fetchTimer = window.setTimeout(fetchCatalog, 140);
+    });
 
     const onServerChanged = () => {
       fetchCatalog();
@@ -129,6 +132,8 @@ export default function HomePage() {
 
     return () => {
       active = false;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(fetchTimer);
       window.removeEventListener("soundify-server-changed", onServerChanged);
     };
   }, [user?.id]);
@@ -241,7 +246,7 @@ export default function HomePage() {
           // Non-blocking background discovery
         }
       })();
-    }, 650);
+    }, 1800);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);

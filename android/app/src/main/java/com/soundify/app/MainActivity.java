@@ -60,10 +60,13 @@ public class MainActivity extends BridgeActivity {
 
     private int mLastBottomInsetDp = 48;
     private int mLastTopInsetDp = 28;
+    private int mLastDispatchedBottomInsetDp = -1;
+    private int mLastDispatchedTopInsetDp = -1;
     private volatile boolean mPageEverLoaded = false;
     private volatile boolean mRenderProcessLost = false;
     private volatile boolean mIsActivityForeground = true;
     private long mLastRecoveryAtMs = 0L;
+    private long mLastForceRepaintAtMs = 0L;
 
     private void enforceRendererPriorityImportant(WebView wv) {
         if (wv == null) return;
@@ -90,11 +93,24 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void updateWebViewInsets() {
+        updateWebViewInsets(false);
+    }
+
+    private void updateWebViewInsets(boolean force) {
         try {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
                 int safeBottomDp = Math.max(0, Math.min(MAX_SAFE_BOTTOM_INSET_DP, mLastBottomInsetDp));
                 int safeTopDp = Math.max(0, Math.min(MAX_SAFE_TOP_INSET_DP, mLastTopInsetDp));
+                if (!force && mPageEverLoaded
+                    && safeBottomDp == mLastDispatchedBottomInsetDp
+                    && safeTopDp == mLastDispatchedTopInsetDp) {
+                    return;
+                }
+                if (mPageEverLoaded) {
+                    mLastDispatchedBottomInsetDp = safeBottomDp;
+                    mLastDispatchedTopInsetDp = safeTopDp;
+                }
                 // Force Locale.US so Persian/Arabic device locales (fa_IR/ar) emit ASCII digits (48px, never ۴۸px).
                 String script = String.format(
                     Locale.US,
@@ -219,68 +235,79 @@ public class MainActivity extends BridgeActivity {
                     if (wv.getVisibility() != android.view.View.VISIBLE) {
                         wv.setVisibility(android.view.View.VISIBLE);
                     }
-                    wv.invalidate();
-                    wv.requestLayout();
-                } catch (Exception ignored) {}
-                wv.post(() -> {
-                    try {
-                        wv.evaluateJavascript(
-                            "if (typeof window !== 'undefined') {" +
-                            "  if (window.__soundifySetBackground) { window.__soundifySetBackground(false); }" +
-                            "  if (window.__soundifyForceRepaint) { window.__soundifyForceRepaint(); }" +
-                            "}",
-                            null
-                        );
-                    } catch (Exception ignored) {}
-                });
-                // Liveness watchdog after surface re-attach: recover if renderer silently died or DOM wiped out
-                wv.postDelayed(() -> {
-                    if (!mIsActivityForeground || isFinishing() || isDestroyed()) return;
-                    if (mRenderProcessLost) {
-                        recoverDeadWebView();
-                        return;
-                    }
-                    if (!mPageEverLoaded) return;
-                    try {
+                    if (mPageEverLoaded) {
                         wv.invalidate();
-                        wv.evaluateJavascript(
-                            "(function(){return (document&&document.body&&document.body.childElementCount>0)?'ok':'empty';})()",
-                            res -> {
-                                if (res == null || "null".equals(res) || "\"empty\"".equals(res)) {
-                                    recoverDeadWebView();
+                        wv.requestLayout();
+                    }
+                } catch (Exception ignored) {}
+                if (mPageEverLoaded) {
+                    mLastForceRepaintAtMs = android.os.SystemClock.elapsedRealtime();
+                    wv.post(() -> {
+                        try {
+                            wv.evaluateJavascript(
+                                "if (typeof window !== 'undefined') {" +
+                                "  if (window.__soundifySetBackground) { window.__soundifySetBackground(false); }" +
+                                "  if (window.__soundifyForceRepaint) { window.__soundifyForceRepaint(); }" +
+                                "}",
+                                null
+                            );
+                        } catch (Exception ignored) {}
+                    });
+                    // Liveness watchdog after surface re-attach: recover if renderer silently died or DOM wiped out
+                    wv.postDelayed(() -> {
+                        if (!mIsActivityForeground || isFinishing() || isDestroyed()) return;
+                        if (mRenderProcessLost) {
+                            recoverDeadWebView();
+                            return;
+                        }
+                        if (!mPageEverLoaded) return;
+                        try {
+                            wv.invalidate();
+                            wv.evaluateJavascript(
+                                "(function(){return (document&&document.body&&document.body.childElementCount>0)?'ok':'empty';})()",
+                                res -> {
+                                    if (res == null || "null".equals(res) || "\"empty\"".equals(res)) {
+                                        recoverDeadWebView();
+                                    }
                                 }
-                            }
-                        );
-                    } catch (Throwable ignored) {}
-                }, 420L);
+                            );
+                        } catch (Throwable ignored) {}
+                    }, 420L);
+                }
             }
         } catch (Exception ignored) {}
-        try {
-            ViewCompat.requestApplyInsets(getWindow().getDecorView());
-        } catch (Exception ignored) {}
-        updateWebViewInsets();
+        if (mPageEverLoaded) {
+            try {
+                ViewCompat.requestApplyInsets(getWindow().getDecorView());
+            } catch (Exception ignored) {}
+            updateWebViewInsets();
+        }
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            try {
-                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
-                if (wv != null) {
-                    wv.invalidate();
-                    wv.post(() -> {
-                        try {
-                            wv.evaluateJavascript(
-                                "if (typeof window !== 'undefined' && window.__soundifyForceRepaint) { window.__soundifyForceRepaint(); }",
-                                null
-                            );
-                        } catch (Exception ignored) {}
-                    });
-                }
-                ViewCompat.requestApplyInsets(getWindow().getDecorView());
-            } catch (Exception ignored) {}
-            updateWebViewInsets();
+        if (hasFocus && mPageEverLoaded) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - mLastForceRepaintAtMs >= 350L) {
+                mLastForceRepaintAtMs = now;
+                try {
+                    WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                    if (wv != null) {
+                        wv.invalidate();
+                        wv.post(() -> {
+                            try {
+                                wv.evaluateJavascript(
+                                    "if (typeof window !== 'undefined' && window.__soundifyForceRepaint) { window.__soundifyForceRepaint(); }",
+                                    null
+                                );
+                            } catch (Exception ignored) {}
+                        });
+                    }
+                    ViewCompat.requestApplyInsets(getWindow().getDecorView());
+                } catch (Exception ignored) {}
+                updateWebViewInsets();
+            }
         }
     }
 
@@ -500,6 +527,7 @@ public class MainActivity extends BridgeActivity {
                         public void onPageLoaded(WebView view) {
                             mPageEverLoaded = true;
                             mRenderProcessLost = false;
+                            updateWebViewInsets(true);
                         }
 
                         @Override

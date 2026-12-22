@@ -354,6 +354,7 @@ export function LiquidGlassMiniPlayer() {
         if (dy < -24 || (dy < -12 && upVelocity > 0.25)) {
           void triggerHapticFeedback("selection");
           captureMiniPlayerPillOrigin(mobilePillRef.current);
+          setQueueOpen(false);
           setExpanded(true);
         }
         return;
@@ -478,6 +479,7 @@ export function LiquidGlassMiniPlayer() {
             onClick={() => {
               void triggerHapticFeedback("selection");
               captureMiniPlayerPillOrigin(mobilePillRef.current);
+              setQueueOpen(false);
               setExpanded(true);
             }}
             aria-label={`${t("expandPlayer")}: ${title}`}

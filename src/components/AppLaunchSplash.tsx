@@ -21,18 +21,30 @@ export function AppLaunchSplash() {
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const holdMs = prefersReducedMotion ? 1100 : 2100;
-    const fadeMs = prefersReducedMotion ? 120 : 350;
+    const holdMs = prefersReducedMotion ? 320 : 620;
+    const fadeMs = prefersReducedMotion ? 120 : 280;
 
-    const fadeTimer = window.setTimeout(() => {
-      setFading(true);
-    }, holdMs);
+    let fadeTimer = 0;
+    let unmountTimer = 0;
+    let raf1 = 0;
+    let raf2 = 0;
 
-    const unmountTimer = window.setTimeout(() => {
-      setVisible(false);
-    }, holdMs + fadeMs);
+    // Dismiss smoothly once the underlying app has committed its first two painted frames
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        fadeTimer = window.setTimeout(() => {
+          setFading(true);
+        }, holdMs);
+
+        unmountTimer = window.setTimeout(() => {
+          setVisible(false);
+        }, holdMs + fadeMs);
+      });
+    });
 
     return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
       window.clearTimeout(fadeTimer);
       window.clearTimeout(unmountTimer);
     };
@@ -81,10 +93,10 @@ export function AppLaunchSplash() {
           className="relative h-1 w-36 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.12]"
         >
           <div
-            className="h-full w-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-400 transition-transform duration-[2000ms] ease-out origin-left"
+            className="h-full w-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-400 transition-transform duration-[620ms] ease-out origin-left"
             style={{
               transform: fading ? "scaleX(1)" : "scaleX(0.92)",
-              animation: "soundifyLaunchFill 2s cubic-bezier(0.22, 1, 0.36, 1) forwards",
+              animation: "soundifyLaunchFill 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards",
             }}
           />
         </div>

@@ -529,7 +529,7 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6 pb-24 sm:pb-16">
+    <div className="mx-auto max-w-2xl space-y-6 pb-2 sm:pb-6">
       {/* Apple HIG Large Display Title + Pill Search Field (SettingsSheet.kt) */}
       <header className="px-1 pt-1 space-y-3.5">
         <div className="space-y-1">
@@ -1771,7 +1771,7 @@ export default function SettingsPage() {
                     {lang === "fa" ? "موتور پخش" : "Playback Engine"}
                   </span>
                 </div>
-                <span dir="ltr" className="text-xs font-semibold text-[var(--sf-muted)] shrink-0">
+                <span dir={lang === "fa" ? "rtl" : "ltr"} className="text-xs font-semibold text-[var(--sf-muted)] shrink-0">
                   {isNativeAudioAvailable()
                     ? lang === "fa"
                       ? "پخش بومی اندروید (ExoPlayer)"

@@ -22,7 +22,6 @@ import {
 } from "@phosphor-icons/react";
 import { AppLaunchSplash } from "@/components/AppLaunchSplash";
 import { AudioEffectsSheet } from "@/components/AudioEffectsSheet";
-import { DevicePickerPopover } from "@/components/DevicePickerPopover";
 import { Button, SearchField } from "@/components/GlassControls";
 import { InstallPwaButton } from "@/components/InstallPwaButton";
 import { PlaylistPickerSheet } from "@/components/PlaylistPickerSheet";
@@ -33,6 +32,7 @@ import {
   useInstantPathname,
 } from "@/components/PrimaryTabsHost";
 import { useAuth } from "@/context/AuthContext";
+import { useDeviceSync } from "@/context/DeviceSyncContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme } from "@/context/ThemeContext";
@@ -51,8 +51,6 @@ import {
 import { LiquidGlassBackdrop } from "./LiquidGlassBackdrop";
 import { LiquidGlassMiniPlayer } from "./LiquidGlassMiniPlayer";
 import { splitTrackArtists } from "@/lib/artistResolver";
-import { LiquidGlassArtistSheet } from "./LiquidGlassArtistSheet";
-import { LiquidGlassArtistPickerSheet } from "./LiquidGlassArtistPickerSheet";
 import { OPEN_ARTIST_PROFILE_EVENT, type OpenArtistDetail } from "./artistNavigation";
 import { notifySleepTimerTrackChanged, registerSleepTimerExpireHandler } from "./sleepTimer";
 import { LG_MOTION, PillSquashModel, stepSpring, usePrefersReducedMotion } from "./motion";
@@ -60,6 +58,21 @@ import type { Track } from "@/lib/types";
 
 const LiquidGlassNowPlaying = dynamic(
   () => import("./LiquidGlassNowPlaying").then((m) => m.LiquidGlassNowPlaying),
+  { ssr: false },
+);
+
+const LiquidGlassArtistSheet = dynamic(
+  () => import("./LiquidGlassArtistSheet").then((m) => m.LiquidGlassArtistSheet),
+  { ssr: false },
+);
+
+const LiquidGlassArtistPickerSheet = dynamic(
+  () => import("./LiquidGlassArtistPickerSheet").then((m) => m.LiquidGlassArtistPickerSheet),
+  { ssr: false },
+);
+
+const DevicePickerPopover = dynamic(
+  () => import("@/components/DevicePickerPopover").then((m) => m.DevicePickerPopover),
   { ssr: false },
 );
 
@@ -90,6 +103,25 @@ function LazyAuthDialog() {
   const { authDialogOpen } = useAuth();
   if (!authDialogOpen) return null;
   return <AuthDialog />;
+}
+
+function LazyDevicePickerPopover() {
+  const { devicePickerOpen } = useDeviceSync();
+  const [everOpened, setEverOpened] = useState(devicePickerOpen);
+
+  if (devicePickerOpen && !everOpened) {
+    setEverOpened(true);
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void import("@/components/DevicePickerPopover");
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  if (!devicePickerOpen && !everOpened) return null;
+  return <DevicePickerPopover />;
 }
 
 interface NavTabItem {
@@ -1390,7 +1422,11 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 px-4 sm:px-6 pt-2 pb-[max(15.5rem,calc(13.5rem+var(--sab,env(safe-area-inset-bottom,0px))))] lg:pb-32"
+          className={`flex-1 px-4 sm:px-6 pt-2 lg:pb-32 ${
+            currentTrack
+              ? "pb-[max(10.5rem,calc(9rem+var(--sab,env(safe-area-inset-bottom,0px))))]"
+              : "pb-[max(6.75rem,calc(5.5rem+var(--sab,env(safe-area-inset-bottom,0px))))]"
+          }`}
         >
           <div className="mx-auto w-full max-w-[1600px]">
             <PrimaryTabsHost effectivePathname={pathname} enterClassName="sf-lg-page-enter">
@@ -1420,22 +1456,26 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
 
       <LiquidGlassMiniPlayer />
       <LazyLiquidGlassNowPlaying />
-      <LiquidGlassArtistSheet
-        artistName={artistView?.name ?? null}
-        seedTrack={artistView?.seedTrack ?? null}
-        onClose={() => setArtistView(null)}
-      />
-      <LiquidGlassArtistPickerSheet
-        artists={artistPicker?.artists ?? null}
-        seedTrack={artistPicker?.seedTrack ?? null}
-        onSelectArtist={(name, seed) => {
-          setArtistPicker(null);
-          setArtistView({ name, seedTrack: seed });
-        }}
-        onClose={() => setArtistPicker(null)}
-      />
+      {artistView && (
+        <LiquidGlassArtistSheet
+          artistName={artistView.name}
+          seedTrack={artistView.seedTrack ?? null}
+          onClose={() => setArtistView(null)}
+        />
+      )}
+      {artistPicker && (
+        <LiquidGlassArtistPickerSheet
+          artists={artistPicker.artists}
+          seedTrack={artistPicker.seedTrack ?? null}
+          onSelectArtist={(name, seed) => {
+            setArtistPicker(null);
+            setArtistView({ name, seedTrack: seed });
+          }}
+          onClose={() => setArtistPicker(null)}
+        />
+      )}
       <LazyAuthDialog />
-      <DevicePickerPopover />
+      <LazyDevicePickerPopover />
       <PlaylistPickerSheet />
       <AudioEffectsSheet />
       <ReplayModal />

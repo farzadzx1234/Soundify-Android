@@ -96,57 +96,42 @@ export function PullToRefresh({
     [applyPullStyles],
   );
 
+  const isRefreshingRef = useRef(isRefreshing);
+  const disabledRef = useRef(disabled);
+  const onRefreshRef = useRef(onRefresh);
+  const activeMoveCleanupRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
+    isRefreshingRef.current = isRefreshing;
+  }, [isRefreshing]);
+
+  useEffect(() => {
+    disabledRef.current = disabled;
+  }, [disabled]);
+
+  useEffect(() => {
+    onRefreshRef.current = onRefresh;
+  }, [onRefresh]);
+
+  const detachActiveTouchListeners = useCallback(() => {
+    if (activeMoveCleanupRef.current) {
+      activeMoveCleanupRef.current();
+      activeMoveCleanupRef.current = null;
+    }
   }, []);
 
-  const handleTouchStart = useCallback(
-    (e: React.TouchEvent) => {
-      if (disabled || isRefreshing || e.touches.length !== 1) return;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
 
-      // Fast O(1) exit whenever scrolled down — avoids any DOM ancestor walk
-      const scrollY = typeof window !== "undefined" ? window.scrollY : 0;
-      const container = containerRef.current;
-      const containerTop = container ? container.scrollTop : 0;
-      if (scrollY > 2 || containerTop > 2) {
-        isEligibleRef.current = false;
+    const handleNativeTouchMove = (e: TouchEvent) => {
+      if (!isEligibleRef.current || disabledRef.current || isRefreshingRef.current) {
+        detachActiveTouchListeners();
         return;
       }
-
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[role="slider"], input, select, textarea, [data-prevent-pull-refresh]')) {
-        isEligibleRef.current = false;
-        return;
-      }
-
-      // Check scrolled child containers without expensive getComputedStyle calls
-      let el: HTMLElement | null = target;
-      while (el && el !== container) {
-        if (el.scrollTop > 2) {
-          isEligibleRef.current = false;
-          return;
-        }
-        el = el.parentElement;
-      }
-
-      startYRef.current = e.touches[0].clientY;
-      startXRef.current = e.touches[0].clientX;
-      isEligibleRef.current = true;
-      hasTriggeredThresholdHaptic.current = false;
-    },
-    [disabled, isRefreshing],
-  );
-
-  const handleTouchMove = useCallback(
-    (e: React.TouchEvent) => {
-      if (!isEligibleRef.current || disabled || isRefreshing) return;
       if (e.touches.length !== 1) {
         isEligibleRef.current = false;
+        detachActiveTouchListeners();
         setThresholdReached(false);
         flushPullStylesNow(0, false, false);
         return;
@@ -157,9 +142,10 @@ export function PullToRefresh({
       const deltaY = currentY - startYRef.current;
       const deltaX = currentX - startXRef.current;
 
-      // If user is swiping horizontally or scrolling up, cancel eligibility
-      if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10) {
+      // If user is swiping horizontally or scrolling up, cancel eligibility and release touchmove immediately
+      if ((Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 10) || deltaY < -4) {
         isEligibleRef.current = false;
+        detachActiveTouchListeners();
         setThresholdReached(false);
         flushPullStylesNow(0, false, false);
         return;
@@ -192,51 +178,107 @@ export function PullToRefresh({
         isPullingRef.current = false;
         schedulePullStyles();
       }
-    },
-    [disabled, flushPullStylesNow, isRefreshing, pullThreshold, schedulePullStyles],
-  );
+    };
 
-  const handleTouchEnd = useCallback(async () => {
-    if (!isEligibleRef.current || disabled || isRefreshing) return;
-    isEligibleRef.current = false;
-    const finalPull = pullDistanceRef.current;
-    hasTriggeredThresholdHaptic.current = false;
-    setThresholdReached(false);
+    const handleNativeTouchEnd = () => {
+      detachActiveTouchListeners();
+      if (!isEligibleRef.current || disabledRef.current || isRefreshingRef.current) return;
+      isEligibleRef.current = false;
+      const finalPull = pullDistanceRef.current;
+      hasTriggeredThresholdHaptic.current = false;
+      setThresholdReached(false);
 
-    if (finalPull >= pullThreshold) {
-      setIsRefreshing(true);
-      flushPullStylesNow(48, false, true);
-      void triggerHapticFeedback("refresh");
+      if (finalPull >= pullThreshold) {
+        setIsRefreshing(true);
+        isRefreshingRef.current = true;
+        flushPullStylesNow(48, false, true);
+        void triggerHapticFeedback("refresh");
 
-      try {
-        await Promise.resolve(onRefresh());
-      } catch {
-        // Non-fatal
-      } finally {
-        setIsRefreshing(false);
+        void (async () => {
+          try {
+            await Promise.resolve(onRefreshRef.current());
+          } catch {
+            // Non-fatal
+          } finally {
+            setIsRefreshing(false);
+            isRefreshingRef.current = false;
+            flushPullStylesNow(0, false, false);
+          }
+        })();
+      } else {
         flushPullStylesNow(0, false, false);
       }
-    } else {
-      flushPullStylesNow(0, false, false);
-    }
-  }, [disabled, flushPullStylesNow, isRefreshing, onRefresh, pullThreshold]);
+    };
 
-  const handleTouchCancel = useCallback(() => {
-    isEligibleRef.current = false;
-    hasTriggeredThresholdHaptic.current = false;
-    setThresholdReached(false);
-    if (!isRefreshing) {
-      flushPullStylesNow(0, false, false);
-    }
-  }, [flushPullStylesNow, isRefreshing]);
+    const handleNativeTouchCancel = () => {
+      detachActiveTouchListeners();
+      isEligibleRef.current = false;
+      hasTriggeredThresholdHaptic.current = false;
+      setThresholdReached(false);
+      if (!isRefreshingRef.current) {
+        flushPullStylesNow(0, false, false);
+      }
+    };
+
+    // Always passive so Chromium compositor never waits on main thread during normal scrolling or taps
+    const handleNativeTouchStart = (e: TouchEvent) => {
+      detachActiveTouchListeners();
+      if (disabledRef.current || isRefreshingRef.current || e.touches.length !== 1) return;
+
+      // Fast O(1) exit whenever scrolled down — zero non-passive listeners attached
+      const scrollY = typeof window !== "undefined" ? window.scrollY : 0;
+      const containerTop = container.scrollTop;
+      if (scrollY > 2 || containerTop > 2) {
+        isEligibleRef.current = false;
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[role="slider"], input, select, textarea, [data-prevent-pull-refresh]')) {
+        isEligibleRef.current = false;
+        return;
+      }
+
+      // Check scrolled child containers without expensive getComputedStyle calls
+      let el: HTMLElement | null = target;
+      while (el && el !== container) {
+        if (el.scrollTop > 2) {
+          isEligibleRef.current = false;
+          return;
+        }
+        el = el.parentElement;
+      }
+
+      startYRef.current = e.touches[0].clientY;
+      startXRef.current = e.touches[0].clientX;
+      isEligibleRef.current = true;
+      hasTriggeredThresholdHaptic.current = false;
+
+      container.addEventListener("touchmove", handleNativeTouchMove, { passive: false });
+      container.addEventListener("touchend", handleNativeTouchEnd, { passive: true });
+      container.addEventListener("touchcancel", handleNativeTouchCancel, { passive: true });
+      activeMoveCleanupRef.current = () => {
+        container.removeEventListener("touchmove", handleNativeTouchMove);
+        container.removeEventListener("touchend", handleNativeTouchEnd);
+        container.removeEventListener("touchcancel", handleNativeTouchCancel);
+      };
+    };
+
+    container.addEventListener("touchstart", handleNativeTouchStart, { passive: true });
+
+    return () => {
+      detachActiveTouchListeners();
+      container.removeEventListener("touchstart", handleNativeTouchStart);
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [detachActiveTouchListeners, flushPullStylesNow, pullThreshold, schedulePullStyles]);
 
   return (
     <div
       ref={containerRef}
-      onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
-      onTouchEnd={handleTouchEnd}
-      onTouchCancel={handleTouchCancel}
       className={`relative sf-no-bounce ${className}`}
     >
       {/* Liquid Glass Pull Indicator */}

@@ -131,6 +131,33 @@ export function DevicePickerPopover() {
     setDevicePickerOpen(false);
   }, [setDevicePickerOpen]);
 
+  // Sync open/close state with HTML5 dialog.showModal() BEFORE WAAPI entrance starts
+  // so Chromium never scrolls the dialog scrollport when auto-focusing offscreen children.
+  useLayoutEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    if (devicePickerOpen) {
+      if (!dlg.open) {
+        try {
+          dlg.showModal();
+        } catch {
+          dlg.setAttribute("open", "");
+        }
+        dlg.scrollTop = 0;
+        dlg.scrollLeft = 0;
+        try {
+          dlg.focus({ preventScroll: true });
+        } catch {}
+      }
+    } else if (dlg.open) {
+      try {
+        dlg.close();
+      } catch {
+        dlg.removeAttribute("open");
+      }
+    }
+  }, [devicePickerOpen]);
+
   const {
     sheetRef,
     backdropRef,
@@ -154,27 +181,6 @@ export function DevicePickerPopover() {
       void refreshDevices();
     }
   }, [devicePickerOpen, refreshDevices]);
-
-  // Sync open/close state with HTML5 dialog.showModal()
-  useLayoutEffect(() => {
-    const dlg = dialogRef.current;
-    if (!dlg) return;
-    if (devicePickerOpen) {
-      if (!dlg.open) {
-        try {
-          dlg.showModal();
-        } catch {
-          dlg.setAttribute("open", "");
-        }
-      }
-    } else if (dlg.open) {
-      try {
-        dlg.close();
-      } catch {
-        dlg.removeAttribute("open");
-      }
-    }
-  }, [devicePickerOpen]);
 
   useEffect(() => {
     if (!devicePickerOpen) return;
@@ -275,6 +281,7 @@ export function DevicePickerPopover() {
   return (
     <dialog
       ref={dialogRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby="device-picker-title"
@@ -283,7 +290,7 @@ export function DevicePickerPopover() {
       onClose={() => {
         if (!isClosing) setDevicePickerOpen(false);
       }}
-      className="dark sf-device-picker-dialog fixed inset-0 z-[120] m-auto bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
+      className="dark sf-device-picker-dialog fixed inset-0 z-[120] m-auto bg-transparent p-0 sm:p-4 border-0 overflow-hidden flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
     >
       {/* Inner 60fps dimmed scrim (tracks drag opacity smoothly) */}
       <div

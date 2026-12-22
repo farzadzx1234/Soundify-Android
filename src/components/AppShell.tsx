@@ -20,11 +20,9 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
-import { AmbientBackdrop } from "./AmbientBackdrop";
 import { AppLaunchSplash } from "./AppLaunchSplash";
 import { Button, Glass, SearchField } from "./GlassControls";
 import { InstallPwaButton } from "./InstallPwaButton";
-import { PlayerDock } from "./PlayerDock";
 import { DevicePickerPopover } from "./DevicePickerPopover";
 import { PlaylistPickerSheet } from "./PlaylistPickerSheet";
 import { AudioEffectsSheet } from "./AudioEffectsSheet";
@@ -42,14 +40,20 @@ import {
 } from "@/lib/networkResilience";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isLiquidGlassBootActive } from "@/liquidglass/designMode";
+import { LiquidGlassShell } from "@/liquidglass/LiquidGlassShell";
 import {
   PrimaryTabsHost,
   navigatePrimaryOrFallback,
   useInstantPathname,
 } from "./PrimaryTabsHost";
 
-const LiquidGlassShell = dynamic(
-  () => import("@/liquidglass/LiquidGlassShell").then((m) => m.LiquidGlassShell),
+const AmbientBackdrop = dynamic(
+  () => import("./AmbientBackdrop").then((m) => m.AmbientBackdrop),
+  { ssr: false },
+);
+
+const PlayerDock = dynamic(
+  () => import("./PlayerDock").then((m) => m.PlayerDock),
   { ssr: false },
 );
 

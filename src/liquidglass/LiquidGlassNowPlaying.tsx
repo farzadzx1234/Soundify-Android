@@ -101,7 +101,6 @@ import {
 } from "./sleepTimer";
 import { computeBestPartSeconds } from "./bestPart";
 import {
-  computePillClipInset,
   consumeMiniPlayerPillOrigin,
   getMiniPlayerPillRect,
 } from "./playerTransitionOrigin";
@@ -954,6 +953,8 @@ export function LiquidGlassNowPlaying() {
       } catch {
         dialog.setAttribute("open", "");
       }
+      dialog.scrollTop = 0;
+      dialog.scrollLeft = 0;
       try {
         dialog.focus({ preventScroll: true });
       } catch {}
@@ -975,69 +976,42 @@ export function LiquidGlassNowPlaying() {
       sheetPosRef.current = 0;
       paintSheetY(0);
       transitionSafetyTimer = window.setTimeout(finishOpenTransition, 0);
-    } else if (pillOrigin && typeof dialog.animate === "function") {
-      // Single cohesive Liquid Glass expansion directly out of the Mini-Player capsule:
-      // artwork & controls remain 100% opaque and unified inside <dialog> from frame 0.
+    } else if (typeof dialog.animate === "function") {
+      // Pure GPU-compositor transform expansion anchored to the Mini-Player pill position.
+      // Never animate clipPath on a top-layer <dialog> in Chromium Android WebView, which
+      // triggers Skia/Viz tile eviction and flashes background page layers on top of the player.
       stopSheetSpring();
       sheetPosRef.current = 0;
       sheetVelRef.current = 0;
       paintSheetY(0);
       dialog.dataset.sheetTransitioning = "true";
-      const fromClip = computePillClipInset(pillOrigin, window.innerWidth, window.innerHeight);
+      const startY = pillOrigin
+        ? Math.max(280, Math.min(travel, Math.round(pillOrigin.top)))
+        : travel;
       try {
         const anim = dialog.animate(
           [
             {
-              clipPath: fromClip,
-              transform: "translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1)",
+              transformOrigin: "50% 88%",
+              transform: `translate3d(0, ${startY}px, 0) scale3d(0.95, 0.95, 1)`,
               opacity: 1,
             },
             {
-              clipPath: "inset(0px 0px 0px 0px round 0px)",
+              transformOrigin: "50% 88%",
               transform: "translate3d(0, 0, 0) scale3d(1, 1, 1)",
               opacity: 1,
             },
           ],
-          { duration: 440, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+          { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
         );
         sheetWaapiRef.current = anim;
-        transitionSafetyTimer = window.setTimeout(finishOpenTransition, 480);
+        transitionSafetyTimer = window.setTimeout(finishOpenTransition, 420);
         anim.onfinish = () => {
           if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
+          paintSheetY(0);
           try {
             anim.cancel();
           } catch {}
-          paintSheetY(0);
-          finishOpenTransition();
-        };
-      } catch {
-        delete dialog.dataset.sheetTransitioning;
-        sheetPosRef.current = travel;
-        paintSheetY(travel);
-        runSheetSpring(0, 0, () => setOpenTransitionDone(true));
-      }
-    } else if (typeof dialog.animate === "function") {
-      stopSheetSpring();
-      sheetPosRef.current = 0;
-      sheetVelRef.current = 0;
-      paintSheetY(0);
-      dialog.dataset.sheetTransitioning = "true";
-      try {
-        const anim = dialog.animate(
-          [
-            { transform: `translate3d(0, ${travel}px, 0)`, opacity: 1 },
-            { transform: "translate3d(0, 0, 0)", opacity: 1 },
-          ],
-          { duration: 460, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
-        );
-        sheetWaapiRef.current = anim;
-        transitionSafetyTimer = window.setTimeout(finishOpenTransition, 500);
-        anim.onfinish = () => {
-          if (sheetWaapiRef.current === anim) sheetWaapiRef.current = null;
-          try {
-            anim.cancel();
-          } catch {}
-          paintSheetY(0);
           finishOpenTransition();
         };
       } catch {
@@ -1086,31 +1060,25 @@ export function LiquidGlassNowPlaying() {
         const startY = Math.max(0, sheetPosRef.current);
         const destPill = !isDesktop && startY < 12 ? getMiniPlayerPillRect() : null;
 
-        // Unified single-surface collapse back into the Mini-Player pill (no detached ghost)
+        // Pure compositor slide-and-scale back into the Mini-Player position (zero clipPath tile tearing)
         if (destPill) {
           dlg.dataset.sheetTransitioning = "true";
-          const toClip = computePillClipInset(destPill, window.innerWidth, window.innerHeight);
+          const endY = Math.max(travel, Math.round(destPill.bottom));
           try {
             const anim = dlg.animate(
               [
                 {
-                  offset: 0,
-                  clipPath: "inset(0px 0px 0px 0px round 0px)",
+                  transformOrigin: "50% 88%",
                   transform: "translate3d(0, 0, 0) scale3d(1, 1, 1)",
                   opacity: 1,
                 },
                 {
-                  offset: 0.75,
+                  transformOrigin: "50% 88%",
+                  transform: `translate3d(0, ${endY}px, 0) scale3d(0.95, 0.95, 1)`,
                   opacity: 1,
                 },
-                {
-                  offset: 1,
-                  clipPath: toClip,
-                  transform: "translate3d(0, 10px, 0) scale3d(0.985, 0.985, 1)",
-                  opacity: 0,
-                },
               ],
-              { duration: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "both" },
+              { duration: 340, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
             );
             sheetWaapiRef.current = anim;
             const finishClose = () => {
@@ -1128,7 +1096,7 @@ export function LiquidGlassNowPlaying() {
                 try { anim.cancel(); } catch {}
                 finishClose();
               }
-            }, 440);
+            }, 400);
             anim.onfinish = () => {
               window.clearTimeout(fallbackTimer);
               finishClose();

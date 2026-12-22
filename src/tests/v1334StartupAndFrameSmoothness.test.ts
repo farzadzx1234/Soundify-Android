@@ -114,5 +114,9 @@ describe("v1.3.34 Cold-Start WebView & Remaining Frame-Drop Optimizations (Zero 
     const settingsSrc = readRepoFile("src/app/settings/page.tsx");
     expect(settingsSrc).not.toContain("pb-24 sm:pb-16");
     expect(settingsSrc).toContain('dir={lang === "fa" ? "rtl" : "ltr"}');
+
+    const nowPlayingSrc = readRepoFile("src/liquidglass/LiquidGlassNowPlaying.tsx");
+    expect(nowPlayingSrc).not.toContain("clipPath:");
+    expect(lgCss).not.toContain("will-change: transform, clip-path");
   });
 });

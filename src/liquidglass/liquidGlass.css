@@ -389,7 +389,7 @@ dialog.sf-lg-now-playing-dialog::backdrop {
 
 dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"],
 dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
-  will-change: transform, clip-path;
+  will-change: transform;
 }
 
 dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] .sf-lg-glass-action,

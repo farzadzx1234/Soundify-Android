@@ -30,7 +30,6 @@ export interface ConnectedPlatformPlaylist {
   coverUrl: string;
   trackCount: number;
   pageUrl: string;
-  secretToken?: string;
   category?: "personalized" | "library";
   previewCovers?: string[];
 }
@@ -74,7 +73,6 @@ interface NativeConnectedAccountsPlugin {
     platform: ConnectedPlatformId;
     externalId: string;
     pageUrl?: string;
-    secretToken?: string;
   }) => Promise<{
     ok?: boolean;
     error?: string;
@@ -103,6 +101,25 @@ const inFlightPlaylistSyncs = new Map<
   }>
 >();
 const lastAutoSyncAtByKey = new Map<string, number>();
+let accountRevision = 0;
+const trackPrefixes = { youtube: "conn-yt-", soundcloud: "conn-sc-", spotify: "conn-sp-" };
+
+export function clearConnectedAccountCache(platform: ConnectedPlatformId): void {
+  if (typeof window === "undefined") return;
+  accountRevision++;
+  inFlightPlaylistSyncs.clear();
+  lastAutoSyncAtByKey.clear();
+  try {
+    const storage = window.localStorage;
+    const prefix = TRACKS_CACHE_PREFIX + trackPrefixes[platform];
+    for (let i = storage.length - 1; i >= 0; i--) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) storage.removeItem(key);
+    }
+    writeCachedPlaylists(readCachedPlaylists().filter(p => p.source !== platform));
+    writeCachedAccounts({ ...readCachedAccounts(), [platform]: DEFAULT_ACCOUNTS[platform] });
+  } catch {}
+}
 
 const DEFAULT_ACCOUNTS: ConnectedAccountsMap = {
   youtube: { platform: "youtube", signedIn: false, displayName: "", handle: "", avatarUrl: "" },
@@ -172,7 +189,12 @@ function readCachedPlaylists(): ConnectedPlatformPlaylist[] {
     const raw = window.localStorage.getItem(PLAYLISTS_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as ConnectedPlatformPlaylist[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    if (raw.includes('"secretToken"')) {
+      for (const item of parsed) if (item && typeof item === "object") delete item.secretToken;
+      writeCachedPlaylists(parsed);
+    }
+    return parsed as ConnectedPlatformPlaylist[];
   } catch {
     return [];
   }
@@ -181,7 +203,8 @@ function readCachedPlaylists(): ConnectedPlatformPlaylist[] {
 function writeCachedPlaylists(playlists: ConnectedPlatformPlaylist[]): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PLAYLISTS_CACHE_KEY, JSON.stringify(playlists));
+    window.localStorage.setItem(PLAYLISTS_CACHE_KEY, JSON.stringify(playlists,
+      (key, value) => key === "secretToken" ? undefined : value));
   } catch {}
 }
 
@@ -359,7 +382,9 @@ export async function fetchConnectedAccountsStatusNative(): Promise<ConnectedAcc
     return readCachedAccounts();
   }
   try {
+    const revision = accountRevision;
     const res = await plugin.getConnectedAccountsStatus();
+    if (revision !== accountRevision || !res.accounts || res.ok === false) return readCachedAccounts();
     const map = normalizeAccountsMap(res?.accounts);
     writeCachedAccounts(map);
     return map;
@@ -377,6 +402,7 @@ export async function connectPlatformAccountNative(
     return { signedIn: false, accounts: readCachedAccounts() };
   }
   const res = await plugin.connectAccount({ platform, lang });
+  if (!res.accounts || res.ok === false) throw new Error("Account connection failed");
   const accounts = normalizeAccountsMap(res?.accounts);
   writeCachedAccounts(accounts);
   notifyConnectedAccountsChanged();
@@ -391,16 +417,15 @@ export async function disconnectPlatformAccountNative(
 ): Promise<ConnectedAccountsMap> {
   const plugin = getConnectedPlugin();
   if (!plugin?.disconnectAccount) {
-    const next = { ...readCachedAccounts(), [platform]: { platform, signedIn: false } };
-    writeCachedAccounts(next);
-    notifyConnectedAccountsChanged();
-    return next;
+    throw new Error("Account service unavailable");
   }
   const res = await plugin.disconnectAccount({ platform });
+  if (res.ok !== true || res.accounts?.[platform]?.signedIn !== false) {
+    throw new Error("Account disconnection not confirmed");
+  }
   const accounts = normalizeAccountsMap(res?.accounts);
+  clearConnectedAccountCache(platform);
   writeCachedAccounts(accounts);
-  const filteredPlaylists = readCachedPlaylists().filter((pl) => pl.source !== platform);
-  writeCachedPlaylists(filteredPlaylists);
   notifyConnectedAccountsChanged();
   return accounts;
 }
@@ -484,8 +509,13 @@ export async function fetchConnectedPlaylistsNative(
     if (existing) return existing;
   }
 
+  const revision = accountRevision;
   const run = (async () => {
     const res = await plugin.fetchConnectedPlaylists!({ platform, force: Boolean(options?.force) });
+    if (revision !== accountRevision || !res.accounts || res.ok === false) {
+      const cached = readCachedPlaylists();
+      return { accounts: readCachedAccounts(), playlists: cached.filter(p => platform === "all" || p.source === platform), platformStatus: undefined };
+    }
     const accounts = normalizeAccountsMap(res?.accounts);
     writeCachedAccounts(accounts);
     const rawIncoming = Array.isArray(res?.playlists) ? res.playlists : [];
@@ -502,7 +532,7 @@ export async function fetchConnectedPlaylistsNative(
       platformStatus,
     };
   })().finally(() => {
-    inFlightPlaylistSyncs.delete(key);
+    if (inFlightPlaylistSyncs.get(key) === run) inFlightPlaylistSyncs.delete(key);
   });
 
   inFlightPlaylistSyncs.set(key, run);
@@ -510,19 +540,20 @@ export async function fetchConnectedPlaylistsNative(
 }
 
 export async function fetchConnectedPlaylistTracksNative(
-  playlist: Pick<ConnectedPlatformPlaylist, "id" | "externalId" | "source" | "pageUrl" | "secretToken">,
+  playlist: Pick<ConnectedPlatformPlaylist, "id" | "externalId" | "source" | "pageUrl">,
 ): Promise<{ ok: boolean; tracks: Track[]; error?: string }> {
   const plugin = getConnectedPlugin();
   if (!plugin?.fetchConnectedPlaylistTracks) {
     const cached = getCachedConnectedPlaylistTracks(playlist.id);
     return { ok: cached.length > 0, tracks: cached };
   }
+  const revision = accountRevision;
   const res = await plugin.fetchConnectedPlaylistTracks({
     platform: playlist.source,
     externalId: playlist.externalId,
     pageUrl: playlist.pageUrl,
-    secretToken: playlist.secretToken,
   });
+  if (revision !== accountRevision) return { ok: false, tracks: [] };
   const tracks = Array.isArray(res?.tracks)
     ? res.tracks.map(normalizeConnectedTrackItem).filter((t): t is Track => Boolean(t))
     : [];
@@ -621,9 +652,7 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
       return cached;
     }
     try {
-      const res = await plugin.getConnectedAccountsStatus();
-      const next = normalizeAccountsMap(res?.accounts);
-      writeCachedAccounts(next);
+      const next = await fetchConnectedAccountsStatusNative();
       setAccounts(next);
       const anySigned = next.youtube.signedIn || next.soundcloud.signedIn || next.spotify.signedIn;
       if (!anySigned) {

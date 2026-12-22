@@ -4905,9 +4905,10 @@ public class YouTubeDirectPlugin extends Plugin {
     @PluginMethod
     public void clearYouTubeSignIn(PluginCall call) {
         clearYouTubeSignInStatic();
+        boolean stillSignedIn = hasSignedInYouTubeCookie();
         JSObject ret = new JSObject();
-        ret.put("ok", true);
-        ret.put("signedIn", false);
+        ret.put("ok", !stillSignedIn);
+        ret.put("signedIn", stillSignedIn);
         call.resolve(ret);
     }
 
@@ -4922,6 +4923,9 @@ public class YouTubeDirectPlugin extends Plugin {
             final AtomicBoolean resolvedOnce = new AtomicBoolean(false);
             try {
                 final Dialog dialog = new Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+                if (dialog.getWindow() != null) {
+                    dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                }
                 LinearLayout root = new LinearLayout(act);
                 root.setOrientation(LinearLayout.VERTICAL);
                 root.setBackgroundColor(Color.parseColor("#0F0F12"));
@@ -4975,6 +4979,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 ws.setSaveFormData(false);
                 ws.setGeolocationEnabled(false);
                 ws.setMediaPlaybackRequiresUserGesture(true);
+                ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                 // Preserve real installed Chromium version (matching Sec-CH-UA) while stripping only "; wv"
                 String baseUa = ws.getUserAgentString();
                 if (baseUa != null && !baseUa.trim().isEmpty()) {

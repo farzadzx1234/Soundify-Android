@@ -310,19 +310,21 @@ html[lang="en"] {
 }
 
 html,
-body {
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-touch-callout: none;
+body,
+body * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-touch-callout: none !important;
 }
 
-input,
-textarea,
-[contenteditable="true"],
-.sf-selectable {
-  -webkit-user-select: text;
-  user-select: text;
-  -webkit-touch-callout: default;
+body :is(input, textarea, :read-write) {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default !important;
+}
+
+a, img {
+  -webkit-user-drag: none;
 }
 
 body {

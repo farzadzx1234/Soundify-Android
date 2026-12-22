@@ -517,7 +517,7 @@ export function DevicePickerPopover() {
                 !isSyncEnabled ? "opacity-35 pointer-events-none select-none" : ""
               }`}
             >
-              {devices.map((dev, idx) => {
+              {devices.map((dev) => {
                 const isCurrent = dev.id === deviceId;
                 const isTargetActive = dev.id === effectiveActiveDeviceId;
                 const isSwitching = transferringId === dev.id;

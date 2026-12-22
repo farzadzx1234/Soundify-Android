@@ -4372,11 +4372,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           return nextQ;
         });
 
-        // Fire-and-forget prefetch of the next 2 external tracks in the queue for instant skip/gapless transition
+        // Let the current decoder start before preparing upcoming streams.
         if (isNativePlayer && isYouTubeDirectAvailable()) {
-          const currQ = queueRef.current;
-          const idx = currQ.findIndex((t) => t.id === trackToPlay.id);
-          for (const offset of [1, 2]) {
+          const trackId = trackToPlay.id;
+          const request = playRequestIdRef.current;
+          const prepareNext = (offset: number) => {
+            if (playRequestIdRef.current !== request || currentTrackRef.current?.id !== trackId ||
+                !isPlayingRef.current || userPausedIntentRef.current) return;
+            const currQ = queueRef.current;
+            const idx = currQ.findIndex(t => t.id === trackId);
             const nextTrack = idx >= 0 && idx + offset < currQ.length ? currQ[idx + offset] : null;
             if (nextTrack && isExternalTrack(nextTrack)) {
               const nextCanonical = extractCanonicalExternalUrl(nextTrack.pageUrl || nextTrack.audioUrl, nextTrack.id);
@@ -4417,7 +4421,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             }
-          }
+          };
+          window.setTimeout(() => prepareNext(1), 2500);
+          window.setTimeout(() => prepareNext(2), 7500);
         }
       }
 

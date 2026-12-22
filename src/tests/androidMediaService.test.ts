@@ -50,6 +50,33 @@ describe("Native Android Media Service, Lockscreen Controls & Audio Focus (Phase
   });
 
   describe("Native Plugin Availability & Detection", () => {
+    it("leaves WebView media controls untouched when the native session owns playback", async () => {
+      const plugin = {
+        startMediaService: vi.fn(),
+        updatePlaybackState: vi.fn(),
+        updateMetadata: vi.fn(),
+        addListener: vi.fn(() => ({ remove: vi.fn() })),
+      };
+      const readSession = vi.fn(() => ({ setActionHandler: vi.fn(), setPositionState: vi.fn() }));
+      setMockWindow({
+        Capacitor: {
+          isNativePlatform: () => true,
+          getPlatform: () => "android",
+          Plugins: { MediaSessionPlugin: plugin },
+        },
+        navigator: { get mediaSession() { return readSession(); } },
+      });
+      const cleanup = initAndroidMediaSession({} as MediaSessionActionHandler);
+      await updateAndroidMediaMetadata({ title: "Song", artist: "Artist", album: "Album", duration: 180 });
+      expect(plugin.startMediaService).not.toHaveBeenCalled();
+      await updateAndroidPlaybackState({ isPlaying: true, position: 1, duration: 180, playbackRate: 1 });
+      cleanup();
+      expect(plugin.addListener).toHaveBeenCalledOnce();
+      expect(plugin.updateMetadata).toHaveBeenCalledOnce();
+      expect(plugin.updatePlaybackState).toHaveBeenCalledOnce();
+      expect(readSession).not.toHaveBeenCalled();
+    });
+
     it("detects native media service when Capacitor Android environment is active", () => {
       setMockWindow({
         Capacitor: {

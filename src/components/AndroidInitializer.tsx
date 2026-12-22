@@ -63,6 +63,20 @@ export function sanitizeDocumentSafeAreaInsets(): void {
 }
 
 export function AndroidInitializer() {
+  useEffect(() => {
+    if (!isAndroidNative()) return;
+    const preventWebActions = (event: Event) => {
+      const target = event.target;
+      const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+      if (element?.closest("input, textarea, :read-write")) return;
+      // Keep app long-press handlers running while suppressing the WebView menu.
+      event.preventDefault();
+    };
+    const events = ["contextmenu", "selectstart", "dragstart"];
+    events.forEach(name => document.addEventListener(name, preventWebActions));
+    return () => events.forEach(name => document.removeEventListener(name, preventWebActions));
+  }, []);
+
   // Install log sanitizer and safe area insets immediately, but defer heavy crypto/vault init until after initial paint
   useEffect(() => {
     installLogSanitizer();

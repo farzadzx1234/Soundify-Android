@@ -1099,11 +1099,11 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
   }
   18% {
     opacity: 0.85;
-    transform: translate3d(-50%, -18px, 0) scale3d(0.56, 1.38, 1);
+    transform: translate3d(-50%, -22px, 0) scale3d(0.56, 1.38, 1);
   }
   44% {
     opacity: 0.94;
-    transform: translate3d(-50%, -6px, 0) scale3d(0.46, 1.62, 1);
+    transform: translate3d(-50%, -12px, 0) scale3d(0.46, 1.62, 1);
   }
   66% {
     opacity: 0.96;
@@ -1214,7 +1214,8 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-drop {
-  animation: sf-lg-water-drop-fall 310ms cubic-bezier(0.55, 0.05, 0.85, 0.25) forwards;
+  /* Acceleration is sampled above. A fresh ease-in at each stop stalls the fall. */
+  animation: sf-lg-water-drop-fall 380ms linear forwards;
 }
 
 .sf-lg-brand-ripple {
@@ -1237,10 +1238,14 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-ripple {
-  animation: sf-lg-water-ripple 440ms cubic-bezier(0.16, 1, 0.3, 1) 185ms forwards;
+  animation: sf-lg-water-ripple 440ms linear 250ms forwards;
 }
 
 .sf-lg-brand-capsule {
+  /* The sticky header already frosts the same pixels. Avoid a second blur
+     on the scaling layer during scroll. */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
   position: absolute !important;
   inset: 0;
   pointer-events: none;
@@ -1255,7 +1260,7 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-capsule {
-  animation: sf-lg-capsule-splash-in 460ms cubic-bezier(0.22, 1, 0.36, 1) 165ms both;
+  animation: sf-lg-capsule-splash-in 460ms linear 230ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {

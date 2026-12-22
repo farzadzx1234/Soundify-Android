@@ -36,6 +36,9 @@ const MAX_ACTIVE_OBJECT_URLS = 160; // Keep live cover Object URLs intact while 
 const MAX_MEMORY_CACHE_ENTRIES = 16; // Bound in-RAM Blob handles to avoid WebView heap bloat
 const MAX_MEMORY_CACHE_BYTES = 4 * 1024 * 1024; // 4 MB max raw Blob handles on JS heap
 const MAX_CONCURRENT_PREFETCHES = 3;
+// Independent of network prefetch slots so a slow network never blocks local art.
+let freeReadSlots = 3;
+const pendingReads: Array<() => void> = [];
 
 let maxCacheBytes = DEFAULT_MAX_BYTES;
 let maxCacheCount = DEFAULT_MAX_COUNT;
@@ -287,6 +290,8 @@ export async function getCachedCoverUrl(url: string): Promise<string | null> {
     if (existingRead) return existingRead;
 
     const readPromise = (async () => {
+      if (freeReadSlots > 0) freeReadSlots--;
+      else await new Promise<void>(resolve => pendingReads.push(resolve));
       try {
         const cache = await openCoverCache();
         if (!cache) return null;
@@ -329,7 +334,13 @@ export async function getCachedCoverUrl(url: string): Promise<string | null> {
             }
           }
         }
-      } catch {}
+      } catch {
+        return null;
+      } finally {
+        const next = pendingReads.shift();
+        if (next) setTimeout(next, 0);
+        else freeReadSlots++;
+      }
       return null;
     })();
 

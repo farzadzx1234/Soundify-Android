@@ -54,7 +54,6 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -139,19 +138,15 @@ public class ConnectedAccountsPlugin extends Plugin {
         }
     );
 
-    private static SecretKey getOrCreateVaultKey(boolean forceRegenerate) throws Exception {
+    private static synchronized SecretKey getOrCreateVaultKey() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
-        if (forceRegenerate && ks.containsAlias(KEYSTORE_ALIAS)) {
-            try {
-                ks.deleteEntry(KEYSTORE_ALIAS);
-            } catch (Throwable ignored) {}
-        }
         if (ks.containsAlias(KEYSTORE_ALIAS)) {
             KeyStore.Entry entry = ks.getEntry(KEYSTORE_ALIAS, null);
-            if (entry instanceof KeyStore.SecretKeyEntry) {
-                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            if (!(entry instanceof KeyStore.SecretKeyEntry)) {
+                throw new IllegalStateException("Account key unavailable");
             }
+            return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
         }
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         kg.init(
@@ -167,21 +162,11 @@ public class ConnectedAccountsPlugin extends Plugin {
         return kg.generateKey();
     }
 
-    private SecretKey getOrCreateAppVaultKey(Context ctx) {
-        SharedPreferences prefs = getPrefs(ctx);
-        String b64 = prefs.getString(APP_VAULT_KEY_PREF, "");
-        if (b64 != null && !b64.isEmpty()) {
-            try {
-                byte[] decoded = Base64.decode(b64, Base64.NO_WRAP);
-                if (decoded.length == 32) {
-                    return new SecretKeySpec(decoded, "AES");
-                }
-            } catch (Throwable ignored) {}
-        }
-        byte[] keyBytes = new byte[32];
-        new SecureRandom().nextBytes(keyBytes);
-        prefs.edit().putString(APP_VAULT_KEY_PREF, Base64.encodeToString(keyBytes, Base64.NO_WRAP)).apply();
-        return new SecretKeySpec(keyBytes, "AES");
+    // Read-only compatibility for older installations. Never persist new key material.
+    private SecretKey legacyAppKey(Context ctx) {
+        byte[] decoded = Base64.decode(getPrefs(ctx).getString(APP_VAULT_KEY_PREF, ""), Base64.NO_WRAP);
+        if (decoded.length != 32) throw new IllegalStateException("Legacy key unavailable");
+        return new SecretKeySpec(decoded, "AES");
     }
 
     private String encryptWithKey(String prefix, SecretKey key, String plain) throws Exception {
@@ -206,63 +191,46 @@ public class ConnectedAccountsPlugin extends Plugin {
         return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
     }
 
-    private String encryptSecret(Context ctx, String plain) {
-        if (plain == null || plain.isEmpty()) return "";
+    private synchronized void putProtectedSecret(Context ctx, String prefKey, String plain) {
+        if (plain == null || plain.isEmpty()) return;
         try {
-            return encryptWithKey(ENC_PREFIX, getOrCreateVaultKey(false), plain);
-        } catch (Throwable firstErr) {
-            try {
-                return encryptWithKey(ENC_PREFIX, getOrCreateVaultKey(true), plain);
-            } catch (Throwable secondErr) {
-                android.util.Log.w(TAG, "KeyStore encrypt failed, using app AES-GCM vault fallback: " + secondErr.getMessage());
-                try {
-                    return encryptWithKey(APP_ENC_PREFIX, getOrCreateAppVaultKey(ctx), plain);
-                } catch (Throwable fallbackErr) {
-                    android.util.Log.e(TAG, "App vault encrypt failed: " + fallbackErr.getMessage());
-                    return "";
-                }
-            }
+            String encrypted = encryptWithKey(ENC_PREFIX, getOrCreateVaultKey(), plain);
+            getPrefs(ctx).edit().putString(prefKey, encrypted).apply();
+        } catch (Exception unavailable) {
+            // Preserve existing entries. Temporary provider errors must not replace a shared key.
+            android.util.Log.w(TAG, "Could not persist protected account data");
         }
     }
 
-    private String decryptSecret(Context ctx, String stored) {
-        if (stored == null || stored.isEmpty()) return "";
-        if (stored.startsWith(APP_ENC_PREFIX)) {
-            try {
-                return decryptWithKey(APP_ENC_PREFIX, getOrCreateAppVaultKey(ctx), stored);
-            } catch (Throwable err) {
-                android.util.Log.w(TAG, "App vault decrypt failed: " + err.getMessage());
-                return "";
-            }
-        }
-        if (!stored.startsWith(ENC_PREFIX)) return stored;
+    private synchronized String getProtectedSecret(Context ctx, String prefKey) {
+        String raw = getPrefs(ctx).getString(prefKey, "");
+        if (raw == null || raw.isEmpty()) return "";
         try {
-            return decryptWithKey(ENC_PREFIX, getOrCreateVaultKey(false), stored);
-        } catch (Throwable err) {
-            android.util.Log.w(TAG, "KeyStore decrypt failed: " + err.getMessage());
+            if (raw.startsWith(ENC_PREFIX)) return decryptWithKey(ENC_PREFIX, getOrCreateVaultKey(), raw);
+            String plain = raw.startsWith(APP_ENC_PREFIX)
+                ? decryptWithKey(APP_ENC_PREFIX, legacyAppKey(ctx), raw) : raw;
+            putProtectedSecret(ctx, prefKey, plain);
+            return plain;
+        } catch (Exception unavailable) {
             return "";
         }
     }
 
-    private void putProtectedSecret(Context ctx, String prefKey, String plain) {
-        if (plain == null || plain.isEmpty()) return;
-        String enc = encryptSecret(ctx, plain);
-        if (!enc.isEmpty()) {
-            getPrefs(ctx).edit().putString(prefKey, enc).apply();
-        } else {
-            android.util.Log.e(TAG, "Refused to silently drop secret for key=" + prefKey);
+    private synchronized void migrateAccountStorage(Context ctx) {
+        SharedPreferences prefs = getPrefs(ctx);
+        String[] fields = {"sc_oauth_token", "sp_dc", "sp_bearer", "sp_client_token",
+            SC_PLAYLISTS_PREF, SP_PLAYLISTS_PREF};
+        for (String field : fields) {
+            String value = prefs.getString(field, "");
+            if (value != null && !value.isEmpty() && !value.startsWith(ENC_PREFIX)) {
+                getProtectedSecret(ctx, field);
+            }
         }
-    }
-
-    private String getProtectedSecret(Context ctx, String prefKey) {
-        String raw = getPrefs(ctx).getString(prefKey, "");
-        if (raw == null || raw.isEmpty()) return "";
-        if (!raw.startsWith(ENC_PREFIX) && !raw.startsWith(APP_ENC_PREFIX)) {
-            // Migrate legacy value cleanly into AndroidKeyStore AES-GCM
-            putProtectedSecret(ctx, prefKey, raw);
-            return raw;
+        if (!prefs.contains(APP_VAULT_KEY_PREF)) return;
+        for (Object value : prefs.getAll().values()) {
+            if (value instanceof String && ((String) value).startsWith(APP_ENC_PREFIX)) return;
         }
-        return decryptSecret(ctx, raw);
+        prefs.edit().remove(APP_VAULT_KEY_PREF).apply();
     }
 
     private static String sanitizeSignInUserAgent(String baseUa) {
@@ -510,7 +478,10 @@ public class ConnectedAccountsPlugin extends Plugin {
                 }
             }
         } catch (Throwable ignored) {}
-        ed.apply();
+        // Do not hold the vault lock while acquiring the Spotify cache lock.
+        synchronized (this) {
+            ed.apply();
+        }
     }
 
     private static String httpRequest(
@@ -573,6 +544,7 @@ public class ConnectedAccountsPlugin extends Plugin {
     @PluginMethod
     public void getConnectedAccountsStatus(PluginCall call) {
         Context ctx = getContext().getApplicationContext();
+        migrateAccountStorage(ctx);
         JSObject ret = new JSObject();
         ret.put("ok", true);
         ret.put("accounts", buildAllStatuses(ctx));
@@ -621,6 +593,9 @@ public class ConnectedAccountsPlugin extends Plugin {
 
             try {
                 final Dialog dialog = new Dialog(act, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+                if (dialog.getWindow() != null) {
+                    dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                }
                 LinearLayout root = new LinearLayout(act);
                 root.setOrientation(LinearLayout.VERTICAL);
                 root.setBackgroundColor(Color.parseColor("#0B0C10"));
@@ -743,6 +718,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                 ws.setSaveFormData(false);
                 ws.setGeolocationEnabled(false);
                 ws.setMediaPlaybackRequiresUserGesture(true);
+                ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
                 ws.setUserAgentString(sanitizeSignInUserAgent(ws.getUserAgentString()));
 
                 Runnable finalizeSuccess = () -> {
@@ -1347,7 +1323,7 @@ public class ConnectedAccountsPlugin extends Plugin {
                 if (item != null) arr.put(item);
             }
             if (arr.length() > 0) {
-                getPrefs(ctx).edit().putString(prefKey, arr.toString()).apply();
+                putProtectedSecret(ctx, prefKey, arr.toString());
             }
         } catch (Throwable err) {
             android.util.Log.w(TAG, "persist playlists err=" + err.getMessage());
@@ -1358,7 +1334,7 @@ public class ConnectedAccountsPlugin extends Plugin {
         List<JSObject> out = new ArrayList<>();
         if (ctx == null || prefKey == null) return out;
         try {
-            String raw = getPrefs(ctx).getString(prefKey, "");
+            String raw = getProtectedSecret(ctx, prefKey);
             if (raw == null || raw.isEmpty()) return out;
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
@@ -1859,6 +1835,8 @@ public class ConnectedAccountsPlugin extends Plugin {
                 }
 
                 for (JSObject item : pRes.playlists) {
+                    // The private SoundCloud playlist parameter stays in the native cache.
+                    item.remove("secretToken");
                     playlistsArr.put(item);
                 }
                 JSObject st = new JSObject();
@@ -3266,7 +3244,6 @@ public class ConnectedAccountsPlugin extends Plugin {
         final String platform = call.getString("platform", "").trim().toLowerCase(Locale.ROOT);
         final String externalId = call.getString("externalId", "").trim();
         final String pageUrl = call.getString("pageUrl", "").trim();
-        final String secretToken = call.getString("secretToken", "").trim();
         final Context ctx = getContext().getApplicationContext();
 
         if (externalId.isEmpty() || (!"youtube".equals(platform) && !"soundcloud".equals(platform) && !"spotify".equals(platform))) {
@@ -3280,6 +3257,15 @@ public class ConnectedAccountsPlugin extends Plugin {
                 if ("youtube".equals(platform)) {
                     tracks = fetchYouTubePlaylistTracksInternal(externalId);
                 } else if ("soundcloud".equals(platform)) {
+                    String secretToken = "";
+                    if (isPlatformSignedIn(ctx, platform)) {
+                        for (JSObject item : loadPersistedPlatformPlaylists(ctx, SC_PLAYLISTS_PREF)) {
+                            if (externalId.equals(item.optString("externalId", ""))) {
+                                secretToken = item.optString("secretToken", "");
+                                break;
+                            }
+                        }
+                    }
                     tracks = fetchSoundCloudPlaylistTracksInternal(ctx, externalId, secretToken);
                 } else if ("spotify".equals(platform)) {
                     tracks = fetchSpotifyPlaylistTracksInternal(ctx, externalId, pageUrl);

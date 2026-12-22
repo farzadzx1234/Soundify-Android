@@ -41,7 +41,16 @@ describe("v1.2.24 AutoMix Bounce Fix, VBR MP3 Duration Accuracy, Proportional Br
     expect(shellSrc).toContain("text-[17.5px]");
     expect(shellSrc).toContain("sf-lg-brand-ripple");
     expect(cssSrc).toContain("@keyframes sf-lg-water-ripple");
-    expect(cssSrc).toContain("cubic-bezier(0.55, 0.05, 0.85, 0.25)");
+    expect(cssSrc).toMatch(/sf-lg-water-drop-fall \d+ms linear forwards/);
+    const fall = cssSrc.split("@keyframes sf-lg-water-drop-fall")[1].split("@keyframes")[0];
+    const frames = Array.from(fall.matchAll(/(\d+)%\s*\{[^}]*translate3d\(-50%, (-?\d+)px/g),
+      ([, time, y]) => ({ time: Number(time), y: Number(y) }));
+    expect(frames.length).toBeGreaterThanOrEqual(4);
+    const speeds = frames.slice(1, 4).map((frame, i) =>
+      (frame.y - frames[i].y) / (frame.time - frames[i].time));
+    expect(speeds[0]).toBeGreaterThan(0);
+    expect(speeds[1]).toBeGreaterThan(speeds[0]);
+    expect(speeds[2]).toBeGreaterThan(speeds[1]);
   });
 
   it("moves Play On This Device out of the top artwork area to the bottom output footer in LiquidGlassNowPlaying", () => {

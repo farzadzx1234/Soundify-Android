@@ -68,7 +68,7 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { clearYouTubeSignIn, getYouTubeAuthStatus, openYouTubeSignIn } from "@/lib/youtubeDirect";
-import { notifyConnectedAccountsChanged, useConnectedAccounts } from "@/lib/connectedAccounts";
+import { clearConnectedAccountCache, notifyConnectedAccountsChanged, useConnectedAccounts } from "@/lib/connectedAccounts";
 import { setMotionArtworkEnabled, useMotionArtworkEnabled } from "@/lib/motionArtwork";
 import { LiquidGlassSettingsCard } from "@/liquidglass/LiquidGlassSettingsCard";
 
@@ -169,17 +169,40 @@ export default function SettingsPage() {
     };
   }, [isAndroidMounted, connectedAccounts.youtube.signedIn]);
 
+  const [accountError, setAccountError] = useState(false);
+  const accountBusy = ytAuthBusy || syncBusyPlatform !== null;
+  const toggleAccount = async (platform: "spotify" | "soundcloud") => {
+    if (accountBusy) return;
+    setAccountError(false);
+    void triggerHapticFeedback("selection");
+    try {
+      if (connectedAccounts[platform].signedIn) await disconnectPlatform(platform);
+      else await connectPlatform(platform, lang);
+    } catch {
+      setAccountError(true);
+    }
+  };
+
   const handleYouTubeSignInToggle = async () => {
-    if (ytAuthBusy) return;
+    if (accountBusy) return;
+    setAccountError(false);
     void triggerHapticFeedback("selection");
     setYtAuthBusy(true);
     try {
       if (ytSignedIn) {
-        await clearYouTubeSignIn();
+        if (!(await clearYouTubeSignIn())) {
+          setAccountError(true);
+          return;
+        }
+        clearConnectedAccountCache("youtube");
         setYtSignedIn(false);
         notifyConnectedAccountsChanged();
       } else {
         const res = await openYouTubeSignIn();
+        if (!res.ok) {
+          setAccountError(true);
+          return;
+        }
         setYtSignedIn(res.signedIn);
         if (res.signedIn) setYtBotBlocked(false);
         notifyConnectedAccountsChanged();
@@ -993,7 +1016,7 @@ export default function SettingsPage() {
               <Button
                 variant={ytSignedIn ? "glass" : "filled"}
                 className="px-3.5 py-1.5 text-xs shrink-0"
-                disabled={ytAuthBusy}
+                disabled={accountBusy}
                 onClick={handleYouTubeSignInToggle}
               >
                 {ytAuthBusy
@@ -1033,15 +1056,8 @@ export default function SettingsPage() {
                 <Button
                   variant={connectedAccounts.soundcloud.signedIn ? "glass" : "filled"}
                   className="px-3.5 py-1.5 text-xs shrink-0"
-                  disabled={syncBusyPlatform === "soundcloud"}
-                  onClick={() => {
-                    void triggerHapticFeedback("selection");
-                    if (connectedAccounts.soundcloud.signedIn) {
-                      void disconnectPlatform("soundcloud");
-                    } else {
-                      void connectPlatform("soundcloud", lang);
-                    }
-                  }}
+                  disabled={accountBusy}
+                  onClick={() => void toggleAccount("soundcloud")}
                 >
                   {syncBusyPlatform === "soundcloud"
                     ? "..."
@@ -1078,15 +1094,8 @@ export default function SettingsPage() {
                 <Button
                   variant={connectedAccounts.spotify.signedIn ? "glass" : "filled"}
                   className="px-3.5 py-1.5 text-xs shrink-0"
-                  disabled={syncBusyPlatform === "spotify"}
-                  onClick={() => {
-                    void triggerHapticFeedback("selection");
-                    if (connectedAccounts.spotify.signedIn) {
-                      void disconnectPlatform("spotify");
-                    } else {
-                      void connectPlatform("spotify", lang);
-                    }
-                  }}
+                  disabled={accountBusy}
+                  onClick={() => void toggleAccount("spotify")}
                 >
                   {syncBusyPlatform === "spotify"
                     ? "..."
@@ -1100,6 +1109,11 @@ export default function SettingsPage() {
                 </Button>
               </div>
             </>
+          )}
+          {accountError && (
+            <p role="alert" className="px-4 py-2 text-xs text-[var(--sf-text)]">
+              {lang === "fa" ? "تغییر وضعیت حساب انجام نشد. دوباره تلاش کنید." : "Couldn’t update the account. Please try again."}
+            </p>
           )}
           <button
             type="button"

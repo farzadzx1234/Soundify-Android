@@ -336,6 +336,12 @@ public class SoundifyAutoBrowseService extends MediaLibraryService {
         } catch (Throwable ignored) {}
     }
 
+    @Override
+    public void onUpdateNotification(@NonNull MediaSession session, boolean startInForegroundRequired) {
+        // This bound Auto bridge only mirrors playback. SoundifyMediaService owns
+        // the foreground service and its single MediaStyle notification.
+    }
+
     @Nullable
     @Override
     public MediaLibrarySession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {

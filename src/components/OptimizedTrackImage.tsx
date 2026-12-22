@@ -264,6 +264,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       setIsLoaded(false);
     }
 
+    let observer: IntersectionObserver | undefined;
     if (
       httpTarget &&
       !httpTarget.startsWith("data:") &&
@@ -272,7 +273,10 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       !httpTarget.startsWith("/icons/") &&
       isCoverCached(httpTarget)
     ) {
-      void getCachedCoverUrl(httpTarget).then((cachedUrl) => {
+      const recover = async () => {
+        const img = imgRef.current;
+        if (!active || (img?.complete && img.naturalWidth > 0)) return;
+        const cachedUrl = await getCachedCoverUrl(httpTarget);
         if (
           active &&
           cachedUrl &&
@@ -282,13 +286,25 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
           setIsLoaded(true);
           setHasError(false);
         }
-      });
+      };
+      // Match native lazy loading: an offscreen image need not race a disk read.
+      if (!priority && imgRef.current && typeof IntersectionObserver !== "undefined" && navigator.onLine !== false) {
+        observer = new IntersectionObserver(entries => {
+          if (!entries.some(entry => entry.isIntersecting)) return;
+          observer?.disconnect();
+          void recover();
+        }, { rootMargin: "320px" });
+        observer.observe(imgRef.current);
+      } else {
+        void recover();
+      }
     }
 
     return () => {
       active = false;
+      observer?.disconnect();
     };
-  }, [src, sanitizedSrc, size, trackId, pageUrl, alt, trackTitle, artistName, audioUri, isDeviceLocalTrack, downloadIndexVersion]);
+  }, [src, sanitizedSrc, size, trackId, pageUrl, alt, trackTitle, artistName, audioUri, isDeviceLocalTrack, downloadIndexVersion, priority]);
 
   const handleLoad = () => {
     const el = imgRef.current;

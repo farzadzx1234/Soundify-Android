@@ -154,7 +154,8 @@ describe("Remote Sync, MediaSession & Connectivity Enhancements", () => {
         trackId: dummyTrack2.id,
       });
 
-      expect(startServiceMock).toHaveBeenCalled();
+      // Metadata alone can be a paused track restored at app launch.
+      expect(startServiceMock).not.toHaveBeenCalled();
       expect(metadataMock).toHaveBeenCalledWith(
         expect.objectContaining({
           title: "Havaye Geryeh",

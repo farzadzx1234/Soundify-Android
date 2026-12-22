@@ -241,7 +241,7 @@ export function dispatchMediaAction(
 
 /**
  * Initializes the MediaSession controller and bi-directional listeners.
- * Configures both Native Android Foreground Service and Web navigator.mediaSession.
+ * Use a single media controller. The browser session is a fallback.
  */
 export function initAndroidMediaSession(handler: MediaSessionActionHandler): () => void {
   activeHandler = handler;
@@ -252,9 +252,6 @@ export function initAndroidMediaSession(handler: MediaSessionActionHandler): () 
     } catch {}
     nativeSubscriptionCleanup = null;
   }
-
-  // Automatically start native foreground media service if available
-  void startNativeMediaService();
 
   // 1. Native Android Plugin listener registration
   const nativePlugin = getNativePlugin();
@@ -278,7 +275,7 @@ export function initAndroidMediaSession(handler: MediaSessionActionHandler): () 
 
   // 2. W3C navigator.mediaSession setup (for browser / desktop / PWA)
   const win = getWindow();
-  if (win && win.navigator && "mediaSession" in win.navigator && win.navigator.mediaSession) {
+  if (!isNativeMediaPluginAvailable() && win?.navigator?.mediaSession) {
     const ms = win.navigator.mediaSession;
 
     try {
@@ -396,9 +393,8 @@ export async function updateAndroidMediaMetadata(metadata: AndroidMediaMetadata)
   const nativePlugin = getNativePlugin();
   if (nativePlugin?.updateMetadata) {
     try {
-      if (nativePlugin.startMediaService) {
-        await nativePlugin.startMediaService();
-      }
+      // Cache restored metadata without posting a controller for an idle app.
+      // MediaSessionPlugin starts ACTION_SYNC_STATE on playback if needed.
       await nativePlugin.updateMetadata(metadata);
     } catch {
       // Safe fallback
@@ -407,7 +403,7 @@ export async function updateAndroidMediaMetadata(metadata: AndroidMediaMetadata)
 
   // 2. Web navigator.mediaSession
   const win = getWindow();
-  if (win && win.navigator && "mediaSession" in win.navigator && win.navigator.mediaSession && typeof MediaMetadata !== "undefined") {
+  if (!isNativeMediaPluginAvailable() && win?.navigator?.mediaSession && typeof MediaMetadata !== "undefined") {
     try {
       let artworkSrc = metadata.coverUrl || "";
       if (artworkSrc.startsWith("/")) {
@@ -458,7 +454,7 @@ export async function updateAndroidPlaybackState(state: AndroidPlaybackState): P
 
   // 2. Web navigator.mediaSession
   const win = getWindow();
-  if (win && win.navigator && "mediaSession" in win.navigator && win.navigator.mediaSession) {
+  if (!isNativeMediaPluginAvailable() && win?.navigator?.mediaSession) {
     try {
       win.navigator.mediaSession.playbackState = state.isPlaying ? "playing" : "paused";
 

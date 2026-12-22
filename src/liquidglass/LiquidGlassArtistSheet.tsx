@@ -393,7 +393,6 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     const loadVerifiedArtistCatalog = async () => {
       try {
         const knownTitles = seedTrack?.title?.trim() ? [seedTrack.title.trim()] : [];
-        const hasPersianArtist = /[\u0600-\u06FF]/.test(artistName);
         const seedTitleClean = seedTrack ? pickText(seedTrack.title, seedTrack.titleFa)?.trim() : "";
         const seedAlbumClean = seedTrack ? pickText(seedTrack.album, seedTrack.albumFa)?.trim() : "";
         setArtistLookupSeed(

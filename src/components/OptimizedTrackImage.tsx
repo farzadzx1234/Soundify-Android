@@ -489,6 +489,8 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   // via one-shot native Apple/Deezer batch lookup (cached in 256-entry LRU).
   useEffect(() => {
     if (!showFallbackDisc) return;
+    // Never substitute unrelated single-track album artwork onto playlist cards.
+    if (trackId.startsWith("ext-pl-") || trackId.startsWith("conn-")) return;
     const cleanTitle = (trackTitle || alt || "").trim();
     const cleanArtist = (artistName || "").trim();
     if (!cleanTitle || !cleanArtist) return;

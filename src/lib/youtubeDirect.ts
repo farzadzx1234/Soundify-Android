@@ -742,7 +742,7 @@ export async function resolveSoundCloudLinkDirect(rawUrl: string): Promise<{
   try {
     const res = await Promise.race([
       plugin.resolveSoundCloudLink({ url: cleanUrl }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 14000)),
     ]);
     if (!res?.ok || !Array.isArray(res.tracks) || res.tracks.length === 0) return null;
 
@@ -1435,7 +1435,7 @@ export async function resolveYouTubePlaylistDirect(
   try {
     const res = await Promise.race([
       plugin.resolveYouTubePlaylistDirect({ playlistId: cleanId }),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
     ]);
     if (!res?.ok || !Array.isArray(res.tracks) || res.tracks.length === 0) return null;
     return {

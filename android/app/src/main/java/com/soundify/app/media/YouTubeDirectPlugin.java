@@ -3638,6 +3638,9 @@ public class YouTubeDirectPlugin extends Plugin {
             String targetUrl = canonicalizeSoundCloudUrl(rawUrl);
             String clientId = getSoundCloudClientId(appCtx, false);
             if (clientId == null || clientId.isEmpty()) {
+                clientId = getSoundCloudClientId(appCtx, true);
+            }
+            if (clientId == null || clientId.isEmpty()) {
                 JSObject noCid = new JSObject();
                 noCid.put("ok", false);
                 call.resolve(noCid);
@@ -3651,7 +3654,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
                     String rawJson;
                     try {
-                        rawJson = getText(resolveEndpoint, WEB_USER_AGENT, null, 5500, 8500);
+                        rawJson = getText(resolveEndpoint, WEB_USER_AGENT, null, 6500, 9500);
                     } catch (Exception err) {
                         String msg = err.getMessage() != null ? err.getMessage() : "";
                         if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
@@ -4189,6 +4192,9 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
                 JSONArray collection = new JSONObject(raw).optJSONArray("collection");
                 if (collection != null) {
+                    List<Long> missingCoverTrackIds = new ArrayList<>();
+                    Map<Long, List<JSObject>> playlistsAwaitingTrackId = new java.util.HashMap<>();
+                    Map<JSObject, String> avatarFallbackByPlaylist = new java.util.IdentityHashMap<>();
                     for (int i = 0; i < collection.length() && out.size() < limit; i++) {
                         JSONObject item = collection.optJSONObject(i);
                         if (item == null) continue;
@@ -4198,17 +4204,25 @@ public class YouTubeDirectPlugin extends Plugin {
                         if (pid <= 0L || title.isEmpty() || permalink.isEmpty()) continue;
                         JSONObject user = item.optJSONObject("user");
                         String creator = user != null ? user.optString("username", "SoundCloud").trim() : "SoundCloud";
+                        String userAvatar = user != null ? user.optString("avatar_url", "").trim() : "";
+                        if (userAvatar.contains("default_avatar")) userAvatar = "";
                         int count = item.optInt("track_count", 0);
                         String cover = item.optString("artwork_url", "").trim();
+                        if ("null".equalsIgnoreCase(cover)) cover = "";
+                        long firstStubTrackId = 0L;
                         if (cover.isEmpty()) {
                             JSONArray tracks = item.optJSONArray("tracks");
                             if (tracks != null) {
                                 for (int j = 0; j < tracks.length(); j++) {
                                     JSONObject tr = tracks.optJSONObject(j);
-                                    String tArt = tr != null ? tr.optString("artwork_url", "").trim() : "";
-                                    if (!tArt.isEmpty()) {
+                                    if (tr == null) continue;
+                                    String tArt = tr.optString("artwork_url", "").trim();
+                                    if (!tArt.isEmpty() && !"null".equalsIgnoreCase(tArt)) {
                                         cover = tArt;
                                         break;
+                                    }
+                                    if (firstStubTrackId <= 0L && tr.optLong("id", 0L) > 0L) {
+                                        firstStubTrackId = tr.optLong("id", 0L);
                                     }
                                 }
                             }
@@ -4225,6 +4239,66 @@ public class YouTubeDirectPlugin extends Plugin {
                         pl.put("pageUrl", permalink);
                         pl.put("source", "soundcloud");
                         out.add(pl);
+
+                        if (cover.isEmpty()) {
+                            if (firstStubTrackId > 0L) {
+                                List<JSObject> waiters = playlistsAwaitingTrackId.get(firstStubTrackId);
+                                if (waiters == null) {
+                                    waiters = new ArrayList<>();
+                                    playlistsAwaitingTrackId.put(firstStubTrackId, waiters);
+                                    missingCoverTrackIds.add(firstStubTrackId);
+                                }
+                                waiters.add(pl);
+                            }
+                            if (!userAvatar.isEmpty()) {
+                                avatarFallbackByPlaylist.put(pl, userAvatar.replace("-large.", "-t500x500."));
+                            }
+                        }
+                    }
+
+                    // SoundCloud playlist search stubs omit track artwork_url; hydrate first-track covers in one batch call.
+                    if (!missingCoverTrackIds.isEmpty()) {
+                        StringBuilder csv = new StringBuilder();
+                        int cap = Math.min(30, missingCoverTrackIds.size());
+                        for (int idx = 0; idx < cap; idx++) {
+                            if (idx > 0) csv.append(',');
+                            csv.append(missingCoverTrackIds.get(idx));
+                        }
+                        try {
+                            String tracksUrl = "https://api-v2.soundcloud.com/tracks?ids="
+                                + csv
+                                + "&client_id=" + URLEncoder.encode(clientId, "UTF-8");
+                            String tracksRaw = getText(tracksUrl, WEB_USER_AGENT, null, 3500, 5500);
+                            JSONArray hydrated = new JSONArray(tracksRaw);
+                            for (int k = 0; k < hydrated.length(); k++) {
+                                JSONObject trObj = hydrated.optJSONObject(k);
+                                if (trObj == null) continue;
+                                long tid = trObj.optLong("id", 0L);
+                                String art = trObj.optString("artwork_url", "").trim();
+                                if (art.isEmpty() || "null".equalsIgnoreCase(art)) {
+                                    JSONObject tu = trObj.optJSONObject("user");
+                                    art = tu != null ? tu.optString("avatar_url", "").trim() : "";
+                                    if (art.contains("default_avatar")) art = "";
+                                }
+                                if (tid > 0L && !art.isEmpty() && !"null".equalsIgnoreCase(art)) {
+                                    String upgraded = art.replace("-large.", "-t500x500.");
+                                    List<JSObject> waiters = playlistsAwaitingTrackId.get(tid);
+                                    if (waiters != null) {
+                                        for (JSObject wpl : waiters) {
+                                            wpl.put("coverUrl", upgraded);
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+
+                    // Final fallback to creator avatar when neither playlist nor first track exposes artwork
+                    for (Map.Entry<JSObject, String> e : avatarFallbackByPlaylist.entrySet()) {
+                        JSObject pl = e.getKey();
+                        if (pl.optString("coverUrl", "").trim().isEmpty()) {
+                            pl.put("coverUrl", e.getValue());
+                        }
                     }
                 }
                 break;
@@ -4341,13 +4415,7 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private List<JSObject> searchSpotifyPlaylistsInternal(Context appCtx, String query, int limit) {
         List<JSObject> out = new ArrayList<>();
-        String bearer = "";
-        if (appCtx != null) {
-            try {
-                bearer = appCtx.getSharedPreferences("soundify_connected_accounts", Context.MODE_PRIVATE)
-                    .getString("spotify_access_token", "");
-            } catch (Throwable ignored) {}
-        }
+        String bearer = ConnectedAccountsPlugin.getCachedSpotifyBearer(appCtx);
         if (bearer == null || bearer.trim().isEmpty()) {
             try {
                 String tokRaw = getText(
@@ -4372,6 +4440,7 @@ public class YouTubeDirectPlugin extends Plugin {
             JSONObject pls = new JSONObject(raw).optJSONObject("playlists");
             JSONArray items = pls != null ? pls.optJSONArray("items") : null;
             if (items != null) {
+                List<JSObject> missingCovers = new ArrayList<>();
                 for (int i = 0; i < items.length() && out.size() < limit; i++) {
                     JSONObject item = items.optJSONObject(i);
                     if (item == null) continue;
@@ -4384,9 +4453,17 @@ public class YouTubeDirectPlugin extends Plugin {
                     int count = tracksObj != null ? tracksObj.optInt("total", 0) : 0;
                     String cover = "";
                     JSONArray imgs = item.optJSONArray("images");
-                    if (imgs != null && imgs.length() > 0) {
-                        JSONObject im0 = imgs.optJSONObject(0);
-                        if (im0 != null) cover = im0.optString("url", "").trim();
+                    if (imgs != null) {
+                        for (int j = 0; j < imgs.length(); j++) {
+                            JSONObject im = imgs.optJSONObject(j);
+                            if (im == null) continue;
+                            String u = im.optString("url", "").trim();
+                            if (!u.isEmpty() && !"null".equalsIgnoreCase(u)) {
+                                cover = u;
+                                int w = im.optInt("width", 0);
+                                if (w >= 220 && w <= 640) break;
+                            }
+                        }
                     }
                     JSONObject ext = item.optJSONObject("external_urls");
                     String pageUrl = ext != null ? ext.optString("spotify", "https://open.spotify.com/playlist/" + pid).trim() : ("https://open.spotify.com/playlist/" + pid);
@@ -4399,6 +4476,39 @@ public class YouTubeDirectPlugin extends Plugin {
                     pl.put("pageUrl", pageUrl);
                     pl.put("source", "spotify");
                     out.add(pl);
+                    if (cover.isEmpty() && missingCovers.size() < 10) {
+                        missingCovers.add(pl);
+                    }
+                }
+
+                // Backfill missing Spotify playlist search covers via auth-free Spotify oEmbed
+                if (!missingCovers.isEmpty()) {
+                    List<Future<?>> coverFutures = new ArrayList<>();
+                    for (JSObject pl : missingCovers) {
+                        final String pUrl = pl.optString("pageUrl", "");
+                        coverFutures.add(IO_EXECUTOR.submit(() -> {
+                            try {
+                                String oRaw = getText(
+                                    "https://open.spotify.com/oembed?url=" + URLEncoder.encode(pUrl, "UTF-8"),
+                                    WEB_USER_AGENT,
+                                    null,
+                                    2500,
+                                    3500
+                                );
+                                String thumb = new JSONObject(oRaw).optString("thumbnail_url", "").trim();
+                                if (thumb.startsWith("https://")) {
+                                    synchronized (pl) {
+                                        pl.put("coverUrl", thumb);
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }));
+                    }
+                    for (Future<?> f : coverFutures) {
+                        try {
+                            f.get(4000, TimeUnit.MILLISECONDS);
+                        } catch (Throwable ignored) {}
+                    }
                 }
             }
         } catch (Throwable ignored) {}
@@ -4481,8 +4591,156 @@ public class YouTubeDirectPlugin extends Plugin {
         });
     }
 
+    private void appendYouTubePlaylistTrack(
+        JSArray out,
+        Set<String> seen,
+        String vid,
+        String title,
+        String artist,
+        int durSec,
+        String cover,
+        String fallbackArtist
+    ) {
+        if (vid == null || vid.length() != 11) return;
+        if (title == null || title.trim().isEmpty()) return;
+        String cleanTitle = title.trim();
+        if ("[Private video]".equals(cleanTitle) || "[Deleted video]".equals(cleanTitle)) return;
+        if (!seen.add(vid)) return;
+        String cleanArtist = (artist != null && !artist.trim().isEmpty()) ? artist.trim() : fallbackArtist;
+        String cleanCover = (cover != null && !cover.trim().isEmpty())
+            ? cover.trim()
+            : ("https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg");
+        JSObject tr = new JSObject();
+        tr.put("id", "ext-youtube-" + vid);
+        tr.put("videoId", vid);
+        tr.put("title", cleanTitle);
+        tr.put("artistName", cleanArtist);
+        tr.put("durationSec", durSec > 0 ? durSec : 180);
+        tr.put("coverUrl", cleanCover);
+        tr.put("pageUrl", "https://www.youtube.com/watch?v=" + vid);
+        tr.put("source", "youtube");
+        out.put(tr);
+    }
+
+    private void parseYtWebPlaylistVideoNode(JSONObject node, JSArray out, Set<String> seen) {
+        if (node == null) return;
+        String vid = node.optString("videoId", "").trim();
+        String title = readRunsText(node.optJSONObject("title"));
+        String artist = readRunsText(node.optJSONObject("shortBylineText"));
+        if (artist.isEmpty()) artist = readRunsText(node.optJSONObject("longBylineText"));
+        int durSec = parseTrackCountDigits(node.optString("lengthSeconds", ""));
+        if (durSec <= 0) durSec = parseDurationTextSec(readRunsText(node.optJSONObject("lengthText")));
+        JSONObject th = node.optJSONObject("thumbnail");
+        String cover = th != null ? pickBestThumbnail(th.optJSONArray("thumbnails")) : "";
+        appendYouTubePlaylistTrack(out, seen, vid, title, artist, durSec, cover, "YouTube");
+    }
+
+    private void parseYtMusicPlaylistVideoNode(JSONObject row, JSArray out, Set<String> seen) {
+        if (row == null) return;
+        String vid = "";
+        JSONObject pData = row.optJSONObject("playlistItemData");
+        if (pData != null) vid = pData.optString("videoId", "").trim();
+        if (vid.isEmpty() && row.optJSONObject("overlay") != null) {
+            JSONObject ov = row.optJSONObject("overlay").optJSONObject("musicItemThumbnailOverlayRenderer");
+            if (ov != null && ov.optJSONObject("content") != null) {
+                JSONObject pb = ov.optJSONObject("content").optJSONObject("musicPlayButtonRenderer");
+                if (pb != null && pb.optJSONObject("playNavigationEndpoint") != null) {
+                    JSONObject we = pb.optJSONObject("playNavigationEndpoint").optJSONObject("watchEndpoint");
+                    if (we != null) vid = we.optString("videoId", "").trim();
+                }
+            }
+        }
+        if (vid.length() != 11) return;
+
+        String title = "";
+        String artist = "";
+        int durSec = 0;
+        JSONArray cols = row.optJSONArray("flexColumns");
+        if (cols != null) {
+            if (cols.length() > 0 && cols.optJSONObject(0) != null) {
+                JSONObject col0 = cols.optJSONObject(0).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                if (col0 != null) title = readRunsText(col0.optJSONObject("text"));
+            }
+            if (cols.length() > 1 && cols.optJSONObject(1) != null) {
+                JSONObject col1 = cols.optJSONObject(1).optJSONObject("musicResponsiveListItemFlexColumnRenderer");
+                if (col1 != null) {
+                    String sub = readRunsText(col1.optJSONObject("text"));
+                    String[] parts = sub.split(" • ");
+                    artist = parts.length > 0 ? parts[0].trim() : sub.trim();
+                    durSec = parseDurationTextSec(sub);
+                }
+            }
+        }
+        if (durSec <= 0) {
+            JSONArray fixedCols = row.optJSONArray("fixedColumns");
+            if (fixedCols != null && fixedCols.length() > 0 && fixedCols.optJSONObject(0) != null) {
+                JSONObject fc0 = fixedCols.optJSONObject(0).optJSONObject("musicResponsiveListItemFixedColumnRenderer");
+                if (fc0 != null) durSec = parseDurationTextSec(readRunsText(fc0.optJSONObject("text")));
+            }
+        }
+        String cover = "";
+        JSONObject thObj = row.optJSONObject("thumbnail");
+        JSONObject mtr = thObj != null ? thObj.optJSONObject("musicThumbnailRenderer") : null;
+        JSONObject innerTh = mtr != null ? mtr.optJSONObject("thumbnail") : thObj;
+        if (innerTh != null) cover = pickBestThumbnail(innerTh.optJSONArray("thumbnails"));
+        appendYouTubePlaylistTrack(out, seen, vid, title, artist, durSec, cover, "YouTube Music");
+    }
+
+    private void parseYtLockupPlaylistVideoNode(JSONObject row, JSArray out, Set<String> seen) {
+        if (row == null) return;
+        String vid = row.optString("contentId", "").trim();
+        if (vid.length() != 11) return;
+        String ctype = row.optString("contentType", "").toUpperCase(Locale.ROOT);
+        if (!ctype.isEmpty() && !ctype.contains("VIDEO")) return;
+
+        JSONObject meta = row.optJSONObject("metadata");
+        JSONObject lvm = meta != null ? meta.optJSONObject("lockupMetadataViewModel") : null;
+        if (lvm == null) return;
+        String title = readRunsText(lvm.optJSONObject("title"));
+        String artist = "";
+        JSONObject contentMeta = lvm.optJSONObject("metadata") != null
+            ? lvm.optJSONObject("metadata").optJSONObject("contentMetadataViewModel")
+            : null;
+        if (contentMeta != null) {
+            JSONArray rows = contentMeta.optJSONArray("metadataRows");
+            if (rows != null && rows.length() > 0 && rows.optJSONObject(0) != null) {
+                JSONArray parts = rows.optJSONObject(0).optJSONArray("metadataParts");
+                if (parts != null && parts.length() > 0 && parts.optJSONObject(0) != null) {
+                    artist = readRunsText(parts.optJSONObject(0).optJSONObject("text"));
+                }
+            }
+        }
+        int durSec = 0;
+        String cover = "";
+        JSONObject ci = row.optJSONObject("contentImage");
+        JSONObject tvm = ci != null ? ci.optJSONObject("thumbnailViewModel") : null;
+        if (tvm != null) {
+            JSONObject img = tvm.optJSONObject("image");
+            if (img != null) cover = pickBestThumbnail(img.optJSONArray("sources"));
+            JSONArray overlays = tvm.optJSONArray("overlays");
+            if (overlays != null) {
+                for (int i = 0; i < overlays.length() && durSec <= 0; i++) {
+                    JSONObject ov = overlays.optJSONObject(i);
+                    JSONObject bottom = ov != null ? ov.optJSONObject("thumbnailBottomOverlayViewModel") : null;
+                    JSONArray badges = bottom != null ? bottom.optJSONArray("badges") : null;
+                    if (badges != null) {
+                        for (int b = 0; b < badges.length() && durSec <= 0; b++) {
+                            JSONObject bObj = badges.optJSONObject(b);
+                            JSONObject badge = bObj != null ? bObj.optJSONObject("thumbnailBadgeViewModel") : null;
+                            if (badge != null) {
+                                int d = parseDurationTextSec(badge.optString("text", ""));
+                                if (d > 0) durSec = d;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        appendYouTubePlaylistTrack(out, seen, vid, title, artist, durSec, cover, "YouTube");
+    }
+
     private void collectYouTubePlaylistVideos(Object node, JSArray out, Set<String> seen, int maxItems, int depth) {
-        if (node == null || depth > 28 || out.length() >= maxItems) return;
+        if (node == null || depth > 42 || out.length() >= maxItems) return;
         if (node instanceof JSONArray) {
             JSONArray arr = (JSONArray) node;
             for (int i = 0; i < arr.length() && out.length() < maxItems; i++) {
@@ -4493,29 +4751,24 @@ public class YouTubeDirectPlugin extends Plugin {
         if (!(node instanceof JSONObject)) return;
         JSONObject obj = (JSONObject) node;
 
-        JSONObject pvr = obj.optJSONObject("playlistVideoRenderer");
-        if (pvr != null) {
-            String vid = pvr.optString("videoId", "").trim();
-            String title = readRunsText(pvr.optJSONObject("title"));
-            if (vid.length() == 11 && !title.isEmpty() && seen.add(vid)) {
-                String artist = readRunsText(pvr.optJSONObject("shortBylineText"));
-                int durSec = parseTrackCountDigits(pvr.optString("lengthSeconds", ""));
-                if (durSec <= 0) durSec = 180;
-                JSONObject th = pvr.optJSONObject("thumbnail");
-                String cover = th != null ? pickBestThumbnail(th.optJSONArray("thumbnails")) : "";
-                if (cover.isEmpty()) cover = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
-
-                JSObject tr = new JSObject();
-                tr.put("id", "ext-youtube-" + vid);
-                tr.put("videoId", vid);
-                tr.put("title", title);
-                tr.put("artistName", artist.isEmpty() ? "YouTube" : artist);
-                tr.put("durationSec", durSec);
-                tr.put("coverUrl", cover);
-                tr.put("pageUrl", "https://www.youtube.com/watch?v=" + vid);
-                tr.put("source", "youtube");
-                out.put(tr);
-            }
+        if (obj.has("playlistVideoRenderer")) {
+            parseYtWebPlaylistVideoNode(obj.optJSONObject("playlistVideoRenderer"), out, seen);
+            return;
+        }
+        if (obj.has("musicResponsiveListItemRenderer")) {
+            parseYtMusicPlaylistVideoNode(obj.optJSONObject("musicResponsiveListItemRenderer"), out, seen);
+            return;
+        }
+        if (obj.has("playlistPanelVideoRenderer")) {
+            parseYtWebPlaylistVideoNode(obj.optJSONObject("playlistPanelVideoRenderer"), out, seen);
+            return;
+        }
+        if (obj.has("videoRenderer")) {
+            parseYtWebPlaylistVideoNode(obj.optJSONObject("videoRenderer"), out, seen);
+            return;
+        }
+        if (obj.has("lockupViewModel")) {
+            parseYtLockupPlaylistVideoNode(obj.optJSONObject("lockupViewModel"), out, seen);
             return;
         }
 
@@ -4524,6 +4777,73 @@ public class YouTubeDirectPlugin extends Plugin {
             String k = keys.next();
             collectYouTubePlaylistVideos(obj.opt(k), out, seen, maxItems, depth + 1);
         }
+    }
+
+    private String[] extractYouTubePlaylistHeaderMeta(JSONObject root) {
+        String title = "";
+        String creator = "";
+        if (root == null) return new String[]{title, creator};
+        JSONObject metadata = root.optJSONObject("metadata");
+        JSONObject pmr = metadata != null ? metadata.optJSONObject("playlistMetadataRenderer") : null;
+        if (pmr != null) {
+            title = pmr.optString("title", "").trim();
+        }
+        JSONObject header = root.optJSONObject("header");
+        if (header != null) {
+            JSONObject phr = header.optJSONObject("playlistHeaderRenderer");
+            if (phr != null) {
+                if (title.isEmpty()) title = readRunsText(phr.optJSONObject("title"));
+                creator = readRunsText(phr.optJSONObject("ownerText"));
+            }
+            if (title.isEmpty()) {
+                JSONObject mhr = header.optJSONObject("musicResponsiveHeaderRenderer");
+                if (mhr == null) mhr = header.optJSONObject("musicDetailHeaderRenderer");
+                if (mhr != null) {
+                    title = readRunsText(mhr.optJSONObject("title"));
+                    if (creator.isEmpty()) creator = readRunsText(mhr.optJSONObject("subtitle"));
+                }
+            }
+            if (title.isEmpty()) {
+                JSONObject pgh = header.optJSONObject("pageHeaderRenderer");
+                JSONObject phv = pgh != null ? pgh.optJSONObject("content") : null;
+                JSONObject vm = phv != null ? phv.optJSONObject("pageHeaderViewModel") : null;
+                if (vm != null) {
+                    JSONObject tObj = vm.optJSONObject("title");
+                    JSONObject dt = tObj != null ? tObj.optJSONObject("dynamicTextViewModel") : null;
+                    title = readRunsText(dt != null ? dt.optJSONObject("text") : null);
+                }
+            }
+        }
+        if (title.isEmpty()) {
+            JSONObject micro = root.optJSONObject("microformat");
+            JSONObject mdr = micro != null ? micro.optJSONObject("microformatDataRenderer") : null;
+            if (mdr != null) title = mdr.optString("title", "").trim();
+        }
+        return new String[]{title, creator};
+    }
+
+    private JSONObject callYouTubePlaylistEndpoint(String endpointUrl, String clientName, String clientVersion, String origin, JSONObject extraBody) throws Exception {
+        JSONObject client = new JSONObject();
+        client.put("clientName", clientName);
+        client.put("clientVersion", clientVersion);
+        client.put("hl", "en");
+        client.put("gl", "US");
+        JSONObject context = new JSONObject();
+        context.put("client", client);
+        JSONObject body = new JSONObject();
+        body.put("context", context);
+        if (extraBody != null) {
+            Iterator<String> it = extraBody.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                body.put(k, extraBody.get(k));
+            }
+        }
+        Map<String, String> headers = new java.util.HashMap<>();
+        headers.put("Origin", origin);
+        headers.put("Referer", origin + "/");
+        String raw = postJson(endpointUrl, body, WEB_USER_AGENT, headers, 6000, 9000);
+        return new JSONObject(raw);
     }
 
     @PluginMethod
@@ -4536,7 +4856,7 @@ public class YouTubeDirectPlugin extends Plugin {
             return;
         }
         final String cleanId = rawId.startsWith("VL") ? rawId.substring(2) : rawId;
-        final String browseId = "VL" + cleanId;
+        final String browseId = (cleanId.startsWith("FE") || cleanId.startsWith("VL")) ? cleanId : ("VL" + cleanId);
 
         SEARCH_EXECUTOR.execute(() -> {
             JSArray tracks = new JSArray();
@@ -4544,47 +4864,108 @@ public class YouTubeDirectPlugin extends Plugin {
             String plTitle = "YouTube Playlist";
             String plCreator = "YouTube";
             String plCover = "";
-            try {
-                JSONObject client = new JSONObject();
-                client.put("clientName", "WEB");
-                client.put("clientVersion", "2.20250101.01.00");
-                client.put("hl", "en");
-                client.put("gl", "US");
-                JSONObject context = new JSONObject();
-                context.put("client", client);
-                JSONObject body = new JSONObject();
-                body.put("context", context);
-                body.put("browseId", browseId);
-                Map<String, String> headers = new java.util.HashMap<>();
-                headers.put("Origin", "https://www.youtube.com");
-                headers.put("Referer", "https://www.youtube.com/");
-                String raw = postJson(
-                    "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
-                    body,
-                    WEB_USER_AGENT,
-                    headers,
-                    5000,
-                    8000
-                );
-                JSONObject root = new JSONObject(raw);
-                JSONObject metadata = root.optJSONObject("metadata");
-                JSONObject pmr = metadata != null ? metadata.optJSONObject("playlistMetadataRenderer") : null;
-                if (pmr != null) {
-                    String t = pmr.optString("title", "").trim();
-                    if (!t.isEmpty()) plTitle = t;
-                }
-                JSONObject header = root.optJSONObject("header");
-                JSONObject phr = header != null ? header.optJSONObject("playlistHeaderRenderer") : null;
-                if (phr != null) {
-                    String c = readRunsText(phr.optJSONObject("ownerText"));
-                    if (!c.isEmpty()) plCreator = c;
-                }
-                collectYouTubePlaylistVideos(root.optJSONObject("contents"), tracks, seen, 80, 0);
-                if (tracks.length() > 0) {
-                    JSONObject first = tracks.optJSONObject(0);
-                    if (first != null) plCover = first.optString("coverUrl", "");
-                }
-            } catch (Throwable ignored) {}
+
+            // Personalized Radio / Mix playlists (RDCLAK*, RDTMAK*, RD*) resolve best via WEB_REMIX next
+            if (cleanId.startsWith("RD")) {
+                try {
+                    JSONObject extra = new JSONObject();
+                    extra.put("playlistId", cleanId);
+                    extra.put("isAudioOnly", true);
+                    JSONObject root = callYouTubePlaylistEndpoint(
+                        "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                        "WEB_REMIX",
+                        "1.20250101.01.00",
+                        "https://music.youtube.com",
+                        extra
+                    );
+                    String[] meta = extractYouTubePlaylistHeaderMeta(root);
+                    if (!meta[0].isEmpty()) plTitle = meta[0];
+                    if (!meta[1].isEmpty()) plCreator = meta[1];
+                    collectYouTubePlaylistVideos(root.optJSONObject("contents"), tracks, seen, 80, 0);
+                } catch (Throwable ignored) {}
+            }
+
+            // Primary browse via YouTube WEB client
+            if (tracks.length() == 0) {
+                try {
+                    JSONObject extra = new JSONObject();
+                    extra.put("browseId", browseId);
+                    JSONObject root = callYouTubePlaylistEndpoint(
+                        "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                        "WEB",
+                        "2.20250101.01.00",
+                        "https://www.youtube.com",
+                        extra
+                    );
+                    String[] meta = extractYouTubePlaylistHeaderMeta(root);
+                    if (!meta[0].isEmpty()) plTitle = meta[0];
+                    if (!meta[1].isEmpty()) plCreator = meta[1];
+                    collectYouTubePlaylistVideos(root.optJSONObject("contents"), tracks, seen, 80, 0);
+                } catch (Throwable ignored) {}
+            }
+
+            // Fallback browse via YouTube Music WEB_REMIX (handles OLAK*, RDCLAK*, musicResponsiveListItemRenderer)
+            if (tracks.length() == 0) {
+                try {
+                    JSONObject extra = new JSONObject();
+                    extra.put("browseId", browseId);
+                    JSONObject root = callYouTubePlaylistEndpoint(
+                        "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+                        "WEB_REMIX",
+                        "1.20250101.01.00",
+                        "https://music.youtube.com",
+                        extra
+                    );
+                    String[] meta = extractYouTubePlaylistHeaderMeta(root);
+                    if (plTitle.equals("YouTube Playlist") && !meta[0].isEmpty()) plTitle = meta[0];
+                    if (plCreator.equals("YouTube") && !meta[1].isEmpty()) plCreator = meta[1];
+                    collectYouTubePlaylistVideos(root.optJSONObject("contents"), tracks, seen, 80, 0);
+                } catch (Throwable ignored) {}
+            }
+
+            // Fallback queue fetch via YouTube Music next (handles RD*, dynamic mixes, and restricted browse)
+            if (tracks.length() == 0 && !cleanId.startsWith("FE")) {
+                try {
+                    JSONObject extra = new JSONObject();
+                    extra.put("playlistId", cleanId);
+                    extra.put("isAudioOnly", true);
+                    JSONObject root = callYouTubePlaylistEndpoint(
+                        "https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                        "WEB_REMIX",
+                        "1.20250101.01.00",
+                        "https://music.youtube.com",
+                        extra
+                    );
+                    String[] meta = extractYouTubePlaylistHeaderMeta(root);
+                    if (plTitle.equals("YouTube Playlist") && !meta[0].isEmpty()) plTitle = meta[0];
+                    if (plCreator.equals("YouTube") && !meta[1].isEmpty()) plCreator = meta[1];
+                    collectYouTubePlaylistVideos(root.optJSONObject("contents"), tracks, seen, 80, 0);
+                } catch (Throwable ignored) {}
+            }
+
+            // Final fallback via YouTube WEB next
+            if (tracks.length() == 0 && !cleanId.startsWith("FE")) {
+                try {
+                    JSONObject extra = new JSONObject();
+                    extra.put("playlistId", cleanId);
+                    JSONObject root = callYouTubePlaylistEndpoint(
+                        "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+                        "WEB",
+                        "2.20250101.01.00",
+                        "https://www.youtube.com",
+                        extra
+                    );
+                    String[] meta = extractYouTubePlaylistHeaderMeta(root);
+                    if (plTitle.equals("YouTube Playlist") && !meta[0].isEmpty()) plTitle = meta[0];
+                    if (plCreator.equals("YouTube") && !meta[1].isEmpty()) plCreator = meta[1];
+                    collectYouTubePlaylistVideos(root.optJSONObject("contents"), tracks, seen, 80, 0);
+                } catch (Throwable ignored) {}
+            }
+
+            if (tracks.length() > 0) {
+                JSONObject first = tracks.optJSONObject(0);
+                if (first != null) plCover = first.optString("coverUrl", "");
+            }
 
             JSObject pl = new JSObject();
             pl.put("id", "ext-pl-youtube-" + cleanId);

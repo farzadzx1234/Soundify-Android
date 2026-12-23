@@ -204,6 +204,38 @@ public class ConnectedAccountsPlugin extends Plugin {
         }
     }
 
+    /**
+     * Read-only helper allowing sibling native plugins (e.g. YouTubeDirectPlugin global playlist search)
+     * to reuse the authenticated Spotify web bearer token stored in this plugin's vault.
+     */
+    public static String getCachedSpotifyBearer(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            SharedPreferences prefs = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String raw = prefs.getString("sp_bearer", "");
+            if (raw == null || raw.isEmpty()) return "";
+            if (!raw.startsWith(ENC_PREFIX)) {
+                return raw.startsWith(APP_ENC_PREFIX) ? "" : raw.trim();
+            }
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            if (!ks.containsAlias(KEYSTORE_ALIAS)) return "";
+            KeyStore.Entry entry = ks.getEntry(KEYSTORE_ALIAS, null);
+            if (!(entry instanceof KeyStore.SecretKeyEntry)) return "";
+            SecretKey key = ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            String rest = raw.substring(ENC_PREFIX.length());
+            int sep = rest.indexOf(':');
+            if (sep <= 0) return "";
+            byte[] iv = Base64.decode(rest.substring(0, sep), Base64.NO_WRAP);
+            byte[] ct = Base64.decode(rest.substring(sep + 1), Base64.NO_WRAP);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8).trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     private synchronized String getProtectedSecret(Context ctx, String prefKey) {
         String raw = getPrefs(ctx).getString(prefKey, "");
         if (raw == null || raw.isEmpty()) return "";
@@ -1382,11 +1414,17 @@ public class ConnectedAccountsPlugin extends Plugin {
                     }
                     String cover = "";
                     JSONObject imgsObj = obj.optJSONObject("images");
-                    if (imgsObj != null && imgsObj.optJSONArray("items") != null && imgsObj.optJSONArray("items").length() > 0) {
-                        JSONObject img0 = imgsObj.optJSONArray("items").optJSONObject(0);
-                        if (img0 != null && img0.optJSONArray("sources") != null) {
-                            cover = extractSpotifyImages(img0.optJSONArray("sources"));
+                    if (imgsObj != null && imgsObj.optJSONArray("items") != null) {
+                        JSONArray imgItems = imgsObj.optJSONArray("items");
+                        for (int ii = 0; ii < imgItems.length() && cover.isEmpty(); ii++) {
+                            JSONObject imgItem = imgItems.optJSONObject(ii);
+                            if (imgItem != null && imgItem.optJSONArray("sources") != null) {
+                                cover = extractSpotifyImages(imgItem.optJSONArray("sources"));
+                            }
                         }
+                    }
+                    if (cover.isEmpty() && obj.optJSONArray("images") != null) {
+                        cover = extractSpotifyImages(obj.optJSONArray("images"));
                     }
                     if (cover.isEmpty() && obj.optJSONObject("coverArt") != null) {
                         JSONArray sources = obj.optJSONObject("coverArt").optJSONArray("sources");
@@ -1394,6 +1432,10 @@ public class ConnectedAccountsPlugin extends Plugin {
                     }
                     if (cover.isEmpty() && obj.optJSONObject("imageV2") != null) {
                         JSONArray sources = obj.optJSONObject("imageV2").optJSONArray("sources");
+                        if (sources != null) cover = extractSpotifyImages(sources);
+                    }
+                    if (cover.isEmpty() && obj.optJSONObject("thumbnail") != null) {
+                        JSONArray sources = obj.optJSONObject("thumbnail").optJSONArray("sources");
                         if (sources != null) cover = extractSpotifyImages(sources);
                     }
                     String lowerTitle = title.toLowerCase(Locale.ROOT);
@@ -3228,7 +3270,49 @@ public class ConnectedAccountsPlugin extends Plugin {
             }
         }
 
-        android.util.Log.d(TAG, "sp playlists total=" + out.size() + " liveApiOk=" + liveApiOk + " rateLimited=" + spotifyRateLimited);
+        // Backfill missing Spotify playlist covers via auth-free Spotify oEmbed (covers Daily Mix,
+        // Phonk Mix, Discover Weekly, and playlists whose API/Pathfinder items omit image sources).
+        List<JSObject> missingCoverPlaylists = new ArrayList<>();
+        for (JSObject pl : out.values()) {
+            if (pl == null) continue;
+            String existingCover = pl.optString("coverUrl", "").trim();
+            String extId = pl.optString("externalId", "").trim();
+            if (existingCover.isEmpty() && !extId.isEmpty() && !"liked".equals(extId) && !extId.contains(":")) {
+                missingCoverPlaylists.add(pl);
+                if (missingCoverPlaylists.size() >= 18) break;
+            }
+        }
+        if (!missingCoverPlaylists.isEmpty()) {
+            ExecutorService coverPool = Executors.newFixedThreadPool(Math.min(4, missingCoverPlaylists.size()));
+            try {
+                List<Future<?>> tasks = new ArrayList<>();
+                for (JSObject pl : missingCoverPlaylists) {
+                    final String pid = pl.optString("externalId", "").trim();
+                    final String targetUrl = "https://open.spotify.com/playlist/" + pid;
+                    tasks.add(coverPool.submit(() -> {
+                        try {
+                            String oembedUrl = "https://open.spotify.com/oembed?url=" + URLEncoder.encode(targetUrl, "UTF-8");
+                            String raw = httpRequest("GET", oembedUrl, null, null, 3500, 5000);
+                            String thumb = sanitizeHttpsUrl(new JSONObject(raw).optString("thumbnail_url", ""));
+                            if (!thumb.isEmpty()) {
+                                synchronized (pl) {
+                                    pl.put("coverUrl", thumb);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }));
+                }
+                for (Future<?> f : tasks) {
+                    try {
+                        f.get(5500, TimeUnit.MILLISECONDS);
+                    } catch (Throwable ignored) {}
+                }
+            } finally {
+                coverPool.shutdownNow();
+            }
+        }
+
+        android.util.Log.d(TAG, "sp playlists total=" + out.size() + " liveApiOk=" + liveApiOk + " rateLimited=" + spotifyRateLimited + " backfilled=" + missingCoverPlaylists.size());
         if (!out.isEmpty()) {
             List<JSObject> list = new ArrayList<>(out.values());
             savePersistedPlatformPlaylists(ctx, SP_PLAYLISTS_PREF, list);

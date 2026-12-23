@@ -52,7 +52,7 @@ export function PullToRefresh({
       const content = contentRef.current;
       if (ind) {
         ind.style.transition = pulling ? "none" : "transform 0.2s ease-out, opacity 0.2s ease-out";
-        ind.style.transform = `translate3d(0, ${damped}px, 0)`;
+        ind.style.transform = `translate3d(0, ${damped - 44}px, 0)`;
         ind.style.opacity = String(
           refreshingNow ? 1 : Math.min(1, Math.max(0, (damped - 10) / 36)),
         );
@@ -69,7 +69,7 @@ export function PullToRefresh({
           ? "none"
           : "transform 0.32s cubic-bezier(0.18, 0.89, 0.32, 1)";
         content.style.transform =
-          damped > 0 ? `translate3d(0, ${damped * 0.55}px, 0)` : "";
+          damped > 0 ? `translate3d(0, ${damped}px, 0)` : "";
       }
     },
     [pullThreshold],
@@ -285,9 +285,9 @@ export function PullToRefresh({
       <div
         ref={indicatorRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 -top-1.5 flex justify-center z-30"
+        className="pointer-events-none absolute inset-x-0 top-0 flex justify-center z-30"
         style={{
-          transform: "translate3d(0, 0px, 0)",
+          transform: "translate3d(0, -44px, 0)",
           opacity: 0,
         }}
       >

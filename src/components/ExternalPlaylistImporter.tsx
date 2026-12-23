@@ -215,10 +215,16 @@ export function ExternalPlaylistImporter({
           ),
         );
       } else {
+        const rawErr = err instanceof Error ? err.message : "";
+        const isServerToolErr =
+          /no module named|yt_dlp|yt-dlp|\/usr\/bin\/python|traceback|enoent|spawn\s/i.test(rawErr);
         setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : pickText("Failed to load playlist.", "دریافت اطلاعات پلی‌لیست با خطا مواجه شد."),
+          isServerToolErr || !rawErr
+            ? pickText(
+                "Could not load this playlist right now. Please try again in a moment or check the link.",
+                "دریافت اطلاعات این پلی‌لیست در حال حاضر امکان‌پذیر نشد. لطفاً لحظاتی دیگر دوباره تلاش کنید یا لینک را بررسی کنید.",
+              )
+            : rawErr,
         );
       }
       setLoadedPlaylist(null);
@@ -514,7 +520,7 @@ export function ExternalPlaylistImporter({
         <Glass className="rounded-2xl p-4 border border-rose-500/30 bg-rose-500/10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <WarningCircleIcon size={20} weight="fill" className="text-rose-500 shrink-0" aria-hidden="true" />
-            <p className="text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-300">{errorMsg}</p>
+            <p dir="auto" className="text-xs sm:text-sm font-semibold text-rose-600 dark:text-rose-300">{errorMsg}</p>
           </div>
           {onClear && (
             <button

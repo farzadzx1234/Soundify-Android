@@ -354,6 +354,50 @@ export function updateCachedConnectedPlaylistCovers(
   } catch {}
 }
 
+export function playlistArtworkUrls(tracks: Pick<Track, "coverUrl">[], previews: string[] = [], failed = "") {
+  const urls = new Set<string>();
+  for (const value of [...tracks.map(t => t.coverUrl), ...previews]) {
+    const url = value?.trim();
+    if (url && url !== failed && /^https:\/\//i.test(url)) urls.add(url);
+    if (urls.size === 4) break;
+  }
+  return Array.from(urls);
+}
+
+// A native playlist lookup may fan out to multiple album lookups.
+const artworkWaiters: Array<() => void> = [];
+let activeArtworkLoads = 0;
+
+export async function loadSpotifyArtwork(pl: ConnectedPlatformPlaylist, failed: string, signal: AbortSignal) {
+  const revision = accountRevision;
+  if (activeArtworkLoads >= 2) {
+    await new Promise<void>(resume => artworkWaiters.push(resume));
+  } else {
+    activeArtworkLoads++;
+  }
+  try {
+    if (signal.aborted || revision !== accountRevision) return [];
+    return await resolveSpotifyArtwork(pl, failed);
+  } finally {
+    const next = artworkWaiters.shift();
+    if (next) next();
+    else activeArtworkLoads--;
+  }
+}
+
+async function resolveSpotifyArtwork(pl: ConnectedPlatformPlaylist, failed: string) {
+  const revision = accountRevision;
+  let tracks = getCachedConnectedPlaylistTracks(pl.id);
+  if (!tracks.length) tracks = (await fetchConnectedPlaylistTracksNative(pl)).tracks;
+  if (revision !== accountRevision) return [];
+  const existing = playlistArtworkUrls(tracks, pl.previewCovers, failed);
+  if (existing.length || !tracks.length) return existing;
+  const covers = await enrichSpotifyTrackCoversNative(tracks.slice(0, 8).map(t => t.id));
+  if (revision !== accountRevision) return [];
+  updateCachedConnectedPlaylistCovers(pl.id, covers);
+  return playlistArtworkUrls([], Object.values(covers), failed);
+}
+
 export async function enrichSpotifyTrackCoversNative(
   trackIds: string[],
 ): Promise<Record<string, string>> {
@@ -636,7 +680,7 @@ export function useConnectedAccounts(autoSyncPlaylists = false) {
 
       const missingCovers = currentList
         .filter((p) => (platform === "all" || p.source === platform) &&
-          (force || ((!p.coverUrl || !p.previewCovers?.length) && getCachedConnectedPlaylistTracks(p.id).length === 0)))
+          (force || (p.source !== "spotify" && (!p.coverUrl || !p.previewCovers?.length) && getCachedConnectedPlaylistTracks(p.id).length === 0)))
         .slice(0, 4);
       if (missingCovers.length > 0) {
         void Promise.allSettled(

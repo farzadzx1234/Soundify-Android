@@ -35,6 +35,7 @@ import {
   classifyTasteStyleFromTrack,
   computeUserTasteProfile,
   getListeningProfile,
+  createEmptyProfile,
   getReplayLogStore,
   getStyleDiscoveryQuery,
   getStyleLabel,
@@ -76,21 +77,26 @@ class HomeSectionErrorBoundary extends React.Component<
   }
 }
 
+const subscribeToHydration = () => () => {};
+
 export default function HomePage() {
   const { user, loading: authLoading } = useAuth();
   const { t, pickText, formatNum, lang } = useI18n();
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
 
-  // Initialize from cached live server catalog immediately so real tracks & artwork paint instantaneously
-  const [tracks, setTracks] = useState<Track[]>(() => (getCachedCatalogTracks() ?? FALLBACK_TRACKS).filter(isServerCatalogTrack));
-  const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
+  // Match the exported catalog during hydration, then use the device snapshot.
+  const historyReady = React.useSyncExternalStore(subscribeToHydration, () => true, () => false);
+  const [deviceTracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
+  const [devicePlaylists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
+  const tracks = historyReady ? deviceTracks : FALLBACK_TRACKS;
+  const playlists = historyReady ? devicePlaylists : FALLBACK_PLAYLISTS;
   const [hybridRecs, setHybridRecs] = useState<Track[]>([]);
   const [genre, setGenre] = useState("all");
   const [homePageTab, setHomePageTab] = useState(0);
   const HOME_TRACKS_PER_TAB = 16;
   const trendingSectionRef = useRef<HTMLElement | null>(null);
-  const hasCachedCatalogRef = useRef<boolean>(Boolean(getCachedCatalogTracks()?.length));
+  const hasCachedCatalogRef = useRef(deviceTracks !== FALLBACK_TRACKS && deviceTracks.length > 0);
   const hybridAnchorRef = useRef<HTMLDivElement | null>(null);
   const [hybridSectionNearViewport, setHybridSectionNearViewport] = useState(
     () => typeof window !== "undefined" && typeof IntersectionObserver === "undefined",
@@ -309,8 +315,7 @@ export default function HomePage() {
     }
 
     try {
-      const profile = getListeningProfile();
-      const recentEntries = Object.values(profile.tracks)
+      const recentEntries = (historyReady ? Object.values(getListeningProfile().tracks) : [])
         .filter((s) => Boolean(s?.trackId))
         .sort((a, b) => (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0));
 
@@ -334,7 +339,7 @@ export default function HomePage() {
     }
 
     return picked.slice(0, 4);
-  }, [safeTracks, featured, currentTrackId]);
+  }, [safeTracks, featured, currentTrackId, historyReady]);
 
   const downloadedTrackItems = useMemo(
     () => downloadedTracks.map((d) => d.track).filter((tr): tr is Track => Boolean(tr && tr.id)),
@@ -347,11 +352,11 @@ export default function HomePage() {
       if (user) {
         return buildPersonalizedMixes(safeTracks, downloadedTrackItems, likedOnly, lang, undefined, { serverOnly: false });
       }
-      return buildPersonalizedMixes(safeTracks, [], likedOnly, lang, undefined, { serverOnly: true });
+      return buildPersonalizedMixes(safeTracks, [], likedOnly, lang, historyReady ? undefined : createEmptyProfile(), { serverOnly: true });
     } catch {
       return [];
     }
-  }, [lang, safeTracks, downloadedTrackItems, user]);
+  }, [lang, safeTracks, downloadedTrackItems, user, historyReady]);
 
   const handleRefresh = async () => {
     try {
@@ -493,6 +498,8 @@ export default function HomePage() {
                     >
                       <div className="relative h-[42px] w-[42px] shrink-0 overflow-hidden rounded-[12px] bg-black/15 dark:bg-white/10 shadow-sm">
                         <OptimizedTrackImage
+                          priority
+                          size="thumb"
                           src={tr.coverUrl}
                           alt={pickText(tr.title, tr.titleFa)}
                           accentColor={tr.accentColor}

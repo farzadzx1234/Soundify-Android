@@ -94,6 +94,7 @@ import java.util.regex.Pattern;
  * - Becoming Noisy broadcast receiver (auto-pauses on headphone / Bluetooth disconnection)
  * - Hardware media buttons & Bluetooth AVRCP headset control
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class SoundifyMediaService extends Service {
 
     public static final String ACTION_START_SERVICE = "com.soundify.app.action.START_SERVICE";
@@ -110,8 +111,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.42";
-    private static final String APP_VERSION_HEADER = "1.3.42";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.43";
+    private static final String APP_VERSION_HEADER = "1.3.43";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -2045,7 +2046,7 @@ public class SoundifyMediaService extends Service {
                                 if (metaFile.exists()) {
                                     try {
                                         String raw = new String(
-                                            java.nio.file.Files.readAllBytes(metaFile.toPath()),
+                                            readMetadataBytes(metaFile),
                                             java.nio.charset.StandardCharsets.UTF_8
                                         );
                                         JSONObject meta = new JSONObject(raw);
@@ -2328,7 +2329,7 @@ public class SoundifyMediaService extends Service {
                         if (!f.isFile() || !f.getName().endsWith(".meta.json")) continue;
                         try {
                             String raw = new String(
-                                java.nio.file.Files.readAllBytes(f.toPath()),
+                                readMetadataBytes(f),
                                 java.nio.charset.StandardCharsets.UTF_8
                             );
                             JSONObject meta = new JSONObject(raw);
@@ -3260,6 +3261,14 @@ public class SoundifyMediaService extends Service {
         decodeOpts.inSampleSize = Math.max(1, inSampleSize);
         decodeOpts.inPreferredConfig = Bitmap.Config.RGB_565;
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
+    }
+
+    private static byte[] readMetadataBytes(java.io.File file) throws java.io.IOException {
+        try (InputStream input = new java.io.FileInputStream(file)) {
+            byte[] data = readArtworkBytesCapped(input, 4 * 1024 * 1024);
+            if (data == null) throw new java.io.IOException("Metadata exceeds size limit");
+            return data;
+        }
     }
 
     private static byte[] readArtworkBytesCapped(InputStream is, int maxBytes) throws java.io.IOException {

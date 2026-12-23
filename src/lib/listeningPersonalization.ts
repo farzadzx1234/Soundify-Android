@@ -62,7 +62,7 @@ export function getCachedPersonalizedMix(id: string): PersonalizedMix | null {
   return cachedMixesById.get(id) ?? null;
 }
 
-function createEmptyProfile(): ListeningProfile {
+export function createEmptyProfile(): ListeningProfile {
   return {
     tracks: {},
     artists: {},

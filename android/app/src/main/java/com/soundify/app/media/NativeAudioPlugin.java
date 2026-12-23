@@ -206,7 +206,11 @@ public class NativeAudioPlugin extends Plugin {
                                 }
                             }
                         }
-                    } catch (Throwable ignored) {}
+                    } catch (SecurityException revoked) {
+                        ret.put("permissionNeeded", true);
+                    } catch (RuntimeException unavailable) {
+                        // Keep the generic device name if the Bluetooth service is unavailable.
+                    }
                 }
                 if (name.isEmpty() && !isBluetoothConnectAllowed(ctx)) {
                     ret.put("permissionNeeded", true);

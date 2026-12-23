@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
  * 3) Legacy 2-pole Butterworth High-Pass Biquad fallback for ad-hoc transitions.
  * 4) Lightweight sampled multi-band RMS telemetry + bit-exact pass-through when bypassed.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class AutoMixDspProcessor extends BaseAudioProcessor {
 
     private static final int MAX_CHANNELS = 8;

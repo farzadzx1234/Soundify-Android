@@ -21,6 +21,8 @@ import { usePlayer } from "@/context/PlayerContext";
 import {
   fetchConnectedPlaylistTracksNative,
   getCachedConnectedPlaylistTracks,
+  playlistArtworkUrls,
+  loadSpotifyArtwork,
   useConnectedAccounts,
   type ConnectedPlatformId,
   type ConnectedPlatformPlaylist,
@@ -120,6 +122,54 @@ function getPlaylistDisplayRank(pl: ConnectedPlatformPlaylist): { tier: number; 
   }
   return { tier: 3, sub: 0 };
 }
+
+const ConnectedArtwork = React.memo(function ConnectedArtwork({ pl, accent, lazy }: {
+  pl: ConnectedPlatformPlaylist; accent: string; lazy: boolean;
+}) {
+  const root = React.useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState("");
+  const [generated, setGenerated] = useState<string[]>([]);
+  const spotify = pl.source === "spotify";
+  const primary = pl.coverUrl?.trim() || "";
+  const showPrimary = spotify && primary.startsWith("https://") && primary !== failed && !pl.previewCovers?.includes(primary);
+  const tracks = useMemo(() => showPrimary ? [] : getCachedConnectedPlaylistTracks(pl.id), [pl, showPrimary]);
+  const previews = useMemo(() => playlistArtworkUrls(tracks, pl.previewCovers, failed), [tracks, pl.previewCovers, failed]);
+  const needsArt = spotify && !showPrimary && !previews.length && !generated.length;
+  React.useEffect(() => {
+    const node = root.current;
+    if (!needsArt || !node) return;
+    const controller = new AbortController();
+    const load = () => {
+      void loadSpotifyArtwork(pl, failed, controller.signal).then(urls => {
+        if (!controller.signal.aborted && urls.length) setGenerated(urls);
+      }).catch(() => {});
+    };
+    if (typeof IntersectionObserver === "undefined") {
+      load();
+      return () => controller.abort();
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!controller.signal.aborted && entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        load();
+      }
+    }, { rootMargin: "150px" });
+    observer.observe(node);
+    return () => { controller.abort(); observer.disconnect(); };
+  }, [needsArt, pl, failed]);
+  const urls = spotify
+    ? showPrimary ? [primary] : previews.length ? previews : generated
+    : [primary, ...(pl.previewCovers ?? [])].filter(Boolean);
+  return (
+    <div ref={root} className="h-full w-full" onErrorCapture={event => {
+      if (showPrimary && event.target instanceof HTMLImageElement) setFailed(primary);
+    }}>
+      <PlaylistMosaic coverUrls={urls} tracks={!spotify && tracks.length ? tracks : undefined}
+        coverText={pl.title} accentColor={accent} overlaySize="md"
+        className="h-full w-full rounded-xl" lazy={lazy} />
+    </div>
+  );
+});
 
 export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
   const { lang, pickText, formatNum, t } = useI18n();
@@ -453,12 +503,6 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                 const isCardPlaying = isCardActive && isPlaying;
                 const isCardLoading = quickPlayingId === pl.id;
 
-                const cachedPlTracks = getCachedConnectedPlaylistTracks(pl.id);
-                const fallbackCovers = [
-                  pl.coverUrl,
-                  ...(Array.isArray(pl.previewCovers) ? pl.previewCovers : []),
-                ].filter((u): u is string => Boolean(u && u.trim()));
-
                 return (
                   <div
                     key={pl.id}
@@ -477,15 +521,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                     className="sf-scroll-card group sf-content-card rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2 text-start cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--sf-accent)]"
                   >
                     <div className="relative aspect-square w-full overflow-hidden rounded-xl shadow-md bg-black/20">
-                      <PlaylistMosaic
-                        coverUrls={fallbackCovers}
-                        tracks={cachedPlTracks.length > 0 ? cachedPlTracks : undefined}
-                        coverText={pl.title}
-                        accentColor={cfg.accentHex}
-                        overlaySize="md"
-                        className="h-full w-full rounded-xl"
-                        lazy={idx >= 6}
-                      />
+                      <ConnectedArtwork key={pl.coverUrl} pl={pl} accent={cfg.accentHex} lazy={idx >= 6} />
 
                       {/* Subtle top-start platform source / personalized pill */}
                       <span className="pointer-events-none absolute top-2 start-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 text-[10px] font-bold">

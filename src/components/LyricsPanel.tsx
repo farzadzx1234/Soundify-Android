@@ -472,6 +472,7 @@ export function LyricsPanel({
       }
 
       hasInitialScrolledRef.current = true;
+      cancelScrollAnim();
       if (Math.abs(deltaPx) < 1) {
         programmaticScrollUntilRef.current = 0;
         return;
@@ -486,7 +487,6 @@ export function LyricsPanel({
           containerHeight: container.clientHeight,
         });
 
-      cancelScrollAnim();
       if (behavior === "auto" || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
         programmaticScrollUntilRef.current = Date.now() + 80;
         container.scrollTop = targetTop;
@@ -497,7 +497,8 @@ export function LyricsPanel({
       const startTop = container.scrollTop;
       const distance = targetTop - startTop;
       const durationMs = Math.abs(distance) < 36 ? 260 : BITCHORD_LYRIC_SETTLE_MS;
-      const startedAt = performance.now();
+      let previousFrame: number | undefined;
+      let elapsed = 0;
       programmaticScrollUntilRef.current = Date.now() + durationMs + 90;
 
       const step = (now: number) => {
@@ -506,13 +507,17 @@ export function LyricsPanel({
           scrollAnimRafRef.current = null;
           return;
         }
-        const t = Math.min(1, (now - startedAt) / durationMs);
+        // A delayed first paint or a busy WebView must not skip the whole transition.
+        if (previousFrame !== undefined) elapsed += Math.min(32, Math.max(0, now - previousFrame));
+        previousFrame = now;
+        const t = Math.min(1, elapsed / durationMs);
         const eased = evaluateBitChordLyricEase(t);
         el.scrollTop = startTop + distance * eased;
         if (t < 1) {
           scrollAnimRafRef.current = window.requestAnimationFrame(step);
         } else {
           scrollAnimRafRef.current = null;
+          programmaticScrollUntilRef.current = Date.now() + 80;
         }
       };
       scrollAnimRafRef.current = window.requestAnimationFrame(step);
@@ -627,14 +632,13 @@ export function LyricsPanel({
   const handleScroll = () => {
     const containerEl = scrollContainerRef.current;
     if (!containerEl || !activeLineRef.current) return;
-    const isProgrammatic = Date.now() < programmaticScrollUntilRef.current;
+    // Wheel/touch handlers cancel the animator before manual scrolling begins.
+    if (scrollAnimRafRef.current !== null || Date.now() < programmaticScrollUntilRef.current) return;
     const container = containerEl.getBoundingClientRect();
     const line = activeLineRef.current.getBoundingClientRect();
     const isVisible = line.top >= container.top - 20 && line.bottom <= container.bottom + 20;
     if (!isVisible) {
-      if (!isProgrammatic) {
-        setUserHasScrolled(true);
-      }
+      setUserHasScrolled(true);
     } else {
       programmaticScrollUntilRef.current = 0;
       setUserHasScrolled(false);
@@ -1244,6 +1248,7 @@ export function LyricsPanel({
       ) : (
         <div
           ref={scrollContainerRef}
+          style={{ overflowAnchor: "none", scrollBehavior: "auto" }}
           onScroll={handleScroll}
           onWheel={() => {
             cancelScrollAnim();
@@ -1291,8 +1296,8 @@ export function LyricsPanel({
                   key={`${line.timeMs}-${index}`}
                   ref={isActive ? (el) => { activeLineRef.current = el; } : undefined}
                   data-active={isActive ? "true" : undefined}
-                  className={`py-2 flex items-center justify-center select-none tracking-widest origin-center transition-[transform,opacity] duration-[400ms] ease-[cubic-bezier(0.41,0,0.12,0.99)] ${
-                    isActive ? "opacity-90 text-white scale-110 text-sm sf-lyrics-active-glow" : "opacity-30 scale-95 text-xs"
+                  className={`py-2 flex items-center justify-center select-none tracking-widest origin-center transition-[transform,scale,opacity] duration-[400ms] ease-[cubic-bezier(0.41,0,0.12,0.99)] ${
+                    isActive ? "opacity-90 text-white scale-110 text-xs sf-lyrics-active-glow" : "opacity-30 scale-95 text-xs"
                   }`}
                 >
                   <span>♪ ♪ ♪</span>
@@ -1325,7 +1330,7 @@ export function LyricsPanel({
                 data-testid="lyric-instrumental-break"
                 data-active={isBreakActive ? "true" : "false"}
                 aria-hidden="true"
-                className={`py-2 flex items-center justify-center gap-2 select-none transition-[transform,opacity] duration-300 ${
+                className={`py-2 flex items-center justify-center gap-2 select-none transition-[transform,scale,opacity] duration-300 ${
                   isBreakActive ? "opacity-100 scale-110" : "opacity-28 scale-95"
                 }`}
               >
@@ -1403,7 +1408,7 @@ export function LyricsPanel({
                   justifyContent: "center",
                   transitionDelay: borderless ? `${waveDelayMs}ms` : undefined,
                 }}
-                className={`group relative w-full rounded-2xl px-2 sm:px-3 origin-center text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 flex flex-col items-center justify-center select-none font-bold tracking-tight transition-[transform,opacity] duration-[400ms] ease-[cubic-bezier(0.41,0,0.12,0.99)] active:scale-[0.97] ${baseLineSize} ${
+                className={`group relative w-full rounded-2xl px-2 sm:px-3 origin-center text-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 flex flex-col items-center justify-center select-none font-bold tracking-tight transition-[transform,scale,opacity] duration-[400ms] ease-[cubic-bezier(0.41,0,0.12,0.99)] active:scale-[0.97] ${baseLineSize} ${
                   borderless
                     ? `${appleStageTransform} hover:opacity-90`
                     : isActive

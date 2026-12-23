@@ -1,23 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-    Soundify Android Network Security Configuration
-    Allows cleartext traffic for local development, LAN Wi-Fi testing, and offline fallback,
-    while trusting system CAs for secure connections.
--->
 <network-security-config>
-    <!-- Base Configuration: Cleartext permitted for LAN IP backend pairing & local dev -->
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
-
-    <!-- Production Soundify domains: Strict TLS with system-only trust -->
-    <domain-config cleartextTrafficPermitted="false">
-        <domain includeSubdomains="true">soundify.app</domain>
-        <trust-anchors>
-            <certificates src="system" />
-        </trust-anchors>
+    <!-- Native media and motion artwork caches serve files over loopback. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
     </domain-config>
 </network-security-config>

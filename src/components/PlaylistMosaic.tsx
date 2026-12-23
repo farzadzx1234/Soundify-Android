@@ -280,6 +280,7 @@ export function PlaylistMosaic({
   }> = [];
 
   if (tracks && tracks.length > 0) {
+    const hasArtwork = coverUrls.some(Boolean) || tracks.some(item => item?.coverUrl?.trim() && !item.coverUrl.startsWith("blob:"));
     const seenIds = new Set<string>();
     const seenUrls = new Set<string>();
     for (const tr of tracks) {
@@ -309,6 +310,7 @@ export function PlaylistMosaic({
           }),
         ) ||
         getTrackDownloadSnapshot(tr.id).status === "downloaded";
+      if (!validUrl && !hasOfflineCover && hasArtwork) continue;
       const coverKey = validUrl ? canonicalizeMosaicCoverKey(validUrl) : "";
       if (coverKey && seenUrls.has(coverKey) && !hasOfflineCover) {
         continue;
@@ -326,7 +328,8 @@ export function PlaylistMosaic({
       });
       if (tiles.length >= 4) break;
     }
-  } else {
+  }
+  if (!tiles.length) {
     const seen = new Set<string>();
     for (let i = 0; i < coverUrls.length; i++) {
       const src = coverUrls[i];

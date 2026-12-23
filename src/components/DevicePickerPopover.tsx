@@ -298,12 +298,12 @@ export function DevicePickerPopover() {
         data-sheet-backdrop="true"
         onClick={dismissSheet}
         aria-hidden="true"
-        className="fixed inset-0 bg-black/64"
+        className="sf-lg-sheet-backdrop fixed inset-0 bg-black/64"
       />
       <div
         ref={sheetRef}
         {...dragHandlers}
-        className={`relative z-10 w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#12141c]/97 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-none will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] ${
+        className={`sf-lg-sheet-surface relative z-10 w-full max-w-md rounded-t-[32px] sm:rounded-[28px] bg-[#12141c]/97 border-t sm:border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.16)] overflow-hidden px-5 pt-2.5 pb-[max(2.9rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+0.6rem))] sm:p-6 space-y-3 text-white select-none touch-none will-change-transform [contain:layout_style_paint] [backface-visibility:hidden] ${
           isClosing ? "pointer-events-none" : ""
         }`}
       >
@@ -351,7 +351,7 @@ export function DevicePickerPopover() {
             <h2 id="device-picker-title" className="text-[16px] font-extrabold text-white tracking-tight truncate">
               {t("devicesTitle")}
             </h2>
-            <p className="mt-0.5 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold text-white/55">
+            <p className="mt-0.5 inline-flex items-center justify-center gap-1.5 text-[10.5px] font-semibold text-white/78">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   isSyncEnabled ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]" : "bg-amber-400/80"
@@ -410,7 +410,7 @@ export function DevicePickerPopover() {
                 {displayedTrack && (
                   <p
                     dir={detectTextDir(displayedTitle)}
-                    className="text-[11.5px] text-white/60 truncate max-w-full mt-0.5"
+                    className="text-[11.5px] text-white/78 truncate max-w-full mt-0.5"
                   >
                     {displayedTitle}{displayedArtist ? ` • ${displayedArtist}` : ""}
                   </p>
@@ -474,7 +474,7 @@ export function DevicePickerPopover() {
                 </div>
 
                 <div dir="ltr" className="flex items-center gap-2 flex-1 max-w-[175px]" data-prevent-sheet-drag="true">
-                  <SpeakerHighIcon size={14} className="text-white/55 shrink-0" aria-hidden="true" />
+                  <SpeakerHighIcon size={14} className="text-white/78 shrink-0" aria-hidden="true" />
                   <input
                     type="range"
                     min={0}
@@ -505,7 +505,7 @@ export function DevicePickerPopover() {
         {showDeviceList ? (
           <div className="relative space-y-2">
             <div className="flex items-center justify-between px-1">
-              <p className="text-[11.5px] font-semibold text-white/55">
+              <p className="text-[11.5px] font-semibold text-white/78">
                 {isSyncEnabled
                   ? t("selectDeviceToPlay")
                   : lang === "fa"
@@ -513,7 +513,7 @@ export function DevicePickerPopover() {
                     : "Sync is disabled"}
               </p>
               {devices.length > 0 && isSyncEnabled && (
-                <span className="text-[11px] text-white/45 font-mono tabular-nums">
+                <span className="text-[11px] text-white/75 font-mono tabular-nums">
                   {devices.length}
                 </span>
               )}
@@ -561,7 +561,7 @@ export function DevicePickerPopover() {
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-white/50 truncate mt-0.5">
+                        <p className="text-[11px] text-white/78 truncate mt-0.5">
                           {typeLabel} • {isTargetActive ? t("deviceActive") : t("deviceOnlineReady")}
                         </p>
                       </div>
@@ -584,7 +584,7 @@ export function DevicePickerPopover() {
                     <BroadcastIcon size={22} className="animate-pulse text-emerald-300" />
                   </span>
                   <p className="text-[13px] font-bold text-white">{t("scanningDevices")}</p>
-                  <p className="text-[11.5px] text-white/50 max-w-xs mx-auto leading-relaxed">
+                  <p className="text-[11.5px] text-white/78 max-w-xs mx-auto leading-relaxed">
                     {t("noOtherDevicesFound")}
                   </p>
                 </div>
@@ -596,7 +596,7 @@ export function DevicePickerPopover() {
             <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-emerald-300/90">
               <LaptopIcon size={18} aria-hidden="true" />
             </span>
-            <p className="text-[11.5px] text-white/60 leading-relaxed">
+            <p className="text-[11.5px] text-white/78 leading-relaxed">
               {lang === "fa"
                 ? "برای انتقال پخش به کامپیوتر یا گوشی دیگر، همان حساب را روی دستگاه دوم باز کنید."
                 : "Open the same account on another phone or desktop to hand off playback instantly."}
@@ -610,7 +610,7 @@ export function DevicePickerPopover() {
             <p className="text-[13px] font-bold text-white leading-snug">
               {lang === "fa" ? "همگام‌سازی دستگاه‌ها" : "Device Sync"}
             </p>
-            <p className="text-[11px] text-white/50 mt-0.5 leading-snug">
+            <p className="text-[11px] text-white/78 mt-0.5 leading-snug">
               {lang === "fa"
                 ? "پخش هم‌زمان یا مستقل در هر دستگاه"
                 : "Play together or independently per device"}

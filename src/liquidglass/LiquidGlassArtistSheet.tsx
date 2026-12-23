@@ -1724,11 +1724,11 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       {/* Quick Action Sheet for Artist */}
       {actionMenuOpen && (
         <div
-          className="fixed inset-0 z-[90] flex items-start justify-end p-4 pt-16 bg-black/35 backdrop-blur-sm"
+          className="sf-lg-sheet-backdrop fixed inset-0 z-[90] flex items-start justify-end p-4 pt-16 bg-black/35"
           onClick={() => setActionMenuOpen(false)}
         >
           <div
-            className="sf-lg-glass-menu sf-lg-menu-pop w-56 rounded-[24px] text-white divide-y divide-white/10 overflow-hidden"
+            className="sf-lg-glass-menu sf-lg-menu-pop relative w-56 rounded-[24px] text-slate-900 dark:text-white divide-y divide-slate-900/10 dark:divide-white/10 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -1737,7 +1737,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                 setActionMenuOpen(false);
                 handlePlayAll(false);
               }}
-              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-white/10 cursor-pointer"
+              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
             >
               {t("play")}
             </button>
@@ -1747,7 +1747,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                 setActionMenuOpen(false);
                 handlePlayAll(true);
               }}
-              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-white/10 cursor-pointer"
+              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
             >
               {t("shuffle")}
             </button>
@@ -1757,7 +1757,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
                 setActionMenuOpen(false);
                 handleToggleFollow();
               }}
-              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-white/10 cursor-pointer"
+              className="w-full px-4 py-3 text-sm font-semibold text-start hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
             >
               {isFollowed
                 ? lang === "fa"

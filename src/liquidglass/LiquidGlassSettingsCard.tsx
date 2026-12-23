@@ -162,11 +162,11 @@ export function LiquidGlassSettingsCard() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="new-ui-restart-dialog-title"
-            className="fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-md"
+            className="sf-lg-sheet-backdrop fixed inset-0 z-[130] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65"
             onClick={() => setRestartPromptOpen(false)}
           >
             <div
-              className="sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#121216]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.45)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4"
+              className="sf-lg-sheet-surface relative overflow-hidden sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#121216]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.45)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="w-10 h-1.5 rounded-full bg-black/20 dark:bg-white/30 mx-auto -mt-1 mb-2.5 sm:hidden" />

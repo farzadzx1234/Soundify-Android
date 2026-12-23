@@ -6,6 +6,9 @@ import { splitTrackArtists } from "@/lib/artistResolver";
 describe("Phase 4 — Multi-artist detection & dotted name preservation", () => {
   it("splits standard collaboration delimiters (&, comma, Persian comma, x, ×, slash, semicolon, plus, pipe, dot)", () => {
     expect(splitTrackArtists("Shayea & Ho3ein")).toEqual(["Shayea", "Ho3ein"]);
+    expect(splitTrackArtists("Arta and Vinak")).toEqual(["Arta", "Vinak"]);
+    expect(splitTrackArtists("Arta AND Vinak")).toEqual(["Arta", "Vinak"]);
+    expect(splitTrackArtists("Ax and the Hatchetmen")).toEqual(["Ax and the Hatchetmen"]);
     expect(splitTrackArtists("Yas, Hichkas، Bahram")).toEqual(["Yas", "Hichkas", "Bahram"]);
     expect(splitTrackArtists("Putak x Khalse")).toEqual(["Putak", "Khalse"]);
     expect(splitTrackArtists("Sijal × Alireza JJ")).toEqual(["Sijal", "Alireza JJ"]);

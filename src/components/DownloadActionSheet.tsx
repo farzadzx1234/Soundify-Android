@@ -153,7 +153,7 @@ export function DownloadActionSheet({
         ref={backdropRef}
         aria-hidden="true"
         onClick={handleDismissWithPhysics}
-        className="sf-backdrop-in fixed inset-0 bg-black/68"
+        className="sf-lg-sheet-backdrop sf-backdrop-in fixed inset-0 bg-black/68"
       />
       <div
         ref={sheetRef}
@@ -162,7 +162,7 @@ export function DownloadActionSheet({
             setHasEntered(true);
           }
         }}
-        className={`relative z-10 w-full max-w-sm sm:max-w-md bg-white/97 dark:bg-[#11131a]/97 text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.85)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] backdrop-blur-3xl space-y-4 ${
+        className={`sf-lg-sheet-surface relative overflow-hidden z-10 w-full max-w-sm sm:max-w-md bg-white/97 dark:bg-[#11131a]/97 text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] dark:shadow-[0_25px_60px_rgba(0,0,0,0.85)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] backdrop-blur-3xl space-y-4 ${
           !hasEntered ? "sf-sheet-up" : ""
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -216,8 +216,8 @@ export function DownloadActionSheet({
           </div>
         </div>
 
-        {/* Action Buttons Group (Apple HIG Grouped Style) */}
-        <div className="rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/10 overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.08] shadow-inner backdrop-blur-xl">
+        {/* Action Buttons Group (Apple HIG Style) */}
+        <div className="rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/10 overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.08] shadow-inner">
           {/* Action 1: Play Offline */}
           <button
             type="button"
@@ -284,7 +284,7 @@ export function DownloadActionSheet({
         <button
           type="button"
           onClick={handleDismissWithPhysics}
-          className="w-full min-h-[52px] py-3.5 rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] active:bg-black/[0.14] dark:bg-white/[0.09] dark:hover:bg-white/[0.14] dark:active:bg-white/[0.18] text-[var(--sf-text)] font-bold text-sm sm:text-base transition-all cursor-pointer active:scale-[0.98] inline-flex items-center justify-center text-center leading-none border border-black/[0.08] dark:border-white/10 shadow-md backdrop-blur-md"
+          className="w-full min-h-[52px] py-3.5 rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] active:bg-black/[0.14] dark:bg-white/[0.09] dark:hover:bg-white/[0.14] dark:active:bg-white/[0.18] text-[var(--sf-text)] font-bold text-sm sm:text-base transition-all cursor-pointer active:scale-[0.98] inline-flex items-center justify-center text-center leading-none border border-black/[0.08] dark:border-white/10 shadow-md"
         >
           {lang === "fa" ? "لغو" : "Cancel"}
         </button>

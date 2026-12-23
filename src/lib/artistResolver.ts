@@ -572,7 +572,7 @@ export function splitTrackArtists(rawArtist: string, rawTitle?: string): string[
   if (sources.length === 0) return [];
 
   const splitRe =
-    /\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|x|و)\s+|\s*(?:[,،&·•×/+;|]|\s+\.\s+)\s*|\s*\.\s*(?=[A-Za-z0-9\u0600-\u06FF]{3,})/giu;
+    /\s+(?:feat\.?|ft\.?|featuring|with|vs\.?|and(?!\s+the\b)|x|و)\s+|\s*(?:[,،&·•×/+;|]|\s+\.\s+)\s*|\s*\.\s*(?=[A-Za-z0-9\u0600-\u06FF]{3,})/giu;
 
   const collected: string[] = [];
   const seenKeys = new Set<string>();

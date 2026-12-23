@@ -933,7 +933,13 @@ export function LyricsPanel({
 
       {/* Sync Offset Calibration Bar (حل مشکل تاخیر و عدم سینک با موسیقی) */}
       {showSyncBar && (
-        <div className="rounded-2xl p-3 my-2 border bg-white/[0.06] dark:bg-white/[0.06] backdrop-blur-xl border-white/10 flex flex-wrap items-center justify-between gap-2.5 text-xs animate-in fade-in slide-in-from-top-1 duration-200 shrink-0">
+        <div
+          className={`rounded-2xl p-3 my-2 border flex flex-wrap items-center justify-between gap-2.5 text-xs animate-in fade-in slide-in-from-top-1 duration-200 shrink-0 ${
+            isModal
+              ? "bg-white/[0.08] border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.20)]"
+              : "bg-white/[0.06] dark:bg-white/[0.06] backdrop-blur-xl border-white/10"
+          }`}
+        >
           <div className="flex items-center gap-2">
             <ClockCounterClockwiseIcon size={16} className="text-indigo-400 shrink-0" />
             <span className="font-semibold">{t("lyricsSyncOffset")}:</span>
@@ -1469,10 +1475,14 @@ export function LyricsPanel({
                 setUserHasScrolled(false);
                 scrollToActiveLyric();
               }}
-              className={`group inline-flex items-center gap-2 rounded-full px-4 sm:px-5 py-2.5 min-h-[42px] text-xs font-semibold select-none cursor-pointer touch-manipulation transition-all duration-200 active:scale-[0.96] backdrop-blur-2xl ${
-                borderless || darkSurface || isEffectiveFullScreen
-                  ? "bg-[#151822]/94 text-white border border-white/22 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#1c202d]"
-                  : "bg-white/94 text-zinc-900 border border-black/10 hover:bg-white shadow-[0_8px_24px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.8)] dark:bg-[#151822]/94 dark:text-white dark:border-white/20"
+              className={`group inline-flex items-center gap-2 rounded-full px-4 sm:px-5 py-2.5 min-h-[42px] text-xs font-semibold select-none cursor-pointer touch-manipulation transition-all duration-200 active:scale-[0.96] ${
+                isModal
+                  ? "bg-[#151822]/94 text-white border border-white/22 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.20)] hover:bg-[#1c202d]"
+                  : `backdrop-blur-2xl ${
+                      borderless || darkSurface || isEffectiveFullScreen
+                        ? "bg-[#151822]/94 text-white border border-white/22 shadow-[0_10px_28px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#1c202d]"
+                        : "bg-white/94 text-zinc-900 border border-black/10 hover:bg-white shadow-[0_8px_24px_rgba(0,0,0,0.16),inset_0_1px_0_rgba(255,255,255,0.8)] dark:bg-[#151822]/94 dark:text-white dark:border-white/20"
+                    }`
               }`}
             >
               <span className="relative flex h-2 w-2 shrink-0">
@@ -1494,19 +1504,14 @@ export function LyricsPanel({
       {/* Multi-Source Lyrics Switcher Bottom Sheet (native Top-Layer <dialog>, escapes transformed ancestors) */}
       <LyricsSourcesDialog open={showSourcesModal} onClose={() => setShowSourcesModal(false)}>
         <div
-          className="sf-sheet-up relative w-full max-w-xl max-h-[82dvh] flex flex-col rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/95 border-t sm:border border-white/[0.12] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.8] text-white overflow-hidden"
+          className="sf-lg-sheet-surface sf-sheet-up relative w-full max-w-xl max-h-[82dvh] flex flex-col rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/95 border-t sm:border border-white/[0.12] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.8] text-white overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Sheet Grabber */}
           <div className="flex justify-center pb-2 sm:hidden shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowSourcesModal(false)}
-              aria-label={t("close")}
-              className="h-4 w-12 flex items-center justify-center cursor-pointer"
-            >
-              <span className="h-[4.5px] w-10 rounded-full bg-white/28" aria-hidden="true" />
-            </button>
+            <div aria-hidden="true" className="h-4 w-12 flex items-center justify-center">
+              <span className="h-[4.5px] w-10 rounded-full bg-white/28" />
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08] shrink-0">

@@ -2947,7 +2947,7 @@ export function LiquidGlassNowPlaying() {
                     {isRemotePlaybackActive ? (
                       <div
                         data-testid="nowplaying-bottom-remote-pill"
-                        className="inline-flex items-center gap-2 rounded-full bg-white/[0.1] backdrop-blur-xl border border-white/15 ps-3 pe-1.5 py-1 text-[11px] max-w-full overflow-hidden"
+                        className="inline-flex items-center gap-2 rounded-full bg-white/[0.1] backdrop-blur-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_6px_22px_rgba(0,0,0,0.28)] ps-3 pe-1.5 py-1 text-[11px] max-w-full overflow-hidden"
                       >
                         <button
                           type="button"
@@ -3005,17 +3005,17 @@ export function LiquidGlassNowPlaying() {
           role="dialog"
           aria-modal="true"
           aria-label="Track Options"
-          className="fixed inset-0 z-[70] flex items-center justify-end lg:justify-start p-5 lg:ps-16 bg-black/45 backdrop-blur-sm"
+          className="sf-lg-sheet-backdrop fixed inset-0 z-[70] flex items-center justify-end lg:justify-start p-5 lg:ps-16 bg-black/45"
           onClick={() => {
             setContextMenuOpen(false);
             setContextMenuPage("main");
           }}
         >
           <div
-            className="sf-lg-glass-menu sf-lg-menu-pop w-full max-w-[280px] max-h-[85dvh] overflow-y-auto rounded-[28px] text-white divide-y divide-white/[0.08]"
+            className="sf-lg-glass-menu sf-lg-menu-pop relative overflow-hidden w-full max-w-[280px] rounded-[28px] text-white divide-y divide-white/[0.08]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div key={contextMenuPage} className="sf-lg-subview-in divide-y divide-white/[0.08]">
+            <div key={contextMenuPage} className="sf-lg-subview-in max-h-[85dvh] overflow-y-auto overscroll-contain divide-y divide-white/[0.08]">
             {contextMenuPage === "sleep" ? (
               <>
                 <div className="flex items-center gap-2.5 px-4 py-3.5">
@@ -3035,7 +3035,7 @@ export function LiquidGlassNowPlaying() {
                     <p className="text-sm font-extrabold leading-tight">
                       {lang === "fa" ? "تایمر خواب" : "Sleep timer"}
                     </p>
-                    <p className="text-[11px] text-white/60 leading-tight mt-0.5">
+                    <p className="text-[11px] text-white/78 leading-tight mt-0.5">
                       {lang === "fa" ? "توقف پخش پس از زمان مشخص" : "Pause playback after a while"}
                     </p>
                   </div>
@@ -3172,7 +3172,7 @@ export function LiquidGlassNowPlaying() {
                     type="button"
                     onClick={() => setContextMenuOpen(false)}
                     aria-label={t("close")}
-                    className="absolute end-3 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-[transform,background-color,color] duration-150 active:scale-[0.93] cursor-pointer"
+                    className="absolute end-3 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full flex items-center justify-center text-white/78 hover:text-white hover:bg-white/10 transition-[transform,background-color,color] duration-150 active:scale-[0.93] cursor-pointer"
                   >
                     <XIcon size={16} weight="bold" aria-hidden="true" />
                   </button>
@@ -3261,7 +3261,7 @@ export function LiquidGlassNowPlaying() {
                                   ? "صفحه خواننده"
                                   : "Open Artist"}
                             </span>
-                            <span className="block truncate text-[11px] text-white/55">
+                            <span className="block truncate text-[11px] text-white/78">
                               {isMulti ? detected.join(" • ") : artist}
                             </span>
                           </span>
@@ -3296,7 +3296,7 @@ export function LiquidGlassNowPlaying() {
                       <ShuffleIcon size={19} aria-hidden="true" />
                       <span>{t("shuffle")}</span>
                     </span>
-                    <span className="text-xs font-bold text-white/60">
+                    <span className="text-xs font-bold text-white/78">
                       {shuffle ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
                     </span>
                   </button>
@@ -3317,7 +3317,7 @@ export function LiquidGlassNowPlaying() {
                       )}
                       <span>{t("repeat")}</span>
                     </span>
-                    <span className="text-xs font-bold text-white/60 capitalize">{repeat}</span>
+                    <span className="text-xs font-bold text-white/78 capitalize">{repeat}</span>
                   </button>
 
                   <button
@@ -3329,7 +3329,7 @@ export function LiquidGlassNowPlaying() {
                       <GaugeIcon size={19} aria-hidden="true" />
                       <span>{t("speed")}</span>
                     </span>
-                    <span className="text-xs font-mono font-bold text-white/75">{playbackRate}x</span>
+                    <span className="text-xs font-mono font-bold text-white/80">{playbackRate}x</span>
                   </button>
                 </div>
 
@@ -3435,7 +3435,7 @@ export function LiquidGlassNowPlaying() {
                       <SparkleIcon size={19} aria-hidden="true" />
                       <span>{lang === "fa" ? "حالت ظاهری پلیر" : "Player Theme"}</span>
                     </span>
-                    <span className="text-xs font-bold text-white/70">
+                    <span className="text-xs font-bold text-white/78">
                       {playerTheme === "simple"
                         ? lang === "fa"
                           ? "ساده (روان)"
@@ -3465,7 +3465,7 @@ export function LiquidGlassNowPlaying() {
                       />
                       <span>{lang === "fa" ? "روشن نگه داشتن صفحه (لایریک)" : "Keep Screen On (Lyrics)"}</span>
                     </span>
-                    <span className={`text-xs font-bold ${keepLyricsScreenOn ? "text-amber-300" : "text-white/55"}`}>
+                    <span className={`text-xs font-bold ${keepLyricsScreenOn ? "text-amber-300" : "text-white/78"}`}>
                       {keepLyricsScreenOn ? (lang === "fa" ? "روشن" : "On") : lang === "fa" ? "خاموش" : "Off"}
                     </span>
                   </button>
@@ -3522,11 +3522,11 @@ export function LiquidGlassNowPlaying() {
           role="dialog"
           aria-modal="true"
           aria-label={lang === "fa" ? "اطلاعات آهنگ" : "Song Info"}
-          className="fixed inset-0 z-[75] flex items-center justify-center p-6 bg-black/55 backdrop-blur-sm"
+          className="sf-lg-sheet-backdrop fixed inset-0 z-[75] flex items-center justify-center p-6 bg-black/55"
           onClick={() => setSongInfoOpen(false)}
         >
           <div
-            className="sf-lg-menu-pop w-full max-w-[320px] rounded-[24px] bg-[#141418]/95 border border-white/14 shadow-2xl text-white divide-y divide-white/[0.08] overflow-hidden"
+            className="sf-lg-glass-menu sf-lg-menu-pop relative w-full max-w-[320px] rounded-[24px] shadow-2xl text-white divide-y divide-white/[0.08] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 text-center space-y-1">
@@ -3538,7 +3538,7 @@ export function LiquidGlassNowPlaying() {
                   setSongInfoOpen(false);
                   openNewUiArtistProfile(artist, currentTrack);
                 }}
-                className="text-xs text-white/60 hover:text-white underline-offset-4 hover:underline cursor-pointer truncate max-w-full"
+                className="text-xs text-white/78 hover:text-white underline-offset-4 hover:underline cursor-pointer truncate max-w-full"
               >
                 {artist}
               </button>
@@ -3546,7 +3546,7 @@ export function LiquidGlassNowPlaying() {
 
             <div className="divide-y divide-white/[0.07] text-xs">
               <div className="flex items-center justify-between gap-4 px-5 py-3">
-                <span className="text-white/55">{lang === "fa" ? "آلبوم" : "Album"}</span>
+                <span className="text-white/78">{lang === "fa" ? "آلبوم" : "Album"}</span>
                 <span className="font-semibold text-end truncate max-w-[180px]">
                   {hasGenuineAlbum
                     ? album
@@ -3560,21 +3560,21 @@ export function LiquidGlassNowPlaying() {
                 </span>
               </div>
               <div className="flex items-center justify-between gap-4 px-5 py-3">
-                <span className="text-white/55">{lang === "fa" ? "مدت زمان" : "Duration"}</span>
+                <span className="text-white/78">{lang === "fa" ? "مدت زمان" : "Duration"}</span>
                 <span className="font-mono font-semibold">{formatDuration(safeDuration)}</span>
               </div>
               <div className="flex items-center justify-between gap-4 px-5 py-3">
-                <span className="text-white/55">{lang === "fa" ? "تعداد پخش" : "Plays"}</span>
+                <span className="text-white/78">{lang === "fa" ? "تعداد پخش" : "Plays"}</span>
                 <span className="font-semibold tabular-nums">
                   {currentTrack.playsCount > 0 ? currentTrack.playsCount : isExternalTrack(currentTrack) ? "—" : "0"}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-4 px-5 py-3">
-                <span className="text-white/55">{lang === "fa" ? "لایک‌ها" : "Likes"}</span>
+                <span className="text-white/78">{lang === "fa" ? "لایک‌ها" : "Likes"}</span>
                 <span className="font-semibold tabular-nums">{effectiveLikesCount}</span>
               </div>
               <div className="flex items-center justify-between gap-4 px-5 py-3">
-                <span className="text-white/55">{lang === "fa" ? "وضعیت فایل" : "Storage"}</span>
+                <span className="text-white/78">{lang === "fa" ? "وضعیت فایل" : "Storage"}</span>
                 <span className="font-semibold">
                   {isLocalOrDownloaded
                     ? lang === "fa"
@@ -3606,11 +3606,11 @@ export function LiquidGlassNowPlaying() {
           role="dialog"
           aria-modal="true"
           aria-label={t("lyricsSyncOffset")}
-          className="fixed inset-0 z-[75] flex items-end justify-center bg-black/45 backdrop-blur-xs"
+          className="sf-lg-sheet-backdrop fixed inset-0 z-[75] flex items-end justify-center bg-black/45"
           onClick={() => setLyricsOffsetSheetOpen(false)}
         >
           <div
-            className="sf-lg-sheet-in sf-lg-glass-menu w-full max-w-lg rounded-t-[28px] px-6 pt-3 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] text-white space-y-5"
+            className="sf-lg-sheet-in sf-lg-glass-menu relative overflow-hidden w-full max-w-lg rounded-t-[28px] px-6 pt-3 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] text-white space-y-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-center">
@@ -3619,7 +3619,7 @@ export function LiquidGlassNowPlaying() {
 
             <div>
               <h3 className="text-base font-extrabold">{t("lyricsSyncOffset")}</h3>
-              <p className="text-xs text-white/60 mt-0.5">
+              <p className="text-xs text-white/78 mt-0.5">
                 {lang === "fa"
                   ? "مقادیر مثبت متن آهنگ را دیرتر نمایش می‌دهند"
                   : "Positive values show lyrics later"}

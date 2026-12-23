@@ -481,13 +481,13 @@ export function ConnectedPlaylistDetailModal({
         data-sheet-backdrop="true"
         aria-hidden="true"
         onClick={() => requestAnimatedClose()}
-        className="fixed inset-0 bg-black/62"
+        className="sf-lg-sheet-backdrop fixed inset-0 bg-black/62"
       />
 
       <div
         ref={sheetRef}
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] [backface-visibility:hidden]"
+        className="sf-lg-sheet-surface relative z-10 w-full max-w-2xl max-h-[82dvh] sm:max-h-[85dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#11131b] text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.5)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.1] [backface-visibility:hidden]"
       >
         {/* Top Hero Banner with Zero-Cost Tinted Accent Wash + 1:1 Pointer Drag */}
         <div

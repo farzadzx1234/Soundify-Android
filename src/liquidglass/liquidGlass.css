@@ -32,11 +32,35 @@
   --sf-subtle-hover-dark: rgba(255, 255, 255, 0.1);
   --sf-accent-dark: #f4f4f5;
   --sf-accent-light: #18181b;
+
+  /* Default Glisse & frosted sheet tokens (Light baseline before data-resolved-theme attaches) */
+  --lg-blur: 24px;
+  --lg-surface: rgb(250 252 255 / 0.64);
+  --lg-surface-edge: rgba(255, 255, 255, 0.96);
+  --lg-shadow: rgba(15, 23, 42, 0.18);
+  --lg-glass: rgba(252, 253, 255, 0.62);
+  --lg-rim-shine: 0.68;
+  --lg-edge: rgba(255, 255, 255, 0.92);
+  --lg-foreground: #09090b;
+  --lg-muted: #18181b;
+
+  --sf-lg-sheet-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(242, 245, 252, 0.70) 100%);
+  --sf-lg-sheet-border: rgba(255, 255, 255, 0.90);
+  --sf-lg-sheet-border-top: rgba(255, 255, 255, 1);
+  --sf-lg-sheet-rim: linear-gradient(155deg, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 0.72) 28%, rgba(15, 23, 42, 0.10) 64%, rgba(255, 255, 255, 0.88) 100%);
+  --sf-lg-sheet-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08),
+    0 0 0 1px rgba(15, 23, 42, 0.10),
+    0 -10px 32px rgba(15, 23, 42, 0.10),
+    0 22px 56px var(--lg-shadow);
+  --sf-lg-sheet-scrim: rgba(15, 23, 42, 0.24);
 }
 
 /* Ensure dark-resolved Liquid Glass tokens apply cleanly */
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="dark"],
-:root[data-ui-skin="liquid-glass"].dark {
+:root[data-ui-skin="liquid-glass"].dark,
+:root[data-ui-skin="liquid-glass"][data-theme="dark"] {
   --sf-bg: #09090b;
   --sf-text: #fafafa;
   --sf-muted: #a1a1aa;
@@ -52,10 +76,57 @@
   --sf-subtle-hover: rgba(255, 255, 255, 0.1);
   --sf-accent: #f4f4f5;
   --sf-lg-fill: #fafafa;
+
+  /* Glisse + 4-layer balanced frosted liquid-glass sheet tokens (Dark) */
+  --lg-blur: 24px;
+  --lg-surface: rgb(18 20 30 / 0.58);
+  --lg-surface-edge: rgba(255, 255, 255, 0.36);
+  --lg-shadow: rgba(0, 0, 0, 0.70);
+  --lg-glass: rgba(20, 22, 34, 0.58);
+  --lg-rim-shine: 0.52;
+  --lg-edge: rgba(255, 255, 255, 0.34);
+  --lg-foreground: #ffffff;
+  --lg-muted: rgba(248, 248, 255, 0.88);
+
+  --sf-lg-sheet-bg: linear-gradient(180deg, rgba(24, 28, 42, 0.58) 0%, rgba(12, 15, 24, 0.66) 100%);
+  --sf-lg-sheet-border: rgba(255, 255, 255, 0.32);
+  --sf-lg-sheet-border-top: rgba(255, 255, 255, 0.72);
+  --sf-lg-sheet-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.80) 0%, rgba(255, 255, 255, 0.36) 24%, rgba(255, 255, 255, 0.08) 58%, rgba(255, 255, 255, 0.38) 100%);
+  --sf-lg-sheet-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.60),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 -12px 40px rgba(0, 0, 0, 0.48),
+    0 24px 68px var(--lg-shadow);
+  --sf-lg-sheet-scrim: rgba(4, 6, 14, 0.36);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-ui-skin="liquid-glass"]:not([data-theme="light"]):not([data-resolved-theme="light"]) {
+    --lg-blur: 24px;
+    --lg-surface: rgb(18 20 30 / 0.58);
+    --lg-surface-edge: rgba(255, 255, 255, 0.36);
+    --lg-shadow: rgba(0, 0, 0, 0.70);
+    --lg-glass: rgba(20, 22, 34, 0.58);
+    --lg-rim-shine: 0.52;
+    --lg-edge: rgba(255, 255, 255, 0.34);
+    --lg-foreground: #ffffff;
+    --lg-muted: rgba(248, 248, 255, 0.88);
+    --sf-lg-sheet-bg: linear-gradient(180deg, rgba(24, 28, 42, 0.58) 0%, rgba(12, 15, 24, 0.66) 100%);
+    --sf-lg-sheet-border: rgba(255, 255, 255, 0.32);
+    --sf-lg-sheet-border-top: rgba(255, 255, 255, 0.72);
+    --sf-lg-sheet-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.80) 0%, rgba(255, 255, 255, 0.36) 24%, rgba(255, 255, 255, 0.08) 58%, rgba(255, 255, 255, 0.38) 100%);
+    --sf-lg-sheet-shadow:
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.60),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+      0 -12px 40px rgba(0, 0, 0, 0.48),
+      0 24px 68px var(--lg-shadow);
+    --sf-lg-sheet-scrim: rgba(4, 6, 14, 0.36);
+  }
 }
 
 /* Light-resolved Liquid Glass tokens (clean daylight zinc palette) */
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] {
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"],
+:root[data-ui-skin="liquid-glass"][data-theme="light"] {
   --sf-bg: #f4f4f6;
   --sf-text: #09090b;
   --sf-muted: #52525b;
@@ -71,6 +142,56 @@
   --sf-subtle-hover: rgba(9, 9, 11, 0.09);
   --sf-accent: #18181b;
   --sf-lg-fill: #18181b;
+
+  /* Glisse + 4-layer balanced frosted liquid-glass sheet tokens (Light) */
+  --lg-blur: 24px;
+  --lg-surface: rgb(250 252 255 / 0.64);
+  --lg-surface-edge: rgba(255, 255, 255, 0.96);
+  --lg-shadow: rgba(15, 23, 42, 0.18);
+  --lg-glass: rgba(252, 253, 255, 0.62);
+  --lg-rim-shine: 0.68;
+  --lg-edge: rgba(255, 255, 255, 0.92);
+  --lg-foreground: #09090b;
+  --lg-muted: #18181b;
+
+  --sf-lg-sheet-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(242, 245, 252, 0.70) 100%);
+  --sf-lg-sheet-border: rgba(255, 255, 255, 0.90);
+  --sf-lg-sheet-border-top: rgba(255, 255, 255, 1);
+  --sf-lg-sheet-rim: linear-gradient(155deg, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 0.72) 28%, rgba(15, 23, 42, 0.10) 64%, rgba(255, 255, 255, 0.88) 100%);
+  --sf-lg-sheet-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.08),
+    0 0 0 1px rgba(15, 23, 42, 0.10),
+    0 -10px 32px rgba(15, 23, 42, 0.10),
+    0 22px 56px var(--lg-shadow);
+  --sf-lg-sheet-scrim: rgba(15, 23, 42, 0.24);
+}
+
+/* Forced-dark descendant scopes inside Light mode (e.g. DevicePickerPopover & LyricsSourcesDialog) */
+:root[data-ui-skin="liquid-glass"] :is(.dark, [data-theme="dark"], [data-resolved-theme="dark"]) {
+  --sf-text: #fafafa;
+  --sf-muted: #e2e4f0;
+  --sf-border: rgba(255, 255, 255, 0.10);
+  --sf-hairline: rgba(255, 255, 255, 0.08);
+  --lg-blur: 24px;
+  --lg-surface: rgb(18 20 30 / 0.58);
+  --lg-surface-edge: rgba(255, 255, 255, 0.36);
+  --lg-shadow: rgba(0, 0, 0, 0.70);
+  --lg-glass: rgba(20, 22, 34, 0.58);
+  --lg-rim-shine: 0.52;
+  --lg-edge: rgba(255, 255, 255, 0.34);
+  --lg-foreground: #ffffff;
+  --lg-muted: rgba(248, 248, 255, 0.88);
+  --sf-lg-sheet-bg: linear-gradient(180deg, rgba(24, 28, 42, 0.58) 0%, rgba(12, 15, 24, 0.66) 100%);
+  --sf-lg-sheet-border: rgba(255, 255, 255, 0.32);
+  --sf-lg-sheet-border-top: rgba(255, 255, 255, 0.72);
+  --sf-lg-sheet-rim: linear-gradient(155deg, rgba(255, 255, 255, 0.80) 0%, rgba(255, 255, 255, 0.36) 24%, rgba(255, 255, 255, 0.08) 58%, rgba(255, 255, 255, 0.38) 100%);
+  --sf-lg-sheet-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.60),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 -12px 40px rgba(0, 0, 0, 0.48),
+    0 24px 68px var(--lg-shadow);
+  --sf-lg-sheet-scrim: rgba(4, 6, 14, 0.36);
 }
 
 /* Preserve high contrast on GlassControls filled primary buttons when --sf-accent is #f4f4f5 in dark mode */
@@ -530,24 +651,14 @@ dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
 }
 
 /* Liquid Glass Context Menu */
-.sf-lg-glass-menu,
+:root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu,
 :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass {
-  background: rgba(24, 24, 30, 0.78);
-  border: 0.5px solid rgba(255, 255, 255, 0.18);
-  box-shadow:
-    inset 0 1.25px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08),
-    0 22px 54px rgba(0, 0, 0, 0.62);
-  backdrop-filter: blur(18px) saturate(1.85) brightness(1.04);
-  -webkit-backdrop-filter: blur(18px) saturate(1.85) brightness(1.04);
-}
-
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-menu-glass {
-  background: rgba(252, 252, 255, 0.8);
-  border: 0.5px solid rgba(15, 23, 42, 0.09);
-  box-shadow:
-    inset 0 1.25px 0 rgba(255, 255, 255, 0.96),
-    0 18px 44px rgba(15, 23, 42, 0.16);
+  background: var(--sf-lg-sheet-bg) !important;
+  border: 1px solid var(--sf-lg-sheet-border) !important;
+  border-color: var(--sf-lg-sheet-border) !important;
+  border-top-color: var(--sf-lg-sheet-border-top) !important;
+  box-shadow: var(--sf-lg-sheet-shadow) !important;
+  --sf-muted: #e2e4f0;
 }
 
 /* Unified Liquid Glass Segmented Controls, Switches, Tabs & Dialogs */
@@ -688,46 +799,410 @@ dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
     0 4px 12px rgba(15, 23, 42, 0.2) !important;
 }
 
+/* Unified 4-layer balanced frosted liquid-glass sheets & modals (Dark + Light) */
+:root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface,
 :root[data-ui-skin="liquid-glass"] .sf-dialog,
-:root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div:not([data-sheet-backdrop="true"]),
-:root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]) {
-  background: rgba(18, 20, 28, 0.92) !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 24px 68px rgba(0, 0, 0, 0.72) !important;
-  backdrop-filter: blur(10px) saturate(1.45) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(1.45) !important;
+:root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet,
+:root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in) {
+  isolation: isolate;
+  background: var(--sf-lg-sheet-bg) !important;
+  border-color: var(--sf-lg-sheet-border) !important;
+  border-top-color: var(--sf-lg-sheet-border-top) !important;
+  box-shadow: var(--sf-lg-sheet-shadow) !important;
+  --sf-muted: #e2e4f0;
 }
 
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark),
-:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark):not([data-sheet-backdrop="true"]) {
-  background: rgba(252, 253, 255, 0.82) !important;
-  border-color: rgba(15, 23, 42, 0.1) !important;
-  box-shadow:
-    inset 0 1.25px 0 rgba(255, 255, 255, 0.96),
-    0 20px 54px rgba(15, 23, 42, 0.18) !important;
+:root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu,
+:root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass,
+:root[data-ui-skin="liquid-glass"] .sf-dialog,
+:root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface {
+  isolation: isolate;
+  overflow: hidden;
 }
 
-/* Eliminate expensive per-frame GPU blur re-rasterization & overdraw on mobile & moving sheets */
-@media (max-width: 768px), (pointer: coarse) {
-  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div:not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"] :is(.sf-lg-sheet-surface, .sf-dialog, .sf-picker-dialog > .sf-picker-sheet, .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]), .sf-update-dialog > div:not([data-sheet-backdrop="true"]), .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]), [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in), .sf-lg-glass-menu, .sf-lg-menu-glass):not(dialog) {
+  position: relative;
+}
+
+:root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface:not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-dialog:not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet:not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]):not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]):not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]):not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in):not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu:not([data-sheet-moving="true"]),
+:root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass:not([data-sheet-moving="true"]) {
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(2.0) brightness(1.04) !important;
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(2.0) brightness(1.04) !important;
+}
+
+:root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface::before,
+:root[data-ui-skin="liquid-glass"] .sf-dialog::before,
+:root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet::before,
+:root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"])::before,
+:root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"])::before,
+:root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"])::before,
+:root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in)::before,
+:root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu::before,
+:root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--sf-lg-sheet-rim);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 20;
+}
+
+:root[data-ui-skin="liquid-glass"] .sf-dialog {
+  border: 1px solid var(--sf-lg-sheet-border) !important;
+}
+
+/* Standalone :has(...) rules for legacy rounded-t-3xl modal wrappers (isolated for minSdkVersion = 24) */
+:root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--sf-lg-sheet-bg) !important;
+  border-color: var(--sf-lg-sheet-border) !important;
+  border-top-color: var(--sf-lg-sheet-border-top) !important;
+  box-shadow: var(--sf-lg-sheet-shadow) !important;
+  --sf-muted: #e2e4f0;
+}
+
+:root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl:not([data-sheet-moving="true"]) {
+  -webkit-backdrop-filter: blur(var(--lg-blur, 24px)) saturate(2.0) brightness(1.04) !important;
+  backdrop-filter: blur(var(--lg-blur, 24px)) saturate(2.0) brightness(1.04) !important;
+}
+
+:root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--sf-lg-sheet-rim);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 20;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *) {
+  --sf-muted: #18181b;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark),
+:root[data-ui-skin="liquid-glass"][data-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark) {
+  --sf-muted: #18181b;
+}
+
+/* Secondary text contrast boost (>= 4.5:1) on unmodified profile logout sheet & LyricsSourcesDialog */
+:root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl :is(.text-slate-500, .text-slate-600, .dark\:text-zinc-400) {
+  color: var(--sf-muted) !important;
+}
+
+:root[data-ui-skin="liquid-glass"] [data-testid="lyrics-sources-dialog"] :is(.text-white\/45, .text-white\/50, .text-white\/55, .text-white\/65, .text-white\/70) {
+  color: #e2e4f0 !important;
+}
+
+/* Single scrim policy: disable blur on backdrop/scrim layers & preserve Chromium < 122 literal fallbacks */
+:root[data-ui-skin="liquid-glass"] [data-sheet-backdrop="true"],
+:root[data-ui-skin="liquid-glass"] .sf-lg-sheet-backdrop,
+:root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > .sf-backdrop-in {
+  background: var(--sf-lg-sheet-scrim) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) {
+  background: var(--sf-lg-sheet-scrim) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-ui-skin="liquid-glass"] dialog.sf-dialog::backdrop,
+:root[data-ui-skin="liquid-glass"] dialog.sf-picker-dialog:not([data-custom-backdrop="true"])::backdrop {
+  background: rgba(15, 23, 42, 0.24);
+  background: var(--sf-lg-sheet-scrim, rgba(15, 23, 42, 0.24));
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="dark"] dialog.sf-dialog::backdrop,
+:root[data-ui-skin="liquid-glass"][data-theme="dark"] dialog.sf-dialog::backdrop,
+:root[data-ui-skin="liquid-glass"].dark dialog.sf-dialog::backdrop,
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="dark"] dialog.sf-picker-dialog:not([data-custom-backdrop="true"])::backdrop,
+:root[data-ui-skin="liquid-glass"][data-theme="dark"] dialog.sf-picker-dialog:not([data-custom-backdrop="true"])::backdrop,
+:root[data-ui-skin="liquid-glass"].dark dialog.sf-picker-dialog:not([data-custom-backdrop="true"])::backdrop,
+:root[data-ui-skin="liquid-glass"] dialog.sf-dialog.dark::backdrop,
+:root[data-ui-skin="liquid-glass"] dialog.sf-picker-dialog.dark:not([data-custom-backdrop="true"])::backdrop,
+:root[data-ui-skin="liquid-glass"] dialog.sf-device-picker-dialog:not([data-custom-backdrop="true"])::backdrop {
+  background: rgba(4, 6, 14, 0.36);
+  background: var(--sf-lg-sheet-scrim, rgba(4, 6, 14, 0.36));
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-ui-skin="liquid-glass"]:not([data-theme="light"]):not([data-resolved-theme="light"]) dialog.sf-dialog::backdrop,
+  :root[data-ui-skin="liquid-glass"]:not([data-theme="light"]):not([data-resolved-theme="light"]) dialog.sf-picker-dialog:not([data-custom-backdrop="true"])::backdrop {
+    background: rgba(4, 6, 14, 0.36);
+    background: var(--sf-lg-sheet-scrim, rgba(4, 6, 14, 0.36));
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+:root[data-ui-skin="liquid-glass"] dialog.sf-picker-dialog[data-custom-backdrop="true"]::backdrop {
+  background: transparent;
+}
+
+/* Neutralize nested backdrop-filter on controls already sitting inside frosted sheets & glass menus */
+:root[data-ui-skin="liquid-glass"] :is(.sf-lg-sheet-surface, .sf-dialog, .sf-picker-sheet, .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]), [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in), .sf-lg-glass-menu, .sf-lg-menu-glass) :is([class*="backdrop-blur-"], .sf-lg-segmented-glass, .sf-lg-segmented-pill, .sf-btn, .sf-lg-pill-glass, .lg-glass, .lg-switch-thumb, .lg-slider-thumb, .lg-tab-lens, .sf-lg-switch-thumb) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl :is([class*="backdrop-blur-"], .sf-lg-segmented-glass, .sf-lg-segmented-pill, .sf-btn, .sf-lg-pill-glass, .lg-glass, .lg-switch-thumb, .lg-slider-thumb, .lg-tab-lens, .sf-lg-switch-thumb) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Suspend GPU blur strictly during active drag/transition frames */
+[data-sheet-moving="true"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Accessibility & browser fallbacks: solid high-contrast surfaces when transparency is reduced or blur is unsupported */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface,
+  :root[data-ui-skin="liquid-glass"] .sf-dialog,
+  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet,
   :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
   :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]),
-  [data-sheet-moving="true"] {
-    backdrop-filter: none !important;
+  :root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass {
     -webkit-backdrop-filter: none !important;
-  }
-
-  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > div:not([data-sheet-backdrop="true"]),
-  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
-  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]) {
+    backdrop-filter: none !important;
     background-color: #12141c !important;
     background: #12141c !important;
   }
 
-  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog > div:not(.dark):not([data-sheet-backdrop="true"]),
-  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-update-dialog > div:not(.dark):not([data-sheet-backdrop="true"]) {
+  :root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #12141c !important;
+    background: #12141c !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface::before,
+  :root[data-ui-skin="liquid-glass"] .sf-dialog::before,
+  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet::before,
+  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in)::before,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu::before,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *):not(.sf-device-picker-dialog):not(.sf-device-picker-dialog *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *):not(.sf-device-picker-dialog):not(.sf-device-picker-dialog *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *) {
+    background-color: #f8f9fc !important;
+    background: #f8f9fc !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark) {
+    background-color: #f8f9fc !important;
+    background: #f8f9fc !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface,
+  :root[data-ui-skin="liquid-glass"] .sf-dialog,
+  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet,
+  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #12141c !important;
+    background: #12141c !important;
+    border-color: rgba(255, 255, 255, 0.36) !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #12141c !important;
+    background: #12141c !important;
+    border-color: rgba(255, 255, 255, 0.36) !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface::before,
+  :root[data-ui-skin="liquid-glass"] .sf-dialog::before,
+  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet::before,
+  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in)::before,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu::before,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *):not(.sf-device-picker-dialog):not(.sf-device-picker-dialog *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *):not(.sf-device-picker-dialog):not(.sf-device-picker-dialog *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *) {
+    background-color: #f8f9fc !important;
+    background: #f8f9fc !important;
+    border-color: rgba(15, 23, 42, 0.32) !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark) {
+    background-color: #f8f9fc !important;
+    background: #f8f9fc !important;
+    border-color: rgba(15, 23, 42, 0.32) !important;
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface,
+  :root[data-ui-skin="liquid-glass"] .sf-dialog,
+  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet,
+  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #12141c !important;
+    background: #12141c !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-color: #12141c !important;
+    background: #12141c !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface::before,
+  :root[data-ui-skin="liquid-glass"] .sf-dialog::before,
+  :root[data-ui-skin="liquid-glass"] .sf-picker-dialog > .sf-picker-sheet::before,
+  :root[data-ui-skin="liquid-glass"] .sf-device-picker-dialog > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] .sf-update-dialog > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"])::before,
+  :root[data-ui-skin="liquid-glass"] [aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in)::before,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-glass-menu::before,
+  :root[data-ui-skin="liquid-glass"] .sf-lg-menu-glass::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"] [role="dialog"]:has(> div.rounded-t-3xl) > div.rounded-t-3xl::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *):not(.sf-device-picker-dialog):not(.sf-device-picker-dialog *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-sheet-surface:not(.dark):not(.dark *):not(.sf-device-picker-dialog):not(.sf-device-picker-dialog *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-dialog:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-picker-dialog:not(.dark) > .sf-picker-sheet:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-update-dialog:not(.dark) > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-artist-picker-dialog:not(.dark) > div > div:not(.dark):not([data-sheet-backdrop="true"]),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] [aria-labelledby="download-sheet-title"] > div:not(.dark):not(.dark *):not(.sf-backdrop-in),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-glass-menu:not(.dark):not(.dark *),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-menu-glass:not(.dark):not(.dark *) {
+    background-color: #f8f9fc !important;
+    background: #f8f9fc !important;
+  }
+
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark),
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] [role="dialog"]:has(> div.rounded-t-3xl):not(.dark):not(.dark *) > div.rounded-t-3xl:not(.dark) {
     background-color: #f8f9fc !important;
     background: #f8f9fc !important;
   }

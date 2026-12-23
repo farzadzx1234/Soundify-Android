@@ -143,13 +143,13 @@ export function ReplayModal() {
           data-sheet-backdrop="true"
           onClick={() => requestClose()}
           aria-hidden="true"
-          className="fixed inset-0 bg-black/64"
+          className="sf-lg-sheet-backdrop fixed inset-0 bg-black/64"
         />
       )}
       {open && summary && (
         <div
           ref={sheetRef}
-          className="sf-picker-sheet relative z-10 w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-white/95 dark:bg-[#11131a]/96 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
+          className="sf-picker-sheet sf-lg-sheet-surface relative z-10 w-full max-w-[480px] max-h-[82dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-white/95 dark:bg-[#11131a]/96 backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Fixed Header (touch-none 1:1 vertical drag handle) */}

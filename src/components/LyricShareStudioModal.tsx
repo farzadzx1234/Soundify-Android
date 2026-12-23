@@ -430,7 +430,7 @@ function LyricShareStudioModalContent({
       }}
     >
       <div
-        className="sf-picker-sheet w-full max-w-[480px] max-h-[84dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
+        className="sf-picker-sheet sf-lg-sheet-surface relative w-full max-w-[480px] max-h-[84dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Minimal Fixed Header */}
@@ -731,7 +731,7 @@ function LyricShareStudioModalContent({
                         {line.text}
                       </span>
                     </span>
-                    <span dir="ltr" className="text-[10.5px] font-mono tabular-nums opacity-65 shrink-0">
+                    <span dir="ltr" className="text-[10.5px] font-mono tabular-nums opacity-80 shrink-0">
                       {formatDuration(line.timeMs / 1000)}
                     </span>
                   </button>

@@ -953,7 +953,7 @@ function SearchPageInner() {
             <div
               role="listbox"
               aria-label={pickText("Search suggestions", "پیشنهادهای جستجو")}
-              className="mt-2 rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#141720]/96 backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:shadow-[0_22px_50px_rgba(0,0,0,0.55)] overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]"
+              className="sf-lg-glass-menu relative mt-2 rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#141720]/96 backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:shadow-[0_22px_50px_rgba(0,0,0,0.55)] overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]"
             >
               {autocompleteSuggestions.map((item) => (
                 <button
@@ -1665,11 +1665,11 @@ function SearchPageInner() {
         ref={accessDialogRef}
         {...({ closedby: "any" } as Record<string, string>)}
         aria-labelledby="global-access-dialog-title"
-        className="sf-dialog max-w-md w-[92vw]"
+        className="sf-dialog overflow-hidden max-w-md w-[92vw]"
         onClose={() => setAccessModalOpen(false)}
       >
-        <div className="p-6 sm:p-7 space-y-5 text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/25 shadow-lg shadow-amber-500/10">
+        <div className="p-6 sm:p-7 space-y-5 text-center max-h-[85dvh] overflow-y-auto overscroll-contain">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25 shadow-lg shadow-amber-500/10">
             <LockSimpleIcon size={32} weight="duotone" aria-hidden="true" />
           </div>
 
@@ -1685,18 +1685,18 @@ function SearchPageInner() {
             </p>
           </div>
 
-          <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3.5 text-xs text-start space-y-1.5">
+          <div className="rounded-2xl bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.08] dark:border-white/[0.08] p-3.5 text-xs text-start space-y-1.5">
             {user ? (
               <>
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--sf-muted)]">{pickText("Account:", "حساب کاربری:")}</span>
-                  <span className="font-semibold text-white">@{user.username}</span>
+                  <span className="font-semibold text-[var(--sf-text)]">@{user.username}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--sf-muted)]">{pickText("Status:", "وضعیت دسترسی:")}</span>
-                  <span className="font-bold text-amber-400">{pickText("Pending Admin Approval", "در انتظار تایید مدیر")}</span>
+                  <span className="font-bold text-amber-700 dark:text-amber-400">{pickText("Pending Admin Approval", "در انتظار تایید مدیر")}</span>
                 </div>
-                <p className="text-[11px] text-[var(--sf-muted)] pt-1 border-t border-white/[0.06]">
+                <p className="text-[11px] text-[var(--sf-muted)] pt-1 border-t border-black/[0.06] dark:border-white/[0.06]">
                   {pickText(
                     "Please contact your administrator to activate global search permission for your account.",
                     "برای فعال‌سازی این قابلیت، از مدیر سیستم درخواست کنید تا دسترسی جستجوی جهانی را برای شما فعال کند."

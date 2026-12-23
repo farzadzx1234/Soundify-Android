@@ -294,7 +294,7 @@ export function PlaylistPickerSheet() {
           data-sheet-backdrop="true"
           onClick={() => requestClose()}
           aria-hidden="true"
-          className="fixed inset-0 bg-black/64"
+          className="sf-lg-sheet-backdrop fixed inset-0 bg-black/64"
         />
       )}
 
@@ -302,7 +302,7 @@ export function PlaylistPickerSheet() {
         <div
           ref={sheetRef}
           onClick={(e) => e.stopPropagation()}
-          className="sf-picker-sheet relative z-10 w-full max-w-md bg-white/97 dark:bg-[#141620]/97 backdrop-blur-sm text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-4 sm:p-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] shadow-[0_20px_60px_rgba(0,0,0,0.52)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.12] space-y-3.5 max-h-[84dvh] flex flex-col"
+          className="sf-picker-sheet sf-lg-sheet-surface relative overflow-hidden z-10 w-full max-w-md bg-white/97 dark:bg-[#141620]/97 backdrop-blur-sm text-[var(--sf-text)] rounded-t-[32px] sm:rounded-[28px] p-4 sm:p-5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] shadow-[0_20px_60px_rgba(0,0,0,0.52)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.12] space-y-3.5 max-h-[84dvh] flex flex-col"
         >
           {/* Drag Handle + Header (touch-none so 1:1 vertical drag never fights scroll) */}
           <div {...dragHandlers} className="touch-none select-none space-y-3 shrink-0">

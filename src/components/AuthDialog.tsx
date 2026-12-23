@@ -150,10 +150,10 @@ export function AuthDialog() {
       ref={dialogRef}
       {...({ closedby: "any" } as Record<string, string>)}
       aria-labelledby="auth-dialog-title"
-      className="sf-dialog"
+      className="sf-dialog overflow-hidden"
       onClose={closeAuthDialog}
     >
-      <div className="p-6 space-y-5">
+      <div className="p-6 space-y-5 max-h-[85dvh] overflow-y-auto overscroll-contain">
         <div className="flex items-center justify-between gap-3">
           <h2 id="auth-dialog-title" className="text-xl font-bold">
             {mode === "login" ? t("signIn") : pickText("Create Account", "ثبت‌نام")}

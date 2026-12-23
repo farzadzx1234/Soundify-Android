@@ -238,19 +238,19 @@ export function AudioEffectsSheet() {
           data-sheet-backdrop="true"
           onClick={() => requestClose()}
           aria-hidden="true"
-          className="fixed inset-0 bg-black/64"
+          className="sf-lg-sheet-backdrop fixed inset-0 bg-black/64"
         />
       )}
       {open && (
         <div
           ref={sheetRef}
-          className="sf-picker-sheet relative z-10 w-full max-w-[460px] max-h-[84dvh] overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-t-[32px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#12141c] backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.48)] px-5 pt-3.5 pb-[max(3.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+2.1rem))] text-[var(--sf-text)]"
+          className="sf-picker-sheet sf-lg-sheet-surface relative z-10 w-full max-w-[460px] max-h-[84dvh] flex flex-col overflow-hidden rounded-t-[32px] sm:rounded-[28px] bg-[#f8f9fc] dark:bg-[#12141c] backdrop-blur-3xl border border-black/[0.08] dark:border-white/[0.14] shadow-[0_24px_70px_rgba(0,0,0,0.48)] text-[var(--sf-text)]"
           onClick={(e) => e.stopPropagation()}
         >
-        <div {...dragHandlers} className="touch-none select-none">
+        <div {...dragHandlers} className="shrink-0 px-5 pt-3.5 pb-2 touch-none select-none">
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-black/18 dark:bg-white/25 sm:hidden" />
 
-        <div className="flex items-center justify-between gap-3 mb-4">
+        <div className="flex items-center justify-between gap-3 mb-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="h-10 w-10 rounded-2xl bg-[var(--sf-accent)]/15 text-[var(--sf-accent)] flex items-center justify-center shrink-0">
               <FadersIcon size={20} weight="duotone" />
@@ -274,6 +274,8 @@ export function AudioEffectsSheet() {
           />
         </div>
         </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-5 pb-[max(3.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+2.1rem))]">
 
         {/* Loudness Normalization Card */}
         <div className="rounded-2xl bg-black/[0.035] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] p-3.5 mb-3 flex items-center justify-between gap-3">
@@ -407,6 +409,7 @@ export function AudioEffectsSheet() {
               );
             })}
           </div>
+        </div>
         </div>
         </div>
       )}

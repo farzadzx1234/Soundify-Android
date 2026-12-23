@@ -274,13 +274,13 @@ export function LiquidGlassArtistPickerSheet({
           data-sheet-backdrop="true"
           aria-hidden="true"
           onClick={() => requestClose()}
-          className="fixed inset-0 bg-black/62"
+          className="sf-lg-sheet-backdrop fixed inset-0 bg-black/62"
         />
         <div
           ref={sheetRef}
           onClick={(e) => e.stopPropagation()}
           {...dragHandlers}
-          className="relative z-10 w-full max-w-md overflow-hidden rounded-t-[30px] sm:rounded-[28px] bg-[#f8f9fc]/98 dark:bg-[#141620]/97 text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] [backface-visibility:hidden] touch-none select-none pb-[max(2.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] sm:pb-5"
+          className="sf-lg-sheet-surface relative z-10 w-full max-w-md overflow-hidden rounded-t-[30px] sm:rounded-[28px] bg-[#f8f9fc]/98 dark:bg-[#141620]/97 text-[var(--sf-text)] shadow-[0_24px_70px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.18)] border-t border-x sm:border border-black/[0.08] dark:border-white/[0.14] [backface-visibility:hidden] touch-none select-none pb-[max(2.75rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] sm:pb-5"
         >
           <div className="w-10 h-1 rounded-full bg-black/20 dark:bg-white/25 mx-auto mt-2.5 sm:hidden" />
 

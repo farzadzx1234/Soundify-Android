@@ -419,7 +419,7 @@ export function AppUpdateDialog() {
       <div
         ref={backdropRef}
         data-sheet-backdrop="true"
-        className="sf-backdrop-in fixed inset-0 bg-black/52 backdrop-blur-md transition-opacity motion-reduce:transition-none"
+        className="sf-lg-sheet-backdrop sf-backdrop-in fixed inset-0 bg-black/52 backdrop-blur-md transition-opacity motion-reduce:transition-none"
         onClick={!isForced ? requestClose : undefined}
         aria-hidden="true"
       />
@@ -428,7 +428,7 @@ export function AppUpdateDialog() {
       <div
         ref={sheetRef}
         style={{ backfaceVisibility: "hidden" }}
-        className="sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
+        className="sf-lg-sheet-surface sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
       >
         {/* Whisper-soft ambient top sheen */}
         <div
@@ -520,7 +520,7 @@ export function AppUpdateDialog() {
                   {sheetTitle}
                 </h2>
 
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-slate-600 dark:text-white/65">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-slate-700 dark:text-white/78">
                   <span
                     dir="ltr"
                     className="inline-flex items-center gap-1 rounded-full bg-slate-900/[0.06] dark:bg-white/[0.1] px-2.5 py-0.5 font-semibold text-slate-800 dark:text-white tabular-nums"
@@ -539,7 +539,7 @@ export function AppUpdateDialog() {
                   {hasUpdate && releaseInfo && releaseInfo.assetSize > 0 && (
                     <span
                       dir="ltr"
-                      className="rounded-full bg-slate-900/[0.04] dark:bg-white/[0.06] px-2 py-0.5 tabular-nums text-[11px] font-semibold text-slate-600 dark:text-white/65"
+                      className="rounded-full bg-slate-900/[0.04] dark:bg-white/[0.06] px-2 py-0.5 tabular-nums text-[11px] font-semibold text-slate-700 dark:text-white/78"
                     >
                       {formatMegabytes(releaseInfo.assetSize)}
                     </span>
@@ -608,12 +608,12 @@ export function AppUpdateDialog() {
                 )}
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-white/55">
+              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-slate-700 dark:text-white/78">
                 <span>{progressSubLabel}</span>
                 {speedText && dlState.phase === "downloading" && (
                   <span
                     dir="ltr"
-                    className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 tabular-nums font-semibold text-slate-700 dark:text-white/75"
+                    className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 tabular-nums font-semibold text-slate-700 dark:text-white/80"
                   >
                     {speedText}
                   </span>
@@ -694,12 +694,12 @@ export function AppUpdateDialog() {
               {noteItems.length > 0 ? (
                 <div className="rounded-[22px] border border-black/[0.06] dark:border-white/[0.08] bg-slate-900/[0.032] dark:bg-white/[0.048] px-4 py-3.5">
                   <div className="mb-2.5 flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold tracking-wide text-slate-600 dark:text-white/65">
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold tracking-wide text-slate-700 dark:text-white/78">
                       <SparkleIcon className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-300" weight="fill" aria-hidden="true" />
                       {isFa ? "تغییرات این نسخه" : "What's New"}
                     </span>
                     {releaseDateText && (
-                      <span className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-medium text-slate-500 dark:text-white/55 tabular-nums">
+                      <span className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-medium text-slate-700 dark:text-white/78 tabular-nums">
                         {releaseDateText}
                       </span>
                     )}

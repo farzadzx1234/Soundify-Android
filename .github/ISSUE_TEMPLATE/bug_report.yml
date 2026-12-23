@@ -1,0 +1,60 @@
+name: Bug Report
+description: Report a crash, playback issue, artwork bug, or visual glitch in Soundify Android.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For **security vulnerabilities**, please use [SECURITY.md](../../SECURITY.md) instead of opening a public issue.
+  - type: input
+    id: app_version
+    attributes:
+      label: Soundify Version
+      placeholder: e.g. v1.3.40
+    validations:
+      required: true
+  - type: input
+    id: device_info
+    attributes:
+      label: Android Version & Device Model
+      placeholder: e.g. Android 14 (HyperOS), Xiaomi / Pixel / Samsung
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Audio Source / Mode
+      options:
+        - Local / Offline Download
+        - Global Search / Online Stream
+        - Artist / Playlist View
+        - Synced Lyrics / Car Bluetooth Lyrics
+        - Android Auto / Lockscreen Notification
+        - Soundify Connect / Sync
+        - In-App Updater
+        - UI / Theme / Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs Actual Behavior
+      placeholder: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Screenshots, Screen Recording, or Logs (optional)
+      description: Please remove any personal tokens or private credentials before uploading logs.

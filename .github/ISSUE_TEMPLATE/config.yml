@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Latest APK Releases
+    url: https://github.com/farzadzx1234/Soundify-Android/releases/latest
+    about: Download the latest Soundify Android release package.
+  - name: Security Vulnerability Reporting
+    url: https://github.com/farzadzx1234/Soundify-Android/blob/main/SECURITY.md
+    about: Please report security issues privately — do not open a public issue.
+  - name: Legal & DMCA Policy
+    url: https://github.com/farzadzx1234/Soundify-Android/blob/main/LEGAL.md
+    about: Non-affiliation notice, copyright policy, and contact details.

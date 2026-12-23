@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a new feature, UI refinement, or performance improvement for Soundify Android.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      placeholder: Concise description of what you would like added or improved.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem / Motivation
+      placeholder: Why is this feature useful or what problem does it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed UX / Design (optional)
+      placeholder: Any layout ideas, references, or behavior notes (Dark/Light, RTL/LTR).
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: Compliance Check
+      options:
+        - label: This request does not ask to host copyrighted media, bypass DRM, or expose private user data.
+          required: true

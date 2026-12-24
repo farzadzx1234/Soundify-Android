@@ -111,6 +111,8 @@ const TabPane = React.memo(
   (prev, next) => prev.active === next.active && !next.active,
 );
 
+const MAX_MOUNTED_TABS = 3;
+
 export function PrimaryTabsHost({
   effectivePathname,
   children,
@@ -125,8 +127,21 @@ export function PrimaryTabsHost({
     activeTab ? [activeTab] : [],
   );
 
-  if (activeTab && !visitedTabs.includes(activeTab)) {
-    setVisitedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+  // Keep Home ("/") warm plus the most recently used secondary tabs (max 3 mounted)
+  if (activeTab && visitedTabs[visitedTabs.length - 1] !== activeTab) {
+    const nextOrder: PrimaryTabRoute[] = [
+      ...visitedTabs.filter((t) => t !== activeTab),
+      activeTab,
+    ];
+    if (nextOrder.length > MAX_MOUNTED_TABS) {
+      const oldestNonHomeIdx = nextOrder.findIndex((t) => t !== "/" && t !== activeTab);
+      if (oldestNonHomeIdx >= 0) {
+        nextOrder.splice(oldestNonHomeIdx, 1);
+      } else {
+        nextOrder.shift();
+      }
+    }
+    setVisitedTabs(nextOrder);
   }
 
   const scrollPositionsRef = useRef<Record<string, number>>({});

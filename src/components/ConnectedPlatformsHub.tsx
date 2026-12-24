@@ -524,7 +524,7 @@ export function ConnectedPlatformsHub({ onToast }: ConnectedPlatformsHubProps) {
                       <ConnectedArtwork key={pl.coverUrl} pl={pl} accent={cfg.accentHex} lazy={idx >= 6} />
 
                       {/* Subtle top-start platform source / personalized pill */}
-                      <span className="pointer-events-none absolute top-2 start-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/15 text-[10px] font-bold">
+                      <span className="pointer-events-none absolute top-2 start-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/72 text-white border border-white/15 text-[10px] font-bold">
                         <span className={`h-1.5 w-1.5 rounded-full ${cfg.dotClass}`} />
                         {pl.category === "personalized" ? (
                           <SparkleIcon size={10} weight="fill" className="text-amber-300" aria-hidden="true" />

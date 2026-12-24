@@ -21,8 +21,8 @@ export function AppLaunchSplash() {
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const holdMs = prefersReducedMotion ? 320 : 620;
-    const fadeMs = prefersReducedMotion ? 120 : 280;
+    const holdMs = prefersReducedMotion ? 260 : 760;
+    const fadeMs = prefersReducedMotion ? 120 : 420;
 
     let fadeTimer = 0;
     let unmountTimer = 0;
@@ -57,14 +57,14 @@ export function AppLaunchSplash() {
       role="status"
       aria-live="polite"
       aria-label={lang === "fa" ? "در حال آماده‌سازی ساندیفای" : "Loading Soundify"}
-      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[var(--sf-bg)] text-[var(--sf-text)] select-none transition-opacity duration-300 ease-out ${
-        fading ? "opacity-0 pointer-events-none" : "opacity-100"
+      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[var(--sf-bg)] text-[var(--sf-text)] select-none will-change-[opacity,transform] [backface-visibility:hidden] transition-[opacity,transform] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        fading ? "opacity-0 scale-[1.03] pointer-events-none" : "opacity-100 scale-100"
       }`}
     >
-      {/* Subtle Apple-style atmospheric center glow */}
+      {/* Subtle Apple-style atmospheric center glow (zero live GPU blur cost) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute h-64 w-64 rounded-full bg-indigo-500/15 blur-3xl"
+        className="pointer-events-none absolute h-72 w-72 rounded-full bg-[radial-gradient(circle,rgba(99,102,241,0.18)_0%,rgba(99,102,241,0.06)_45%,transparent_72%)]"
       />
 
       <div className="relative z-10 flex flex-col items-center gap-5 px-6 text-center">
@@ -93,10 +93,9 @@ export function AppLaunchSplash() {
           className="relative h-1 w-36 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.12]"
         >
           <div
-            className="h-full w-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-400 transition-transform duration-[620ms] ease-out origin-left"
+            className="h-full w-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-400 origin-left will-change-transform"
             style={{
-              transform: fading ? "scaleX(1)" : "scaleX(0.92)",
-              animation: "soundifyLaunchFill 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards",
+              animation: "soundifyLaunchFill 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards",
             }}
           />
         </div>
@@ -105,10 +104,13 @@ export function AppLaunchSplash() {
       <style jsx>{`
         @keyframes soundifyLaunchFill {
           0% {
-            transform: scaleX(0.08);
+            transform: scaleX(0.04);
           }
-          55% {
-            transform: scaleX(0.72);
+          35% {
+            transform: scaleX(0.42);
+          }
+          70% {
+            transform: scaleX(0.8);
           }
           100% {
             transform: scaleX(1);

@@ -532,6 +532,16 @@ dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
   will-change: transform;
 }
 
+dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] .sf-ambient-fade-in,
+dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] .sf-ambient-fade-in {
+  animation-play-state: paused !important;
+}
+
+dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] :is(.sf-lg-control-btn, .sf-lg-glass-action, .sf-lg-utility-pill) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* Compositor-only opacity cross-fade for mobile sticky header frost (zero blur-radius animation) */
 .sf-lg-mobile-header-top-bg,
 .sf-lg-mobile-header-frost {
@@ -1018,6 +1028,27 @@ dialog.sf-lg-now-playing-dialog[data-sheet-dragging="true"] {
   contain: layout style paint;
   will-change: transform;
   backface-visibility: hidden;
+}
+
+/* Option A smoked dense frosted glass scoped strictly to Connected Playlist modal for crisp readability & smooth scroll */
+:root[data-ui-skin="liquid-glass"] [data-testid="connected-playlist-detail-modal"] > [data-sheet-backdrop="true"] {
+  background: rgba(4, 6, 14, 0.52) !important;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [data-testid="connected-playlist-detail-modal"] > [data-sheet-backdrop="true"],
+:root[data-ui-skin="liquid-glass"][data-theme="light"] [data-testid="connected-playlist-detail-modal"] > [data-sheet-backdrop="true"] {
+  background: rgba(15, 23, 42, 0.34) !important;
+}
+
+:root[data-ui-skin="liquid-glass"] [data-testid="connected-playlist-detail-modal"] > .sf-lg-sheet-surface {
+  --sf-lg-sheet-bg: linear-gradient(180deg, rgba(16, 18, 28, 0.78) 0%, rgba(10, 12, 20, 0.86) 100%);
+  --lg-blur: 18px;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] [data-testid="connected-playlist-detail-modal"] > .sf-lg-sheet-surface,
+:root[data-ui-skin="liquid-glass"][data-theme="light"] [data-testid="connected-playlist-detail-modal"] > .sf-lg-sheet-surface {
+  --sf-lg-sheet-bg: linear-gradient(180deg, rgba(250, 251, 255, 0.82) 0%, rgba(238, 242, 250, 0.88) 100%);
+  --lg-blur: 18px;
 }
 
 /* The mobile updater meets the screen on three sides. Only its top edge is exposed. */

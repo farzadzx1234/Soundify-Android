@@ -78,6 +78,158 @@ function getPlatformMeta(source: ConnectedPlatformId, lang: "fa" | "en") {
   };
 }
 
+interface PlaylistTrackRowProps {
+  tr: Track;
+  idx: number;
+  isCurrent: boolean;
+  isRowPlaying: boolean;
+  isDownloaded: boolean;
+  activePct: number | undefined;
+  inPlaylistTitles: string[];
+  onPlayRow: (tr: Track, isCurrent: boolean) => void;
+  onWarmRow: (tr: Track) => void;
+  onAddToPlaylist: (tr: Track) => void;
+  onDownloadRow: (tr: Track, isDownloaded: boolean, dlActive: boolean) => void;
+  formatNum: (n: number) => string;
+  pickText: (en: string, fa: string) => string;
+}
+
+const PlaylistTrackRow = React.memo(function PlaylistTrackRow({
+  tr,
+  idx,
+  isCurrent,
+  isRowPlaying,
+  isDownloaded,
+  activePct,
+  inPlaylistTitles,
+  onPlayRow,
+  onWarmRow,
+  onAddToPlaylist,
+  onDownloadRow,
+  formatNum,
+  pickText,
+}: PlaylistTrackRowProps) {
+  const dlActive = activePct !== undefined;
+  const inCustomPlaylist = inPlaylistTitles.length > 0;
+  return (
+    <div
+      className={`group flex items-center gap-3 min-h-[58px] px-2.5 py-1.5 rounded-2xl ${
+        isCurrent
+          ? "bg-indigo-500/12 dark:bg-indigo-500/20"
+          : "hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+      }`}
+    >
+      <button
+        type="button"
+        onPointerDown={() => {
+          if (!isCurrent) onWarmRow(tr);
+        }}
+        onClick={() => onPlayRow(tr, isCurrent)}
+        className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
+      >
+        <span className="w-5 text-center text-[11px] font-bold tabular-nums text-[var(--sf-muted)] shrink-0">
+          {isRowPlaying ? (
+            <PauseIcon size={14} weight="fill" className="mx-auto text-indigo-500" />
+          ) : (
+            formatNum(idx + 1)
+          )}
+        </span>
+        <div className="h-11 w-11 rounded-xl overflow-hidden shrink-0 bg-black/10 dark:bg-white/10">
+          <OptimizedTrackImage
+            src={tr.coverUrl}
+            trackId={tr.id}
+            trackTitle={tr.title}
+            artistName={tr.artistName}
+            pageUrl={tr.pageUrl}
+            alt=""
+            priority={idx < 12}
+            size="thumb"
+            className="h-full w-full object-cover"
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p
+            className={`text-xs sm:text-[13px] font-bold truncate ${
+              isCurrent ? "text-indigo-600 dark:text-indigo-300" : "text-[var(--sf-text)]"
+            }`}
+          >
+            <bdi>{tr.title}</bdi>
+          </p>
+          <p className="text-[11px] text-[var(--sf-muted)] truncate">
+            <bdi>{tr.artistName}</bdi>
+          </p>
+        </div>
+      </button>
+
+      <span className="text-[11px] font-mono tabular-nums text-[var(--sf-muted)] shrink-0" dir="ltr">
+        {formatDuration(tr.durationSec || 0)}
+      </span>
+
+      <button
+        type="button"
+        onClick={() => onAddToPlaylist(tr)}
+        aria-label={
+          inCustomPlaylist
+            ? pickText(
+                `In Soundify playlist: ${inPlaylistTitles.join(", ")}`,
+                `موجود در پلی‌لیست ساندیفای: ${inPlaylistTitles.join("، ")}`,
+              )
+            : pickText(`Add ${tr.title} to Soundify playlist`, `افزودن ${tr.title} به پلی‌لیست`)
+        }
+        title={
+          inCustomPlaylist
+            ? pickText(
+                `Added to: ${inPlaylistTitles.join(", ")}`,
+                `اضافه‌شده به: ${inPlaylistTitles.join("، ")}`,
+              )
+            : pickText("Add to Soundify playlist", "افزودن به پلی‌لیست ساندیفای")
+        }
+        className={`sf-press relative h-[44px] w-[44px] shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+          inCustomPlaylist
+            ? "text-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30"
+            : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+        }`}
+      >
+        <ListPlusIcon size={16} weight="bold" aria-hidden="true" />
+        {inCustomPlaylist && (
+          <span className="absolute -top-0.5 -end-0.5 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white inline-flex items-center justify-center shadow-sm">
+            <CheckIcon size={9} weight="bold" aria-hidden="true" />
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => onDownloadRow(tr, isDownloaded, dlActive)}
+        aria-label={
+          isDownloaded
+            ? pickText("Downloaded", "دانلود شده")
+            : dlActive
+              ? pickText(`Downloading ${activePct}%`, `در حال دانلود ${activePct}٪`)
+              : pickText(`Download ${tr.title}`, `دانلود ${tr.title}`)
+        }
+        className={`sf-press relative h-[44px] w-[44px] shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer ${
+          isDownloaded
+            ? "text-emerald-500"
+            : dlActive
+              ? "text-indigo-500 bg-indigo-500/12"
+              : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
+        }`}
+      >
+        {isDownloaded ? (
+          <CheckIcon size={15} weight="bold" aria-hidden="true" />
+        ) : dlActive ? (
+          <CircleNotchIcon size={15} weight="bold" className="animate-spin" aria-hidden="true" />
+        ) : (
+          <DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  );
+});
+
+const EMPTY_STRING_LIST: string[] = [];
+
 export function ConnectedPlaylistDetailModal({
   playlist,
   onClose,
@@ -109,6 +261,7 @@ export function ConnectedPlaylistDetailModal({
     requestClose: requestAnimatedClose,
     dragHandlers: sheetDragHandlers,
   } = useSmoothSheetMotion({
+    reportClosing: false,
     isOpen: Boolean(playlist),
     onDismissComplete: onClose,
   });
@@ -243,41 +396,49 @@ export function ConnectedPlaylistDetailModal({
     return () => window.clearTimeout(timer);
   }, [playlist, tracks, warmTracksForInstantPlay]);
 
-  // Background non-blocking hydration of Spotify track album covers beyond the fast initial 14
+  // Background non-blocking hydration of Spotify track album covers (runs once per playlist load, batched cleanly)
   const hydratedSpotifyIdsRef = useRef<Set<string>>(new Set());
+  const tracksRef = useRef<Track[]>(tracks);
   useEffect(() => {
-    if (!playlist || playlist.source !== "spotify" || tracks.length === 0 || loading) return;
-    const pendingIds = tracks
+    tracksRef.current = tracks;
+  }, [tracks]);
+  useEffect(() => {
+    if (!playlist || playlist.source !== "spotify" || loading) return;
+    const currentTracks = tracksRef.current;
+    if (currentTracks.length === 0) return;
+    const pendingIds = currentTracks
       .filter((tr) => !tr.coverUrl || tr.coverUrl === playlist.coverUrl)
       .map((tr) => tr.id.replace(/^ext-spotify-/, "").trim())
       .filter((id) => /^[A-Za-z0-9]{22}$/.test(id) && !hydratedSpotifyIdsRef.current.has(id));
     if (pendingIds.length === 0) return;
     let cancelled = false;
     void (async () => {
+      const accumulatedCovers: Record<string, string> = {};
       for (let i = 0; i < pendingIds.length; i += 25) {
         if (cancelled) return;
         const batch = pendingIds.slice(i, i + 25);
         for (const id of batch) hydratedSpotifyIdsRef.current.add(id);
         const covers = await enrichSpotifyTrackCoversNative(batch);
         if (cancelled) return;
-        if (Object.keys(covers).length > 0) {
-          updateCachedConnectedPlaylistCovers(playlist.id, covers);
-          setTracks((prev) =>
-            prev.map((tr) => {
-              const spId = tr.id.replace(/^ext-spotify-/, "").trim();
-              const nextCover = covers[spId];
-              return nextCover && (!tr.coverUrl || tr.coverUrl === playlist.coverUrl)
-                ? { ...tr, coverUrl: nextCover }
-                : tr;
-            }),
-          );
-        }
+        Object.assign(accumulatedCovers, covers);
+      }
+      if (Object.keys(accumulatedCovers).length > 0 && !cancelled) {
+        updateCachedConnectedPlaylistCovers(playlist.id, accumulatedCovers);
+        setTracks((prev) =>
+          prev.map((tr) => {
+            const spId = tr.id.replace(/^ext-spotify-/, "").trim();
+            const nextCover = accumulatedCovers[spId];
+            return nextCover && (!tr.coverUrl || tr.coverUrl === playlist.coverUrl)
+              ? { ...tr, coverUrl: nextCover }
+              : tr;
+          }),
+        );
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [playlist, tracks, loading]);
+  }, [playlist, loading]);
 
   // Keep Android system navigation bar icons legible over light/dark sheets
   useEffect(() => {
@@ -313,6 +474,51 @@ export function ConnectedPlaylistDetailModal({
   }, [requestAnimatedClose, playlist]);
 
   const contextId = playlist ? `extpl:${playlist.id}` : "";
+
+  const handlePlayRow = useCallback(
+    (tr: Track, isCurrentRow: boolean) => {
+      void triggerHapticFeedback("tap");
+      if (isCurrentRow) {
+        togglePlay();
+      } else {
+        playTrack(tr, tracksRef.current, 0, true, contextId);
+      }
+    },
+    [contextId, playTrack, togglePlay],
+  );
+
+  const handleWarmRow = useCallback(
+    (tr: Track) => {
+      warmTracksForInstantPlay?.([tr], 1);
+    },
+    [warmTracksForInstantPlay],
+  );
+
+  const handleAddToPlaylistRow = useCallback((tr: Track) => {
+    openPlaylistPicker(tr);
+  }, []);
+
+  const handleDownloadRow = useCallback(
+    (tr: Track, isDownloadedRow: boolean, dlActiveRow: boolean) => {
+      if (isDownloadedRow) {
+        showTransientNotice(
+          pickText(`"${tr.title}" is already downloaded`, `آهنگ «${tr.title}» قبلاً دانلود شده است`),
+          "success",
+          2600,
+        );
+        return;
+      }
+      if (!dlActiveRow) {
+        showTransientNotice(
+          pickText(`Downloading "${tr.title}"…`, `در حال دانلود «${tr.title}»…`),
+          "info",
+          3000,
+        );
+        void batchDownloadTracks([tr]);
+      }
+    },
+    [pickText, showTransientNotice],
+  );
   const isContextActive = Boolean(
     playlist &&
       currentTrack &&
@@ -671,8 +877,11 @@ export function ConnectedPlaylistDetailModal({
           )}
         </div>
 
-        {/* Tracklist Content Layer (Clean Standard Rows — progressive mount + zero glass-on-glass) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 pt-3 mb-[var(--sab,env(safe-area-inset-bottom,0px))] pb-7 space-y-1">
+        {/* Tracklist Content Layer (GPU-isolated scroll container + memoized rows) */}
+        <div
+          style={{ transform: "translate3d(0, 0, 0)", willChange: "scroll-position", contain: "layout style paint" }}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 pt-3 mb-[var(--sab,env(safe-area-inset-bottom,0px))] pb-7 space-y-1"
+        >
           {loading && tracks.length === 0 ? (
             <div className="space-y-2 py-2" aria-busy="true">
               {[0, 1, 2, 3, 4].map((row) => (
@@ -721,154 +930,23 @@ export function ConnectedPlaylistDetailModal({
           ) : (
             visibleTracks.map((tr, idx) => {
               const isCurrent = currentTrack?.id === tr.id;
-              const isRowPlaying = isCurrent && isPlaying;
-              const isDownloaded = downloadedIdSet.has(tr.id);
-              const activePct = activeDownloadMap.get(tr.id);
-              const dlActive = activePct !== undefined;
-              const inPlaylistTitles = trackSavedPlaylistMap.get(tr.id) || [];
-              const inCustomPlaylist = inPlaylistTitles.length > 0;
               return (
-                <div
+                <PlaylistTrackRow
                   key={`${tr.id}-${idx}`}
-                  style={{ contentVisibility: "auto", containIntrinsicSize: "auto 58px" }}
-                  className={`group flex items-center gap-3 min-h-[58px] px-2.5 py-1.5 rounded-2xl transition-colors ${
-                    isCurrent
-                      ? "bg-indigo-500/12 dark:bg-indigo-500/20"
-                      : "hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onPointerDown={() => {
-                      if (!isCurrent) {
-                        warmTracksForInstantPlay?.([tr], 1);
-                      }
-                    }}
-                    onClick={() => {
-                      void triggerHapticFeedback("tap");
-                      if (isCurrent) {
-                        togglePlay();
-                      } else {
-                        playTrack(tr, tracks, 0, true, contextId);
-                      }
-                    }}
-                    className="flex items-center gap-3 min-w-0 flex-1 text-start cursor-pointer"
-                  >
-                    <span className="w-5 text-center text-[11px] font-bold tabular-nums text-[var(--sf-muted)] shrink-0">
-                      {isRowPlaying ? (
-                        <PauseIcon size={14} weight="fill" className="mx-auto text-indigo-500" />
-                      ) : (
-                        formatNum(idx + 1)
-                      )}
-                    </span>
-                    <div className="h-11 w-11 rounded-xl overflow-hidden shrink-0 bg-black/10 dark:bg-white/10">
-                      <OptimizedTrackImage
-                        src={tr.coverUrl}
-                        trackId={tr.id}
-                        trackTitle={tr.title}
-                        artistName={tr.artistName}
-                        pageUrl={tr.pageUrl}
-                        alt=""
-                        priority={idx < 12}
-                        size="thumb"
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`text-xs sm:text-[13px] font-bold truncate ${
-                          isCurrent ? "text-indigo-600 dark:text-indigo-300" : "text-[var(--sf-text)]"
-                        }`}
-                      >
-                        <bdi>{tr.title}</bdi>
-                      </p>
-                      <p className="text-[11px] text-[var(--sf-muted)] truncate">
-                        <bdi>{tr.artistName}</bdi>
-                      </p>
-                    </div>
-                  </button>
-
-                  <span className="text-[11px] font-mono tabular-nums text-[var(--sf-muted)] shrink-0" dir="ltr">
-                    {formatDuration(tr.durationSec || 0)}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() => openPlaylistPicker(tr)}
-                    aria-label={
-                      inCustomPlaylist
-                        ? pickText(
-                            `In Soundify playlist: ${inPlaylistTitles.join(", ")}`,
-                            `موجود در پلی‌لیست ساندیفای: ${inPlaylistTitles.join("، ")}`,
-                          )
-                        : pickText(`Add ${tr.title} to Soundify playlist`, `افزودن ${tr.title} به پلی‌لیست`)
-                    }
-                    title={
-                      inCustomPlaylist
-                        ? pickText(
-                            `Added to: ${inPlaylistTitles.join(", ")}`,
-                            `اضافه‌شده به: ${inPlaylistTitles.join("، ")}`,
-                          )
-                        : pickText("Add to Soundify playlist", "افزودن به پلی‌لیست ساندیفای")
-                    }
-                    className={`sf-press relative h-[44px] w-[44px] shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
-                      inCustomPlaylist
-                        ? "text-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30"
-                        : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
-                    }`}
-                  >
-                    <ListPlusIcon size={16} weight="bold" aria-hidden="true" />
-                    {inCustomPlaylist && (
-                      <span className="absolute -top-0.5 -end-0.5 h-3.5 w-3.5 rounded-full bg-emerald-500 text-white inline-flex items-center justify-center shadow-sm">
-                        <CheckIcon size={9} weight="bold" aria-hidden="true" />
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isDownloaded) {
-                        showTransientNotice(
-                          pickText(`"${tr.title}" is already downloaded`, `آهنگ «${tr.title}» قبلاً دانلود شده است`),
-                          "success",
-                          2600,
-                        );
-                        return;
-                      }
-                      if (!dlActive) {
-                        showTransientNotice(
-                          pickText(`Downloading "${tr.title}"…`, `در حال دانلود «${tr.title}»…`),
-                          "info",
-                          3000,
-                        );
-                        void batchDownloadTracks([tr]);
-                      }
-                    }}
-                    aria-label={
-                      isDownloaded
-                        ? pickText("Downloaded", "دانلود شده")
-                        : dlActive
-                          ? pickText(`Downloading ${activePct}%`, `در حال دانلود ${activePct}٪`)
-                          : pickText(`Download ${tr.title}`, `دانلود ${tr.title}`)
-                    }
-                    className={`sf-press relative h-[44px] w-[44px] shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer ${
-                      isDownloaded
-                        ? "text-emerald-500"
-                        : dlActive
-                          ? "text-indigo-500 bg-indigo-500/12"
-                          : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
-                    }`}
-                  >
-                    {isDownloaded ? (
-                      <CheckIcon size={15} weight="bold" aria-hidden="true" />
-                    ) : dlActive ? (
-                      <CircleNotchIcon size={15} weight="bold" className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <DownloadSimpleIcon size={16} weight="bold" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                  tr={tr}
+                  idx={idx}
+                  isCurrent={isCurrent}
+                  isRowPlaying={isCurrent && isPlaying}
+                  isDownloaded={downloadedIdSet.has(tr.id)}
+                  activePct={activeDownloadMap.get(tr.id)}
+                  inPlaylistTitles={trackSavedPlaylistMap.get(tr.id) || EMPTY_STRING_LIST}
+                  onPlayRow={handlePlayRow}
+                  onWarmRow={handleWarmRow}
+                  onAddToPlaylist={handleAddToPlaylistRow}
+                  onDownloadRow={handleDownloadRow}
+                  formatNum={formatNum}
+                  pickText={pickText}
+                />
               );
             })
           )}

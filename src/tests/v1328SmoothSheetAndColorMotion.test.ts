@@ -65,14 +65,15 @@ describe("v1.3.28 unified smooth sheet motion, drag physics & color cross-fades"
       expect(sheetIdx, rel).toBeGreaterThan(bdCloseIdx);
     }
 
-    // Playlist sheet should avoid live blur-xl image filter and progressively mount track rows
+    // Playlist sheet should avoid live blur-xl image filter, progressively mount track rows, and avoid contentVisibility thrashing inside a backdrop-filtered sheet
     const plSrc = fs.readFileSync(
       path.resolve(__dirname, "../components/ConnectedPlaylistDetailModal.tsx"),
       "utf8",
     );
     expect(plSrc).not.toContain("blur-xl");
     expect(plSrc).toContain("visibleTracks");
-    expect(plSrc).toContain("contentVisibility: \"auto\"");
+    expect(plSrc).toContain("reportClosing: false");
+    expect(plSrc).not.toContain("contentVisibility: \"auto\"");
   });
 
   it("enables silky theme View Transition cross-fade and 2-layer Now Playing ambient cross-fade", () => {

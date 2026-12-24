@@ -25,10 +25,24 @@ import { Glass } from "@/components/GlassControls";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
+import { useDownloadedTracks } from "@/lib/downloadManager";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { FALLBACK_PLAYLISTS, FALLBACK_TRACKS } from "@/lib/fallbackSeedData";
+import {
+  CONNECTED_ACCOUNTS_CHANGED_EVENT,
+  getAllCachedConnectedTracks,
+} from "@/lib/connectedAccounts";
+import {
+  buildWeeklyCrossPlatformMixes,
+  createEmptyProfile,
+  getCachedWeeklyCrossPlatformMixes,
+  type PersonalizedMix,
+} from "@/lib/listeningPersonalization";
+import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
 import type { Playlist, Track } from "@/lib/types";
 import { mixes, getDiscoveryMix } from "@/lib/discoveryMixes";
+
+const subscribeToHydration = () => () => {};
 
 const EXPLORE_CATEGORIES = [
   { id: "all", label: "All Curations", labelFa: "تمام بخش‌ها" },
@@ -42,14 +56,24 @@ const EXPLORE_CATEGORIES = [
 export default function ExplorePage() {
   const { user } = useAuth();
   const { t, pickText, lang, formatNum } = useI18n();
-  const { currentTrack, isPlaying, playTrack, togglePlay } = usePlayer();
+  const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
+  const { downloadedTracks } = useDownloadedTracks();
+  const historyReady = React.useSyncExternalStore(subscribeToHydration, () => true, () => false);
 
-  const [tracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
-  const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
+  const [deviceTracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
+  const [devicePlaylists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
+  const tracks = historyReady ? deviceTracks : FALLBACK_TRACKS;
+  const playlists = historyReady ? devicePlaylists : FALLBACK_PLAYLISTS;
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [loading, setLoading] = useState(false);
   const [mixResult, setMixResult] = useState<{id: string; tracks: Track[]; stale: boolean} | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [connectedVersion, setConnectedVersion] = useState(0);
+  useEffect(() => {
+    const onConnectedChange = () => setConnectedVersion((n) => n + 1);
+    window.addEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onConnectedChange);
+    return () => window.removeEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onConnectedChange);
+  }, []);
   const mix = mixes.find(m => m.id === selectedCategory);
   useEffect(() => {
     if (!mix) return;
@@ -129,6 +153,72 @@ export default function ExplorePage() {
     return tracks;
   }, [selectedCategory, tracks, mix, mixResult]);
 
+  const downloadedTrackItems = useMemo(
+    () => downloadedTracks.map((d) => d.track).filter((tr): tr is Track => Boolean(tr && tr.id)),
+    [downloadedTracks],
+  );
+
+  const [personalizedMixes, setPersonalizedMixes] = useState<PersonalizedMix[]>(() =>
+    historyReady ? getCachedWeeklyCrossPlatformMixes(undefined, lang) ?? [] : [],
+  );
+
+  // Defer heavy connected-playlist JSON parsing & clustering until after the Explore tab transition paints
+  useEffect(() => {
+    if (!historyReady) return;
+    let cancelled = false;
+    const compute = () => {
+      if (cancelled) return;
+      try {
+        const likedOnly = tracks.filter((tr) => Boolean(tr.likedByMe));
+        const connectedCache = getAllCachedConnectedTracks();
+        const hasAccountOrExternal = Boolean(user) || connectedCache.tracks.length > 0;
+        const nextMixes = hasAccountOrExternal
+          ? buildWeeklyCrossPlatformMixes({
+              catalogTracks: tracks,
+              downloadedTracks: downloadedTrackItems,
+              likedTracks: likedOnly,
+              externalTracks: connectedCache.tracks,
+              externalSources: connectedCache.sources,
+              lang,
+              forceRefresh: refresh > 0,
+              serverOnly: false,
+            })
+          : buildWeeklyCrossPlatformMixes({
+              catalogTracks: tracks,
+              downloadedTracks: [],
+              likedTracks: likedOnly,
+              externalTracks: [],
+              externalSources: [],
+              lang,
+              profileOverride: createEmptyProfile(),
+              serverOnly: true,
+            });
+        if (!cancelled) {
+          React.startTransition(() => {
+            setPersonalizedMixes(nextMixes);
+          });
+        }
+      } catch {
+        // Keep cached mixes on error
+      }
+    };
+
+    const delayMs = refresh > 0 ? 0 : 220;
+    const timer = window.setTimeout(() => {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (refresh === 0 && typeof ric === "function") {
+        ric.call(window, compute, { timeout: 600 });
+      } else {
+        compute();
+      }
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [lang, tracks, downloadedTrackItems, user, historyReady, refresh, connectedVersion]);
+
   const heroTrack = useMemo(() => {
     return filteredTracks[0] ?? null;
   }, [filteredTracks]);
@@ -194,6 +284,89 @@ export default function ExplorePage() {
             )}
           </div>
         </section>
+
+        {/* Personalized Taste Playlists (Made For You) */}
+        {personalizedMixes.length > 0 && (
+          <section aria-label={pickText("Made For Your Taste", "ساخته‌شده برای سلیقه شما")} className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
+                <SparkleIcon size={20} weight="fill" className="text-emerald-500" aria-hidden="true" />
+                <span>{pickText("Made For Your Taste", "ساخته‌شده برای سلیقه شما")}</span>
+              </h2>
+              <span className="text-[11.5px] font-semibold text-slate-500 dark:text-zinc-400 tabular-nums shrink-0">
+                {pickText("Weekly refresh", "بروزرسانی هفتگی")} • {formatNum(personalizedMixes.length)}
+              </span>
+            </div>
+
+            <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 sm:scroll-px-0 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {personalizedMixes.map((mixItem) => {
+                const isMixPlaying = isPlaylistContextPlaying({
+                  isPlaying,
+                  currentTrack,
+                  playbackContextId,
+                  playlistId: mixItem.id,
+                  tracks: mixItem.tracks,
+                });
+                const mixTitle = lang === "fa" ? mixItem.titleFa : mixItem.title;
+                const mixSubtitle = lang === "fa" ? mixItem.subtitleFa : mixItem.subtitle;
+                return (
+                  <div
+                    key={mixItem.id}
+                    data-testid="explore-personalized-mix-card"
+                    className="sf-scroll-card group w-[calc((100%-0.75rem)/2)] sm:w-auto shrink-0 snap-start rounded-[22px] p-2.5 flex flex-col gap-2.5 bg-white/88 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] shadow-[0_8px_20px_rgba(15,23,42,0.05)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_10px_24px_rgba(0,0,0,0.28)]"
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[15px] shadow-md bg-black/20">
+                      <Link href={getPlaylistDetailHref(mixItem.id)} className="block h-full w-full">
+                        <PlaylistMosaic
+                          coverUrls={mixItem.coverUrls}
+                          tracks={mixItem.tracks}
+                          coverText={mixTitle}
+                          accentColor={mixItem.accentColor}
+                          overlaySize="md"
+                          reserveCornerAction
+                          className="h-full w-full rounded-[15px]"
+                          lazy
+                        />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (mixItem.tracks.length === 0) return;
+                          void triggerHapticFeedback("playPause");
+                          if (isMixPlaying) {
+                            togglePlay();
+                          } else {
+                            playTrack(mixItem.tracks[0], mixItem.tracks, 0, true, `playlist:${mixItem.id}`);
+                          }
+                        }}
+                        aria-label={`${t("playNow")}: ${mixTitle}`}
+                        className="sf-press absolute bottom-2 end-2 flex h-10 w-10 items-center justify-center rounded-full text-slate-950 shadow-[0_6px_16px_rgba(0,0,0,0.45)] cursor-pointer"
+                        style={{ backgroundColor: isMixPlaying ? "#10b981" : "#ffffff" }}
+                      >
+                        {isMixPlaying ? (
+                          <PauseIcon size={16} weight="fill" aria-hidden="true" />
+                        ) : (
+                          <PlayIcon size={16} weight="fill" className="translate-x-[0.5px]" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <Link href={getPlaylistDetailHref(mixItem.id)} className="min-w-0 space-y-0.5 px-0.5 w-full block">
+                      <h3 className="font-bold text-[13.5px] sm:text-sm truncate text-slate-950 dark:text-white">
+                        {mixTitle}
+                      </h3>
+                      <p className="text-[11px] text-[var(--sf-muted)] dark:text-zinc-400 truncate">
+                        {mixSubtitle}
+                      </p>
+                      <span className="inline-block text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 pt-0.5 tabular-nums">
+                        {formatNum(mixItem.tracks.length)} {t("tracksCount")}
+                      </span>
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Category Segmented Selector */}
         <section className="flex flex-col gap-3">

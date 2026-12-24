@@ -411,6 +411,268 @@ export function buildPersonalizedMixes(
   return finalMixes;
 }
 
+const WEEKLY_MIXES_CACHE_KEY = "soundify_weekly_mixes_v1";
+
+/** Fast O(1) cache read for Explore initial paint so tab switching never blocks on parsing 100+ playlist caches. */
+export function getCachedWeeklyCrossPlatformMixes(
+  weekKey: string = getIsoWeekKey(),
+  lang: "fa" | "en" = "fa",
+): PersonalizedMix[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(WEEKLY_MIXES_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { fingerprint?: string; mixes?: PersonalizedMix[] };
+    if (
+      typeof parsed.fingerprint === "string" &&
+      parsed.fingerprint.startsWith(`${weekKey}|`) &&
+      parsed.fingerprint.endsWith(`|lang:${lang}`) &&
+      Array.isArray(parsed.mixes) &&
+      parsed.mixes.length > 0
+    ) {
+      registerGeneratedMixes(parsed.mixes);
+      return parsed.mixes;
+    }
+  } catch {}
+  return null;
+}
+
+/** Returns the current ISO week key (e.g. "2026-W52") so Explore mixes rotate once per week. */
+export function getIsoWeekKey(date: Date = new Date()): string {
+  const utc = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((utc.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+}
+
+function hashSeedString(input: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function seededWeeklyOrder<T>(items: T[], seedKey: string, keyFn: (item: T) => string): T[] {
+  return [...items]
+    .map((item) => ({ item, rank: hashSeedString(`${seedKey}:${keyFn(item)}`) }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.item);
+}
+
+function formatPlatformSourceLabel(sources: string[], lang: "fa" | "en"): string {
+  const names: string[] = [];
+  for (const s of sources) {
+    if (s === "spotify") names.push(lang === "fa" ? "اسپاتیفای" : "Spotify");
+    else if (s === "youtube") names.push(lang === "fa" ? "یوتیوب" : "YouTube");
+    else if (s === "soundcloud") names.push(lang === "fa" ? "ساندکلود" : "SoundCloud");
+  }
+  if (names.length === 0) return lang === "fa" ? "ساندیفای" : "Soundify";
+  return names.join(lang === "fa" ? "، " : ", ");
+}
+
+/**
+ * Builds up to 4 personalized playlists for Explore combining connected platforms
+ * (Spotify, YouTube, SoundCloud cached playlists) with Soundify listening history,
+ * rotating deterministically once per ISO week.
+ */
+export function buildWeeklyCrossPlatformMixes(params: {
+  catalogTracks: Track[];
+  downloadedTracks: Track[];
+  likedTracks: Track[];
+  externalTracks: Track[];
+  externalSources?: string[];
+  lang?: "fa" | "en";
+  profileOverride?: ListeningProfile;
+  weekKey?: string;
+  forceRefresh?: boolean;
+  serverOnly?: boolean;
+}): PersonalizedMix[] {
+  const {
+    catalogTracks,
+    downloadedTracks,
+    likedTracks,
+    externalTracks,
+    externalSources = [],
+    lang = "fa",
+    profileOverride,
+    weekKey = getIsoWeekKey(),
+    forceRefresh = false,
+    serverOnly = false,
+  } = params;
+
+  const profile = profileOverride ?? getListeningProfile();
+  const effectiveExternal = serverOnly ? [] : externalTracks;
+  const effectiveDownloaded = serverOnly ? [] : downloadedTracks;
+  const listenedSnapshots: Track[] = serverOnly
+    ? []
+    : Object.values(profile.tracks)
+        .map((stat) => stat.trackSnapshot)
+        .filter((tr): tr is Track => Boolean(tr && tr.id));
+
+  const fingerprint = `${weekKey}|ext:${effectiveExternal.length}|src:${externalSources.join(",")}|dl:${effectiveDownloaded.length}|cat:${catalogTracks.length}|hist:${Object.keys(profile.tracks).length}|lang:${lang}`;
+
+  if (!forceRefresh && typeof window !== "undefined" && !profileOverride) {
+    try {
+      const raw = window.localStorage.getItem(WEEKLY_MIXES_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { fingerprint?: string; mixes?: PersonalizedMix[] };
+        if (parsed.fingerprint === fingerprint && Array.isArray(parsed.mixes) && parsed.mixes.length > 0) {
+          registerGeneratedMixes(parsed.mixes);
+          return parsed.mixes;
+        }
+      }
+    } catch {}
+  }
+
+  const pool = dedupeTracks([
+    ...effectiveExternal,
+    ...likedTracks,
+    ...effectiveDownloaded,
+    ...listenedSnapshots,
+    ...catalogTracks,
+  ]);
+  if (pool.length === 0) return [];
+
+  // Score artist affinity across BOTH Soundify plays AND connected platform tracks
+  const artistWeight = new Map<string, number>();
+  const genreWeight = new Map<string, number>();
+  const addWeight = (tr: Track, amount: number) => {
+    const aKey = extractTrueArtist(tr).canonicalKey;
+    if (aKey) artistWeight.set(aKey, (artistWeight.get(aKey) || 0) + amount);
+    const gKey = (tr.genre || "").trim().toLowerCase();
+    if (gKey && gKey !== "youtube" && gKey !== "soundcloud" && gKey !== "spotify" && gKey !== "external") {
+      genreWeight.set(gKey, (genreWeight.get(gKey) || 0) + amount);
+    }
+  };
+  for (const stat of Object.values(profile.tracks)) {
+    const snap = stat.trackSnapshot;
+    if (snap) addWeight(snap, stat.plays * 4);
+  }
+  for (const tr of effectiveExternal) addWeight(tr, 2.5);
+  for (const tr of likedTracks) addWeight(tr, 5);
+  for (const tr of effectiveDownloaded) addWeight(tr, 3);
+
+  const sourceSummary = formatPlatformSourceLabel(externalSources, lang);
+  const mixes: PersonalizedMix[] = [];
+
+  // 1. Weekly Blend (mixes external platforms + Soundify favorites, rotated by weekKey)
+  const blendCandidates = dedupeTracks([
+    ...seededWeeklyOrder(effectiveExternal, `${weekKey}:blend:ext`, (t) => t.id).slice(0, 14),
+    ...seededWeeklyOrder(likedTracks, `${weekKey}:blend:like`, (t) => t.id).slice(0, 6),
+    ...seededWeeklyOrder(listenedSnapshots, `${weekKey}:blend:hist`, (t) => t.id).slice(0, 6),
+    ...seededWeeklyOrder(effectiveDownloaded, `${weekKey}:blend:dl`, (t) => t.id).slice(0, 6),
+    ...seededWeeklyOrder(catalogTracks, `${weekKey}:blend:cat`, (t) => t.id).slice(0, 8),
+  ]).slice(0, 22);
+
+  if (blendCandidates.length > 0) {
+    mixes.push({
+      id: "mix-weekly-blend",
+      title: "Weekly Blend",
+      titleFa: "میکس هفتگی شما",
+      subtitle: effectiveExternal.length > 0 ? `Tuned from ${sourceSummary}` : formatArtistSubtitle(blendCandidates, "en"),
+      subtitleFa: effectiveExternal.length > 0 ? `ساخته‌شده از ${sourceSummary} و سلیقه شما` : formatArtistSubtitle(blendCandidates, "fa"),
+      badge: `Week ${weekKey.split("-W")[1] || ""}`,
+      badgeFa: "بروزرسانی هفتگی",
+      accentColor: blendCandidates[0].accentColor || "#10b981",
+      coverUrls: blendCandidates.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      tracks: blendCandidates,
+    });
+  }
+
+  // 2. Weekly Top Cross-Platform Artist Mix
+  const artistClusters = clusterTracksByArtist(pool);
+  const rankedClusters = artistClusters
+    .map((cluster) => ({
+      cluster,
+      score: (artistWeight.get(cluster.key) || 0) + cluster.tracks.length * 0.5,
+    }))
+    .filter((entry) => entry.score > 0 && entry.cluster.tracks.length >= 2)
+    .sort((a, b) => b.score - a.score);
+
+  if (rankedClusters.length > 0) {
+    // Rotate among top 3 artists by week so the spotlight refreshes weekly
+    const topSlice = rankedClusters.slice(0, Math.min(3, rankedClusters.length));
+    const chosenIdx = hashSeedString(`${weekKey}:artist-pick`) % topSlice.length;
+    const chosen = topSlice[chosenIdx].cluster;
+    const safeSlug = encodeURIComponent(chosen.key).replace(/%/g, "_");
+    const artistTracks = seededWeeklyOrder(chosen.tracks, `${weekKey}:artist:${chosen.key}`, (t) => t.id).slice(0, 22);
+    const titleEn = chosen.displayName;
+    const titleFa = chosen.displayNameFa || chosen.displayName;
+    mixes.push({
+      id: `mix-weekly-artist-${safeSlug}`,
+      title: `${titleEn} Weekly`,
+      titleFa: `میکس هفتگی ${titleFa}`,
+      subtitle: `Cross-platform picks for ${titleEn}`,
+      subtitleFa: `گلچین هفتگی آثار ${titleFa} از منابع متصل`,
+      badge: "Artist Mix",
+      badgeFa: "میکس خواننده",
+      accentColor: artistTracks[0]?.accentColor || "#8b5cf6",
+      coverUrls: artistTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      tracks: artistTracks,
+    });
+  }
+
+  // 3. Weekly External Highlights (Spotify / YouTube / SoundCloud synced playlists)
+  if (effectiveExternal.length >= 3) {
+    const extTracks = seededWeeklyOrder(effectiveExternal, `${weekKey}:ext-spotlight`, (t) => t.id).slice(0, 22);
+    mixes.push({
+      id: "mix-weekly-external",
+      title: `${sourceSummary} Picks`,
+      titleFa: `برگزیده ${sourceSummary}`,
+      subtitle: `Synced from your ${sourceSummary} listening`,
+      subtitleFa: `آهنگ‌های همگام‌شده از ${sourceSummary}`,
+      badge: "Synced Taste",
+      badgeFa: "سلیقه متصل",
+      accentColor: extTracks[0]?.accentColor || "#1db954",
+      coverUrls: extTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      tracks: extTracks,
+    });
+  }
+
+  // 4. Weekly Discovery (tracks matching favorite cross-platform artists/genres not heavily played in Soundify)
+  const topGenreKey = Array.from(genreWeight.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const topArtistKeys = new Set(rankedClusters.slice(0, 5).map((r) => r.cluster.key));
+  const discoveryPool = pool.filter((tr) => {
+    const aKey = extractTrueArtist(tr).canonicalKey;
+    const gKey = (tr.genre || "").trim().toLowerCase();
+    const playedHere = (profile.tracks[tr.id]?.plays || 0) >= 2;
+    return !playedHere && (topArtistKeys.has(aKey) || (topGenreKey && gKey === topGenreKey));
+  });
+  const discoveryTracks = dedupeTracks([
+    ...seededWeeklyOrder(discoveryPool, `${weekKey}:discover`, (t) => t.id),
+    ...seededWeeklyOrder(pool.filter((t) => !profile.tracks[t.id]), `${weekKey}:discover:fresh`, (t) => t.id),
+    ...seededWeeklyOrder(pool, `${weekKey}:discover:all`, (t) => t.id),
+  ]).slice(0, 22);
+
+  if (discoveryTracks.length > 0 && mixes.length < 4) {
+    mixes.push({
+      id: "mix-weekly-discovery",
+      title: "Weekly Discovery",
+      titleFa: "کشف هفتگی شما",
+      subtitle: effectiveExternal.length > 0 ? `Inspired by ${sourceSummary}` : formatArtistSubtitle(discoveryTracks, "en"),
+      subtitleFa: effectiveExternal.length > 0 ? `پیشنهادهای تازه بر اساس ${sourceSummary}` : formatArtistSubtitle(discoveryTracks, "fa"),
+      badge: "Weekly Refresh",
+      badgeFa: "تازه این هفته",
+      accentColor: discoveryTracks[0].accentColor || "#6366f1",
+      coverUrls: discoveryTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      tracks: discoveryTracks,
+    });
+  }
+
+  const finalMixes = mixes.slice(0, 4);
+  registerGeneratedMixes(finalMixes);
+  if (typeof window !== "undefined" && !profileOverride) {
+    try {
+      window.localStorage.setItem(WEEKLY_MIXES_CACHE_KEY, JSON.stringify({ fingerprint, mixes: finalMixes }));
+    } catch {}
+  }
+  return finalMixes;
+}
+
 // ==================== Soundify Replay Analytics Engine ====================
 
 export type ReplayPeriod = "month" | "year" | "all";

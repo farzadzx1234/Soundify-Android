@@ -616,6 +616,7 @@ export function LiquidGlassNowPlaying() {
   const [prevQueueOpen, setPrevQueueOpen] = useState(queueOpen);
   const [prevTrackId, setPrevTrackId] = useState<string | undefined>(currentTrack?.id);
   const [mobileTab, setMobileTab] = useState<"hero" | "lyrics" | "queue">(queueOpen ? "queue" : "hero");
+  const [lastPanelTab, setLastPanelTab] = useState<"lyrics" | "queue">(queueOpen ? "queue" : "lyrics");
   const [desktopTab, setDesktopTab] = useState<"lyrics" | "queue">(queueOpen ? "queue" : "lyrics");
   const [playerTheme, setPlayerTheme] = useState<PlayerThemeMode>(readInitialPlayerTheme);
   const [keepLyricsScreenOn, setKeepLyricsScreenOn] = useState(true);
@@ -899,6 +900,12 @@ export function LiquidGlassNowPlaying() {
   }, []);
 
   const isPanelOpen = mobileTab === "lyrics" || mobileTab === "queue";
+
+  if ((mobileTab === "lyrics" || mobileTab === "queue") && mobileTab !== lastPanelTab) {
+    setLastPanelTab(mobileTab);
+  }
+  const activePanelTab: "lyrics" | "queue" =
+    mobileTab === "lyrics" || mobileTab === "queue" ? mobileTab : lastPanelTab;
 
   if (isPanelOpen !== prevIsPanelOpen) {
     setPrevIsPanelOpen(isPanelOpen);
@@ -2541,7 +2548,7 @@ export function LiquidGlassNowPlaying() {
                     </div>
                   </button>
 
-                  {mobileTab === "lyrics" ? (
+                  {activePanelTab === "lyrics" ? (
                     <div className="flex items-center gap-1 shrink-0">
                       {lyrics.length > 0 && lyricsSource !== "none" && (
                         <button
@@ -2661,7 +2668,7 @@ export function LiquidGlassNowPlaying() {
 
                 {/* Staged Panel Body (waits for initial sleeve collapse before mounting heavy DOM) */}
                 {isPanelOpen && panelReady && (
-                  mobileTab === "lyrics" ? (
+                  activePanelTab === "lyrics" ? (
                     <div key="panel-lyrics" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col">
                       <LyricsPanel
                         key={currentTrack.id}
@@ -2682,7 +2689,7 @@ export function LiquidGlassNowPlaying() {
                       />
                     </div>
                   ) : (
-                    <div key="panel-queue" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col">
+                    <div key="panel-queue" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col rounded-t-[24px] bg-gradient-to-b from-black/28 via-black/22 to-transparent px-2 pt-2 -mx-2">
                       <div className="flex items-baseline gap-2 pb-1 shrink-0 min-w-0">
                         <h3 className="text-lg font-extrabold text-white">
                           {lang === "fa" ? "صف پخش" : "Queue"}

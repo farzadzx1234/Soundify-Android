@@ -382,7 +382,7 @@ export function PlaylistMosaic({
           className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end ${padClass}`}
         >
           <span
-            className={`min-w-0 font-black text-white text-start drop-shadow-[0_2px_10px_rgba(0,0,0,0.92)] line-clamp-2 ${titleClass}`}
+            className={`min-w-0 font-black text-white text-start [text-shadow:0_2px_10px_rgba(0,0,0,0.92)] line-clamp-2 ${titleClass}`}
           >
             {cleanOverlayText}
           </span>

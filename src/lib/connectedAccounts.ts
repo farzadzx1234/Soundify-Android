@@ -90,7 +90,7 @@ interface NativeConnectedAccountsPlugin {
 const ACCOUNTS_CACHE_KEY = "soundify_connected_accounts_v1";
 const PLAYLISTS_CACHE_KEY = "soundify_connected_playlists_v1";
 const TRACKS_CACHE_PREFIX = "soundify_conn_pl_tracks_v1:";
-const CONNECTED_ACCOUNTS_CHANGED_EVENT = "soundify-connected-accounts-changed";
+export const CONNECTED_ACCOUNTS_CHANGED_EVENT = "soundify-connected-accounts-changed";
 const AUTO_SYNC_COOLDOWN_MS = 90_000;
 
 const inFlightPlaylistSyncs = new Map<
@@ -229,6 +229,29 @@ export function hasStaleUniformSpotifyCovers(playlistId: string, tracks: Track[]
   }
   const uniqueAlbums = new Set(tracks.map((t) => (t.album || "").trim().toLowerCase()).filter(Boolean));
   return uniqueAlbums.size <= 1 && tracks.length >= 4;
+}
+
+export function getCachedConnectedPlaylists(): ConnectedPlatformPlaylist[] {
+  return readCachedPlaylists();
+}
+
+export function getAllCachedConnectedTracks(): { tracks: Track[]; sources: ConnectedPlatformId[] } {
+  const playlists = readCachedPlaylists();
+  const tracks: Track[] = [];
+  const sourceSet = new Set<ConnectedPlatformId>();
+  const seenIds = new Set<string>();
+  for (const pl of playlists) {
+    if (!pl?.id) continue;
+    const cached = getCachedConnectedPlaylistTracks(pl.id);
+    if (cached.length === 0) continue;
+    sourceSet.add(pl.source);
+    for (const tr of cached) {
+      if (!tr?.id || seenIds.has(tr.id)) continue;
+      seenIds.add(tr.id);
+      tracks.push(tr);
+    }
+  }
+  return { tracks, sources: Array.from(sourceSet) };
 }
 
 export function getCachedConnectedPlaylistTracks(playlistId: string): Track[] {

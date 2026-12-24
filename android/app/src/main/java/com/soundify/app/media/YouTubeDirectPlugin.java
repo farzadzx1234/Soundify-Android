@@ -5408,7 +5408,7 @@ public class YouTubeDirectPlugin extends Plugin {
         final String trackId = call.getString("trackId", "").trim();
         final String pageUrl = call.getString("pageUrl", "").trim();
         final String explicitYtId = call.getString("youtubeId", "").trim();
-        final int limit = Math.max(8, Math.min(call.getInt("limit", 20), 25));
+        final int limit = Math.max(8, Math.min(call.getInt("limit", 20), 60));
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
 
         if (title.isEmpty() && trackId.isEmpty() && pageUrl.isEmpty()) {
@@ -5519,9 +5519,6 @@ public class YouTubeDirectPlugin extends Plugin {
                                                     item.put("pageUrl", r.optString("link", "https://www.deezer.com/track/" + tid).trim());
                                                     item.put("source", "deezer");
                                                     item.put("provider", "deezer-related");
-                                                    if (!inferredGenreHolder[0].isEmpty()) {
-                                                        item.put("genre", inferredGenreHolder[0]);
-                                                    }
                                                     deezerTracks.add(item);
                                                 }
                                             }
@@ -5556,9 +5553,6 @@ public class YouTubeDirectPlugin extends Plugin {
                                 item.put("pageUrl", r.optString("link", "https://www.deezer.com/track/" + tid).trim());
                                 item.put("source", "deezer");
                                 item.put("provider", "deezer-radio");
-                                if (!inferredGenreHolder[0].isEmpty()) {
-                                    item.put("genre", inferredGenreHolder[0]);
-                                }
                                 deezerTracks.add(item);
                             }
                         }
@@ -5606,7 +5600,7 @@ public class YouTubeDirectPlugin extends Plugin {
                             2400,
                             3000
                         );
-                        ytMusicTracks.addAll(parseYtMusicRadioPanel(rawNext, inferredGenreHolder[0]));
+                        ytMusicTracks.addAll(parseYtMusicRadioPanel(rawNext, ""));
                     }
                 } catch (Throwable ignored) {}
             }));
@@ -5716,7 +5710,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
 
-            // Interleave multi-provider tracks preserving diversity and applying inferredGenre
+            // The inferred genre belongs to the seed only. Keep candidate tags independent.
             String genre = inferredGenreHolder[0];
             JSArray combined = new JSArray();
             Set<String> seenKeys = new HashSet<>();
@@ -5737,9 +5731,6 @@ public class YouTubeDirectPlugin extends Plugin {
                         .toLowerCase(Locale.ROOT)
                         .replaceAll("[^\\p{L}\\p{N}]", "");
                     if (tKey.isEmpty() || !seenKeys.add(tKey)) continue;
-                    if (!genre.isEmpty() && item.optString("genre", "").isEmpty()) {
-                        item.put("genre", genre);
-                    }
                     combined.put(item);
                 }
             }

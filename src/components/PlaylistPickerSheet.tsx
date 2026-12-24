@@ -156,6 +156,7 @@ export function PlaylistPickerSheet() {
     requestClose,
     dragHandlers,
   } = useSmoothSheetMotion({
+    reportClosing: false,
     isOpen: Boolean(targetTrack),
     onDismissComplete: handleCloseComplete,
     dialogRef,

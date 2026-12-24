@@ -92,7 +92,7 @@ import {
   syncAndroidAutoLikeState,
 } from "@/lib/androidAutoCatalog";
 import { recordListeningEvent, recordReplaySeconds } from "@/lib/listeningPersonalization";
-import { buildSongRadioQueue } from "@/lib/songRadio";
+import { buildSongRadioQueue, rememberRadioQueue } from "@/lib/songRadio";
 import { needsSmartMetadataRepair, resolveSmartTrackMetadata } from "@/lib/smartMetadataResolver";
 import {
   consumePendingExternalAudioIntent,
@@ -5720,12 +5720,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [broadcastCurrentState, broadcastLeaderState, savePlayerState],
   );
 
+  const radioRequestRef = useRef(0);
   const startSongRadio = useCallback(
     async (seedTrack: Track) => {
       const normalizedSeed = normalizeTrack(seedTrack);
+      const request = ++radioRequestRef.current;
+      const originalTrack = currentTrackRef.current?.id;
+      const originalContext = playbackContextIdRef.current;
+      const account = String(user?.id ?? "guest");
       setRadioLoading(true);
       try {
-        const radioQueue = await buildSongRadioQueue(normalizedSeed, queueRef.current, 18);
+        const radioQueue = await buildSongRadioQueue(normalizedSeed, [], 18, account);
+        if (request !== radioRequestRef.current || originalTrack !== currentTrackRef.current?.id ||
+            originalContext !== playbackContextIdRef.current) return;
+        if (radioQueue.length < 2) {
+          setOfflineNotice(lang === "fa" ? "آهنگ تازه و هم‌سبک پیدا نشد. صف قبلی حفظ شد." : "No fresh matches. Your queue is unchanged.");
+          return;
+        }
+        if (repeatRef.current === "one") {
+          repeatRef.current = "off";
+          setRepeat("off");
+          persistRepeatMode("off");
+          if (isNativeAudioAvailable()) void nativeAudioSetRepeatMode("off");
+        }
+        shuffleRef.current = false;
+        setShuffle(false);
         const curr = currentTrackRef.current;
         const alreadyPlayingSeed =
           Boolean(curr) && (curr!.id === normalizedSeed.id || areTracksSameIdentity(curr!, normalizedSeed));
@@ -5736,18 +5755,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setQueue(mergedQueue);
           playbackContextIdRef.current = radioContextId;
           setPlaybackContextId(radioContextId);
+          syncNativeQueueSnapshot(mergedQueue, curr, false, repeatRef.current);
+          if (!isPlayingRef.current && !isBufferingRef.current) await togglePlay();
           savePlayerState(currentTimeRef.current);
           broadcastLeaderState();
           broadcastCurrentState();
         } else {
           await playTrack(normalizedSeed, radioQueue, 0, true, radioContextId);
         }
+        if (request !== radioRequestRef.current || playbackContextIdRef.current !== radioContextId) return;
+        rememberRadioQueue(radioQueue, account);
         emitQueueToast("radio", normalizedSeed);
+      } catch {
+        if (request === radioRequestRef.current) {
+          setOfflineNotice(lang === "fa" ? "شروع رادیو ممکن نشد." : "Could not start radio.");
+        }
       } finally {
-        setRadioLoading(false);
+        if (request === radioRequestRef.current) setRadioLoading(false);
       }
     },
-    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, savePlayerState],
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, savePlayerState, lang, user?.id, syncNativeQueueSnapshot, togglePlay],
   );
 
   const adjustLyricsOffset = useCallback((deltaMs: number) => {

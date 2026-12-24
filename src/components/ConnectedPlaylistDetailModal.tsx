@@ -672,7 +672,7 @@ export function ConnectedPlaylistDetailModal({
         </div>
 
         {/* Tracklist Content Layer (Clean Standard Rows — progressive mount + zero glass-on-glass) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 pt-3 pb-[max(2.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.75rem))] space-y-1">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-5 pt-3 mb-[var(--sab,env(safe-area-inset-bottom,0px))] pb-7 space-y-1">
           {loading && tracks.length === 0 ? (
             <div className="space-y-2 py-2" aria-busy="true">
               {[0, 1, 2, 3, 4].map((row) => (
@@ -811,7 +811,7 @@ export function ConnectedPlaylistDetailModal({
                           )
                         : pickText("Add to Soundify playlist", "افزودن به پلی‌لیست ساندیفای")
                     }
-                    className={`sf-press relative h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
+                    className={`sf-press relative h-[44px] w-[44px] shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer transition-colors ${
                       inCustomPlaylist
                         ? "text-emerald-500 bg-emerald-500/12 ring-1 ring-emerald-500/30"
                         : "text-[var(--sf-muted)] hover:text-[var(--sf-text)] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
@@ -852,7 +852,7 @@ export function ConnectedPlaylistDetailModal({
                           ? pickText(`Downloading ${activePct}%`, `در حال دانلود ${activePct}٪`)
                           : pickText(`Download ${tr.title}`, `دانلود ${tr.title}`)
                     }
-                    className={`sf-press relative h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer ${
+                    className={`sf-press relative h-[44px] w-[44px] shrink-0 rounded-full inline-flex items-center justify-center cursor-pointer ${
                       isDownloaded
                         ? "text-emerald-500"
                         : dlActive

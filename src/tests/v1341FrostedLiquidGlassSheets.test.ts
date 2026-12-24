@@ -290,14 +290,13 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     expect(lightTokenBlock!.body).toContain("--lg-muted: #18181b;");
   });
 
-  it("preserves [data-sheet-moving] blur suspension and solid fallbacks for reduced-transparency, contrast, and @supports not", () => {
+  it("keeps blur during entry and drag and solid fallbacks for reduced-transparency, contrast, and @supports not", () => {
     const lgCss = readRepoFile("src/liquidglass/liquidGlass.css");
     const cleanLg = stripCssComments(lgCss);
 
-    // Must preserve exact standalone block expected by v133UnifiedSheetsAndMotion
-    expect(lgCss).toMatch(/\[data-sheet-moving="true"\]\s*\{\s*backdrop-filter: none !important/);
+    expect(lgCss).not.toContain('[data-sheet-moving="true"]');
 
-    // Frosted sheet backdrop-filter: blur(...) rules MUST gate on :not([data-sheet-moving="true"])
+    // The same selectors must match both moving and settled sheets.
     const frostedBlurBlocks = extractCssBlocks(lgCss, /:root\[data-ui-skin="liquid-glass"\]/).filter(
       (b) =>
         b.body.includes("backdrop-filter: blur(var(--lg-blur") &&
@@ -306,22 +305,22 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     expect(frostedBlurBlocks.length).toBeGreaterThanOrEqual(2);
     const coreBlurBlock = frostedBlurBlocks.find((b) => b.header.includes(".sf-lg-sheet-surface"));
     expect(coreBlurBlock).toBeDefined();
-    for (const gatedSelector of [
-      '.sf-lg-sheet-surface:not([data-sheet-moving="true"])',
-      '.sf-dialog:not([data-sheet-moving="true"])',
-      '.sf-picker-dialog > .sf-picker-sheet:not([data-sheet-moving="true"])',
-      '.sf-device-picker-dialog > div:not([data-sheet-backdrop="true"]):not([data-sheet-moving="true"])',
-      '.sf-update-dialog > div:not([data-sheet-backdrop="true"]):not([data-sheet-moving="true"])',
-      '.sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"]):not([data-sheet-moving="true"])',
-      '[aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in):not([data-sheet-moving="true"])',
-      '.sf-lg-glass-menu:not([data-sheet-moving="true"])',
-      '.sf-lg-menu-glass:not([data-sheet-moving="true"])',
+    for (const surfaceSelector of [
+      '.sf-lg-sheet-surface',
+      '.sf-dialog',
+      '.sf-picker-dialog > .sf-picker-sheet',
+      '.sf-device-picker-dialog > div:not([data-sheet-backdrop="true"])',
+      '.sf-update-dialog > div:not([data-sheet-backdrop="true"])',
+      '.sf-artist-picker-dialog > div > div:not([data-sheet-backdrop="true"])',
+      '[aria-labelledby="download-sheet-title"] > div:not(.sf-backdrop-in)',
+      '.sf-lg-glass-menu',
+      '.sf-lg-menu-glass',
     ]) {
-      expect(coreBlurBlock!.header, gatedSelector).toContain(gatedSelector);
+      expect(coreBlurBlock!.header, surfaceSelector).toContain(surfaceSelector);
     }
     const profileBlurBlock = frostedBlurBlocks.find((b) => b.header.includes("div.rounded-t-3xl"));
     expect(profileBlurBlock).toBeDefined();
-    expect(profileBlurBlock!.header).toContain(':has(> div.rounded-t-3xl) > div.rounded-t-3xl:not([data-sheet-moving="true"])');
+    expect(profileBlurBlock!.header).toContain(':has(> div.rounded-t-3xl) > div.rounded-t-3xl');
 
     const reducedTransparencyBlocks = extractCssBlocks(lgCss, /@media\s*\(prefers-reduced-transparency:\s*reduce\)/);
     const highContrastBlocks = extractCssBlocks(lgCss, /@media\s*\(prefers-contrast:\s*more\)/);
@@ -551,6 +550,26 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     expect(searchSrc).toMatch(/aria-labelledby="global-access-dialog-title"[\s\S]{0,1800}bg-black\/\[0\.04\] dark:bg-white\/\[0\.04\] border border-black\/\[0\.08\] dark:border-white\/\[0\.08\]/);
     expect(searchSrc).toMatch(/aria-labelledby="global-access-dialog-title"[\s\S]{0,2600}border-black\/\[0\.06\] dark:border-white\/\[0\.06\]/);
     expect(searchSrc).toMatch(/aria-labelledby="global-access-dialog-title"[\s\S]{0,2600}text-\[var\(--sf-text\)\]/);
+  });
+
+  it("matches mobile updater sheet frost/rim strictly to bottom navbar pill with top-only border", () => {
+    const updSrc = readRepoFile("src/components/AppUpdateDialog.tsx");
+    expect(updSrc).toContain("border-t sm:border");
+
+    const lgCss = readRepoFile("src/liquidglass/liquidGlass.css");
+    const mobileStart = lgCss.indexOf("@media (max-width: 639px)");
+    expect(mobileStart).toBeGreaterThan(-1);
+    const mobileSlice = lgCss.slice(mobileStart, mobileStart + 1600);
+    expect(mobileSlice).toContain("rgba(28, 30, 38, 0.44) 0%, rgba(16, 17, 23, 0.56) 100%");
+    expect(mobileSlice).toContain("--lg-blur: 20px;");
+    expect(mobileSlice).toContain("inset 0 0.75px 0 rgba(255, 255, 255, 0.24)");
+    expect(mobileSlice).toContain('[data-resolved-theme="light"] .sf-update-dialog > .sf-lg-sheet-surface');
+    expect(mobileSlice).toContain('[data-theme="light"] .sf-update-dialog > .sf-lg-sheet-surface');
+    expect(mobileSlice).toContain("rgba(255, 255, 255, 0.66) 0%, rgba(245, 247, 252, 0.74) 100%");
+    expect(mobileSlice).toContain("--lg-blur: 22px;");
+    expect(mobileSlice).toContain("inset 0 1px 0 rgba(255, 255, 255, 0.96)");
+    expect(mobileSlice).toContain(".sf-update-dialog > .sf-lg-sheet-surface::before");
+    expect(mobileSlice).toContain("content: none !important;");
   });
 });
 

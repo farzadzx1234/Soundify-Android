@@ -233,6 +233,7 @@ export function AppUpdateDialog() {
     requestClose: closeSheet,
     dragHandlers,
   } = useSmoothSheetMotion({
+    reportClosing: false,
     isOpen,
     canDismiss: !isForced,
     onDismissComplete: finalizeDismiss,
@@ -428,7 +429,7 @@ export function AppUpdateDialog() {
       <div
         ref={sheetRef}
         style={{ backfaceVisibility: "hidden" }}
-        className="sf-lg-sheet-surface sf-sheet-up relative z-10 w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
+        className="sf-lg-sheet-surface sf-sheet-up relative z-10 flex flex-col max-h-[calc(100dvh-var(--sat,0px)-1rem)] w-full sm:max-w-[432px] overflow-hidden rounded-t-[32px] sm:rounded-[30px] border-t sm:border border-black/[0.08] dark:border-white/[0.14] bg-[#f8f9fc] dark:bg-[#12141c] shadow-[0_-16px_48px_rgba(0,0,0,0.34)] sm:shadow-[0_28px_72px_rgba(0,0,0,0.58)] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:py-6 text-slate-900 dark:text-white"
       >
         {/* Whisper-soft ambient top sheen */}
         <div
@@ -442,16 +443,10 @@ export function AppUpdateDialog() {
           aria-hidden="true"
         />
 
-        {/* Top specular hairline */}
-        <div
-          className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white/80 to-transparent dark:via-white/30"
-          aria-hidden="true"
-        />
-
         {/* Interactive Drag Handle + Hero Header */}
         <div
           {...dragHandlers}
-          className="relative touch-none select-none"
+          className="relative shrink-0 touch-none select-none"
         >
           {/* Mobile sheet grabber handle */}
           <div
@@ -572,7 +567,7 @@ export function AppUpdateDialog() {
         </div>
 
         {/* Content Surface (Grouped Material — zero glass-on-glass) */}
-        <div className="relative mt-4 space-y-3">
+        <div className="relative mt-4 min-h-0 overflow-y-auto overscroll-contain space-y-3 [scrollbar-width:none]">
           {isDownloading ? (
             <div className="rounded-[22px] border border-black/[0.06] dark:border-white/[0.09] bg-slate-900/[0.035] dark:bg-white/[0.05] p-4">
               <div className="flex items-center justify-between gap-2 text-[13px] font-semibold">
@@ -730,7 +725,7 @@ export function AppUpdateDialog() {
         </div>
 
         {/* Action Hierarchy: One Prominent Primary CTA + Equal-Height Neutral Secondary Actions */}
-        <div className="relative mt-5 flex flex-col gap-2.5">
+        <div className="relative mt-5 flex shrink-0 flex-col gap-2.5">
           {!isDownloading ? (
             <button
               type="button"

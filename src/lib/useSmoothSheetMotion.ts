@@ -39,6 +39,8 @@ export function clampSheetUpwardDrag(rawDy: number): number {
 export interface UseSmoothSheetMotionOptions {
   isOpen: boolean;
   canDismiss?: boolean;
+  /** Disable the React update when the caller only needs the animated exit. */
+  reportClosing?: boolean;
   onDismissComplete: () => void;
   scrollSelector?: string;
   mobileBreakpointPx?: number;
@@ -120,6 +122,7 @@ function cancelAnim(ref: React.MutableRefObject<Animation | null>) {
 export function useSmoothSheetMotion({
   isOpen,
   canDismiss = true,
+  reportClosing = true,
   onDismissComplete,
   scrollSelector,
   mobileBreakpointPx = 640,
@@ -328,7 +331,7 @@ export function useSmoothSheetMotion({
       if (isClosingRef.current) return;
       isClosingRef.current = true;
       clearScheduledWork();
-      setIsClosing(true);
+      if (reportClosing) setIsClosing(true);
 
       const sheet = sheetRef.current;
       const backdrop = backdropRef.current;
@@ -426,7 +429,7 @@ export function useSmoothSheetMotion({
       closeTimerRef.current = window.setTimeout(() => {
         closeTimerRef.current = null;
         isClosingRef.current = false;
-        setIsClosing(false);
+        if (reportClosing) setIsClosing(false);
         const dlg = dialogRef?.current;
         if (dlg?.open) {
           try {
@@ -437,7 +440,7 @@ export function useSmoothSheetMotion({
         afterClose?.();
       }, exitMs + 20);
     },
-    [clearScheduledWork, dialogRef, isMobileViewport],
+    [clearScheduledWork, dialogRef, isMobileViewport, reportClosing],
   );
 
   const onPointerDown = useCallback(

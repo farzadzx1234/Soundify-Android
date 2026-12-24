@@ -114,8 +114,10 @@ public class MainActivity extends BridgeActivity {
                 // Force Locale.US so Persian/Arabic device locales (fa_IR/ar) emit ASCII digits (48px, never ۴۸px).
                 String script = String.format(
                     Locale.US,
+                    // Insets can arrive before the HTML root exists. Page load forces a replay.
+                    "if (document.documentElement) {" +
                     "document.documentElement.style.setProperty('--sab', '%dpx');" +
-                    "document.documentElement.style.setProperty('--sat', '%dpx');",
+                    "document.documentElement.style.setProperty('--sat', '%dpx');}",
                     safeBottomDp, safeTopDp
                 );
                 wv.post(() -> {

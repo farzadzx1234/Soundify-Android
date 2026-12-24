@@ -1148,7 +1148,7 @@ export async function fetchTrackRadioDirect(seed: {
               : "youtube";
         const artist = (item.artistName || "Artist").trim();
         const title = item.title.trim();
-        const genre = (item.genre || inferredGenre || "").trim();
+        const genre = (item.genre || "").trim();
         return {
           id: item.id,
           title,

@@ -637,7 +637,6 @@ export function LiquidGlassNowPlaying() {
     likesCount: number;
   } | null>(null);
   const [copiedShare, setCopiedShare] = useState(false);
-  const [radioJustStarted, setRadioJustStarted] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
   const [isClosing, setIsClosing] = useState(false);
   const [openTransitionDone, setOpenTransitionDone] = useState(() => isDesktop || reducedMotion);
@@ -680,7 +679,6 @@ export function LiquidGlassNowPlaying() {
   const sheetWaapiRef = useRef<Animation | null>(null);
   const lastDragYRef = useRef(0);
   const shareTimerRef = useRef<number | null>(null);
-  const radioTimerRef = useRef<number | null>(null);
   const touchStartY = useRef(0);
   const touchStartX = useRef(0);
   const touchStartTimeRef = useRef(0);
@@ -878,18 +876,12 @@ export function LiquidGlassNowPlaying() {
     if (!currentTrack || radioLoading) return;
     void triggerHapticFeedback("selection");
     await startSongRadio(currentTrack);
-    setRadioJustStarted(true);
-    if (radioTimerRef.current) window.clearTimeout(radioTimerRef.current);
-    radioTimerRef.current = window.setTimeout(() => {
-      setRadioJustStarted(false);
-    }, 3500);
   }, [currentTrack, radioLoading, startSongRadio]);
 
   useEffect(() => {
     const swipe = artworkSwipeRef.current;
     return () => {
       if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
-      if (radioTimerRef.current) window.clearTimeout(radioTimerRef.current);
       if (swipe.rafId !== null) window.cancelAnimationFrame(swipe.rafId);
       stopSheetSpring();
     };
@@ -1582,11 +1574,12 @@ export function LiquidGlassNowPlaying() {
     currentTrack.id.startsWith("device-");
 
   const hasGenuineAlbum = isGenuineAlbumLabel(album);
-  const isRadioActive = Boolean(playbackContextId?.startsWith("radio:")) || radioJustStarted;
+  const isRadioActive = Boolean(playbackContextId?.startsWith("radio:")) && queue.length > 1;
 
+  const seedTitle = isRadioActive ? queue.find(track => track.id === playbackContextId?.slice(6))?.title || title : title;
   const playingFromLabel = (() => {
-    if (playbackContextId?.startsWith("radio:")) {
-      return lang === "fa" ? `رادیوی ${title}` : `${title} Radio`;
+    if (isRadioActive) {
+      return lang === "fa" ? `رادیوی ${seedTitle}` : `${seedTitle} Radio`;
     }
     if (playbackContextId === "downloads") {
       return lang === "fa" ? "در حال پخش از دانلودها" : "Playing from Downloads";
@@ -2140,7 +2133,7 @@ export function LiquidGlassNowPlaying() {
                       <LiquidGlassQueueList
                         queue={queue}
                         currentTrackId={currentTrack.id}
-                        onPlay={(tr) => playTrack(tr, queue)}
+                        onPlay={(tr) => playTrack(tr, queue, undefined, undefined, playbackContextId)}
                       />
                     </div>
                   )}
@@ -2701,8 +2694,8 @@ export function LiquidGlassNowPlaying() {
                       <p className="text-start text-xs font-medium text-white/60 pb-2 truncate shrink-0">
                         {isRadioActive
                           ? lang === "fa"
-                            ? `رادیوی «${title}» فعال است (${queue.length} آهنگ در صف)`
-                            : `${title} Radio is active (${queue.length} tracks in queue)`
+                            ? `رادیوی «${seedTitle}» فعال است (${queue.length} آهنگ در صف)`
+                            : `${seedTitle} Radio is active (${queue.length} tracks in queue)`
                           : hasGenuineAlbum
                             ? lang === "fa"
                               ? `ادامه از: ${album}`
@@ -2719,7 +2712,7 @@ export function LiquidGlassNowPlaying() {
                       <LiquidGlassQueueList
                         queue={queue}
                         currentTrackId={currentTrack.id}
-                        onPlay={(tr) => playTrack(tr, queue)}
+                        onPlay={(tr) => playTrack(tr, queue, undefined, undefined, playbackContextId)}
                       />
                     </div>
                   )

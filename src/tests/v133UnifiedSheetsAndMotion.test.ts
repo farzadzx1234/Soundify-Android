@@ -10,7 +10,7 @@ describe("v1.3.3 unified Liquid Glass sheets & smooth motion across app", () => 
     expect(globals).toContain("dialog.sf-picker-dialog::backdrop");
     expect(globals).toContain("animation: sf-sheet-up 0.46s cubic-bezier(0.22, 1, 0.36, 1) 24ms both;");
     expect(globals).toMatch(/dialog\.sf-picker-dialog\[data-custom-backdrop="true"\]::backdrop\s*\{\s*background: transparent;/);
-    expect(lgCss).toMatch(/\[data-sheet-moving="true"\]\s*\{\s*backdrop-filter: none !important/);
+    expect(lgCss).not.toContain('[data-sheet-moving="true"]');
     expect(lgCss).toContain("background: #12141c !important;");
     expect(lgCss).toContain("background: #f8f9fc !important;");
     expect(lgCss).toContain("sf-lg-page-enter-mobile 210ms cubic-bezier(0.22, 1, 0.36, 1) both;");

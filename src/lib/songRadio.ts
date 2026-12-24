@@ -35,7 +35,7 @@ const CLASSIC_FOREIGN_POP_KEYS = new Set([
 ]);
 const CLASSIC_ROCK_KEYS = new Set([
   "eagles", "queen", "pink_floyd", "fleetwood_mac", "the_beatles",
-  "led_zeppelin", "scorpions", "bon_jovi", "nirvana", "metallica",
+  "led_zeppelin", "scorpions", "bon_jovi",
 ]);
 
 const PERSIAN_POP_PEERS = [
@@ -97,7 +97,10 @@ function cleanArtistKey(track: Partial<Track>): string {
 
 function normalizeTitleForRadioDedup(raw: string, artistKeys?: Set<string>): string {
   if (!raw) return "";
-  let s = raw.replace(EDITION_NOISE_RE, " ");
+  let s = raw.replace(EDITION_NOISE_RE, " ")
+    .replace(/[([]\s*(?:feat(?:uring)?|ft)\.?\s+[^)\]]+[)\]]/gi, " ")
+    .replace(/\s+(?:feat(?:uring)?|ft)\.?\s+.+$/i, " ")
+    .replace(/['’]/g, "");
   // Strip leading "Artist - " prefix when it repeats one of this track's artists
   const dashIdx = s.search(/\s[-–—]\s/);
   if (dashIdx > 0 && artistKeys && artistKeys.size > 0) {
@@ -108,6 +111,7 @@ function normalizeTitleForRadioDedup(raw: string, artistKeys?: Set<string>): str
     }
   }
   return canonicalizeArtistString(s)
+    .replace(/\b(?:pt|part)\.?\s*(?=\d)/gi, "part ")
     .replace(/\b(?:\d{4}\s*)?(?:remaster(?:ed)?|radio\s*edit|single\s*version|album\s*version|deluxe|bonus\s*track|anniversary\s*edition|original\s*mix)\b/gi, " ")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
@@ -235,70 +239,64 @@ function isTurkishTrack(track: Partial<Track>, family: RadioStyleFamily): boolea
   return TURKISH_SCRIPT_RE.test(text) || TURKISH_HINT_RE.test(text);
 }
 
+function rockStyle(track: Track): string {
+  const genre = track.genre || "";
+  const key = cleanArtistKey(track);
+  if (/metal|متال/i.test(genre) || key === "metallica") return "metal";
+  if (/alternative|grunge|nu[- ]?rock|indie rock/i.test(genre) ||
+      ["nirvana", "linkin_park", "coldplay"].includes(key)) return "alternative";
+  if (/classic rock|soft rock/i.test(genre) || CLASSIC_ROCK_KEYS.has(key)) return "classic";
+  return "rock";
+}
+
 function isGenreCompatible(seed: Track, seedFamily: RadioStyleFamily, cand: Track): boolean {
-  const sameArtist = areRadioArtistsRelated(seed, cand);
-  const candFamily = classifyTrackStyleFamily(cand);
-  if (sameArtist) {
-    if (candFamily === "unknown" || candFamily === seedFamily || seedFamily === "unknown") return true;
-    if (
-      (seedFamily === "persian-pop" && candFamily === "pop") ||
-      (seedFamily === "pop" && candFamily === "persian-pop") ||
-      (seedFamily === "persian-rap" && candFamily === "hiphop") ||
-      (seedFamily === "hiphop" && candFamily === "persian-rap")
-    ) {
-      return true;
+  const family = classifyTrackStyleFamily(cand);
+  if (seedFamily === "unknown" || family === "unknown") {
+    const genre = seed.genre?.trim().toLowerCase();
+    return areRadioArtistsRelated(seed, cand) || Boolean(genre && !GENERIC_GENRE_RE.test(genre) &&
+      genre === cand.genre?.trim().toLowerCase());
+  }
+  if (family !== seedFamily) return false;
+  if (family === "rock" && rockStyle(seed) !== rockStyle(cand)) return false;
+  return isTurkishTrack(seed, seedFamily) === isTurkishTrack(cand, family);
+}
+
+const RADIO_WINDOW_MS = 7 * 86400000;
+type RadioEntry = { at: number; keys: string[] };
+
+function historyKeys(track: Track): string[] {
+  const artist = cleanArtistKey(track);
+  const keys = ["id:" + track.id];
+  if (artist) {
+    const artists = extractArtistKeys(track);
+    for (const raw of [track.title, track.titleFa]) {
+      if (!raw) continue;
+      const title = normalizeTitleForRadioDedup(raw, artists);
+      if (title) {
+        keys.push(artist + ":" + title);
+        if (/\bpart \d/.test(title)) keys.push(artist + ":" + title.replace(/\bpart (?=\d)/g, "pt "));
+      }
     }
-    return false;
   }
-  const seedPersian = PERSIAN_SCRIPT_RE.test(`${seed.title || ""} ${seed.titleFa || ""} ${seed.artistNameFa || ""}`) || seedFamily.startsWith("persian-");
-  const candPersian = PERSIAN_SCRIPT_RE.test(`${cand.title || ""} ${cand.titleFa || ""} ${cand.artistNameFa || ""}`) || candFamily.startsWith("persian-");
-  const seedTurkish = isTurkishTrack(seed, seedFamily);
-  const candTurkish = isTurkishTrack(cand, candFamily);
+  return [...new Set(keys)];
+}
 
-  // Strict cross-language isolation for foreign seeds (prevents Persian / Turkish leakage into Michael Jackson, Eagles, etc.)
-  if (!seedPersian && candPersian) return false;
-  if (!seedTurkish && candTurkish) return false;
+function recentRadio(account: string): RadioEntry[] {
+  try {
+    const rows: RadioEntry[] = JSON.parse(localStorage.getItem("sf.radio.v1:" + account) || "[]");
+    const now = Date.now();
+    return rows.filter(row => row && Array.isArray(row.keys) && row.at <= now && now - row.at < RADIO_WINDOW_MS);
+  } catch { return []; }
+}
 
-  const seedKey = cleanArtistKey(seed);
-  const candKey = cleanArtistKey(cand);
-
-  // Classic foreign pop crossover (80s/classic legends)
-  if (CLASSIC_FOREIGN_POP_KEYS.has(seedKey)) {
-    if (candFamily === "hiphop" || candFamily === "turkish-pop" || candFamily.startsWith("persian-")) return false;
-    if (candFamily === "pop" || candFamily === "rnb" || candFamily === "rock" || candFamily === "electronic") return true;
-  }
-
-  // Classic rock isolation
-  if (CLASSIC_ROCK_KEYS.has(seedKey)) {
-    if (candFamily === "hiphop" || candFamily === "turkish-pop" || candFamily.startsWith("persian-")) return false;
-    if (candFamily === "rock") return true;
-    if (candFamily === "pop" && (CLASSIC_FOREIGN_POP_KEYS.has(candKey) || CLASSIC_ROCK_KEYS.has(candKey))) return true;
-    if (candFamily !== "unknown") return false;
-  }
-
-  if (seedFamily === "unknown" || candFamily === "unknown") {
-    const seedGenre = (seed.genre || "").toLowerCase();
-    if (seedFamily === "persian-traditional" && !candPersian) return false;
-    if (seedFamily === "persian-rap" && candFamily !== "hiphop" && !candPersian) return false;
-    if (/rock|metal|classical|traditional/.test(seedGenre) && candFamily === "unknown") return false;
-    if (seedPersian && !candPersian && candFamily !== "unknown" && candFamily !== seedFamily) return false;
-    return true;
-  }
-
-  if (seedFamily === candFamily) return true;
-  if (
-    ((seedFamily === "persian-pop" && candFamily === "pop") || (seedFamily === "pop" && candFamily === "persian-pop")) &&
-    seedPersian === candPersian
-  ) {
-    return true;
-  }
-  if (
-    ((seedFamily === "persian-rap" && candFamily === "hiphop") || (seedFamily === "hiphop" && candFamily === "persian-rap")) &&
-    seedPersian === candPersian
-  ) {
-    return true;
-  }
-  return false;
+// Commit only after the player accepts the station. Its requested seed is always allowed.
+export function rememberRadioQueue(queue: Track[], account = "guest") {
+  if (queue.length < 2) return;
+  const at = Date.now();
+  const rows = queue.map(track => ({ at, keys: historyKeys(track) }));
+  try {
+    localStorage.setItem("sf.radio.v1:" + account, JSON.stringify([...recentRadio(account), ...rows].slice(-2500)));
+  } catch { /* Storage may be unavailable. Playback can continue. */ }
 }
 
 function isAcceptableRadioTrack(seed: Track, cand: Track, seedFamily: RadioStyleFamily): boolean {
@@ -320,8 +318,10 @@ export async function buildSongRadioQueue(
   seedTrack: Track,
   existingPool: Track[] = [],
   limit = 18,
+  account = "guest",
 ): Promise<Track[]> {
   const seed = normalizeTrack(seedTrack);
+  const recent = new Set(recentRadio(account).flatMap(row => row.keys));
   const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(seed.title, seed.artistName);
   const effectiveArtist =
     cleanA && !GENERIC_ARTIST_RE.test(cleanA.trim())
@@ -353,7 +353,7 @@ export async function buildSongRadioQueue(
           source: seed.source,
           trackId: seed.id,
           pageUrl: seed.pageUrl || seed.audioUrl || "",
-          limit: Math.max(limit + 4, 20),
+          limit: Math.max(limit * 3, 40),
         }).catch(() => null),
         4200,
         null,
@@ -425,7 +425,7 @@ export async function buildSongRadioQueue(
   if (initialUseGenre) {
     tasks.push(
       withTimeout(
-        api.getTracks({ genre: initialGenre, sort: "popular", limit: 16 }).catch(() => ({ tracks: [] })),
+        api.getTracks({ genre: initialGenre, sort: "popular", limit: 60 }).catch(() => ({ tracks: [] })),
         3500,
         { tracks: [] },
       ).then((r) => {
@@ -456,7 +456,7 @@ export async function buildSongRadioQueue(
 
   if (!initialUseGenre && inferredGenre && !GENERIC_GENRE_RE.test(inferredGenre)) {
     const inferredCatalog = await withTimeout(
-      api.getTracks({ genre: inferredGenre, sort: "popular", limit: 12 }).catch(() => ({ tracks: [] })),
+      api.getTracks({ genre: inferredGenre, sort: "popular", limit: 48 }).catch(() => ({ tracks: [] })),
       1800,
       { tracks: [] },
     );
@@ -472,25 +472,14 @@ export async function buildSongRadioQueue(
   // 4) Pass 2 (only if still below limit) adds a 2nd track per artist with zero consecutive same-artist tracks.
   // 5) Pass 3 (only when pool is tiny / single-artist) appends remaining deduplicated style-matched tracks.
   const dedupedValid: Track[] = [];
-  const registerValid = (items: Track[] | null | undefined, requireStrictGenre = false) => {
+  const registerValid = (items: Track[] | null | undefined) => {
     if (!Array.isArray(items)) return;
     for (const raw of items) {
       if (!raw) continue;
       const cand = normalizeTrack(raw);
+      if (recent.size && historyKeys(cand).some(key => recent.has(key))) continue;
       if (holiday && !holidaySong.test([cand.title, cand.titleFa, cand.album].join(" "))) continue;
-      if (requireStrictGenre && !holiday && seedFamily === "unknown" &&
-          !areRadioArtistsRelated(effectiveSeed, cand) && multiArtistBucket.length > 0) continue;
       if (!isAcceptableRadioTrack(effectiveSeed, cand, seedFamily)) continue;
-      if (requireStrictGenre) {
-        const candFamily = classifyTrackStyleFamily(cand);
-        const sameArtist = areRadioArtistsRelated(effectiveSeed, cand);
-        if (seedFamily !== "unknown" && candFamily === "unknown" && !sameArtist) continue;
-        if (seedFamily === "unknown" && !sameArtist) {
-          const seedPersian = PERSIAN_SCRIPT_RE.test(`${effectiveSeed.title || ""} ${effectiveSeed.titleFa || ""}`);
-          const candPersian = PERSIAN_SCRIPT_RE.test(`${cand.title || ""} ${cand.titleFa || ""}`);
-          if (candFamily !== "unknown" || seedPersian !== candPersian) continue;
-        }
-      }
       const dupIdx = dedupedValid.findIndex((x) => isSameRadioSong(x, cand));
       if (dupIdx >= 0) {
         if (isExternalTrack(dedupedValid[dupIdx]) && !isExternalTrack(cand)) {
@@ -509,18 +498,9 @@ export async function buildSongRadioQueue(
     if (i < vibeBucket.length) combinedVibe.push(vibeBucket[i]);
   }
 
-  // Only the seed-specific radio feed can vouch for untagged recommendations,
-  // and even it must stay strict for Persian Rap / Traditional where Deezer mixes pop & dance.
-  const fromStation = new Set(multiArtistBucket.map(track => track.id));
-  const strictStation = seedFamily === "persian-rap" || seedFamily === "persian-traditional";
-  registerValid(combinedVibe.filter(t => !areRadioArtistsRelated(effectiveSeed, t) && fromStation.has(t.id)), strictStation);
-  registerValid(combinedVibe.filter(t => !areRadioArtistsRelated(effectiveSeed, t) && !fromStation.has(t.id)), true);
-  registerValid(combinedVibe.filter((t) => areRadioArtistsRelated(effectiveSeed, t)), false);
-  registerValid(artistBucket, true);
-  if (dedupedValid.length < limit && existingPool.length > 0 &&
-      (holiday || seedFamily !== "unknown" || !multiArtistBucket.length)) {
-    registerValid(existingPool, true);
-  }
+  registerValid(combinedVibe);
+  registerValid(artistBucket);
+  if (dedupedValid.length < limit) registerValid(existingPool);
 
   const seedKey = cleanArtistKey(effectiveSeed);
   const countDistinctNonSeed = (): number => {
@@ -553,7 +533,7 @@ export async function buildSongRadioQueue(
       if (mixId) {
         const mixRes = await withTimeout(getDiscoveryMix(mixId).catch(() => null), 2600, null);
         if (mixRes?.tracks?.length) {
-          registerValid(mixRes.tracks, false);
+          registerValid(mixRes.tracks);
         }
       }
     }
@@ -565,28 +545,23 @@ export async function buildSongRadioQueue(
           2000,
           { tracks: [] },
         );
-        registerValid(popCat.tracks, true);
+        registerValid(popCat.tracks);
       }
-      if (countDistinctNonSeed() < 4 && isYouTubeDirectAvailable()) {
-        const peers = PERSIAN_POP_PEERS.filter((p) => toPhoneticSkeleton(p) !== seedKey);
-        shuffleInPlace(peers);
-        const picked = peers.slice(0, 3);
-        const peerResults = await Promise.all(
-          picked.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 3).catch(() => []), 2600, [])),
-        );
-        for (const list of peerResults) {
-          registerValid(list, false);
-        }
-      }
-    } else if (seedFamily === "persian-rap" && countDistinctNonSeed() < 4 && isYouTubeDirectAvailable()) {
-      const peers = PERSIAN_RAP_PEERS.filter((p) => toPhoneticSkeleton(p) !== seedKey);
+    }
+    const peerPool = seedFamily === "persian-rap" ? PERSIAN_RAP_PEERS
+      : seedFamily === "persian-pop" && !PERSIAN_NOSTALGIA_KEYS.has(seedKey) ? PERSIAN_POP_PEERS
+      : seedFamily === "rock" && rockStyle(effectiveSeed) === "classic"
+        ? ["Queen", "Pink Floyd", "Eagles", "Fleetwood Mac", "The Beatles", "Led Zeppelin", "Scorpions", "Bon Jovi"]
+        : [];
+    if (peerPool.length && countDistinctNonSeed() < 4 && isYouTubeDirectAvailable()) {
+      const peers = peerPool.filter(p => toPhoneticSkeleton(p) !== seedKey);
       shuffleInPlace(peers);
-      const picked = peers.slice(0, 3);
+      const picked = peers.slice(0, 4);
       const peerResults = await Promise.all(
-        picked.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 3).catch(() => []), 2600, [])),
+        picked.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 7).catch(() => []), 2600, [])),
       );
       for (const list of peerResults) {
-        registerValid(list, false);
+        registerValid(list);
       }
     }
   }
@@ -599,6 +574,7 @@ export async function buildSongRadioQueue(
     buckets.set(key, list);
   }
 
+  for (const list of buckets.values()) shuffleInPlace(list);
   const nonSeedKeys = Array.from(buckets.keys()).filter((k) => k !== seedKey);
   shuffleInPlace(nonSeedKeys);
   const orderedKeys = seedKey && buckets.has(seedKey) ? [...nonSeedKeys, seedKey] : nonSeedKeys;

@@ -111,8 +111,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.43";
-    private static final String APP_VERSION_HEADER = "1.3.43";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.44";
+    private static final String APP_VERSION_HEADER = "1.3.44";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -4474,6 +4474,8 @@ public class SoundifyMediaService extends Service {
     ) {
         if (url == null || url.trim().isEmpty()) return;
         mainHandler.post(() -> {
+            if (!nativeQueue.isEmpty() && findQueueIndexById(currentTrackId) >= 0
+                    && trackId != null && !trackId.isEmpty() && !isQueuedSuccessor(trackId)) return;
             ensureNativePlayerOnMainThread(authToken);
             mainHandler.removeCallbacks(nextDeckIntroScanTicker);
             nextDeckIntroScanning = false;
@@ -5428,6 +5430,13 @@ public class SoundifyMediaService extends Service {
         });
     }
 
+    // A queue replacement can race both a WebView prefetch and a native URL lookup.
+    private boolean isQueuedSuccessor(String id) {
+        int index = findQueueIndexById(id);
+        return index >= 0 && !id.equals(currentTrackId)
+            && (nativeShuffle || index == resolveNextQueueIndex(true));
+    }
+
     private void maybeAutoPrepareNextFromQueueOnMainThread() {
         if (!nativeAudioActive || nativePlayer == null || isCrossfading || pendingCrossfade) return;
         if ("one".equals(nativeRepeatMode)) return;
@@ -5466,7 +5475,6 @@ public class SoundifyMediaService extends Service {
             lastPreResolvingTrackId = nextEntry.id;
             final String anchorTrackId = currentTrackId != null ? currentTrackId : "";
             final NativeQueueEntry targetEntry = nextEntry;
-            final int capturedIdx = nextIdx;
             final Context appCtx = getApplicationContext();
             queueResolverExecutor.execute(() -> {
                 YouTubeDirectPlugin.ServiceAudioResolution res = YouTubeDirectPlugin.resolveQueueAudioForService(
@@ -5496,8 +5504,8 @@ public class SoundifyMediaService extends Service {
                         anchorTrackId.equals(currentTrackId) &&
                         (nextDeckTrackId == null || nextDeckTrackId.isEmpty())
                     ) {
-                        int latestIdx = findQueueIndexById(targetEntry.id);
-                        pendingNextQueueIndex = latestIdx >= 0 ? latestIdx : capturedIdx;
+                        if (!isQueuedSuccessor(targetEntry.id)) return;
+                        pendingNextQueueIndex = findQueueIndexById(targetEntry.id);
                         prepareNextNativeStream(
                             res.url,
                             lastNativeAuthToken,
@@ -5845,6 +5853,12 @@ public class SoundifyMediaService extends Service {
                 nativeQueueIndex = currentIndex;
             } else {
                 nativeQueueIndex = nativeQueue.isEmpty() ? -1 : 0;
+            }
+            if (idxByLive >= 0 && nextDeckTrackId != null && !nextDeckTrackId.isEmpty()
+                    && !isQueuedSuccessor(nextDeckTrackId)) {
+                cancelCrossfadeOnMainThread();
+                pendingNextQueueIndex = -1;
+                maybeAutoPrepareNextFromQueueOnMainThread();
             }
             if (nativePlayer != null) {
                 nativePlayer.setRepeatMode("one".equals(nativeRepeatMode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);

@@ -147,6 +147,7 @@ interface MotionArtworkNativePlugin {
     ok?: boolean;
     covers?: Record<string, string>;
   }>;
+  clearNegativeCache?: () => Promise<{ ok?: boolean }>;
   resolveExternalLink?: (options: { url: string }) => Promise<{
     ok?: boolean;
     kind?: "track" | "playlist";
@@ -271,6 +272,8 @@ export function setMotionArtworkQuality(quality: MotionArtworkQuality): void {
   try {
     window.localStorage.setItem(MOTION_ARTWORK_QUALITY_STORAGE_KEY, normalized);
     motionLruCache.clear();
+    motionInFlight.clear();
+    void getMotionArtworkNativePlugin()?.clearNegativeCache?.().catch(() => {});
     window.dispatchEvent(
       new CustomEvent(MOTION_ARTWORK_QUALITY_CHANGED_EVENT, { detail: normalized }),
     );

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { extractYouTubeIdClient, resolveMediaUrl } from "@/lib/api";
 import { getCachedCoverUrl, getCachedCoverUrlSync, isCoverCached } from "@/lib/coverCacheManager";
 import {
@@ -14,8 +14,11 @@ import {
   resolveLocalDeviceAudioUri,
   useDownloadIndexVersion,
 } from "@/lib/downloadManager";
+import { extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
 import { getCachedLocalDeviceCoverDataUrl, getLocalDeviceCoverDataUrl } from "@/lib/mediaExport";
+import { lookupArtistProfile, resolveTrackCoversBatch } from "@/lib/motionArtwork";
 import { getCachedCoverBlobUrl, getDownloadedCoverBlobUrl } from "@/lib/offlineAudioStorage";
+import { isYouTubeDirectAvailable, searchSoundCloudDirect, searchYouTubeDirect } from "@/lib/youtubeDirect";
 import type { Track } from "@/lib/types";
 
 export type PlaylistMosaicTrack = Pick<Track, "id" | "coverUrl" | "pageUrl" | "accentColor"> & {
@@ -37,6 +40,91 @@ interface PlaylistMosaicProps {
 
 const RAW_MOSAIC_FALLBACK_SVG = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240' width='240' height='240'><rect width='100%' height='100%' fill='#0f172a'/><circle cx='120' cy='120' r='56' fill='none' stroke='rgba(99,102,241,0.35)' stroke-width='4'/><circle cx='120' cy='120' r='16' fill='rgba(99,102,241,0.55)'/></svg>`;
 const MOSAIC_FALLBACK_SVG = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(RAW_MOSAIC_FALLBACK_SVG)}`;
+
+const MOSAIC_RECOVERED_COVERS_LS_KEY = "soundify_mosaic_cover_recovery_v1";
+const MOSAIC_RECOVERED_COVERS_MAX = 120;
+const recoveredMosaicCovers = new Map<string, string>();
+let recoveredMosaicHydrated = false;
+
+function hydrateRecoveredMosaicCovers(): void {
+  if (recoveredMosaicHydrated) return;
+  recoveredMosaicHydrated = true;
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage?.getItem(MOSAIC_RECOVERED_COVERS_LS_KEY);
+    if (!raw) return;
+    const entries = JSON.parse(raw) as Array<[string, string]>;
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries.slice(-MOSAIC_RECOVERED_COVERS_MAX)) {
+      if (
+        Array.isArray(entry) &&
+        typeof entry[0] === "string" &&
+        typeof entry[1] === "string" &&
+        entry[0] &&
+        /^https?:\/\//i.test(entry[1])
+      ) {
+        recoveredMosaicCovers.set(entry[0], entry[1]);
+      }
+    }
+  } catch {}
+}
+
+function persistRecoveredMosaicCovers(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const arr = Array.from(recoveredMosaicCovers.entries()).slice(-MOSAIC_RECOVERED_COVERS_MAX);
+    window.localStorage?.setItem(MOSAIC_RECOVERED_COVERS_LS_KEY, JSON.stringify(arr));
+  } catch {}
+}
+
+function buildMosaicRecoveryKey(trackId?: string, title?: string, artistName?: string): string {
+  const cleanTitle = (title || "").trim().toLowerCase();
+  const cleanArtist = (artistName || "").trim().toLowerCase();
+  if (cleanTitle || cleanArtist) {
+    return `${cleanArtist}|${cleanTitle}`;
+  }
+  return (trackId || "").trim().toLowerCase();
+}
+
+function getRecoveredMosaicCoverSync(key: string): string | null {
+  if (!key) return null;
+  hydrateRecoveredMosaicCovers();
+  const hit = recoveredMosaicCovers.get(key);
+  if (!hit) return null;
+  recoveredMosaicCovers.delete(key);
+  recoveredMosaicCovers.set(key, hit);
+  return hit;
+}
+
+function rememberRecoveredMosaicCover(key: string, url: string): void {
+  if (!key || !url || !/^https?:\/\//i.test(url)) return;
+  hydrateRecoveredMosaicCovers();
+  if (recoveredMosaicCovers.has(key)) {
+    recoveredMosaicCovers.delete(key);
+  } else if (recoveredMosaicCovers.size >= MOSAIC_RECOVERED_COVERS_MAX) {
+    const oldest = recoveredMosaicCovers.keys().next().value;
+    if (oldest !== undefined) recoveredMosaicCovers.delete(oldest);
+  }
+  recoveredMosaicCovers.set(key, url);
+  persistRecoveredMosaicCovers();
+}
+
+function forgetRecoveredMosaicCover(key: string, failedUrl?: string): void {
+  if (!key) return;
+  hydrateRecoveredMosaicCovers();
+  const current = recoveredMosaicCovers.get(key);
+  if (!current) return;
+  if (!failedUrl || current === failedUrl || failedUrl.includes(current)) {
+    recoveredMosaicCovers.delete(key);
+    persistRecoveredMosaicCovers();
+  }
+}
+
+function isValidHttpCoverUrl(url: string | null | undefined): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed);
+}
 
 function canonicalizeMosaicCoverKey(rawUrl: string): string {
   const trimmed = rawUrl.trim();
@@ -103,15 +191,27 @@ const MosaicTile = React.memo(function MosaicTile({
     !offlineSync && !offlineId && !isDeviceLocalTile && cleanRaw && !cleanRaw.startsWith("content://")
       ? getCachedCoverUrlSync(cleanRaw)
       : null;
+  const recoveryKey = buildMosaicRecoveryKey(trackId, title, artistName);
+  const recoveredSyncRaw =
+    !offlineSync && !memCachedSync && !offlineId && !isDeviceLocalTile && !cleanRaw
+      ? getRecoveredMosaicCoverSync(recoveryKey)
+      : null;
+  const recoveredSync = recoveredSyncRaw
+    ? optimizeCoverUrlForDisplay(recoveredSyncRaw, sizeHint)
+    : null;
   const ytFallbackRaw = (() => {
     const ytId = extractYouTubeIdClient(cleanRaw || pageUrl || trackId);
     return ytId ? `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg` : "";
   })();
 
   const baseSrc =
-    offlineSync || memCachedSync || (offlineId || isDeviceLocalTile ? "" : cleanRaw || ytFallbackRaw || MOSAIC_FALLBACK_SVG);
+    offlineSync ||
+    memCachedSync ||
+    (offlineId || isDeviceLocalTile ? "" : cleanRaw || recoveredSync || ytFallbackRaw || MOSAIC_FALLBACK_SVG);
   const [override, setOverride] = useState<{ forBase: string; src: string } | null>(null);
   const imgSrc = override && override.forBase === baseSrc ? override.src : baseSrc;
+  const failedRecoveredUrlsRef = useRef<Set<string>>(new Set());
+  const recoveryAttemptedRef = useRef<string>("");
 
   useEffect(() => {
     let active = true;
@@ -155,9 +255,18 @@ const MosaicTile = React.memo(function MosaicTile({
           }
         }
         if (active && (offlineId || isDeviceLocalTile)) {
+          const cachedRec = getRecoveredMosaicCoverSync(recoveryKey);
+          const cachedRecOpt =
+            cachedRec && !failedRecoveredUrlsRef.current.has(cachedRec)
+              ? optimizeCoverUrlForDisplay(cachedRec, sizeHint)
+              : "";
           setOverride({
             forBase: baseSrc,
-            src: (!cleanRaw.startsWith("content://") ? cleanRaw : "") || ytFallbackRaw || MOSAIC_FALLBACK_SVG,
+            src:
+              (!cleanRaw.startsWith("content://") ? cleanRaw : "") ||
+              cachedRecOpt ||
+              ytFallbackRaw ||
+              MOSAIC_FALLBACK_SVG,
           });
         }
       })();
@@ -166,9 +275,103 @@ const MosaicTile = React.memo(function MosaicTile({
     return () => {
       active = false;
     };
-  }, [trackId, offlineId, offlineSync, memCachedSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion, loadingAttr]);
+  }, [trackId, offlineId, offlineSync, memCachedSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion, loadingAttr, recoveryKey, sizeHint]);
+
+  // One-shot online cover recovery when a mosaic tile lands on the fallback disc
+  useEffect(() => {
+    if (imgSrc !== MOSAIC_FALLBACK_SVG) return;
+    if (!title && !artistName) return;
+    if (!recoveryKey || recoveryAttemptedRef.current === recoveryKey) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    recoveryAttemptedRef.current = recoveryKey;
+
+    let active = true;
+    const { title: cleanTitle, artist: cleanArtist } = extractCleanTitleAndArtist(title, artistName);
+    const lookupTitle = (cleanTitle || title || "").trim();
+    const lookupArtist = (cleanArtist || artistName || "").trim();
+    const query = `${lookupArtist} ${lookupTitle}`.trim();
+
+    const pickValid = (url: string | null | undefined): string => {
+      if (!isValidHttpCoverUrl(url)) return "";
+      const trimmed = url.trim();
+      const opt = optimizeCoverUrlForDisplay(trimmed, sizeHint);
+      if (
+        failedRecoveredUrlsRef.current.has(trimmed) ||
+        failedRecoveredUrlsRef.current.has(opt)
+      ) {
+        return "";
+      }
+      return trimmed;
+    };
+
+    void (async () => {
+      let found = "";
+
+      if (lookupTitle) {
+        try {
+          const map = await resolveTrackCoversBatch([
+            { id: trackId || recoveryKey, title: lookupTitle, artistName: lookupArtist },
+          ]);
+          found = pickValid(map[trackId || recoveryKey]);
+        } catch {}
+      }
+
+      if (!found && query.length >= 2 && isYouTubeDirectAvailable()) {
+        try {
+          const scResults = (await searchSoundCloudDirect(query, 2).catch(() => null)) || [];
+          for (const item of scResults) {
+            const candidate = pickValid(item?.coverUrl);
+            if (candidate) {
+              found = candidate;
+              break;
+            }
+          }
+        } catch {}
+      }
+
+      if (!found && query.length >= 2 && isYouTubeDirectAvailable()) {
+        try {
+          const ytResults = (await searchYouTubeDirect(query, 2).catch(() => null)) || [];
+          for (const item of ytResults) {
+            const candidate = pickValid(item?.coverUrl);
+            if (candidate) {
+              found = candidate;
+              break;
+            }
+          }
+        } catch {}
+      }
+
+      if (!found && lookupArtist) {
+        try {
+          const profile = await lookupArtistProfile(lookupArtist);
+          found = pickValid(profile?.heroImageUrl) || pickValid(profile?.tracks?.[0]?.coverUrl);
+        } catch {}
+      }
+
+      if (active && found) {
+        rememberRecoveredMosaicCover(recoveryKey, found);
+        setOverride({ forBase: baseSrc, src: optimizeCoverUrlForDisplay(found, sizeHint) });
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [imgSrc, title, artistName, trackId, recoveryKey, baseSrc, sizeHint]);
 
   const handleError = () => {
+    const cachedRec = getRecoveredMosaicCoverSync(recoveryKey);
+    if (
+      cachedRec &&
+      (imgSrc === cachedRec || imgSrc === optimizeCoverUrlForDisplay(cachedRec, sizeHint))
+    ) {
+      failedRecoveredUrlsRef.current.add(cachedRec);
+      failedRecoveredUrlsRef.current.add(imgSrc);
+      forgetRecoveredMosaicCover(recoveryKey, cachedRec);
+      setOverride({ forBase: baseSrc, src: MOSAIC_FALLBACK_SVG });
+      return;
+    }
     if (
       unwrappedDirect &&
       imgSrc !== unwrappedDirect &&
@@ -288,46 +491,35 @@ export const PlaylistMosaic = React.memo(function PlaylistMosaic({
   }> = [];
 
   if (tracks && tracks.length > 0) {
-    const hasArtwork = coverUrls.some(Boolean) || tracks.some(item => item?.coverUrl?.trim() && !item.coverUrl.startsWith("blob:"));
     const seenIds = new Set<string>();
     const seenUrls = new Set<string>();
+    // Pass 1: Prefer tracks with confirmed artwork (valid URL, sync local cover, or cached recovered cover)
     for (const tr of tracks) {
       if (!tr || typeof tr.id !== "string" || !tr.id || seenIds.has(tr.id)) continue;
       const rawCover = typeof tr.coverUrl === "string" ? tr.coverUrl : "";
       const validUrl =
         rawCover &&
         !rawCover.startsWith("blob:") &&
+        !rawCover.startsWith("content:") &&
         !(tr.id !== "track-01" && rawCover === "/covers/track-01.jpg")
           ? rawCover.trim()
           : "";
-      const isDeviceTile = Boolean(
-        tr.id.startsWith("device-") ||
-          tr.id.startsWith("local-") ||
-          tr.audioUrl?.startsWith("content://") ||
-          tr.audioUrl?.startsWith("file://"),
-      );
-      const hasOfflineCover =
-        isDeviceTile ||
+      const hasSyncLocalCover =
         Boolean(getCachedCoverBlobUrl(tr.id)) ||
-        Boolean(
-          resolveDownloadedTrackId({
-            id: tr.id,
-            title: tr.title || "",
-            artistName: tr.artistName || "",
-            pageUrl: tr.pageUrl,
-          }),
-        ) ||
-        getTrackDownloadSnapshot(tr.id).status === "downloaded";
-      if (!validUrl && !hasOfflineCover && hasArtwork) continue;
-      const coverKey = validUrl ? canonicalizeMosaicCoverKey(validUrl) : "";
-      if (coverKey && seenUrls.has(coverKey) && !hasOfflineCover) {
+        Boolean(getCachedLocalDeviceCoverDataUrl(tr.id));
+      const recKey = buildMosaicRecoveryKey(tr.id, tr.title, tr.artistName);
+      const recoveredUrl = !validUrl && !hasSyncLocalCover ? getRecoveredMosaicCoverSync(recKey) || "" : "";
+      const chosenUrl = validUrl || recoveredUrl;
+      if (!chosenUrl && !hasSyncLocalCover) continue;
+      const coverKey = chosenUrl ? canonicalizeMosaicCoverKey(chosenUrl) : "";
+      if (coverKey && seenUrls.has(coverKey) && !hasSyncLocalCover) {
         continue;
       }
       seenIds.add(tr.id);
       if (coverKey) seenUrls.add(coverKey);
       tiles.push({
         key: tr.id,
-        src: validUrl,
+        src: chosenUrl,
         trackId: tr.id,
         pageUrl: tr.pageUrl,
         title: tr.title,
@@ -335,6 +527,36 @@ export const PlaylistMosaic = React.memo(function PlaylistMosaic({
         audioUri: tr.audioUrl,
       });
       if (tiles.length >= 4) break;
+    }
+
+    // Pass 2: Fallback only if zero confirmed-artwork tracks existed (let MosaicTile resolve offline blobs / online recovery)
+    if (tiles.length === 0) {
+      const candidates = tracks.filter((tr) => tr && typeof tr.id === "string" && tr.id);
+      const prioritized = [...candidates].sort((a, b) => {
+        const aScore =
+          (a.id.startsWith("device-") || a.id.startsWith("local-") || a.audioUrl?.startsWith("content://") || a.audioUrl?.startsWith("file://") ? 2 : 0) +
+          (resolveDownloadedTrackId({ id: a.id, title: a.title || "", artistName: a.artistName || "", pageUrl: a.pageUrl }) || getTrackDownloadSnapshot(a.id).status === "downloaded" ? 2 : 0) +
+          (a.title || a.artistName ? 1 : 0);
+        const bScore =
+          (b.id.startsWith("device-") || b.id.startsWith("local-") || b.audioUrl?.startsWith("content://") || b.audioUrl?.startsWith("file://") ? 2 : 0) +
+          (resolveDownloadedTrackId({ id: b.id, title: b.title || "", artistName: b.artistName || "", pageUrl: b.pageUrl }) || getTrackDownloadSnapshot(b.id).status === "downloaded" ? 2 : 0) +
+          (b.title || b.artistName ? 1 : 0);
+        return bScore - aScore;
+      });
+      for (const tr of prioritized) {
+        if (seenIds.has(tr.id)) continue;
+        seenIds.add(tr.id);
+        tiles.push({
+          key: tr.id,
+          src: "",
+          trackId: tr.id,
+          pageUrl: tr.pageUrl,
+          title: tr.title,
+          artistName: tr.artistName,
+          audioUri: tr.audioUrl,
+        });
+        if (tiles.length >= 4) break;
+      }
     }
   }
   if (!tiles.length) {

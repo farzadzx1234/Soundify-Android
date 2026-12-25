@@ -7,6 +7,7 @@ import {
   lookupMotionArtwork,
   useMotionArtworkEnabled,
   useMotionArtworkQuality,
+  type MotionArtworkQuality,
 } from "@/lib/motionArtwork";
 import { useDataSaverEnabled } from "@/lib/dataSaver";
 import {
@@ -77,8 +78,16 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   const dataSaverEnabled = useDataSaverEnabled();
   const enabled = motionArtworkEnabled && !dataSaverEnabled;
   const [inForeground, setInForeground] = useState<boolean>(() => isAppInForeground());
-  const [resolved, setResolved] = useState<{ trackId: string; candidates: string[] } | null>(null);
-  const [candidateIdx, setCandidateIdx] = useState<{ trackId: string; idx: number }>({ trackId: "", idx: 0 });
+  const [resolved, setResolved] = useState<{
+    trackId: string;
+    quality: MotionArtworkQuality;
+    candidates: string[];
+  } | null>(null);
+  const [candidateIdx, setCandidateIdx] = useState<{
+    trackId: string;
+    quality: MotionArtworkQuality;
+    idx: number;
+  }>({ trackId: "", quality: motionQuality, idx: 0 });
   const [playingTrackId, setPlayingTrackId] = useState<string>("");
   const [failedTrackId, setFailedTrackId] = useState<string>("");
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -109,14 +118,30 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   trackDurationRef.current = trackDurationSec;
   const activeTrackIdRef = useRef<string>(trackId);
   activeTrackIdRef.current = trackId;
+  const activeQualityRef = useRef<MotionArtworkQuality>(motionQuality);
+  activeQualityRef.current = motionQuality;
+  const prevQualityRef = useRef<MotionArtworkQuality>(motionQuality);
   const ytRetriedRef = useRef<Set<string>>(new Set());
   const ytFallbackTriedRef = useRef<Set<string>>(new Set());
+  const lowQualityFallbackRef = useRef<Set<string>>(new Set());
 
-  // Reset transient error & candidate failover state whenever the active overlay reopens or track changes
+  // Reset transient error & candidate failover state whenever the active overlay reopens, track changes, or quality changes
   useEffect(() => {
+    const qualityChanged = prevQualityRef.current !== motionQuality;
+    prevQualityRef.current = motionQuality;
+    if (qualityChanged) {
+      ytRetriedRef.current.clear();
+      ytFallbackTriedRef.current.clear();
+      lowQualityFallbackRef.current.clear();
+      setPlayingTrackId("");
+      setFailedTrackId("");
+    }
     if (!trackId) return;
-    setCandidateIdx({ trackId, idx: 0 });
-    setFailedTrackId((prev) => (prev === trackId ? "" : prev));
+    setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
+    setFailedTrackId((prev) => (prev === trackId || qualityChanged ? "" : prev));
+    setResolved((prev) =>
+      prev && (prev.trackId !== trackId || prev.quality !== motionQuality) ? null : prev,
+    );
     const ytId = extractYouTubeVideoIdForCanvas({
       id: trackId,
       pageUrl: trackPageUrl,
@@ -126,7 +151,8 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       ytRetriedRef.current.delete(ytId);
       ytFallbackTriedRef.current.delete(trackId);
     }
-  }, [trackId, active, trackPageUrl, trackAudioUrl]);
+    lowQualityFallbackRef.current.delete(`${trackId}|${motionQuality}`);
+  }, [trackId, active, trackPageUrl, trackAudioUrl, motionQuality]);
 
   const shouldLoad = Boolean(track && trackId && active && enabled && inForeground && failedTrackId !== trackId);
   const shouldPlay = Boolean(shouldLoad && (playing ?? active));
@@ -170,11 +196,17 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         }).then((cachedYt) => {
           if (!alive || !cachedYt.found || !cachedYt.url) return;
           setResolved((prev) => {
-            if (prev?.trackId === trackId && prev.candidates.length > 0) return prev;
+            if (prev?.trackId === trackId && prev.quality === motionQuality && prev.candidates.length > 0) {
+              return prev;
+            }
             showedCachedYt = true;
-            return { trackId, candidates: [cachedYt.url!] };
+            return { trackId, quality: motionQuality, candidates: [cachedYt.url!] };
           });
-          setCandidateIdx((prev) => (prev.trackId === trackId ? prev : { trackId, idx: 0 }));
+          setCandidateIdx((prev) =>
+            prev.trackId === trackId && prev.quality === motionQuality
+              ? prev
+              : { trackId, quality: motionQuality, idx: 0 },
+          );
         });
       }
 
@@ -196,8 +228,8 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             new Set(ordered.filter((u): u is string => typeof u === "string" && u.trim().length > 0)),
           );
           if (candidates.length > 0) {
-            setResolved({ trackId, candidates });
-            setCandidateIdx({ trackId, idx: 0 });
+            setResolved({ trackId, quality: motionQuality, candidates });
+            setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
             return;
           }
         }
@@ -213,8 +245,8 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
           });
           if (!alive) return;
           if (ytCanvas.found && ytCanvas.url) {
-            setResolved({ trackId, candidates: [ytCanvas.url] });
-            setCandidateIdx({ trackId, idx: 0 });
+            setResolved({ trackId, quality: motionQuality, candidates: [ytCanvas.url] });
+            setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
           }
         }
       });
@@ -236,8 +268,14 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
     motionQuality,
   ]);
 
-  const activeCandidates = shouldLoad && resolved?.trackId === trackId ? resolved.candidates : [];
-  const activeIdx = candidateIdx.trackId === trackId ? candidateIdx.idx : 0;
+  const activeCandidates =
+    shouldLoad && resolved?.trackId === trackId && resolved.quality === motionQuality
+      ? resolved.candidates
+      : [];
+  const activeIdx =
+    candidateIdx.trackId === trackId && candidateIdx.quality === motionQuality
+      ? candidateIdx.idx
+      : 0;
   const videoUrl = activeCandidates[activeIdx] || "";
   const isVideoReady = Boolean(videoUrl && playingTrackId === trackId);
 
@@ -332,22 +370,69 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
                 title: trackTitle,
                 artist: trackArtist,
                 durationSec: trackDurationRef.current,
+                quality: motionQuality,
                 forceRefresh: true,
-              }).then((retryRes) => {
-                if (activeTrackIdRef.current !== trackId) return;
+              }).then(async (retryRes) => {
+                if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
                 if (retryRes.found && retryRes.url) {
-                  setResolved({ trackId, candidates: [retryRes.url] });
-                  setCandidateIdx({ trackId, idx: 0 });
-                } else {
-                  setFailedTrackId(trackId);
+                  setResolved({ trackId, quality: motionQuality, candidates: [retryRes.url] });
+                  setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
+                  return;
                 }
+                if (motionQuality !== "low") {
+                  const lowRes = await resolveYouTubeVideoCanvas({
+                    videoId: ytVideoId,
+                    title: trackTitle,
+                    artist: trackArtist,
+                    durationSec: trackDurationRef.current,
+                    quality: "low",
+                  });
+                  if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
+                  if (lowRes.found && lowRes.url) {
+                    setResolved({ trackId, quality: motionQuality, candidates: [lowRes.url] });
+                    setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
+                    return;
+                  }
+                }
+                setFailedTrackId(trackId);
               });
               return;
             }
           }
         }
         if (activeIdx + 1 < activeCandidates.length) {
-          setCandidateIdx({ trackId, idx: activeIdx + 1 });
+          setCandidateIdx({ trackId, quality: motionQuality, idx: activeIdx + 1 });
+          return;
+        }
+        // If Apple/Tidal/Community canvas failed at balanced/high quality, degrade gracefully to "low" once
+        const lowKey = `${trackId}|${motionQuality}`;
+        if (!isYtCanvasUrl && motionQuality !== "low" && !lowQualityFallbackRef.current.has(lowKey)) {
+          lowQualityFallbackRef.current.add(lowKey);
+          void lookupMotionArtwork(
+            {
+              id: trackId,
+              title: trackTitle,
+              artistName: trackArtist,
+              album: trackAlbum,
+            } as Track,
+            "low",
+          ).then((lowRes) => {
+            if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
+            if (lowRes.found && lowRes.url) {
+              const ordered = preferPortrait
+                ? [lowRes.portraitUrl, lowRes.url, lowRes.fallbackUrl]
+                : [lowRes.url, lowRes.fallbackUrl, lowRes.portraitUrl];
+              const candidates = Array.from(
+                new Set(ordered.filter((u): u is string => typeof u === "string" && u.trim().length > 0)),
+              );
+              if (candidates.length > 0) {
+                setResolved({ trackId, quality: motionQuality, candidates });
+                setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
+                return;
+              }
+            }
+            setFailedTrackId(trackId);
+          });
           return;
         }
         // If Apple/Tidal/Community canvas failed to play, fall back to the YouTube Music Video clip once
@@ -371,11 +456,12 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
               title: trackTitle,
               artist: trackArtist,
               durationSec: trackDurationRef.current,
+              quality: motionQuality,
             }).then((fallbackRes) => {
-              if (activeTrackIdRef.current !== trackId) return;
+              if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
               if (fallbackRes.found && fallbackRes.url) {
-                setResolved({ trackId, candidates: [fallbackRes.url] });
-                setCandidateIdx({ trackId, idx: 0 });
+                setResolved({ trackId, quality: motionQuality, candidates: [fallbackRes.url] });
+                setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
               } else {
                 setFailedTrackId(trackId);
               }

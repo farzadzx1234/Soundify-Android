@@ -6852,7 +6852,11 @@ public class YouTubeDirectPlugin extends Plugin {
         File outFile,
         String rawQuality
     ) {
-        final long maxOutputBytes = getYtCanvasMaxOutputBytes(normalizeYtCanvasQuality(rawQuality));
+        final String normQuality = normalizeYtCanvasQuality(rawQuality);
+        final long maxOutputBytes = getYtCanvasMaxOutputBytes(normQuality);
+        final long maxWallMs = "high".equals(normQuality)
+            ? 20_000L
+            : ("balanced".equals(normQuality) ? 17_000L : YT_CANVAS_MAX_WALL_MS);
         File tmpFile = new File(outFile.getParentFile(), outFile.getName() + ".tmp");
         if (tmpFile.exists()) {
             //noinspection ResultOfMethodCallIgnored
@@ -6931,7 +6935,7 @@ public class YouTubeDirectPlugin extends Plugin {
             int droppedFrames = 0;
 
             while (true) {
-                if (System.currentTimeMillis() - startedAtMs > YT_CANVAS_MAX_WALL_MS) {
+                if (System.currentTimeMillis() - startedAtMs > maxWallMs) {
                     break;
                 }
                 bufferInfo.offset = 0;
@@ -7032,8 +7036,8 @@ public class YouTubeDirectPlugin extends Plugin {
             URL url = new URL(streamUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(2200);
-            conn.setReadTimeout(2500);
+            conn.setConnectTimeout(4200);
+            conn.setReadTimeout(4800);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_IOS_PRODUCER_USER_AGENT);
             conn.setRequestProperty("Range", "bytes=0-0");
@@ -7151,8 +7155,14 @@ public class YouTubeDirectPlugin extends Plugin {
             SharedPreferences prefs = ctx.getSharedPreferences(YT_CANVAS_INDEX_PREFS, Context.MODE_PRIVATE);
             String videoId = prefs.getString(key, null);
             if (videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) return null;
-            File outFile = getYtCanvasClipFile(getYtCanvasCacheDir(ctx), videoId);
-            if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
+            File cacheDir = getYtCanvasCacheDir(ctx);
+            File fLow = getYtCanvasClipFile(cacheDir, videoId, "low");
+            File fBal = getYtCanvasClipFile(cacheDir, videoId, "balanced");
+            File fHigh = getYtCanvasClipFile(cacheDir, videoId, "high");
+            boolean exists = (fLow.exists() && fLow.length() >= YT_CANVAS_MIN_OUTPUT_BYTES)
+                || (fBal.exists() && fBal.length() >= YT_CANVAS_MIN_OUTPUT_BYTES)
+                || (fHigh.exists() && fHigh.length() >= YT_CANVAS_MIN_OUTPUT_BYTES);
+            if (exists) {
                 return videoId;
             }
             prefs.edit().remove(key).apply();
@@ -7299,8 +7309,12 @@ public class YouTubeDirectPlugin extends Plugin {
                 for (InnerTubeClientProfile profile : PLAYER_PROFILES) {
                     if (!"IOS_PRODUCER".equals(profile.clientName)
                         && !"VISIONOS".equals(profile.clientName)
+                        && !"IOS".equals(profile.clientName)
                         && !"ANDROID_VR".equals(profile.clientName)
                         && !"ANDROID".equals(profile.clientName)
+                        && !"TVHTML5".equals(profile.clientName)
+                        && !"TVHTML5_SIMPLY".equals(profile.clientName)
+                        && !"WEB_EMBEDDED_PLAYER".equals(profile.clientName)
                         && !"WEB_REMIX".equals(profile.clientName)
                         && !"MWEB".equals(profile.clientName)) {
                         continue;
@@ -7343,6 +7357,11 @@ public class YouTubeDirectPlugin extends Plugin {
 
                         JSONObject context = new JSONObject();
                         context.put("client", client);
+                        if ("TVHTML5_SIMPLY".equals(profile.clientName) || "WEB_EMBEDDED_PLAYER".equals(profile.clientName)) {
+                            JSONObject thirdParty = new JSONObject();
+                            thirdParty.put("embedUrl", "https://www.youtube.com/watch?v=" + videoId);
+                            context.put("thirdParty", thirdParty);
+                        }
                         JSONObject body = new JSONObject();
                         body.put("context", context);
                         body.put("videoId", videoId);
@@ -7385,8 +7404,8 @@ public class YouTubeDirectPlugin extends Plugin {
                             + "/youtubei/v1/player?prettyPrint=false&t="
                             + generateRandomAlphaNum(12)
                             + "&id=" + URLEncoder.encode(videoId, "UTF-8");
-                        int reqConnTimeout = isWebClientProfile(profile.clientName) ? 3800 : 2400;
-                        int reqReadTimeout = isWebClientProfile(profile.clientName) ? 4800 : 3200;
+                        int reqConnTimeout = 4000;
+                        int reqReadTimeout = 5500;
                         String raw = postJson(reqUrl, body, effectiveUa, headers, reqConnTimeout, reqReadTimeout);
                         JSONObject json = new JSONObject(raw);
                         JSONObject playability = json.optJSONObject("playabilityStatus");
@@ -7422,6 +7441,9 @@ public class YouTubeDirectPlugin extends Plugin {
                         for (JSONObject fmt : videoCands) {
                             String rawUrl = fmt.optString("url", "").trim();
                             String sigCipher = fmt.optString("signatureCipher", fmt.optString("cipher", "")).trim();
+                            if ((!sigCipher.isEmpty() || rawUrl.contains("n=")) && !YouTubeBotGuardEngine.isPlayerSolverReady()) {
+                                YouTubeBotGuardEngine.ensurePlayerJsUrlFromIframeApi();
+                            }
                             String videoUrl = (!sigCipher.isEmpty() || rawUrl.contains("n="))
                                 ? YouTubeBotGuardEngine.solveStreamUrl(ctx, rawUrl, sigCipher)
                                 : rawUrl;
@@ -7467,6 +7489,16 @@ public class YouTubeDirectPlugin extends Plugin {
                 INFLIGHT_YT_CANVAS_LOCKS.remove(stateKey);
             }
         }
+    }
+
+    @PluginMethod
+    public void clearCanvasNegativeCache(PluginCall call) {
+        YT_CANVAS_MISS_CACHE.clear();
+        YT_CANVAS_TRANSIENT_CACHE.clear();
+        YT_CANVAS_PROFILE_BOT_COOLDOWN.clear();
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 
     @PluginMethod
@@ -7517,9 +7549,12 @@ public class YouTubeDirectPlugin extends Plugin {
                 call.resolve(ret);
                 return;
             }
+            final String knownVideoId = cachedVideoId != null && cachedVideoId.matches("^[a-zA-Z0-9_-]{11}$")
+                ? cachedVideoId
+                : "";
             YT_CANVAS_EXECUTOR.execute(() -> {
-                String targetVideoId = requestedVideoId;
-                if (!hasDirectId) {
+                String targetVideoId = hasDirectId ? requestedVideoId : knownVideoId;
+                if (!hasDirectId && targetVideoId.isEmpty()) {
                     String metaKey = "q:" + buildYtCanvasMetaKey(artist, title);
                     long now = System.currentTimeMillis();
                     Long missAt = YT_CANVAS_MISS_CACHE.get(metaKey);
@@ -7578,6 +7613,21 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
                 YtCanvasResolveResult result = fetchAndCutYouTubeVideoCanvas(appCtx, targetVideoId, title, artist, durationSec, forceRefresh, quality);
+                if ((result.url == null || result.url.isEmpty()) && !"low".equals(quality)) {
+                    String lowCached = tryServeCachedYtCanvas(appCtx, targetVideoId, false, "low");
+                    if (lowCached != null && !lowCached.isEmpty()) {
+                        saveYtCanvasIndex(appCtx, targetVideoId, artist, title);
+                        JSObject fallbackRet = new JSObject();
+                        fallbackRet.put("ok", true);
+                        fallbackRet.put("found", true);
+                        fallbackRet.put("url", lowCached);
+                        fallbackRet.put("source", "youtube-mv");
+                        fallbackRet.put("cached", true);
+                        call.resolve(fallbackRet);
+                        return;
+                    }
+                    result = fetchAndCutYouTubeVideoCanvas(appCtx, targetVideoId, title, artist, durationSec, false, "low");
+                }
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 if (result.url != null && !result.url.isEmpty()) {

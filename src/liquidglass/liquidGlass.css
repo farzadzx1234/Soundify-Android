@@ -431,6 +431,18 @@
     -webkit-backdrop-filter: blur(20px) saturate(2.0) brightness(1.05);
     transform: translate3d(0, 0, 0);
   }
+  :root[data-ui-skin="liquid-glass"] .sf-lg-segmented-glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(24, 24, 30, 0.78) !important;
+  }
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-segmented-glass {
+    background: rgba(15, 23, 42, 0.08) !important;
+  }
+  .sf-lg-mobile-header-frost {
+    -webkit-backdrop-filter: blur(10px) !important;
+    backdrop-filter: blur(10px) !important;
+  }
 }
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-pill-glass {
@@ -1789,7 +1801,6 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
   pointer-events: none;
   z-index: 4;
   opacity: 0;
-  will-change: transform, opacity;
   background: radial-gradient(
     circle at 36% 62%,
     rgba(255, 255, 255, 0.92) 0%,
@@ -1819,6 +1830,7 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-drop {
   /* Acceleration is sampled above. A fresh ease-in at each stop stalls the fall. */
+  will-change: transform, opacity;
   animation: sf-lg-water-drop-fall 380ms linear forwards;
 }
 
@@ -1834,7 +1846,6 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
   opacity: 0;
   border: 1px solid rgba(255, 255, 255, 0.34);
   transform-origin: 50% 0%;
-  will-change: transform, opacity;
 }
 
 :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-brand-ripple {
@@ -1842,6 +1853,7 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 }
 
 .sf-lg-brand-morph[data-scrolled="true"] .sf-lg-brand-ripple {
+  will-change: transform, opacity;
   animation: sf-lg-water-ripple 440ms linear 250ms forwards;
 }
 

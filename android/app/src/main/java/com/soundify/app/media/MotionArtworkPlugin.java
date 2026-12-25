@@ -1090,6 +1090,9 @@ public class MotionArtworkPlugin extends Plugin {
             String bestAvcHigh = null;
             int bestAvcHighWidth = -1;
             int bestAvcHighBw = -1;
+            String bestAvcHigh1440 = null;
+            int bestAvcHigh1440Width = -1;
+            int bestAvcHigh1440Bw = -1;
             String bestAvcAny = null;
             String firstNonHevc = null;
             String firstAny = null;
@@ -1134,7 +1137,12 @@ public class MotionArtworkPlugin extends Plugin {
                 if (isAvc && !isHdr) {
                     if (bestAvcAny == null) bestAvcAny = uri;
                     int effectiveBw = bw == Integer.MAX_VALUE ? 0 : bw;
-                    // Track highest crisp SDR AVC stream up to 2160px for "high" tier
+                    // Track highest crisp SDR AVC stream up to 2160px for "high" tier, preferring <=1440px to avoid oversized 4K caps
+                    if (width <= 1440 && (width > bestAvcHigh1440Width || (width == bestAvcHigh1440Width && effectiveBw > bestAvcHigh1440Bw))) {
+                        bestAvcHigh1440Width = width;
+                        bestAvcHigh1440Bw = effectiveBw;
+                        bestAvcHigh1440 = uri;
+                    }
                     if (width <= 2160 && (width > bestAvcHighWidth || (width == bestAvcHighWidth && effectiveBw > bestAvcHighBw))) {
                         bestAvcHighWidth = width;
                         bestAvcHighBw = effectiveBw;
@@ -1170,13 +1178,21 @@ public class MotionArtworkPlugin extends Plugin {
                 }
             }
 
+            String lowVariant = bestAvcMobile != null ? bestAvcMobile
+                : (bestAvcSmall != null ? bestAvcSmall
+                : (bestAvcUnder768 != null ? bestAvcUnder768
+                : (bestAvcUnder1080 != null ? bestAvcUnder1080
+                : (bestAvcAny != null ? bestAvcAny
+                : (firstNonHevc != null ? firstNonHevc : firstAny)))));
+
             String chosenVariant;
             if ("high".equals(quality)) {
-                chosenVariant = bestAvcHigh != null ? bestAvcHigh
+                chosenVariant = bestAvcHigh1440 != null ? bestAvcHigh1440
+                    : (bestAvcHigh != null ? bestAvcHigh
                     : (bestAvcUnder1080 != null ? bestAvcUnder1080
                     : (bestAvcUnder768 != null ? bestAvcUnder768
                     : (bestAvcAny != null ? bestAvcAny
-                    : (firstNonHevc != null ? firstNonHevc : firstAny))));
+                    : (firstNonHevc != null ? firstNonHevc : firstAny)))));
             } else if ("balanced".equals(quality)) {
                 chosenVariant = bestAvcBalanced != null ? bestAvcBalanced
                     : (bestAvcUnder1080 != null ? bestAvcUnder1080
@@ -1185,16 +1201,31 @@ public class MotionArtworkPlugin extends Plugin {
                     : (bestAvcAny != null ? bestAvcAny
                     : (firstNonHevc != null ? firstNonHevc : firstAny)))));
             } else {
-                chosenVariant = bestAvcMobile != null ? bestAvcMobile
-                    : (bestAvcSmall != null ? bestAvcSmall
-                    : (bestAvcUnder768 != null ? bestAvcUnder768
-                    : (bestAvcUnder1080 != null ? bestAvcUnder1080
-                    : (bestAvcAny != null ? bestAvcAny
-                    : (firstNonHevc != null ? firstNonHevc : firstAny)))));
+                chosenVariant = lowVariant;
             }
 
+            String primaryMp4 = assembleAppleHlsVariantToLocalMp4(ctx, cleanUrl, master, chosenVariant, quality, headers);
+            if (primaryMp4 != null) {
+                return primaryMp4;
+            }
+            if (!"low".equals(quality) && lowVariant != null && !lowVariant.equals(chosenVariant)) {
+                return assembleAppleHlsVariantToLocalMp4(ctx, cleanUrl, master, lowVariant, "low", headers);
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String assembleAppleHlsVariantToLocalMp4(
+        Context ctx,
+        String cleanUrl,
+        String masterBody,
+        String chosenVariant,
+        String quality,
+        Map<String, String> headers
+    ) {
+        try {
             String variantUrl = cleanUrl;
-            String variantBody = master;
+            String variantBody = masterBody;
             if (chosenVariant != null) {
                 variantUrl = new URL(new URL(cleanUrl), chosenVariant).toString();
                 variantBody = httpGet(variantUrl, headers, 5000, 8000);
@@ -1294,10 +1325,14 @@ public class MotionArtworkPlugin extends Plugin {
             File tmpFile = new File(motionDir, hashName + ".tmp");
             long totalBytes = 0L;
             boolean ok = true;
+            boolean truncated = false;
             try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(tmpFile))) {
                 for (String[] spec : downloadSpecs) {
                     int remBudget = maxAssembleBytes - (int) totalBytes;
-                    if (remBudget <= 0) break;
+                    if (remBudget <= 0) {
+                        truncated = true;
+                        break;
+                    }
                     long rLen = -1L;
                     long rOff = -1L;
                     try {
@@ -1314,7 +1349,7 @@ public class MotionArtworkPlugin extends Plugin {
                 fos.flush();
             }
 
-            if (!ok || totalBytes <= 16_384L) {
+            if (!ok || truncated || totalBytes <= 16_384L) {
                 //noinspection ResultOfMethodCallIgnored
                 tmpFile.delete();
                 return null;
@@ -1615,7 +1650,7 @@ public class MotionArtworkPlugin extends Plugin {
                 String url640 = tidalBase + "/640x640.mp4";
                 String url1280 = tidalBase + "/1280x1280.mp4";
                 String primaryUrl = "low".equals(quality) ? url640 : url1280;
-                String fallbackUrl = "low".equals(quality) ? url1280 : ("balanced".equals(quality) ? url640 : "");
+                String fallbackUrl = "low".equals(quality) ? url1280 : url640;
                 return new CacheEntry(true, primaryUrl, fallbackUrl, "", "tidal", false, hasAlbum);
             }
         } catch (Throwable ignored) {}
@@ -1881,6 +1916,48 @@ public class MotionArtworkPlugin extends Plugin {
         return null;
     }
 
+    private static boolean isLoopbackEntryFileAlive(Context ctx, CacheEntry entry) {
+        if (entry == null || !entry.found) return true;
+        if (entry.url == null || !entry.url.startsWith("http://127.0.0.1:")) return true;
+        if (ctx == null) return false;
+        try {
+            String withoutQuery = entry.url.split("\\?", 2)[0];
+            int slash = withoutQuery.lastIndexOf('/');
+            if (slash < 0 || slash + 1 >= withoutQuery.length()) return false;
+            String fileName = withoutQuery.substring(slash + 1);
+            File file = new File(new File(ctx.getCacheDir(), "motion_art"), fileName);
+            return file.exists() && file.length() > 16_384L;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void clearNegativeCache(PluginCall call) {
+        final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
+        synchronized (LRU_CACHE) {
+            Iterator<Map.Entry<String, CacheEntry>> it = LRU_CACHE.entrySet().iterator();
+            while (it.hasNext()) {
+                CacheEntry entry = it.next().getValue();
+                if (entry == null || !entry.found || !isLoopbackEntryFileAlive(appCtx, entry)) {
+                    it.remove();
+                }
+            }
+        }
+        synchronized (NORMALIZED_HIT_CACHE) {
+            Iterator<Map.Entry<String, CacheEntry>> it = NORMALIZED_HIT_CACHE.entrySet().iterator();
+            while (it.hasNext()) {
+                CacheEntry entry = it.next().getValue();
+                if (entry == null || !entry.found || !isLoopbackEntryFileAlive(appCtx, entry)) {
+                    it.remove();
+                }
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
+    }
+
     @PluginMethod
     public void lookup(PluginCall call) {
         final String rawTitle = call.getString("title", "");
@@ -1932,24 +2009,34 @@ public class MotionArtworkPlugin extends Plugin {
             : (normalizeForMatch(title) + "|" + normalizeForMatch(artist));
         final String cacheKey = baseCacheKey + "|q:" + quality;
 
+        final Context appCtxForCache = getContext() != null ? getContext().getApplicationContext() : null;
         synchronized (NORMALIZED_HIT_CACHE) {
             CacheEntry normCached = NORMALIZED_HIT_CACHE.get(normKey);
             if (normCached != null && normCached.found) {
-                JSObject hit = new JSObject();
-                hit.put("ok", true);
-                hit.put("found", true);
-                hit.put("url", normCached.url);
-                if (!normCached.fallbackUrl.isEmpty()) hit.put("fallbackUrl", normCached.fallbackUrl);
-                if (!normCached.portraitUrl.isEmpty()) hit.put("portraitUrl", normCached.portraitUrl);
-                hit.put("source", normCached.source);
-                hit.put("isHls", normCached.isHls);
-                call.resolve(hit);
-                return;
+                if (!isLoopbackEntryFileAlive(appCtxForCache, normCached)) {
+                    NORMALIZED_HIT_CACHE.remove(normKey);
+                } else {
+                    JSObject hit = new JSObject();
+                    hit.put("ok", true);
+                    hit.put("found", true);
+                    hit.put("url", normCached.url);
+                    if (!normCached.fallbackUrl.isEmpty()) hit.put("fallbackUrl", normCached.fallbackUrl);
+                    if (!normCached.portraitUrl.isEmpty()) hit.put("portraitUrl", normCached.portraitUrl);
+                    hit.put("source", normCached.source);
+                    hit.put("isHls", normCached.isHls);
+                    call.resolve(hit);
+                    return;
+                }
             }
         }
 
         synchronized (LRU_CACHE) {
             CacheEntry cached = LRU_CACHE.get(cacheKey);
+            boolean deadLoopback = cached != null && cached.found && !isLoopbackEntryFileAlive(appCtxForCache, cached);
+            if (deadLoopback) {
+                LRU_CACHE.remove(cacheKey);
+                cached = null;
+            }
             boolean missExpired = cached != null && !cached.found
                 && (System.currentTimeMillis() - cached.cachedAtMs) > NEGATIVE_CACHE_TTL_MS;
             if (cached != null && !missExpired && (cached.found || cached.withAlbum || !hasAlbum)) {

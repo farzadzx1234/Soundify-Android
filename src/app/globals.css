@@ -826,8 +826,6 @@ dialog.sf-update-dialog::backdrop {
 
 /* Native GPU Compositor Press Micro-interaction — strictly for compact pressable buttons/tiles */
 .sf-press {
-  transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
   transition:
     transform 0.14s cubic-bezier(0.23, 1, 0.32, 1),
     opacity 0.14s ease-out;
@@ -882,8 +880,6 @@ dialog.sf-update-dialog::backdrop {
 /* Tactile Apple VisionOS / iOS Liquid Glass Action Button */
 .sf-btn {
   position: relative;
-  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
-  backface-visibility: hidden;
   transition:
     transform 0.16s cubic-bezier(0.23, 1, 0.32, 1),
     opacity 0.14s ease-out;
@@ -2043,13 +2039,9 @@ html.sf-theme-fading section > div {
 @media (max-width: 768px), (pointer: coarse) {
   .sf-scroll-card {
     contain: layout style paint;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 248px;
   }
   .sf-scroll-row {
     contain: layout style paint;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 68px;
   }
 }
 

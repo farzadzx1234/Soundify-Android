@@ -23,14 +23,42 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
   onTrackUpdated,
   className = "",
   estimatedRowHeight = 350,
-  overscanRows = 2,
+  overscanRows = 5,
   threshold = 12,
   autoExpand = false,
 }: VirtualizedTrackGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(800);
-  const [itemsPerRow, setItemsPerRow] = useState(1);
+  const containerTopRef = useRef(0);
+  const viewportHeightRef = useRef(800);
+  const rowHeightRef = useRef(estimatedRowHeight);
+  const [rowHeight, setRowHeight] = useState(estimatedRowHeight);
+  const [itemsPerRow, setItemsPerRow] = useState(2);
+  const itemsPerRowRef = useRef(2);
+  const totalRows = Math.ceil(tracks.length / Math.max(1, itemsPerRow));
+  const [range, setRange] = useState<{ startRow: number; endRow: number }>(() => ({
+    startRow: 0,
+    endRow: Math.min(Math.ceil(tracks.length / 2), Math.ceil(800 / estimatedRowHeight) + overscanRows * 2),
+  }));
+
+  const computeAndCommitRange = useCallback(
+    (scrollY: number) => {
+      const cols = Math.max(1, itemsPerRowRef.current);
+      const effectiveRowHeight = Math.max(160, rowHeightRef.current);
+      const rowsTotal = Math.ceil(tracks.length / cols);
+      const topOffset = Math.max(0, scrollY - containerTopRef.current);
+      const rawStartRow = Math.floor(topOffset / effectiveRowHeight) - overscanRows;
+      const quantizedStart = Math.floor(Math.max(0, rawStartRow) / 2) * 2;
+      const startRow = Math.min(rowsTotal, quantizedStart);
+      const visibleRowCount = Math.ceil(viewportHeightRef.current / effectiveRowHeight) + overscanRows * 2 + 2;
+      const endRow = Math.min(rowsTotal, startRow + visibleRowCount);
+      setRange((prev) =>
+        prev.startRow === startRow && prev.endRow === endRow
+          ? prev
+          : { startRow, endRow },
+      );
+    },
+    [tracks.length, overscanRows],
+  );
 
   // Responsive column determination based on container width or window
   const updateLayoutMetrics = useCallback(() => {
@@ -42,9 +70,31 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
     } else if (width >= 768) {
       cols = 3;
     }
+    itemsPerRowRef.current = cols;
     setItemsPerRow(cols);
-    setViewportHeight(window.innerHeight || 800);
-  }, []);
+    viewportHeightRef.current = window.innerHeight || 800;
+
+    let nextRowHeight =
+      cols === 2 && width < 640
+        ? Math.min(estimatedRowHeight, Math.max(190, Math.round((width - 10) / 2 + 94)))
+        : estimatedRowHeight;
+    const firstCard = containerRef.current?.querySelector(".sf-lg-track-grid-item") as HTMLElement | null;
+    if (firstCard) {
+      const measured = Math.round(firstCard.getBoundingClientRect().height + (width < 640 ? 10 : 16));
+      if (measured >= 160 && measured <= 500) {
+        nextRowHeight = measured;
+      }
+    }
+    if (rowHeightRef.current !== nextRowHeight) {
+      rowHeightRef.current = nextRowHeight;
+      setRowHeight(nextRowHeight);
+    }
+
+    if (containerRef.current) {
+      containerTopRef.current = containerRef.current.getBoundingClientRect().top + window.scrollY;
+    }
+    computeAndCommitRange(window.scrollY || 0);
+  }, [computeAndCommitRange, estimatedRowHeight]);
 
   useEffect(() => {
     updateLayoutMetrics();
@@ -52,35 +102,46 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
     return () => window.removeEventListener("resize", updateLayoutMetrics);
   }, [updateLayoutMetrics]);
 
-  // Window scroll listener throttled via requestAnimationFrame for 60fps performance
+  // Cache container top off the scroll path and quantize window updates via startTransition
   useEffect(() => {
     if (tracks.length <= threshold || typeof window === "undefined") return;
 
+    const refreshTop = () => {
+      const el = containerRef.current;
+      if (el) {
+        containerTopRef.current = el.getBoundingClientRect().top + window.scrollY;
+      }
+      computeAndCommitRange(window.scrollY || 0);
+    };
+
+    refreshTop();
+
+    let resizeObs: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && containerRef.current?.parentElement) {
+      resizeObs = new ResizeObserver(refreshTop);
+      resizeObs.observe(containerRef.current.parentElement);
+    }
+
     let rafId: number | null = null;
-    let lastReportedTop = 0;
     const onScroll = () => {
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
-        if (!containerRef.current) return;
-        const rect = containerRef.current.getBoundingClientRect();
-        // Calculate container-relative scroll offset
-        const topOffset = Math.max(0, -rect.top);
-        if (Math.abs(topOffset - lastReportedTop) > 36) {
-          lastReportedTop = topOffset;
-          setScrollTop(topOffset);
-        }
+        const scrollY = window.scrollY || 0;
+        React.startTransition(() => {
+          computeAndCommitRange(scrollY);
+        });
       });
     };
 
     window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
 
     return () => {
       window.removeEventListener("scroll", onScroll);
+      resizeObs?.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [tracks.length, threshold]);
+  }, [tracks.length, threshold, computeAndCommitRange]);
 
   // If dataset is within native threshold, render directly without windowing overhead
   if (tracks.length <= threshold) {
@@ -105,22 +166,17 @@ export const VirtualizedTrackGrid = memo(function VirtualizedTrackGrid({
     );
   }
 
-  const totalRows = Math.ceil(tracks.length / itemsPerRow);
-  const totalHeight = totalRows * estimatedRowHeight;
-
-  // Compute visible row range with overscan, bounded safely between 0 and totalRows
-  const rawStartRow = Math.floor(scrollTop / estimatedRowHeight) - overscanRows;
-  const startRow = Math.min(totalRows, Math.max(0, rawStartRow));
-  const visibleRowCount = Math.ceil(viewportHeight / estimatedRowHeight) + overscanRows * 2;
-  const endRow = Math.min(totalRows, startRow + visibleRowCount);
+  const totalHeight = totalRows * rowHeight;
+  const startRow = Math.min(totalRows, Math.max(0, range.startRow));
+  const endRow = Math.min(totalRows, Math.max(startRow, range.endRow));
 
   const startIndex = Math.min(tracks.length, startRow * itemsPerRow);
   const endIndex = Math.min(tracks.length, endRow * itemsPerRow);
 
   const visibleTracks = tracks.slice(startIndex, endIndex);
 
-  const topSpacerHeight = Math.min(totalHeight, startRow * estimatedRowHeight);
-  const bottomSpacerHeight = Math.max(0, (totalRows - endRow) * estimatedRowHeight);
+  const topSpacerHeight = Math.min(totalHeight, startRow * rowHeight);
+  const bottomSpacerHeight = Math.max(0, (totalRows - endRow) * rowHeight);
 
   return (
     <div ref={containerRef} className="relative w-full" style={{ minHeight: totalHeight }}>

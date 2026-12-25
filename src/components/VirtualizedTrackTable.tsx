@@ -32,20 +32,48 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
   onPlayTrack,
   onRemoveTrack,
   rowHeight = 60,
-  overscan = 5,
+  overscan = 8,
   threshold = 15,
 }: VirtualizedTrackTableProps) {
   const { t, pickText } = useI18n();
   const playerCtx = useOptionalPlayer();
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(600);
+  const containerTopRef = useRef(0);
+  const viewportHeightRef = useRef(typeof window !== "undefined" ? window.innerHeight || 600 : 600);
+  const [range, setRange] = useState<{ startIdx: number; endIdx: number }>(() => ({
+    startIdx: 0,
+    endIdx: Math.min(
+      tracks.length,
+      Math.ceil((typeof window !== "undefined" ? window.innerHeight || 600 : 600) / rowHeight) + overscan * 2 + 4,
+    ),
+  }));
+
+  const computeAndCommitRange = useCallback(
+    (scrollY: number) => {
+      const topOffset = Math.max(0, scrollY - containerTopRef.current);
+      const rawStartIdx = Math.floor(topOffset / rowHeight) - overscan;
+      const quantizedStart = Math.floor(Math.max(0, rawStartIdx) / 4) * 4;
+      const startIdx = Math.min(tracks.length, quantizedStart);
+      const visibleCount = Math.ceil(viewportHeightRef.current / rowHeight) + overscan * 2 + 4;
+      const endIdx = Math.min(tracks.length, startIdx + visibleCount);
+      setRange((prev) =>
+        prev.startIdx === startIdx && prev.endIdx === endIdx
+          ? prev
+          : { startIdx, endIdx },
+      );
+    },
+    [tracks.length, rowHeight, overscan],
+  );
 
   const updateViewportHeight = useCallback(() => {
     if (typeof window !== "undefined") {
-      setViewportHeight(window.innerHeight || 600);
+      viewportHeightRef.current = window.innerHeight || 600;
+      if (containerRef.current) {
+        containerTopRef.current = containerRef.current.getBoundingClientRect().top + window.scrollY;
+      }
+      computeAndCommitRange(window.scrollY || 0);
     }
-  }, []);
+  }, [computeAndCommitRange]);
 
   useEffect(() => {
     updateViewportHeight();
@@ -56,31 +84,42 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
   useEffect(() => {
     if (tracks.length <= threshold || typeof window === "undefined") return;
 
+    const refreshTop = () => {
+      const el = containerRef.current;
+      if (el) {
+        containerTopRef.current = el.getBoundingClientRect().top + window.scrollY;
+      }
+      computeAndCommitRange(window.scrollY || 0);
+    };
+
+    refreshTop();
+
+    let resizeObs: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && containerRef.current?.parentElement) {
+      resizeObs = new ResizeObserver(refreshTop);
+      resizeObs.observe(containerRef.current.parentElement);
+    }
+
     let rafId: number | null = null;
-    let lastReportedTop = -1;
-    const minDelta = Math.max(24, Math.floor(rowHeight * 0.5));
     const onScroll = () => {
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
-        if (!containerRef.current) return;
-        const rect = containerRef.current.getBoundingClientRect();
-        const topOffset = Math.max(0, -rect.top);
-        if (lastReportedTop < 0 || Math.abs(topOffset - lastReportedTop) >= minDelta) {
-          lastReportedTop = topOffset;
-          setScrollTop(topOffset);
-        }
+        const scrollY = window.scrollY || 0;
+        React.startTransition(() => {
+          computeAndCommitRange(scrollY);
+        });
       });
     };
 
     window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
 
     return () => {
       window.removeEventListener("scroll", onScroll);
+      resizeObs?.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [tracks.length, threshold, rowHeight]);
+  }, [tracks.length, threshold, computeAndCommitRange]);
 
   const renderRow = (tr: Track, index: number) => {
     const active = currentTrack
@@ -201,10 +240,8 @@ export const VirtualizedTrackTable = memo(function VirtualizedTrackTable({
   }
 
   const totalHeight = tracks.length * rowHeight;
-  const rawStartIdx = Math.floor(scrollTop / rowHeight) - overscan;
-  const startIdx = Math.min(tracks.length, Math.max(0, rawStartIdx));
-  const visibleCount = Math.ceil(viewportHeight / rowHeight) + overscan * 2;
-  const endIdx = Math.min(tracks.length, startIdx + visibleCount);
+  const startIdx = Math.min(tracks.length, Math.max(0, range.startIdx));
+  const endIdx = Math.min(tracks.length, Math.max(startIdx, range.endIdx));
 
   const visibleTracks = tracks.slice(startIdx, endIdx);
   const offsetY = Math.min(totalHeight, startIdx * rowHeight);

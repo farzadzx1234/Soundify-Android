@@ -550,12 +550,20 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     !isLoaded && !showFallbackDisc && trackId ? lastDecodedCoverByTrackId.get(trackId) : undefined;
   const showWarmBackdrop = Boolean(prevDecodedForTrack && prevDecodedForTrack !== currentSrc);
 
+  const skipOpacityTransition = Boolean(
+    cachedOfflineSync || cachedMemSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(currentSrc)),
+  );
+
   return (
     <div
-      className="relative aspect-square w-full h-full overflow-hidden select-none"
-      style={{
-        background: `linear-gradient(155deg, ${accentColor}38 0%, rgba(15, 23, 42, 0.58) 55%, ${accentColor}28 100%)`,
-      }}
+      className="relative aspect-square w-full h-full overflow-hidden select-none [contain:strict]"
+      style={
+        isLoaded && !showFallbackDisc && coverShapeMode !== "small"
+          ? undefined
+          : {
+              background: `linear-gradient(155deg, ${accentColor}38 0%, rgba(15, 23, 42, 0.58) 55%, ${accentColor}28 100%)`,
+            }
+      }
     >
       {/* Static radial placeholder (zero idle GPU pulse/shimmer across scroll grids) */}
       {!isLoaded && !showFallbackDisc && !showWarmBackdrop && (
@@ -630,7 +638,9 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
             fetchPriority={priority ? "high" : "auto"}
             onLoad={handleLoad}
             onError={handleError}
-            className={`relative z-[1] h-full w-full transition-opacity duration-200 ${
+            className={`relative z-[1] h-full w-full ${
+              skipOpacityTransition ? "" : "transition-opacity duration-200"
+            } ${
               coverShapeMode === "small"
                 ? "object-contain p-1.5 drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
                 : coverShapeMode === "letterboxed"

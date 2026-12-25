@@ -206,6 +206,38 @@ function dedupeTracks(list: Track[]): Track[] {
   return out;
 }
 
+export function collectMixCoverUrls(tracks: Track[], max = 4): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tr of tracks) {
+    if (!tr || typeof tr.coverUrl !== "string") continue;
+    const trimmed = tr.coverUrl.trim();
+    if (
+      !trimmed ||
+      trimmed.startsWith("blob:") ||
+      trimmed.startsWith("content:") ||
+      (tr.id !== "track-01" && trimmed === "/covers/track-01.jpg")
+    ) {
+      continue;
+    }
+    const key = trimmed.includes("/api/stream/external-cover")
+      ? (() => {
+          const qIdx = trimmed.indexOf("?");
+          if (qIdx >= 0) {
+            const inner = new URLSearchParams(trimmed.slice(qIdx + 1)).get("url")?.trim();
+            if (inner) return inner;
+          }
+          return trimmed;
+        })()
+      : trimmed;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 function formatArtistSubtitle(tracks: Track[], lang: "fa" | "en"): string {
   const names: string[] = [];
   const seen = new Set<string>();
@@ -295,7 +327,7 @@ export function buildPersonalizedMixes(
       badge: "Made For You",
       badgeFa: "ساخته‌شده برای شما",
       accentColor: onRepeatTracks[0].accentColor || "#6366f1",
-      coverUrls: onRepeatTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(onRepeatTracks, 4),
       tracks: onRepeatTracks,
     });
   }
@@ -332,7 +364,7 @@ export function buildPersonalizedMixes(
       badge: "Artist Mix",
       badgeFa: "میکس خواننده",
       accentColor: tracksForArtist[0]?.accentColor || "#8b5cf6",
-      coverUrls: tracksForArtist.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(tracksForArtist, 4),
       tracks: tracksForArtist,
     });
   }
@@ -371,7 +403,7 @@ export function buildPersonalizedMixes(
       badge: "Daily Mix",
       badgeFa: "میکس روزانه",
       accentColor: dailyTracks[0].accentColor || "#ec4899",
-      coverUrls: dailyTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(dailyTracks, 4),
       tracks: dailyTracks,
     });
   }
@@ -400,7 +432,7 @@ export function buildPersonalizedMixes(
         badge: "Taste Match",
         badgeFa: "هم‌راستا با سلیقه شما",
         accentColor: discoveryTracks[0].accentColor || "#10b981",
-        coverUrls: discoveryTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+        coverUrls: collectMixCoverUrls(discoveryTracks, 4),
         tracks: discoveryTracks,
       });
     }
@@ -588,7 +620,7 @@ export function buildWeeklyCrossPlatformMixes(params: {
       badge: `Week ${weekKey.split("-W")[1] || ""}`,
       badgeFa: "بروزرسانی هفتگی",
       accentColor: blendCandidates[0].accentColor || "#10b981",
-      coverUrls: blendCandidates.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(blendCandidates, 4),
       tracks: blendCandidates,
     });
   }
@@ -621,7 +653,7 @@ export function buildWeeklyCrossPlatformMixes(params: {
       badge: "Artist Mix",
       badgeFa: "میکس خواننده",
       accentColor: artistTracks[0]?.accentColor || "#8b5cf6",
-      coverUrls: artistTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(artistTracks, 4),
       tracks: artistTracks,
     });
   }
@@ -638,7 +670,7 @@ export function buildWeeklyCrossPlatformMixes(params: {
       badge: "Synced Taste",
       badgeFa: "سلیقه متصل",
       accentColor: extTracks[0]?.accentColor || "#1db954",
-      coverUrls: extTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(extTracks, 4),
       tracks: extTracks,
     });
   }
@@ -668,7 +700,7 @@ export function buildWeeklyCrossPlatformMixes(params: {
       badge: "Weekly Refresh",
       badgeFa: "تازه این هفته",
       accentColor: discoveryTracks[0].accentColor || "#6366f1",
-      coverUrls: discoveryTracks.slice(0, 4).map((t) => t.coverUrl).filter(Boolean),
+      coverUrls: collectMixCoverUrls(discoveryTracks, 4),
       tracks: discoveryTracks,
     });
   }

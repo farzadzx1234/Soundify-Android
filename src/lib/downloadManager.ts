@@ -430,11 +430,21 @@ function foldDownloadKeyPart(s: string): string {
     .trim();
 }
 
+const DOWNLOAD_FINGERPRINT_CACHE_MAX = 600;
+const downloadFingerprintCache = new Map<string, string[]>();
+
 export function computeTrackDownloadFingerprints(
   track: Pick<Track, "title" | "artistName"> | null | undefined,
 ): string[] {
   if (!track) return [];
-  const versionTag = extractTrackVersionTag(track.title);
+  const rawArtist = track.artistName || "";
+  const rawTitle = track.title || "";
+  const cacheKey = `${rawArtist}\0${rawTitle}`;
+  const cached = downloadFingerprintCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const versionTag = extractTrackVersionTag(rawTitle);
   const versionSuffix = versionTag ? `#v:${versionTag}` : "";
   const results = new Set<string>();
   const addPair = (a: string, t: string) => {
@@ -444,13 +454,19 @@ export function computeTrackDownloadFingerprints(
       results.add(`${normA}::${normT}${versionSuffix}`);
     }
   };
-  const primary = extractCleanTitleAndArtist(track.title || "", track.artistName || "");
-  addPair(primary.artist || track.artistName || "", primary.title || track.title || "");
-  const titleParsed = extractCleanTitleAndArtist(track.title || "", "");
+  const primary = extractCleanTitleAndArtist(rawTitle, rawArtist);
+  addPair(primary.artist || rawArtist, primary.title || rawTitle);
+  const titleParsed = extractCleanTitleAndArtist(rawTitle, "");
   if (titleParsed.artist && titleParsed.title) {
     addPair(titleParsed.artist, titleParsed.title);
   }
-  return Array.from(results);
+  const out = Array.from(results);
+  if (downloadFingerprintCache.size >= DOWNLOAD_FINGERPRINT_CACHE_MAX) {
+    const oldest = downloadFingerprintCache.keys().next().value;
+    if (oldest !== undefined) downloadFingerprintCache.delete(oldest);
+  }
+  downloadFingerprintCache.set(cacheKey, out);
+  return out;
 }
 
 export function computeTrackDownloadFingerprint(
@@ -681,7 +697,7 @@ export function resolveDownloadedTrackId(
   track: Pick<Track, "id" | "title" | "artistName" | "pageUrl"> | null | undefined,
   options: { matchFingerprint?: boolean } = {},
 ): string | null {
-  if (!track) return null;
+  if (!track || downloadedTrackIds.size === 0) return null;
   if (track.id && downloadedTrackIds.has(track.id)) {
     return track.id;
   }
@@ -692,7 +708,7 @@ export function resolveDownloadedTrackId(
       return matchedByUrl;
     }
   }
-  if (options.matchFingerprint !== false) {
+  if (options.matchFingerprint !== false && downloadedByFingerprint.size > 0) {
     for (const fingerprint of computeTrackDownloadFingerprints(track)) {
       const matchedByFp = downloadedByFingerprint.get(fingerprint);
       if (matchedByFp && downloadedTrackIds.has(matchedByFp)) {

@@ -21,7 +21,7 @@ interface VirtualizedRowListProps<T> {
 export function VirtualizedRowList<T>({
   items,
   rowHeight,
-  overscan = 4,
+  overscan = 8,
   threshold = 18,
   className = "",
   innerClassName = "",
@@ -29,15 +29,41 @@ export function VirtualizedRowList<T>({
   renderItem,
 }: VirtualizedRowListProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [scrollOffset, setScrollOffset] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(() =>
-    typeof window !== "undefined" ? window.innerHeight || 800 : 800,
+  const containerTopRef = useRef(0);
+  const viewportHeightRef = useRef(typeof window !== "undefined" ? window.innerHeight || 800 : 800);
+  const [range, setRange] = useState<{ startIdx: number; endIdx: number }>(() => ({
+    startIdx: 0,
+    endIdx: Math.min(
+      items.length,
+      Math.ceil((typeof window !== "undefined" ? window.innerHeight || 800 : 800) / rowHeight) + overscan * 2 + 4,
+    ),
+  }));
+
+  const computeAndCommitRange = useCallback(
+    (scrollY: number) => {
+      const topOffset = Math.max(0, scrollY - containerTopRef.current);
+      const rawStart = Math.floor(topOffset / rowHeight) - overscan;
+      const quantizedStart = Math.floor(Math.max(0, rawStart) / 4) * 4;
+      const startIdx = Math.min(items.length, quantizedStart);
+      const visibleCount = Math.ceil(viewportHeightRef.current / rowHeight) + overscan * 2 + 4;
+      const endIdx = Math.min(items.length, startIdx + visibleCount);
+      setRange((prev) =>
+        prev.startIdx === startIdx && prev.endIdx === endIdx
+          ? prev
+          : { startIdx, endIdx },
+      );
+    },
+    [items.length, rowHeight, overscan],
   );
 
   const updateViewport = useCallback(() => {
     if (typeof window === "undefined") return;
-    setViewportHeight(window.innerHeight || 800);
-  }, []);
+    viewportHeightRef.current = window.innerHeight || 800;
+    if (containerRef.current) {
+      containerTopRef.current = containerRef.current.getBoundingClientRect().top + window.scrollY;
+    }
+    computeAndCommitRange(window.scrollY || 0);
+  }, [computeAndCommitRange]);
 
   useEffect(() => {
     window.addEventListener("resize", updateViewport, { passive: true });
@@ -47,35 +73,42 @@ export function VirtualizedRowList<T>({
   useEffect(() => {
     if (items.length <= threshold || typeof window === "undefined") return;
 
-    let rafId: number | null = null;
-    let lastReported = -1;
-    const minDelta = Math.max(24, Math.floor(rowHeight * 0.5));
-
-    const measure = () => {
-      rafId = null;
+    const refreshTop = () => {
       const el = containerRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const topOffset = Math.max(0, -rect.top);
-      if (lastReported < 0 || Math.abs(topOffset - lastReported) >= minDelta) {
-        lastReported = topOffset;
-        setScrollOffset(topOffset);
+      if (el) {
+        containerTopRef.current = el.getBoundingClientRect().top + window.scrollY;
       }
+      computeAndCommitRange(window.scrollY || 0);
     };
 
+    refreshTop();
+
+    let resizeObs: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== "undefined" && containerRef.current?.parentElement) {
+      resizeObs = new ResizeObserver(refreshTop);
+      resizeObs.observe(containerRef.current.parentElement);
+    }
+
+    let rafId: number | null = null;
     const onScroll = () => {
       if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(measure);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const scrollY = window.scrollY || 0;
+        React.startTransition(() => {
+          computeAndCommitRange(scrollY);
+        });
+      });
     };
 
     window.addEventListener("scroll", onScroll, { passive: true });
-    rafId = window.requestAnimationFrame(measure);
 
     return () => {
       window.removeEventListener("scroll", onScroll);
+      resizeObs?.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [items.length, threshold, rowHeight]);
+  }, [items.length, threshold, computeAndCommitRange]);
 
   if (items.length <= threshold) {
     return (
@@ -90,10 +123,8 @@ export function VirtualizedRowList<T>({
   }
 
   const totalHeight = items.length * rowHeight;
-  const rawStart = Math.floor(scrollOffset / rowHeight) - overscan;
-  const startIdx = Math.min(items.length, Math.max(0, rawStart));
-  const visibleCount = Math.ceil(viewportHeight / rowHeight) + overscan * 2;
-  const endIdx = Math.min(items.length, startIdx + visibleCount);
+  const startIdx = Math.min(items.length, Math.max(0, range.startIdx));
+  const endIdx = Math.min(items.length, Math.max(startIdx, range.endIdx));
   const offsetY = startIdx * rowHeight;
 
   const visibleSlice = items.slice(startIdx, endIdx);

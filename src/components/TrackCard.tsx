@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo, useState } from "react";
+import React, { memo, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { Menu } from "@/components/GlassControls";
 import {
@@ -62,7 +62,7 @@ export const TrackCard = memo(function TrackCard({
 
   const title = pickText(activeTrack.title, activeTrack.titleFa);
   const artist = pickText(activeTrack.artistName, activeTrack.artistNameFa);
-  const isExplicit = detectTrackExplicit(activeTrack);
+  const isExplicit = useMemo(() => detectTrackExplicit(activeTrack), [activeTrack]);
 
   const handleLike = async () => {
     if (!user) {
@@ -99,7 +99,7 @@ export const TrackCard = memo(function TrackCard({
     }
   };
 
-  const handleShare = async () => {
+  const handleShare = useCallback(async () => {
     const shareUrl = getTrackShareUrl(activeTrack.id);
     try {
       await navigator.clipboard.writeText(shareUrl);
@@ -108,41 +108,44 @@ export const TrackCard = memo(function TrackCard({
     } catch {
       // ignore
     }
-  };
+  }, [activeTrack.id, t]);
 
-  const menuItems = [
-    {
-      label: pickText("Start Song Radio", "شروع رادیو این آهنگ"),
-      icon: <BroadcastIcon size={16} aria-hidden="true" />,
-      onSelect: () => {
-        void triggerHapticFeedback("selection");
-        void startSongRadio(activeTrack);
+  const menuItems = useMemo(
+    () => [
+      {
+        label: pickText("Start Song Radio", "شروع رادیو این آهنگ"),
+        icon: <BroadcastIcon size={16} aria-hidden="true" />,
+        onSelect: () => {
+          void triggerHapticFeedback("selection");
+          void startSongRadio(activeTrack);
+        },
       },
-    },
-    {
-      label: pickText("Play Next", "پخش بعدی"),
-      icon: <QueueIcon size={16} aria-hidden="true" />,
-      onSelect: () => {
-        void triggerHapticFeedback("selection");
-        playNextInQueue(activeTrack);
+      {
+        label: pickText("Play Next", "پخش بعدی"),
+        icon: <QueueIcon size={16} aria-hidden="true" />,
+        onSelect: () => {
+          void triggerHapticFeedback("selection");
+          playNextInQueue(activeTrack);
+        },
       },
-    },
-    {
-      label: t("addToPlaylist"),
-      icon: <PlusCircleIcon size={16} aria-hidden="true" />,
-      onSelect: () => openPlaylistPicker(activeTrack),
-    },
-    "separator" as const,
-    {
-      label: t("share"),
-      icon: <ShareNetworkIcon size={16} aria-hidden="true" />,
-      onSelect: () => void handleShare(),
-    },
-  ];
+      {
+        label: t("addToPlaylist"),
+        icon: <PlusCircleIcon size={16} aria-hidden="true" />,
+        onSelect: () => openPlaylistPicker(activeTrack),
+      },
+      "separator" as const,
+      {
+        label: t("share"),
+        icon: <ShareNetworkIcon size={16} aria-hidden="true" />,
+        onSelect: () => void handleShare(),
+      },
+    ],
+    [activeTrack, handleShare, pickText, playNextInQueue, startSongRadio, t],
+  );
 
   return (
     <article
-      className={`sf-scroll-card group relative rounded-2xl p-2 sm:p-3 pb-2.5 sm:pb-3.5 flex flex-col gap-1.5 sm:gap-2.5 bg-white/85 hover:bg-white dark:bg-white/[0.035] dark:hover:bg-white/[0.065] border border-black/[0.06] hover:border-black/[0.1] dark:border-white/[0.05] dark:hover:border-white/[0.09] shadow-[0_4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.25)] transition-[background-color,border-color] duration-150 ${
+      className={`sf-scroll-card group relative rounded-2xl p-2 sm:p-3 pb-2.5 sm:pb-3.5 flex flex-col gap-1.5 sm:gap-2.5 bg-white/85 hover:bg-white dark:bg-white/[0.035] dark:hover:bg-white/[0.065] border border-black/[0.06] hover:border-black/[0.1] dark:border-white/[0.05] dark:hover:border-white/[0.09] shadow-[0_2px_8px_rgba(15,23,42,0.05)] md:shadow-[0_4px_20px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.22)] dark:md:shadow-[0_4px_20px_rgba(0,0,0,0.25)] md:transition-[background-color,border-color] md:duration-150 ${
         isCurrentPlaying ? "ring-1 ring-indigo-400/40 dark:ring-white/20 shadow-[0_4px_20px_rgba(0,0,0,0.4)]" : ""
       }`}
     >
@@ -166,12 +169,12 @@ export const TrackCard = memo(function TrackCard({
           trackId={activeTrack.id}
           trackTitle={activeTrack.title}
           artistName={activeTrack.artistName}
-          className="transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover:scale-[1.03]"
+          className="md:transition-transform md:duration-500 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:group-hover:scale-[1.03]"
         />
         {/* Subtle Dark Gradient Overlay for Contrast */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-[5] bg-gradient-to-t from-black/75 via-black/20 to-black/30 opacity-70 group-hover:opacity-90 transition-opacity duration-300"
+          className="pointer-events-none absolute inset-0 z-[5] bg-gradient-to-t from-black/75 via-black/20 to-black/30 opacity-70 group-hover:opacity-90 md:transition-opacity md:duration-300"
         />
 
         {/* Duration badge */}

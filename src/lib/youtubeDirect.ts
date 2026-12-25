@@ -8,6 +8,7 @@
 
 import { isAndroidNative } from "./androidBridge";
 import {
+  MOTION_ARTWORK_QUALITY_CHANGED_EVENT,
   getMotionArtworkQuality,
   normalizeMotionArtworkQuality,
   type MotionArtworkQuality,
@@ -264,6 +265,7 @@ interface YouTubeDirectNativePlugin {
   getYouTubeAuthStatus?: () => Promise<{ ok?: boolean; signedIn?: boolean; botBlocked?: boolean }>;
   openYouTubeSignIn?: () => Promise<{ ok?: boolean; signedIn?: boolean }>;
   clearYouTubeSignIn?: () => Promise<{ ok?: boolean; signedIn?: boolean }>;
+  clearCanvasNegativeCache?: () => Promise<{ ok?: boolean }>;
 }
 
 const GLOBAL_ACCESS_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -1285,13 +1287,22 @@ const YT_CANVAS_CACHE_TTL_MISS_MS = 5 * 60 * 1000;
 export function invalidateYouTubeVideoCanvasCache(videoId?: string): void {
   if (!videoId) {
     ytCanvasCache.clear();
+    ytCanvasInFlight.clear();
     return;
   }
   const clean = videoId.trim();
-  ytCanvasCache.delete(clean);
-  ytCanvasCache.delete(`${clean}|q:low`);
-  ytCanvasCache.delete(`${clean}|q:balanced`);
-  ytCanvasCache.delete(`${clean}|q:high`);
+  const keys = [clean, `${clean}|q:low`, `${clean}|q:balanced`, `${clean}|q:high`];
+  for (const key of keys) {
+    ytCanvasCache.delete(key);
+    ytCanvasInFlight.delete(key);
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener(MOTION_ARTWORK_QUALITY_CHANGED_EVENT, () => {
+    invalidateYouTubeVideoCanvasCache();
+    void getYouTubeDirectNativePlugin()?.clearCanvasNegativeCache?.().catch(() => {});
+  });
 }
 
 export function extractYouTubeVideoIdForCanvas(track: {

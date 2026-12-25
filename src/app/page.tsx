@@ -414,7 +414,7 @@ export default function HomePage() {
                 <div className="relative z-10 flex h-full flex-col justify-between p-4 sm:p-6">
                   {/* Top-start frosted editorial badge */}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center rounded-full bg-black/42 backdrop-blur-md border border-white/20 px-3.5 py-1 text-[11.5px] font-bold text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+                    <span className="inline-flex items-center rounded-full bg-black/55 md:bg-black/42 md:backdrop-blur-md border border-white/20 px-3.5 py-1 text-[11.5px] font-bold text-white/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
                       {lang === "fa" ? "پیشنهاد امروز" : t("heroBadge")}
                     </span>
                   </div>
@@ -444,10 +444,10 @@ export default function HomePage() {
                         }
                       }}
                       aria-label={featuredPlaying ? t("pause") : t("playNow")}
-                      className={`shrink-0 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full text-[13.5px] font-bold backdrop-blur-xl transition-all active:scale-95 cursor-pointer ${
+                      className={`shrink-0 inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full text-[13.5px] font-bold md:backdrop-blur-xl transition-all active:scale-95 cursor-pointer ${
                         featuredPlaying
                           ? "bg-white text-slate-950 border border-white shadow-[0_10px_24px_rgba(0,0,0,0.35)]"
-                          : "bg-white/18 hover:bg-white/26 text-white border border-white/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_10px_24px_rgba(0,0,0,0.35)]"
+                          : "bg-white/22 md:bg-white/18 hover:bg-white/26 text-white border border-white/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_10px_24px_rgba(0,0,0,0.35)]"
                       }`}
                     >
                       <span>{featuredPlaying ? t("pause") : lang === "fa" ? "پخش" : "Play"}</span>
@@ -560,7 +560,7 @@ export default function HomePage() {
               </div>
 
               <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 sm:scroll-px-0 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3 lg:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {personalizedMixes.map((mix) => {
+                {personalizedMixes.map((mix, mixIdx) => {
                   const isMixPlaying = isPlaylistContextPlaying({
                     isPlaying,
                     currentTrack,
@@ -583,7 +583,7 @@ export default function HomePage() {
                             overlaySize="md"
                             reserveCornerAction
                             className="h-full w-full rounded-[15px]"
-                            lazy
+                            lazy={mixIdx >= 2}
                           />
                         </Link>
                         <button
@@ -752,7 +752,7 @@ export default function HomePage() {
                       <div
                         role="tablist"
                         aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
-                        className="sf-lg-pill-glass inline-flex items-center gap-1 rounded-full p-1"
+                        className="sf-lg-static-pill inline-flex items-center gap-1 rounded-full p-1"
                       >
                         <button
                           type="button"

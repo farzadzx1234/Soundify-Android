@@ -74,12 +74,15 @@ export function optimizeCoverUrlForDisplay(
         "/200x200bb.$1",
       );
     }
-    // Spotify CDN: 640px (b273) -> 300px (1e02)
+    // Spotify CDN: 640px (b273) / 1280px (82c1) -> 300px (1e02); mosaic 640 -> 300
     if (trimmed.includes("i.scdn.co/image/") || trimmed.includes("spotifycdn.com/image/")) {
       return trimmed.replace(
-        /\/image\/ab67616d0000b273([0-9a-f]+)/i,
+        /\/image\/ab67616d0000(?:b273|82c1)([0-9a-f]+)/i,
         "/image/ab67616d00001e02$1",
       );
+    }
+    if (trimmed.includes("mosaic.scdn.co/640/")) {
+      return trimmed.replace("/640/", "/300/");
     }
     // YouTube thumbnails: maxresdefault / sddefault / hq720 -> mqdefault (320x180, fast 16:9)
     if (trimmed.includes("i.ytimg.com/vi/")) {
@@ -119,9 +122,12 @@ export function optimizeCoverUrlForDisplay(
   }
   if (trimmed.includes("i.scdn.co/image/") || trimmed.includes("spotifycdn.com/image/")) {
     return trimmed.replace(
-      /\/image\/ab67616d0000b273([0-9a-f]+)/i,
+      /\/image\/ab67616d0000(?:b273|82c1)([0-9a-f]+)/i,
       "/image/ab67616d00001e02$1",
     );
+  }
+  if (trimmed.includes("mosaic.scdn.co/640/")) {
+    return trimmed.replace("/640/", "/300/");
   }
   if (trimmed.includes("i.ytimg.com/vi/")) {
     return trimmed.replace(

@@ -424,6 +424,8 @@ public class YouTubeDirectPlugin extends Plugin {
     private static volatile long visitorDataFetchedAtMs = 0L;
     private static volatile long ytAnonBotBlockedUntilMs = 0L;
     private static volatile long webAdaptive403UntilMs = 0L;
+    private static volatile String lastYtResolveError = "";
+    private static volatile String lastScResolveError = "";
     private static volatile boolean stealthAttemptedSinceBlock = false;
 
     private static volatile String cachedScClientId = null;
@@ -2412,7 +2414,8 @@ public class YouTubeDirectPlugin extends Plugin {
                         try {
                             return resolveWithProfile(ctx, videoId, targetProfile, visitorData, phase1aBotCheck);
                         } catch (Throwable ex) {
-                            Log.w("SoundifyYT", "Phase1A exc=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                            lastYtResolveError = ex.getClass().getSimpleName() + ": " + (ex.getMessage() != null ? ex.getMessage() : "");
+                            Log.w("SoundifyYT", "Phase1A exc=" + lastYtResolveError);
                             return null;
                         }
                     }
@@ -2427,7 +2430,8 @@ public class YouTubeDirectPlugin extends Plugin {
                         }
                     }
                 } catch (Throwable ex) {
-                    Log.w("SoundifyYT", "Phase1A futureErr=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                    lastYtResolveError = ex.getClass().getSimpleName() + ": " + (ex.getMessage() != null ? ex.getMessage() : "");
+                    Log.w("SoundifyYT", "Phase1A futureErr=" + lastYtResolveError);
                 } finally {
                     if (!producerFuture.isDone()) {
                         producerFuture.cancel(true);
@@ -2445,7 +2449,8 @@ public class YouTubeDirectPlugin extends Plugin {
                         try {
                             return resolveWithProfile(ctx, videoId, profile, visitorData, phase1bBotCheck);
                         } catch (Throwable ex) {
-                            Log.w("SoundifyYT", "Phase1B " + profile.clientName + " exc=" + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+                            lastYtResolveError = ex.getClass().getSimpleName() + ": " + (ex.getMessage() != null ? ex.getMessage() : "");
+                            Log.w("SoundifyYT", "Phase1B " + profile.clientName + " exc=" + lastYtResolveError);
                             return null;
                         }
                     }));
@@ -2776,6 +2781,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     metaRaw = getText(apiUrl, WEB_USER_AGENT, null, 4000, 5000);
                 } catch (Exception e) {
                     String msg = e.getMessage() != null ? e.getMessage() : "";
+                    lastScResolveError = e.getClass().getSimpleName() + ": " + msg;
                     if (attempt == 0 && (msg.contains("HTTP_401") || msg.contains("HTTP_403"))) {
                         clientId = getSoundCloudClientId(ctx, true);
                         if (clientId == null || clientId.isEmpty()) return null;
@@ -2920,9 +2926,13 @@ public class YouTubeDirectPlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             CachedStream resolved = resolveYouTubeInternal(appCtx, videoId, forceRefresh, preferProgressive, true);
             if (resolved == null) {
-                call.reject("YT_DIRECT_RESOLVE_FAILED: No playable audio format");
+                String reason = lastYtResolveError != null && !lastYtResolveError.isEmpty()
+                    ? lastYtResolveError
+                    : "No playable audio format";
+                call.reject("YT_DIRECT_RESOLVE_FAILED: " + reason);
                 return;
             }
+            lastYtResolveError = "";
 
             JSObject ret = new JSObject();
             ret.put("ok", true);
@@ -2987,9 +2997,13 @@ public class YouTubeDirectPlugin extends Plugin {
         IO_EXECUTOR.execute(() -> {
             CachedSoundCloudStream resolved = resolveSoundCloudInternal(appCtx, targetUrl, forceRefresh);
             if (resolved == null) {
-                call.reject("SC_DIRECT_RESOLVE_FAILED");
+                String reason = lastScResolveError != null && !lastScResolveError.isEmpty()
+                    ? lastScResolveError
+                    : "No playable SoundCloud stream";
+                call.reject("SC_DIRECT_RESOLVE_FAILED: " + reason);
                 return;
             }
+            lastScResolveError = "";
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("url", resolved.url);

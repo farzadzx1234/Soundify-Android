@@ -289,6 +289,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyHighestRefreshRateMode();
+        }
         if (hasFocus && mPageEverLoaded) {
             long now = android.os.SystemClock.elapsedRealtime();
             if (now - mLastForceRepaintAtMs >= 350L) {

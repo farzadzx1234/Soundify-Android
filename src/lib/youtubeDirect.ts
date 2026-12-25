@@ -7,6 +7,7 @@
  */
 
 import { isAndroidNative } from "./androidBridge";
+import { recordExternalFailure } from "./networkErrorClassifier";
 import type { Track, User } from "./types";
 
 export interface ExternalPlaylistSearchItem {
@@ -522,8 +523,12 @@ export async function resolveYouTubeStreamDirect(
   if (!/^[a-zA-Z0-9_-]{11}$/.test(cleanId)) return null;
 
   try {
+    let timedOut = false;
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), forceRefresh ? 12000 : 11000);
+      setTimeout(() => {
+        timedOut = true;
+        resolve(null);
+      }, forceRefresh ? 12000 : 11000);
     });
     const res = await Promise.race([
       plugin.resolveStream({
@@ -536,8 +541,18 @@ export async function resolveYouTubeStreamDirect(
     if (res && res.ok && res.url && res.url.startsWith("http")) {
       return res;
     }
+    if (timedOut) {
+      recordExternalFailure(`ext-yt-${cleanId}`, {
+        message: "YouTube stream resolve timed out",
+        isOffline: typeof navigator !== "undefined" && navigator.onLine === false,
+      });
+    }
     return null;
-  } catch {
+  } catch (err: unknown) {
+    recordExternalFailure(`ext-yt-${cleanId}`, {
+      message: err instanceof Error ? err.message : String(err || "YouTube resolve failed"),
+      isOffline: typeof navigator !== "undefined" && navigator.onLine === false,
+    });
     return null;
   }
 }
@@ -554,8 +569,12 @@ export async function resolveSoundCloudStreamDirect(
   }
 
   try {
+    let timedOut = false;
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 9000);
+      setTimeout(() => {
+        timedOut = true;
+        resolve(null);
+      }, 9000);
     });
     const res = await Promise.race([
       plugin.resolveSoundCloudStream({ url: cleanUrl, forceRefresh }),
@@ -564,8 +583,18 @@ export async function resolveSoundCloudStreamDirect(
     if (res && res.ok && res.url && res.url.startsWith("http")) {
       return res;
     }
+    if (timedOut) {
+      recordExternalFailure(cleanUrl, {
+        message: "SoundCloud stream resolve timed out",
+        isOffline: typeof navigator !== "undefined" && navigator.onLine === false,
+      });
+    }
     return null;
-  } catch {
+  } catch (err: unknown) {
+    recordExternalFailure(cleanUrl, {
+      message: err instanceof Error ? err.message : String(err || "SoundCloud resolve failed"),
+      isOffline: typeof navigator !== "undefined" && navigator.onLine === false,
+    });
     return null;
   }
 }

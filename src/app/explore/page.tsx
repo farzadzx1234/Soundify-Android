@@ -40,7 +40,7 @@ import {
 } from "@/lib/listeningPersonalization";
 import { isPlaylistContextPlaying } from "@/lib/trackIdentity";
 import type { Playlist, Track } from "@/lib/types";
-import { mixes, getDiscoveryMix } from "@/lib/discoveryMixes";
+import { mixes, getCachedDiscoveryMix, getDiscoveryMix, prefetchDiscoveryMixes } from "@/lib/discoveryMixes";
 
 const subscribeToHydration = () => () => {};
 
@@ -76,11 +76,25 @@ export default function ExplorePage() {
   }, []);
   const mix = mixes.find(m => m.id === selectedCategory);
   useEffect(() => {
+    if (!historyReady) return;
+    const timer = window.setTimeout(() => {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof ric === "function") {
+        ric.call(window, () => prefetchDiscoveryMixes(["world", "classic-fa"]), { timeout: 1200 });
+      } else {
+        prefetchDiscoveryMixes(["world", "classic-fa"]);
+      }
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [historyReady]);
+  useEffect(() => {
     if (!mix) return;
     let active = true;
     const update = (force: boolean) => {
-      void getDiscoveryMix(mix.id, force).then(result => {
-        if (active && result) setMixResult({id: mix.id, ...result});
+      void getDiscoveryMix(mix.id, force, (fresh) => {
+        if (active) setMixResult({ id: mix.id, ...fresh });
+      }).then((result) => {
+        if (active && result) setMixResult({ id: mix.id, ...result });
       });
     };
     update(refresh > 0);
@@ -387,7 +401,18 @@ export default function ExplorePage() {
                   key={cat.id}
                   type="button"
                   data-active={selectedCategory === cat.id ? "true" : "false"}
-                  onClick={() => setSelectedCategory(cat.id)}
+                  onClick={() => {
+                    const nextCat = cat.id;
+                    const cached = mixes.some((m) => m.id === nextCat)
+                      ? getCachedDiscoveryMix(nextCat)
+                      : null;
+                    React.startTransition(() => {
+                      if (cached && cached.tracks.length > 0) {
+                        setMixResult({ id: nextCat, ...cached });
+                      }
+                      setSelectedCategory(nextCat);
+                    });
+                  }}
                   className={`sf-tab-pill px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all ${
                     selectedCategory === cat.id
                       ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/30 scale-102"

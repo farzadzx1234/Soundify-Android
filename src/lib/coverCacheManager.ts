@@ -33,8 +33,8 @@ const INDEX_LS_KEY = "soundify_cover_cache_index_v1";
 const DEFAULT_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 const DEFAULT_MAX_COUNT = 120; // Max 120 cached cover thumbnails
 const MAX_ACTIVE_OBJECT_URLS = 160; // Keep live cover Object URLs intact while scrolling
-const MAX_MEMORY_CACHE_ENTRIES = 16; // Bound in-RAM Blob handles to avoid WebView heap bloat
-const MAX_MEMORY_CACHE_BYTES = 4 * 1024 * 1024; // 4 MB max raw Blob handles on JS heap
+const MAX_MEMORY_CACHE_ENTRIES = 32; // Keep active covers hot in RAM while staying bounded
+const MAX_MEMORY_CACHE_BYTES = 6 * 1024 * 1024; // 6 MB max raw Blob handles on JS heap
 const MAX_CONCURRENT_PREFETCHES = 3;
 // Independent of network prefetch slots so a slow network never blocks local art.
 let freeReadSlots = 3;
@@ -60,8 +60,8 @@ const deferredPrefetchQueue: string[] = [];
 const deferredPrefetchSet = new Set<string>();
 let activeDeferredFetcher: ((url: string) => Promise<boolean>) | null = null;
 const MAX_DEFERRED_PREFETCH_QUEUE = 24;
-const DEFERRED_PREFETCH_INITIAL_DELAY_MS = 2200;
-const DEFERRED_PREFETCH_STEP_DELAY_MS = 300;
+const DEFERRED_PREFETCH_INITIAL_DELAY_MS = 900;
+const DEFERRED_PREFETCH_STEP_DELAY_MS = 180;
 
 function hydratePersistedIndex(): void {
   if (indexHydrated) return;
@@ -338,7 +338,7 @@ export async function getCachedCoverUrl(url: string): Promise<string | null> {
         return null;
       } finally {
         const next = pendingReads.shift();
-        if (next) setTimeout(next, 0);
+        if (next) next();
         else freeReadSlots++;
       }
       return null;

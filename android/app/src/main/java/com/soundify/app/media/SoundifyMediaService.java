@@ -111,8 +111,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.45";
-    private static final String APP_VERSION_HEADER = "1.3.45";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.46";
+    private static final String APP_VERSION_HEADER = "1.3.46";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -2576,9 +2576,20 @@ public class SoundifyMediaService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                isPlaying = false;
-                releaseWakeLock();
-                updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
+                wasPlayingBeforeTransientLoss = false;
+                if (nativeAudioActive && nativePlayer != null) {
+                    // Pause native ExoPlayer immediately, cancel any active/pending crossfade
+                    // and nextDeckPlayer, bump nativeStreamEpoch so in-flight opens cannot
+                    // resume onto the phone speaker, and keep notification state in sync.
+                    nativePause();
+                } else {
+                    isPlaying = false;
+                    nativeSnapshotPlaying = false;
+                    nativeSnapshotBuffering = false;
+                    cancelCrossfadeOnMainThread();
+                    releaseWakeLock();
+                    updatePlaybackState(false, currentPositionSec, currentDurationSec, currentPlaybackRate);
+                }
                 MediaSessionPlugin.sendMediaAction("becomingNoisy", null);
             }
         }

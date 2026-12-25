@@ -29,6 +29,14 @@ import {
   subscribeNetworkResilience,
   triggerImmediateNetworkProbe,
 } from "@/lib/networkResilience";
+import {
+  clearExternalFailure,
+  classifyExternalPlaybackError,
+  formatExternalPlaybackErrorMessage,
+  getPlatformDisplayName,
+  getRecentExternalFailure,
+  recordExternalFailure,
+} from "@/lib/networkErrorClassifier";
 import { findActiveLyricIndex, parseLrc } from "@/lib/lrc";
 import {
   convertPlainLyricsToLines,
@@ -3189,6 +3197,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         void audioCtxRef.current.suspend().catch(() => {});
       }
       nativeAudioActiveRef.current = true;
+      clearExternalFailure();
       const sanitizedStreamSource = stripFastStartParam(streamSource);
       lastNativeStreamUrlRef.current = sanitizedStreamSource;
 
@@ -3574,11 +3583,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isPlayingRef.current = false;
         broadcastLeaderState();
         if (isExternalTrackItem) {
+          const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+          const recentFailure = getRecentExternalFailure(track.id) || getRecentExternalFailure();
+          const kind = isOfflineNow
+            ? "offline"
+            : recentFailure?.kind === "vpn_required" || recentFailure?.kind === "bot_blocked"
+              ? recentFailure.kind
+              : "unavailable";
           noticeTypeRef.current = "stream";
           setOfflineNotice(
-            lang === "fa"
-              ? "این قطعه در حال حاضر قابل پخش نیست"
-              : "This track is currently unavailable for playback",
+            formatExternalPlaybackErrorMessage(
+              kind,
+              lang,
+              getPlatformDisplayName(track.source, lang),
+            ),
           );
         } else if (!isDownloaded) {
           notifyServerConnectivityIssue();
@@ -4338,18 +4356,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setIsBuffering(false);
             isBufferingRef.current = false;
             noticeTypeRef.current = "stream";
+            const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+            const recentFailure = getRecentExternalFailure(trackToPlay.id) || getRecentExternalFailure();
+            const failureKind = !directAllowed
+              ? null
+              : isOfflineNow
+                ? "offline"
+                : ytAuth.botBlocked && !ytAuth.signedIn
+                  ? "bot_blocked"
+                  : recentFailure?.kind === "vpn_required"
+                    ? "vpn_required"
+                    : "unavailable";
             setOfflineNotice(
               !directAllowed
                 ? lang === "fa"
                   ? "دسترسی به بخش پخش جهانی نیازمند تایید مدیر است."
                   : "Global playback access requires admin approval"
-                : ytAuth.botBlocked && !ytAuth.signedIn
-                  ? lang === "fa"
-                    ? "آی‌پی VPN شما توسط یوتیوب محدود شده — از تنظیمات > «اتصال حساب یوتیوب» وارد شوید تا همه آهنگ‌ها پخش شوند."
-                    : "Your VPN IP is bot-limited by YouTube — open Settings > YouTube Account to sign in."
-                  : lang === "fa"
-                    ? "این قطعه در حال حاضر به صورت مستقیم قابل پخش نیست"
-                    : "This track is currently unavailable for direct playback",
+                : formatExternalPlaybackErrorMessage(
+                    failureKind || "unavailable",
+                    lang,
+                    getPlatformDisplayName(trackToPlay.source, lang),
+                  ),
             );
             broadcastLeaderState();
             return;
@@ -8930,6 +8957,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           savePlayerState(resumePos);
         }
         const isOfflineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+        if (curr) {
+          recordExternalFailure(curr.id, {
+            message: typeof state.errorMessage === "string" ? state.errorMessage : "",
+            errorCode: typeof state.errorCode === "number" ? state.errorCode : undefined,
+            isOffline: isOfflineNow,
+          });
+        }
         if (isOfflineNow && curr) {
           setIsPlaying(false);
           isPlayingRef.current = false;
@@ -8979,15 +9013,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setIsPlaying(false);
                 isPlayingRef.current = false;
                 const offlineAfterRetry = typeof navigator !== "undefined" && navigator.onLine === false;
+                const classified = classifyExternalPlaybackError({
+                  message: typeof state.errorMessage === "string" ? state.errorMessage : getRecentExternalFailure(curr.id)?.reason,
+                  errorCode: typeof state.errorCode === "number" ? state.errorCode : undefined,
+                  isOffline: offlineAfterRetry,
+                });
+                const resolvedKind =
+                  classified !== "unavailable"
+                    ? classified
+                    : getRecentExternalFailure(curr.id)?.kind || "unavailable";
                 noticeTypeRef.current = "stream";
                 setOfflineNotice(
-                  offlineAfterRetry
-                    ? lang === "fa"
-                      ? "ارتباط اینترنت قطع شد — پس از اتصال از ادامه پخش می‌شود"
-                      : "Connection lost — playback will resume when back online"
-                    : lang === "fa"
-                      ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
-                      : "Stream unavailable right now — try another result or retry",
+                  formatExternalPlaybackErrorMessage(
+                    resolvedKind,
+                    lang,
+                    getPlatformDisplayName(curr.source, lang),
+                  ),
                 );
               }
             });
@@ -9000,15 +9041,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isPlayingRef.current = false;
         if (curr && isExternalTrack(curr)) {
           const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+          const classified = classifyExternalPlaybackError({
+            message: typeof state.errorMessage === "string" ? state.errorMessage : getRecentExternalFailure(curr.id)?.reason,
+            errorCode: typeof state.errorCode === "number" ? state.errorCode : undefined,
+            isOffline: offlineNow,
+          });
+          const resolvedKind =
+            classified !== "unavailable"
+              ? classified
+              : getRecentExternalFailure(curr.id)?.kind || "unavailable";
           noticeTypeRef.current = "stream";
           setOfflineNotice(
-            offlineNow
-              ? lang === "fa"
-                ? "ارتباط اینترنت قطع شد — پس از اتصال از ادامه پخش می‌شود"
-                : "Connection lost — playback will resume when back online"
-              : lang === "fa"
-                ? "این قطعه در حال حاضر قابل پخش نیست — منبع یا نسخه دیگری را امتحان کنید"
-                : "Stream unavailable right now — try another result or retry",
+            formatExternalPlaybackErrorMessage(
+              resolvedKind,
+              lang,
+              getPlatformDisplayName(curr.source, lang),
+            ),
           );
         }
       }

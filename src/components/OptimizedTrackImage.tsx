@@ -310,6 +310,42 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       };
     }
 
+    const isPersistedHit =
+      Boolean(httpTarget) &&
+      !httpTarget.startsWith("data:") &&
+      !httpTarget.startsWith("blob:") &&
+      !httpTarget.startsWith("/covers/") &&
+      !httpTarget.startsWith("/icons/") &&
+      isCoverCached(httpTarget);
+
+    // For priority covers (Now Playing / hero / above-the-fold cards) already in CacheStorage,
+    // read from disk immediately before firing a duplicate network request.
+    if (priority && isPersistedHit) {
+      setHasError(false);
+      setIsLoaded(false);
+      void getCachedCoverUrl(httpTarget)
+        .then((cachedUrl) => {
+          if (!active) return;
+          if (cachedUrl) {
+            rememberDecodedTrackCover(trackId, cachedUrl);
+            setCurrentSrc(cachedUrl);
+            setIsLoaded(true);
+            setHasError(false);
+          } else {
+            setCurrentSrc(httpTarget);
+            if (decodedCoverUrls.has(httpTarget)) {
+              setIsLoaded(true);
+            }
+          }
+        })
+        .catch(() => {
+          if (active) setCurrentSrc(httpTarget);
+        });
+      return () => {
+        active = false;
+      };
+    }
+
     setCurrentSrc(httpTarget);
     setHasError(false);
 
@@ -323,14 +359,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     }
 
     let observer: IntersectionObserver | undefined;
-    if (
-      httpTarget &&
-      !httpTarget.startsWith("data:") &&
-      !httpTarget.startsWith("blob:") &&
-      !httpTarget.startsWith("/covers/") &&
-      !httpTarget.startsWith("/icons/") &&
-      isCoverCached(httpTarget)
-    ) {
+    if (isPersistedHit) {
       const recover = async () => {
         const img = imgRef.current;
         if (!active || (img?.complete && img.naturalWidth > 0)) return;
@@ -506,7 +535,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         if (!alive) return;
         const found = map[trackId || lookupKey];
         if (found && found.startsWith("http")) {
-          setCurrentSrc(optimizeCoverUrlForDisplay(found, size));
+          setCurrentSrc(optimizeCoverUrlForDisplay(found, effectiveSize));
           setHasError(false);
           setIsLoaded(false);
         }
@@ -515,7 +544,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     return () => {
       alive = false;
     };
-  }, [showFallbackDisc, trackId, trackTitle, alt, artistName, size]);
+  }, [showFallbackDisc, trackId, trackTitle, alt, artistName, effectiveSize]);
 
   const prevDecodedForTrack =
     !isLoaded && !showFallbackDisc && trackId ? lastDecodedCoverByTrackId.get(trackId) : undefined;

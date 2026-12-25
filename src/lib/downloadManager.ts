@@ -2561,7 +2561,9 @@ export function useDownloadedTracks() {
       const deviceOnlyRecords: DownloadedTrackRecord[] = [];
       const seenDeviceIds = new Set<string>();
       const allDeviceFiles = [...discoveredDeviceFiles];
-      for (const df of allDeviceFiles) {
+      const fallbackBaseMs = Date.now();
+      for (let idx = 0; idx < allDeviceFiles.length; idx++) {
+        const df = allDeviceFiles[idx];
         if (!df?.uri) continue;
         const meta = parseDeviceFileMeta(df);
         const fps = computeTrackDownloadFingerprints({
@@ -2609,16 +2611,22 @@ export function useDownloadedTracks() {
           createdAt: new Date().toISOString(),
           accentColor: "#6366f1",
         };
+        const downloadedAt =
+          typeof df.modifiedAtMs === "number" && df.modifiedAtMs > 0
+            ? df.modifiedAtMs
+            : Math.max(1, fallbackBaseMs - idx);
         deviceOnlyRecords.push({
           trackId: meta.canonicalId,
           track: syntheticTrack,
           audioBlob: new Blob([], { type: "audio/mpeg" }),
-          downloadedAt: Date.now(),
+          downloadedAt,
           sizeBytes: df.sizeBytes || 0,
         });
       }
 
-      const combined = [...all, ...deviceOnlyRecords];
+      const combined = [...all, ...deviceOnlyRecords].sort(
+        (a, b) => (b.downloadedAt || 0) - (a.downloadedAt || 0),
+      );
       // Avoid eager JNI/Base64 cover decoding across hundreds of tracks at once:
       // OptimizedTrackImage resolves IndexedDB blob & native device covers lazily ONLY for visible rows.
       const enriched = combined.map((rec) => {

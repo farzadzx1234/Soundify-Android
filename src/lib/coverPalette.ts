@@ -1,3 +1,5 @@
+import { getCachedCoverUrl, getCachedCoverUrlSync } from "./coverCacheManager";
+import { optimizeCoverUrlForDisplay } from "./coverUrlOptimizer";
 import { resolveMediaUrl } from "./mobileBackend";
 
 export interface CoverPalette {
@@ -28,9 +30,63 @@ const GENERIC_FALLBACK_HEXES = new Set([
   "#1db954ff",
   "#1ed760",
   "#1ed760ff",
+  "#10b981",
+  "#10b981ff",
 ]);
+const PALETTE_STORAGE_KEY = "soundify_cover_palettes_v1";
 const paletteCache = new Map<string, CoverPalette>();
-const MAX_CACHE_ENTRIES = 64;
+const MAX_CACHE_ENTRIES = 128;
+let paletteStorageHydrated = false;
+let palettePersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function getNeutralCoverPalette(): CoverPalette {
+  return DEFAULT_FALLBACK_PALETTE;
+}
+
+function hydratePaletteStorage(): void {
+  if (paletteStorageHydrated || typeof window === "undefined") return;
+  paletteStorageHydrated = true;
+  try {
+    const raw = window.localStorage?.getItem(PALETTE_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, CoverPalette>;
+    if (!parsed || typeof parsed !== "object") return;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (k && v && !v.isFallback && typeof v.ambientLeft === "string" && typeof v.ambientRight === "string") {
+        if (paletteCache.size < MAX_CACHE_ENTRIES && !paletteCache.has(k)) {
+          paletteCache.set(k, v);
+        }
+      }
+    }
+  } catch {}
+}
+
+function schedulePalettePersist(): void {
+  if (typeof window === "undefined" || palettePersistTimer !== null) return;
+  palettePersistTimer = setTimeout(() => {
+    palettePersistTimer = null;
+    try {
+      const obj: Record<string, CoverPalette> = {};
+      for (const [k, v] of paletteCache.entries()) {
+        if (!v.isFallback) obj[k] = v;
+      }
+      window.localStorage?.setItem(PALETTE_STORAGE_KEY, JSON.stringify(obj));
+    } catch {}
+  }, 400);
+}
+
+export function getCachedCoverPaletteSync(coverUrl: string | null | undefined): CoverPalette | null {
+  if (!coverUrl) return null;
+  hydratePaletteStorage();
+  const direct = paletteCache.get(coverUrl);
+  if (direct) return direct;
+  const opt = optimizeCoverUrlForDisplay(coverUrl, "thumb");
+  if (opt && opt !== coverUrl) {
+    const optHit = paletteCache.get(opt);
+    if (optHit) return optHit;
+  }
+  return null;
+}
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -290,6 +346,16 @@ export function extractPaletteFromPixels(rgba: Uint8ClampedArray): CoverPalette 
 
 export function clearCoverPaletteCache(): void {
   paletteCache.clear();
+  paletteStorageHydrated = true;
+  if (palettePersistTimer !== null) {
+    clearTimeout(palettePersistTimer);
+    palettePersistTimer = null;
+  }
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage?.removeItem(PALETTE_STORAGE_KEY);
+    } catch {}
+  }
 }
 
 /**
@@ -323,12 +389,24 @@ export function extractPaletteFromVideo(video: HTMLVideoElement | null): CoverPa
   }
 }
 
-function cacheAndReturnPalette(cacheKey: string, palette: CoverPalette): CoverPalette {
-  if (paletteCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = paletteCache.keys().next().value;
-    if (oldest) paletteCache.delete(oldest);
+function cacheAndReturnPalette(cacheKey: string, palette: CoverPalette, aliasKey?: string): CoverPalette {
+  const put = (key: string) => {
+    if (!key) return;
+    if (paletteCache.has(key)) {
+      paletteCache.delete(key);
+    } else if (paletteCache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = paletteCache.keys().next().value;
+      if (oldest) paletteCache.delete(oldest);
+    }
+    paletteCache.set(key, palette);
+  };
+  put(cacheKey);
+  if (aliasKey && aliasKey !== cacheKey) {
+    put(aliasKey);
   }
-  paletteCache.set(cacheKey, palette);
+  if (!palette.isFallback) {
+    schedulePalettePersist();
+  }
   return palette;
 }
 
@@ -373,10 +451,33 @@ export async function extractCoverPalette(coverUrl: string): Promise<CoverPalett
   if (!coverUrl || typeof window === "undefined" || typeof document === "undefined") {
     return null;
   }
-  const cached = paletteCache.get(coverUrl);
+  const cached = getCachedCoverPaletteSync(coverUrl);
   if (cached) return cached;
 
   const fullCoverUrl = resolveMediaUrl(coverUrl);
+  const thumbCoverUrl = optimizeCoverUrlForDisplay(fullCoverUrl, "thumb") || fullCoverUrl;
+
+  // Fast path: reuse already-cached local cover blob (same-origin blob: decodes in <5ms with zero CORS taint)
+  const syncBlob =
+    getCachedCoverUrlSync(thumbCoverUrl) ||
+    getCachedCoverUrlSync(fullCoverUrl) ||
+    getCachedCoverUrlSync(coverUrl);
+  if (syncBlob) {
+    const blobPalette = await sampleImagePalette(syncBlob, false);
+    if (blobPalette) {
+      return cacheAndReturnPalette(coverUrl, blobPalette, thumbCoverUrl);
+    }
+  }
+  const asyncBlob =
+    (await getCachedCoverUrl(thumbCoverUrl).catch(() => null)) ||
+    (thumbCoverUrl !== fullCoverUrl ? await getCachedCoverUrl(fullCoverUrl).catch(() => null) : null);
+  if (asyncBlob) {
+    const blobPalette = await sampleImagePalette(asyncBlob, false);
+    if (blobPalette) {
+      return cacheAndReturnPalette(coverUrl, blobPalette, thumbCoverUrl);
+    }
+  }
+
   const isLocalDataOrBlob = fullCoverUrl.startsWith("data:") || fullCoverUrl.startsWith("blob:");
   let isCrossOrigin = false;
   let isRemoteHttp = false;
@@ -393,15 +494,23 @@ export async function extractCoverPalette(coverUrl: string): Promise<CoverPalett
     }
   }
 
+  // Sample lightweight thumb first when remote so color settles in milliseconds instead of waiting on 1200px art
+  if (isRemoteHttp && thumbCoverUrl !== fullCoverUrl) {
+    const thumbPalette = await sampleImagePalette(thumbCoverUrl, isCrossOrigin);
+    if (thumbPalette) {
+      return cacheAndReturnPalette(coverUrl, thumbPalette, thumbCoverUrl);
+    }
+  }
+
   const directPalette = await sampleImagePalette(fullCoverUrl, isCrossOrigin);
   if (directPalette) {
-    return cacheAndReturnPalette(coverUrl, directPalette);
+    return cacheAndReturnPalette(coverUrl, directPalette, thumbCoverUrl);
   }
 
   // Fallback for Chromium/WebView CORS cache poisoning (when OptimizedTrackImage previously cached
   // the remote cover without crossOrigin="anonymous") or CDNs missing Access-Control-Allow-Origin.
   if (isCrossOrigin && isRemoteHttp && !fullCoverUrl.includes("/api/stream/external-cover")) {
-    const proxiedUrl = resolveMediaUrl(`/api/stream/external-cover?url=${encodeURIComponent(fullCoverUrl)}`);
+    const proxiedUrl = resolveMediaUrl(`/api/stream/external-cover?url=${encodeURIComponent(thumbCoverUrl)}`);
     let proxyCrossOrigin = false;
     try {
       proxyCrossOrigin = new URL(proxiedUrl, window.location.origin).origin !== window.location.origin;
@@ -410,7 +519,7 @@ export async function extractCoverPalette(coverUrl: string): Promise<CoverPalett
     }
     const proxiedPalette = await sampleImagePalette(proxiedUrl, proxyCrossOrigin);
     if (proxiedPalette) {
-      return cacheAndReturnPalette(coverUrl, proxiedPalette);
+      return cacheAndReturnPalette(coverUrl, proxiedPalette, thumbCoverUrl);
     }
   }
 

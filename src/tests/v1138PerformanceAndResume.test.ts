@@ -24,7 +24,7 @@ describe("v1.1.38 Direct Playback Speed, Reconnect Resume & Artist Sheet Paralle
     const motionJava = fs.readFileSync(path.join(mediaDir, "MotionArtworkPlugin.java"), "utf8");
     expect(motionJava).toContain("COVER_BATCH_EXECUTOR = Executors.newFixedThreadPool(12)");
     const lookupBlock = motionJava.match(/public void lookupArtistProfile[\s\S]*?public void fetchArtistCollectionTracks/)?.[0] || "";
-    expect(lookupBlock).toContain("overallDeadlineMs = System.currentTimeMillis() + 5400L");
+    expect(lookupBlock).toContain("overallDeadlineMs = System.currentTimeMillis() + 3000L");
     expect(lookupBlock).toContain("Future<?> deezerFuture = COVER_BATCH_EXECUTOR.submit");
     expect(lookupBlock).toContain("Future<?> appleFuture = COVER_BATCH_EXECUTOR.submit");
   });

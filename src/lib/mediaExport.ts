@@ -31,6 +31,7 @@ export interface DeviceSoundifyAudioFile {
   trackId?: string;
   durationSec?: number;
   sizeBytes?: number;
+  modifiedAtMs?: number;
   coverUri?: string;
   source?: string;
 }

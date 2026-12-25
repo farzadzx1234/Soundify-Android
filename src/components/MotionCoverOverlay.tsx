@@ -6,6 +6,7 @@ import {
   lookupArtistMotionArtwork,
   lookupMotionArtwork,
   useMotionArtworkEnabled,
+  useMotionArtworkQuality,
 } from "@/lib/motionArtwork";
 import { useDataSaverEnabled } from "@/lib/dataSaver";
 import {
@@ -72,6 +73,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
   onPaletteExtracted,
 }: MotionCoverOverlayProps) {
   const motionArtworkEnabled = useMotionArtworkEnabled();
+  const motionQuality = useMotionArtworkQuality();
   const dataSaverEnabled = useDataSaverEnabled();
   const enabled = motionArtworkEnabled && !dataSaverEnabled;
   const [inForeground, setInForeground] = useState<boolean>(() => isAppInForeground());
@@ -163,6 +165,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
           title: trackTitle,
           artist: trackArtist,
           durationSec: trackDurationRef.current,
+          quality: motionQuality,
           cacheOnly: true,
         }).then((cachedYt) => {
           if (!alive || !cachedYt.found || !cachedYt.url) return;
@@ -175,12 +178,15 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         });
       }
 
-      void lookupMotionArtwork({
-        id: trackId,
-        title: trackTitle,
-        artistName: trackArtist,
-        album: trackAlbum,
-      } as Track).then(async (res) => {
+      void lookupMotionArtwork(
+        {
+          id: trackId,
+          title: trackTitle,
+          artistName: trackArtist,
+          album: trackAlbum,
+        } as Track,
+        motionQuality,
+      ).then(async (res) => {
         if (!alive) return;
         if (res.found && res.url) {
           const ordered = preferPortrait
@@ -203,6 +209,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             title: trackTitle,
             artist: trackArtist,
             durationSec: trackDurationRef.current,
+            quality: motionQuality,
           });
           if (!alive) return;
           if (ytCanvas.found && ytCanvas.url) {
@@ -226,6 +233,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
     trackAudioUrl,
     trackSource,
     preferPortrait,
+    motionQuality,
   ]);
 
   const activeCandidates = shouldLoad && resolved?.trackId === trackId ? resolved.candidates : [];
@@ -308,7 +316,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         setPlayingTrackId("");
         const isYtCanvasUrl = videoUrl.includes("127.0.0.1") && videoUrl.includes("ytcanvas_");
         if (isYtCanvasUrl) {
-          const urlIdMatch = /ytcanvas_(?:v\d+_)?([a-zA-Z0-9_-]{11})\.mp4/.exec(videoUrl);
+          const urlIdMatch = /ytcanvas_(?:v\d+_(?:(?:bal|hi)_)?)?([a-zA-Z0-9_-]{11})\.mp4/.exec(videoUrl);
           const ytVideoId =
             extractYouTubeVideoIdForCanvas({
               id: trackId,

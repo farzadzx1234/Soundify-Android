@@ -32,6 +32,7 @@ import {
   formatDiscographySummary,
   splitArtistDiscography,
 } from "@/lib/artistDiscography";
+import { getAllCachedConnectedTracks } from "@/lib/connectedAccounts";
 import { isSlowCoverCdn, optimizeCoverUrlForDisplay } from "@/lib/coverUrlOptimizer";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
@@ -41,6 +42,7 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
 import {
   fetchArtistCollectionTracks,
+  getCachedArtistProfileSync,
   lookupArtistProfile,
   setArtistLookupSeed,
   type ArtistPlaylistItem,
@@ -267,6 +269,60 @@ function getFollowedArtistsSnapshot(): string {
   }
 }
 
+const ARTIST_CATALOG_CACHE_MAX = 40;
+const ARTIST_CATALOG_CACHE_TTL_MS = 30 * 60 * 1000;
+const artistCatalogCache = new Map<
+  string,
+  { tracks: Track[]; profile: ArtistProfileResult | null; cachedAt: number }
+>();
+
+function readArtistCatalogCache(artistName: string | null | undefined) {
+  if (!artistName) return null;
+  const key = canonicalizeArtistString(artistName);
+  if (!key) return null;
+  const hit = artistCatalogCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.cachedAt > ARTIST_CATALOG_CACHE_TTL_MS) {
+    artistCatalogCache.delete(key);
+    return null;
+  }
+  return hit;
+}
+
+function writeArtistCatalogCache(
+  artistName: string,
+  tracks: Track[],
+  profile: ArtistProfileResult | null,
+) {
+  const key = canonicalizeArtistString(artistName);
+  if (!key || tracks.length === 0) return;
+  if (artistCatalogCache.has(key)) {
+    artistCatalogCache.delete(key);
+  } else if (artistCatalogCache.size >= ARTIST_CATALOG_CACHE_MAX) {
+    const oldest = artistCatalogCache.keys().next().value;
+    if (oldest !== undefined) artistCatalogCache.delete(oldest);
+  }
+  artistCatalogCache.set(key, {
+    tracks: tracks.slice(0, 60),
+    profile,
+    cachedAt: Date.now(),
+  });
+}
+
+function fetchFastArtistTracks(
+  url: string,
+  mapper: (json: unknown) => Track[],
+  timeoutMs = 1800,
+): Promise<Track[]> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { signal: controller.signal })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((json) => (json ? mapper(json) : []))
+    .catch(() => [] as Track[])
+    .finally(() => window.clearTimeout(timer));
+}
+
 export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: LiquidGlassArtistSheetProps) {
   const { lang, pickText, t, formatNum } = useI18n();
   const { currentTrack, isPlaying, playTrack, togglePlay, setExpanded } = usePlayer();
@@ -277,11 +333,22 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   const pullStartYRef = useRef<number | null>(null);
   const collectionTracksCacheRef = useRef<Map<string, Track[]>>(new Map());
 
+  const initialCacheEntry = readArtistCatalogCache(artistName);
+  const initialProfileHit =
+    initialCacheEntry?.profile ||
+    (artistName ? getCachedArtistProfileSync(artistName, seedTrack?.title) : null);
+
   const [prevArtist, setPrevArtist] = useState<string | null>(artistName);
-  const [remoteTracks, setRemoteTracks] = useState<Track[]>([]);
-  const [loadingRemote, setLoadingRemote] = useState(Boolean(artistName));
-  const [artistProfile, setArtistProfile] = useState<ArtistProfileResult | null>(null);
-  const [profileLoading, setProfileLoading] = useState(Boolean(artistName));
+  const [remoteTracks, setRemoteTracks] = useState<Track[]>(() => initialCacheEntry?.tracks ?? []);
+  const [loadingRemote, setLoadingRemote] = useState<boolean>(
+    () => Boolean(artistName) && !initialCacheEntry?.tracks?.length,
+  );
+  const [artistProfile, setArtistProfile] = useState<ArtistProfileResult | null>(
+    () => initialProfileHit,
+  );
+  const [profileLoading, setProfileLoading] = useState<boolean>(
+    () => Boolean(artistName) && !initialProfileHit,
+  );
   const [heroPhotoFailed, setHeroPhotoFailed] = useState(false);
   const [selectedCollection, setSelectedCollection] = useState<SelectedCollectionState | null>(null);
   const [discographyTab, setDiscographyTab] = useState<DiscographyTab>("all");
@@ -290,7 +357,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   const [overscrollY, setOverscrollY] = useState(0);
   const [isOverscrolling, setIsOverscrolling] = useState(false);
   const [motionReady, setMotionReady] = useState(false);
-  const [visibleTrackLimit, setVisibleTrackLimit] = useState(30);
+  const [visibleTrackLimit, setVisibleTrackLimit] = useState(10);
   const [prevLimitResetKey, setPrevLimitResetKey] = useState("");
   const loadMoreTracksSentinelRef = useRef<HTMLDivElement>(null);
 
@@ -325,8 +392,12 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
 
   if (artistName !== prevArtist) {
     setPrevArtist(artistName);
-    setRemoteTracks([]);
-    setArtistProfile(null);
+    const cacheHit = readArtistCatalogCache(artistName);
+    const profileHit =
+      cacheHit?.profile ||
+      (artistName ? getCachedArtistProfileSync(artistName, seedTrack?.title) : null);
+    setRemoteTracks(cacheHit?.tracks ?? []);
+    setArtistProfile(profileHit);
     setHeroPhotoFailed(false);
     setSelectedCollection(null);
     setDiscographyTab("all");
@@ -334,9 +405,9 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
     setActionMenuOpen(false);
     setOverscrollY(0);
     setMotionReady(false);
-    setVisibleTrackLimit(30);
-    setLoadingRemote(Boolean(artistName));
-    setProfileLoading(Boolean(artistName));
+    setVisibleTrackLimit(10);
+    setLoadingRemote(Boolean(artistName) && !cacheHit?.tracks?.length);
+    setProfileLoading(Boolean(artistName) && !profileHit);
   }
 
   const isOpen = Boolean(artistName && artistName.trim().length > 0);
@@ -354,10 +425,21 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   const limitResetKey = `${artistName ?? ""}|${sourceFilter}|${selectedCollection?.id ?? ""}`;
   if (limitResetKey !== prevLimitResetKey) {
     setPrevLimitResetKey(limitResetKey);
-    if (visibleTrackLimit !== 30) {
-      setVisibleTrackLimit(30);
+    if (visibleTrackLimit !== 10) {
+      setVisibleTrackLimit(10);
     }
   }
+
+  // Expand initial above-the-fold row slice (10 -> 30) right after the slide-in completes
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setTimeout(() => {
+      React.startTransition(() => {
+        setVisibleTrackLimit((prev) => (prev < 30 ? 30 : prev));
+      });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, limitResetKey]);
 
   useLayoutEffect(() => {
     const dlg = dialogRef.current;
@@ -400,6 +482,8 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
   useEffect(() => {
     if (!artistName) return;
     let active = true;
+    let secondaryTimer: number | null = null;
+    let startRaf = 0;
 
     const loadVerifiedArtistCatalog = async () => {
       try {
@@ -414,6 +498,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         );
 
         let resolvedAliasName = "";
+        let latestProfile: ArtistProfileResult | null = null;
         const isAmbiguousSingleToken =
           !canonicalizeArtistString(artistName).includes(" ") &&
           canonicalizeArtistString(artistName).length <= 7;
@@ -422,33 +507,134 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           const alias = aliasOverride ?? resolvedAliasName;
           const validIncoming = incoming.filter((tr) => isValidArtistTrack(tr, artistName, alias));
           if (validIncoming.length === 0) return;
-          setRemoteTracks((prev) => {
-            const next = [...prev];
-            for (const item of validIncoming) {
-              if (!next.some((existing) => existing.id === item.id)) {
-                next.push(item);
+          setLoadingRemote(false);
+          React.startTransition(() => {
+            setRemoteTracks((prev) => {
+              const next = [...prev];
+              for (const item of validIncoming) {
+                if (!next.some((existing) => existing.id === item.id)) {
+                  next.push(item);
+                }
               }
-            }
-            return next;
+              writeArtistCatalogCache(artistName, next, latestProfile);
+              return next;
+            });
           });
         };
+
+        // 0. Sub-second direct race (iTunes Search + Deezer track search, 1800ms AbortController)
+        const encodedArtist = encodeURIComponent(artistName.trim());
+        const fastItunesPromise = fetchFastArtistTracks(
+          `https://itunes.apple.com/search?term=${encodedArtist}&entity=song&limit=20`,
+          (raw) => {
+            const items = (raw as { results?: Array<Record<string, unknown>> })?.results;
+            if (!Array.isArray(items)) return [];
+            return items
+              .filter((r) => Boolean(r?.trackId && r?.trackName && r?.artistName))
+              .map((r) => {
+                const artRaw = String(r.artworkUrl100 || "");
+                const coverUrl = artRaw ? artRaw.replace("100x100bb", "600x600bb") : "";
+                return {
+                  id: `ext-spotify-am-${String(r.trackId)}`,
+                  title: String(r.trackName),
+                  titleFa: String(r.trackName),
+                  artistId: `am-${String(r.artistId || "")}`,
+                  artistName: String(r.artistName),
+                  artistNameFa: String(r.artistName),
+                  artistAvatarColor: "#1DB954",
+                  album: String(r.collectionName || "Single"),
+                  albumFa: String(r.collectionName || "Single"),
+                  genre: String(r.primaryGenreName || "Music"),
+                  mood: "All",
+                  durationSec: Math.max(0, Math.round(Number(r.trackTimeMillis || 0) / 1000)),
+                  coverUrl,
+                  audioUrl: "",
+                  waveform: [],
+                  accentColor: "#6366f1",
+                  hasLyrics: false,
+                  lyricsSource: "none",
+                  likesCount: 0,
+                  repostsCount: 0,
+                  playsCount: 0,
+                  likedByMe: false,
+                  repostedByMe: false,
+                  createdAt: String(r.releaseDate || new Date().toISOString()),
+                  releaseDate: r.releaseDate ? String(r.releaseDate).slice(0, 10) : undefined,
+                  explicit: r.trackExplicitness === "explicit",
+                  isExplicit: r.trackExplicitness === "explicit",
+                  source: "spotify" as const,
+                };
+              });
+          },
+          1800,
+        ).then((tracks) => {
+          mergeTracksIncremental(tracks);
+          return tracks;
+        });
+
+        const fastDeezerPromise = fetchFastArtistTracks(
+          `https://api.deezer.com/search/track?q=artist:%22${encodedArtist}%22&limit=20`,
+          (raw) => {
+            const items = (raw as { data?: Array<Record<string, unknown>> })?.data;
+            if (!Array.isArray(items)) return [];
+            return items
+              .filter((r) => Boolean(r?.id && r?.title))
+              .map((r) => {
+                const art = (r.artist as Record<string, unknown>) || {};
+                const alb = (r.album as Record<string, unknown>) || {};
+                return {
+                  id: `ext-spotify-dz-${String(r.id)}`,
+                  title: String(r.title),
+                  titleFa: String(r.title),
+                  artistId: `dz-${String(art.id || "")}`,
+                  artistName: String(art.name || artistName),
+                  artistNameFa: String(art.name || artistName),
+                  artistAvatarColor: "#1DB954",
+                  album: String(alb.title || "Single"),
+                  albumFa: String(alb.title || "Single"),
+                  genre: "Music",
+                  mood: "All",
+                  durationSec: Math.max(0, Number(r.duration || 0)),
+                  coverUrl: String(alb.cover_big || alb.cover_medium || alb.cover || ""),
+                  audioUrl: "",
+                  waveform: [],
+                  accentColor: "#6366f1",
+                  hasLyrics: false,
+                  lyricsSource: "none",
+                  likesCount: 0,
+                  repostsCount: 0,
+                  playsCount: 0,
+                  likedByMe: false,
+                  repostedByMe: false,
+                  createdAt: new Date().toISOString(),
+                  explicit: Boolean(r.explicit_lyrics),
+                  isExplicit: Boolean(r.explicit_lyrics),
+                  source: "spotify" as const,
+                };
+              });
+          },
+          1800,
+        ).then((tracks) => {
+          mergeTracksIncremental(tracks);
+          return tracks;
+        });
 
         // 1. Fetch fast local server catalog immediately without blocking behind global APIs
         const localPromise = api.getTracks({ q: artistName, limit: 32 }).then((res) => {
           if (active && Array.isArray(res?.tracks) && res.tracks.length > 0) {
             mergeTracksIncremental(res.tracks);
-            setLoadingRemote(false);
           }
           return res;
         });
 
-        // 2. Run global profile & external tracks in parallel with bounded timeout
+        // 2. Run global profile lookup in parallel with bounded timeout
         const profilePromise = Promise.race([
           lookupArtistProfile(artistName).catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 7000)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
         ]).then((profile) => {
           if (!active) return null;
           if (profile) {
+            latestProfile = profile;
             if (profile.artistName?.trim()) {
               resolvedAliasName = profile.artistName.trim();
             }
@@ -461,33 +647,51 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           return profile;
         });
 
-        const spPromise = api.searchExternal(artistName, "spotify", 24).then((sp) => {
-          if (active && Array.isArray(sp?.results)) {
-            mergeTracksIncremental(sp.results);
-          }
-          return sp;
+        // 3. Defer heavier secondary JNI/external platform searches by 160ms so the opening
+        // slide-in completes cleanly with zero frame drops.
+        const secondaryPromise = new Promise<{
+          ytArtistDirect: Track[] | null;
+          scArtistDirect: Awaited<ReturnType<typeof searchSoundCloudArtistTracks>> | null;
+        }>((resolve) => {
+          secondaryTimer = window.setTimeout(() => {
+            secondaryTimer = null;
+            if (!active) {
+              resolve({ ytArtistDirect: null, scArtistDirect: null });
+              return;
+            }
+            const spPromise = api.searchExternal(artistName, "spotify", 24).then((sp) => {
+              if (active && Array.isArray(sp?.results)) {
+                mergeTracksIncremental(sp.results);
+              }
+              return sp;
+            });
+            const ytPromise = searchYouTubeArtistTracks(artistName, 24).then((ytList) => {
+              if (active && Array.isArray(ytList)) {
+                mergeTracksIncremental(ytList);
+              }
+              return ytList;
+            });
+            const scPromise = searchSoundCloudArtistTracks(artistName, knownTitles, 24).then((scRes) => {
+              if (active && scRes?.verifiedCreator && Array.isArray(scRes.tracks)) {
+                mergeTracksIncremental(scRes.tracks);
+              }
+              return scRes;
+            });
+            void Promise.allSettled([spPromise, ytPromise, scPromise]).then(([, ytRes, scRes]) => {
+              resolve({
+                ytArtistDirect: ytRes.status === "fulfilled" ? ytRes.value : null,
+                scArtistDirect: scRes.status === "fulfilled" ? scRes.value : null,
+              });
+            });
+          }, 160);
         });
 
-        const ytPromise = searchYouTubeArtistTracks(artistName, 24).then((ytList) => {
-          if (active && Array.isArray(ytList)) {
-            mergeTracksIncremental(ytList);
-          }
-          return ytList;
-        });
-
-        const scPromise = searchSoundCloudArtistTracks(artistName, knownTitles, 24).then((scRes) => {
-          if (active && scRes?.verifiedCreator && Array.isArray(scRes.tracks)) {
-            mergeTracksIncremental(scRes.tracks);
-          }
-          return scRes;
-        });
-
-        const [profileRes, , , ytArtistDirect, scArtistDirect] = await Promise.allSettled([
+        const [profileRes, , , , secRes] = await Promise.allSettled([
           profilePromise,
           localPromise,
-          spPromise,
-          ytPromise,
-          scPromise,
+          fastItunesPromise,
+          fastDeezerPromise,
+          secondaryPromise,
         ]);
         if (!active) return;
 
@@ -546,7 +750,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           ].filter(Boolean)),
         );
 
-        const nativeYtTracks = ytArtistDirect.status === "fulfilled" ? ytArtistDirect.value : null;
+        const nativeYtTracks = secRes.status === "fulfilled" ? secRes.value.ytArtistDirect : null;
         if (nativeYtTracks === null) {
           const ytFallback = await api.searchExternal(`${artistName} - Topic`, "youtube", 16).catch(() => null);
           if (active && ytFallback?.results) {
@@ -554,7 +758,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           }
         }
 
-        const nativeScResult = scArtistDirect.status === "fulfilled" ? scArtistDirect.value : null;
+        const nativeScResult = secRes.status === "fulfilled" ? secRes.value.scArtistDirect : null;
         if (nativeScResult === null && enrichedKnown.length > 0) {
           const scFallback = await api.searchExternal(artistName, "soundcloud", 16).catch(() => null);
           if (active && scFallback?.results) {
@@ -574,10 +778,14 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       }
     };
 
-    void loadVerifiedArtistCatalog();
+    startRaf = window.requestAnimationFrame(() => {
+      if (active) void loadVerifiedArtistCatalog();
+    });
 
     return () => {
       active = false;
+      window.cancelAnimationFrame(startRaf);
+      if (secondaryTimer !== null) window.clearTimeout(secondaryTimer);
     };
   }, [artistName, seedTrack, pickText]);
 
@@ -649,6 +857,11 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         pool.push(cached);
       }
     }
+    for (const ext of getAllCachedConnectedTracks().tracks) {
+      if (isValidArtistTrack(ext, artistName, resolvedArtistAlias) && matchesDisambigPool(ext)) {
+        pool.push(ext);
+      }
+    }
     for (const fb of FALLBACK_TRACKS) {
       if (isValidArtistTrack(fb, artistName, resolvedArtistAlias) && matchesDisambigPool(fb)) {
         pool.push(fb);
@@ -663,15 +876,29 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       pool.push(seedTrack);
     }
 
+    // O(1) dedup via ID + normalized title|artist identity maps (eliminates O(N²) Frame-0 lag)
     const deduped: Track[] = [];
+    const idIndexMap = new Map<string, number>();
+    const identityIndexMap = new Map<string, number>();
     for (const item of pool) {
-      const existingIdx = deduped.findIndex(
-        (existing) => existing.id === item.id || areTracksSameIdentity(existing, item),
-      );
+      const idKey = item.id || "";
+      const normTitle = canonicalizeArtistString(item.title || item.titleFa || "");
+      const normArt = canonicalizeArtistString(item.artistName || item.artistNameFa || "");
+      const identityKey = normTitle ? `${normTitle}|${normArt}` : "";
+      let existingIdx = idKey && idIndexMap.has(idKey) ? idIndexMap.get(idKey)! : -1;
+      if (existingIdx < 0 && identityKey && identityIndexMap.has(identityKey)) {
+        const candIdx = identityIndexMap.get(identityKey)!;
+        if (areTracksSameIdentity(deduped[candIdx], item)) {
+          existingIdx = candIdx;
+        }
+      }
       if (existingIdx >= 0) {
         deduped[existingIdx] = mergeTrackMetadata(deduped[existingIdx], item);
       } else {
+        const nextIdx = deduped.length;
         deduped.push(item);
+        if (idKey) idIndexMap.set(idKey, nextIdx);
+        if (identityKey && !identityIndexMap.has(identityKey)) identityIndexMap.set(identityKey, nextIdx);
       }
     }
 
@@ -1005,7 +1232,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         }
         onClose();
       }}
-      className="fixed inset-0 z-[80] m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#f4f4f6] dark:bg-[#09090b] text-slate-950 dark:text-white overflow-hidden flex flex-col sf-lg-sheet-in outline-none focus:outline-none"
+      className="fixed inset-0 z-[80] m-0 h-dvh w-screen max-w-none max-h-none border-0 p-0 bg-[#f4f4f6] dark:bg-[#09090b] text-slate-950 dark:text-white overflow-hidden flex flex-col sf-lg-artist-sheet-in outline-none focus:outline-none"
     >
       {/* Full-Bleed Edge-to-Edge Real Artist Profile Portrait Dissolving Smoothly into Stage Wash */}
       <div
@@ -1133,7 +1360,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             )}
 
             <div className="space-y-1.5 max-w-xl px-2">
-              <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight text-slate-950 dark:text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.22)]">
+              <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight text-slate-950 dark:text-white [text-shadow:0_2px_12px_rgba(0,0,0,0.28)]">
                 {displayArtistName}
               </h1>
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-slate-600 dark:text-white/65 tabular-nums">

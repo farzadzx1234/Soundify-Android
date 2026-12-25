@@ -1079,6 +1079,11 @@ dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] :is(.sf-lg-cont
   --lg-blur: 18px;
 }
 
+/* Smooth 120Hz blur budget for the multi-artist picker frosted sheet */
+:root[data-ui-skin="liquid-glass"] .sf-artist-picker-dialog > div > .sf-lg-sheet-surface {
+  --lg-blur: 18px;
+}
+
 /* The mobile updater meets the screen on three sides. Only its top edge is exposed. */
 @media (max-width: 639px) {
   :root[data-ui-skin="liquid-glass"] .sf-update-dialog > .sf-lg-sheet-surface {
@@ -1521,10 +1526,26 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
   }
 }
 
+@keyframes sf-lg-artist-sheet-in {
+  from {
+    transform: translate3d(0, 28px, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .sf-lg-sheet-in {
   animation: sf-lg-sheet-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
   backface-visibility: hidden;
   will-change: transform, opacity;
+}
+
+.sf-lg-artist-sheet-in {
+  contain: layout style paint;
+  animation: sf-lg-artist-sheet-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  backface-visibility: hidden;
+  will-change: transform;
 }
 
 .sf-lg-sheet-out {
@@ -1608,6 +1629,7 @@ html[data-app-state="background"] .sf-lg-automix-label-pulse,
 @media (prefers-reduced-motion: reduce) {
   .sf-lg-page-enter,
   .sf-lg-sheet-in,
+  .sf-lg-artist-sheet-in,
   .sf-lg-sheet-out,
   .sf-lg-menu-pop,
   .sf-lg-view-switch,

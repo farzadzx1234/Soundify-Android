@@ -63,6 +63,8 @@ import { splitTrackArtists } from "@/lib/artistResolver";
 import {
   buildPaletteFromHex,
   extractCoverPalette,
+  getCachedCoverPaletteSync,
+  getNeutralCoverPalette,
   withPaletteAlpha,
   type CoverPalette,
 } from "@/lib/coverPalette";
@@ -799,13 +801,26 @@ export function LiquidGlassNowPlaying() {
     return () => window.clearTimeout(timer);
   }, [ambientLayers?.key, ambientLayers?.prevBg]);
 
+  // Pre-extract cover palette immediately whenever the active track changes (even while collapsed)
+  // so expanding the player or skipping tracks NEVER flashes a stale or synthetic green tint.
   useEffect(() => {
     const coverUrl = currentTrack?.coverUrl;
     const trackId = currentTrack?.id;
     const paletteKey = coverUrl || (trackId ? `track:${trackId}` : "");
-    if (!paletteKey || !expanded) return;
+    if (!paletteKey) return;
+    const syncCached =
+      getCachedCoverPaletteSync(coverUrl) || getCachedCoverPaletteSync(paletteKey);
+    if (syncCached) {
+      const raf = window.requestAnimationFrame(() => {
+        setSampledPalette((prev) =>
+          prev && prev.url === paletteKey && prev.palette === syncCached
+            ? prev
+            : { url: paletteKey, palette: syncCached },
+        );
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
     let cancelled = false;
-    let delayTimer: number | null = null;
     const resolveAndExtract = async () => {
       if (trackId) {
         const syncBlob = getCachedCoverBlobUrl(trackId);
@@ -824,18 +839,11 @@ export function LiquidGlassNowPlaying() {
         setSampledPalette({ url: paletteKey, palette });
       }
     };
-    if (!openTransitionDone) {
-      delayTimer = window.setTimeout(() => {
-        if (!cancelled) void resolveAndExtract();
-      }, 180);
-    } else {
-      void resolveAndExtract();
-    }
+    void resolveAndExtract();
     return () => {
       cancelled = true;
-      if (delayTimer !== null) window.clearTimeout(delayTimer);
     };
-  }, [currentTrack?.coverUrl, currentTrack?.id, expanded, openTransitionDone]);
+  }, [currentTrack?.coverUrl, currentTrack?.id]);
 
   if (expanded !== prevExpandedState) {
     setPrevExpandedState(expanded);
@@ -1463,7 +1471,24 @@ export function LiquidGlassNowPlaying() {
     prev();
   }, [prev]);
 
+  // Quietly warm adjacent queue tracks' cover palettes so Next/Prev skips match in 0ms
+  useEffect(() => {
+    if (!nextPreviewTrack?.coverUrl && !prevPreviewTrack?.coverUrl) return;
+    const timer = window.setTimeout(() => {
+      if (nextPreviewTrack?.coverUrl && !getCachedCoverPaletteSync(nextPreviewTrack.coverUrl)) {
+        void extractCoverPalette(nextPreviewTrack.coverUrl);
+      }
+      if (prevPreviewTrack?.coverUrl && !getCachedCoverPaletteSync(prevPreviewTrack.coverUrl)) {
+        void extractCoverPalette(prevPreviewTrack.coverUrl);
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [nextPreviewTrack?.coverUrl, prevPreviewTrack?.coverUrl]);
+
   const paletteKey = currentTrack ? currentTrack.coverUrl || `track:${currentTrack.id}` : "";
+  const syncCachedPalette = currentTrack
+    ? getCachedCoverPaletteSync(currentTrack.coverUrl) || getCachedCoverPaletteSync(paletteKey)
+    : null;
   const coverPalette = currentTrack
     ? sampledCanvasPalette &&
       sampledCanvasPalette.trackId === currentTrack.id &&
@@ -1471,8 +1496,12 @@ export function LiquidGlassNowPlaying() {
       ? sampledCanvasPalette.palette
       : sampledPalette && sampledPalette.url === paletteKey
         ? sampledPalette.palette
-        : buildPaletteFromHex(currentTrack.accentColor)
-    : buildPaletteFromHex(undefined);
+        : syncCachedPalette
+          ? syncCachedPalette
+          : currentTrack.coverUrl
+            ? getNeutralCoverPalette()
+            : buildPaletteFromHex(currentTrack.accentColor)
+    : getNeutralCoverPalette();
   const ambientBg = `radial-gradient(ellipse 92% 82% at 22% 32%, ${coverPalette.ambientLeft}, transparent 72%), radial-gradient(ellipse 88% 78% at 80% 62%, ${coverPalette.ambientRight}, transparent 74%)`;
 
   useEffect(() => {

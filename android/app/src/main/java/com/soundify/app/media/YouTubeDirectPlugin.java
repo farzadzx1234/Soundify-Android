@@ -6384,6 +6384,8 @@ public class YouTubeDirectPlugin extends Plugin {
 
     private static final long YT_CANVAS_CLIP_DURATION_US = 15_000_000L;
     private static final long YT_CANVAS_MAX_OUTPUT_BYTES = 2560L * 1024L;
+    private static final long YT_CANVAS_MAX_OUTPUT_BYTES_BALANCED = 5120L * 1024L;
+    private static final long YT_CANVAS_MAX_OUTPUT_BYTES_HIGH = 9216L * 1024L;
     private static final long YT_CANVAS_MIN_OUTPUT_BYTES = 16L * 1024L;
     private static final long YT_CANVAS_MAX_WALL_MS = 14_000L;
     private static final long YT_CANVAS_MISS_TTL_MS = 10L * 60L * 1000L;
@@ -6391,7 +6393,21 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final long YT_CANVAS_PROFILE_BOT_COOLDOWN_MS = 5L * 60L * 1000L;
     private static final String YT_CANVAS_FILE_PREFIX = "ytcanvas_v3_";
     private static final int YT_CANVAS_MAX_FILES = 5;
-    private static final long YT_CANVAS_MAX_TOTAL_BYTES = 8L * 1024L * 1024L;
+    private static final long YT_CANVAS_MAX_TOTAL_BYTES = 24L * 1024L * 1024L;
+
+    private static String normalizeYtCanvasQuality(String raw) {
+        if (raw == null) return "low";
+        String q = raw.trim().toLowerCase(Locale.ROOT);
+        if ("high".equals(q)) return "high";
+        if ("balanced".equals(q)) return "balanced";
+        return "low";
+    }
+
+    private static long getYtCanvasMaxOutputBytes(String quality) {
+        if ("high".equals(quality)) return YT_CANVAS_MAX_OUTPUT_BYTES_HIGH;
+        if ("balanced".equals(quality)) return YT_CANVAS_MAX_OUTPUT_BYTES_BALANCED;
+        return YT_CANVAS_MAX_OUTPUT_BYTES;
+    }
     private static final int YT_CANVAS_MAX_MAP_ENTRIES = 64;
     private static final int YT_CANVAS_MAX_INDEX_ENTRIES = 32;
     private static final ExecutorService YT_CANVAS_CACHE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -6652,7 +6668,13 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static File getYtCanvasClipFile(File cacheDir, String videoId) {
-        return new File(cacheDir, YT_CANVAS_FILE_PREFIX + videoId + ".mp4");
+        return getYtCanvasClipFile(cacheDir, videoId, "low");
+    }
+
+    private static File getYtCanvasClipFile(File cacheDir, String videoId, String rawQuality) {
+        String q = normalizeYtCanvasQuality(rawQuality);
+        String qPrefix = "high".equals(q) ? "hi_" : ("balanced".equals(q) ? "bal_" : "");
+        return new File(cacheDir, YT_CANVAS_FILE_PREFIX + qPrefix + videoId + ".mp4");
     }
 
     private static void pruneYtCanvasCacheDir(File dir) {
@@ -6701,8 +6723,13 @@ public class YouTubeDirectPlugin extends Plugin {
                     changed = true;
                     continue;
                 }
-                File f = getYtCanvasClipFile(cacheDir, (String) v);
-                if (!f.exists() || f.length() < YT_CANVAS_MIN_OUTPUT_BYTES || kept >= YT_CANVAS_MAX_INDEX_ENTRIES) {
+                File fLow = getYtCanvasClipFile(cacheDir, (String) v, "low");
+                File fBal = getYtCanvasClipFile(cacheDir, (String) v, "balanced");
+                File fHigh = getYtCanvasClipFile(cacheDir, (String) v, "high");
+                boolean exists = (fLow.exists() && fLow.length() >= YT_CANVAS_MIN_OUTPUT_BYTES)
+                    || (fBal.exists() && fBal.length() >= YT_CANVAS_MIN_OUTPUT_BYTES)
+                    || (fHigh.exists() && fHigh.length() >= YT_CANVAS_MIN_OUTPUT_BYTES);
+                if (!exists || kept >= YT_CANVAS_MAX_INDEX_ENTRIES) {
                     editor.remove(entry.getKey());
                     changed = true;
                 } else {
@@ -6753,38 +6780,57 @@ public class YouTubeDirectPlugin extends Plugin {
         return false;
     }
 
-    private static List<JSONObject> collectOrderedVideoCanvasCandidates(JSONObject streamingData) {
+    private static List<JSONObject> collectOrderedVideoCanvasCandidates(JSONObject streamingData, String rawQuality) {
         List<JSONObject> candidates = new ArrayList<>();
         if (streamingData == null) return candidates;
+        String quality = normalizeYtCanvasQuality(rawQuality);
 
-        // 1. Prefer progressive 360p MP4 (itag 18) — universally parseable by MediaExtractor with Range seek
         JSONArray muxed = streamingData.optJSONArray("formats");
-        if (muxed != null) {
+        JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
+
+        java.util.function.IntConsumer addMuxed = (wanted) -> {
+            if (muxed == null) return;
             for (int i = 0; i < muxed.length(); i++) {
                 JSONObject fmt = muxed.optJSONObject(i);
-                if (fmt == null) continue;
-                if (fmt.optInt("itag", 0) == 18) {
+                if (fmt != null && fmt.optInt("itag", 0) == wanted) {
                     candidates.add(fmt);
                 }
             }
-        }
-
-        // 2. Fallback to lightweight H.264 (avc1) video-only MP4 formats: 360p (134) -> 240p (133) -> 480p (135) -> 144p (160)
-        // Intentionally excludes 720p/1080p to preserve user bandwidth.
-        int[] preferredAdaptiveItags = new int[] { 134, 133, 135, 160 };
-        JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
-        if (adaptive != null) {
-            for (int wanted : preferredAdaptiveItags) {
-                for (int i = 0; i < adaptive.length(); i++) {
-                    JSONObject fmt = adaptive.optJSONObject(i);
-                    if (fmt == null) continue;
-                    int itag = fmt.optInt("itag", 0);
-                    String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
-                    if (itag == wanted && mime.startsWith("video/mp4") && mime.contains("avc1")) {
-                        candidates.add(fmt);
-                        break;
-                    }
+        };
+        java.util.function.IntConsumer addAdaptiveAvc = (wanted) -> {
+            if (adaptive == null) return;
+            for (int i = 0; i < adaptive.length(); i++) {
+                JSONObject fmt = adaptive.optJSONObject(i);
+                if (fmt == null) continue;
+                int itag = fmt.optInt("itag", 0);
+                String mime = fmt.optString("mimeType", "").toLowerCase(Locale.ROOT);
+                if (itag == wanted && mime.startsWith("video/mp4") && mime.contains("avc1")) {
+                    candidates.add(fmt);
+                    break;
                 }
+            }
+        };
+
+        if ("high".equals(quality)) {
+            // High: 1080p AVC (137) -> 720p AVC (136) -> progressive 720p (22) -> 480p AVC (135) -> progressive 360p (18)
+            addAdaptiveAvc.accept(137);
+            addAdaptiveAvc.accept(136);
+            addMuxed.accept(22);
+            addAdaptiveAvc.accept(135);
+            addMuxed.accept(18);
+        } else if ("balanced".equals(quality)) {
+            // Balanced: 480p AVC (135) -> progressive 720p (22) -> 720p AVC (136) -> progressive 360p (18) -> 360p AVC (134)
+            addAdaptiveAvc.accept(135);
+            addMuxed.accept(22);
+            addAdaptiveAvc.accept(136);
+            addMuxed.accept(18);
+            addAdaptiveAvc.accept(134);
+        } else {
+            // Low (default): exact existing bandwidth-light order — progressive 360p (18) -> 360/240/480/144 AVC
+            addMuxed.accept(18);
+            int[] preferredAdaptiveItags = new int[] { 134, 133, 135, 160 };
+            for (int wanted : preferredAdaptiveItags) {
+                addAdaptiveAvc.accept(wanted);
             }
         }
         return candidates;
@@ -6796,6 +6842,17 @@ public class YouTubeDirectPlugin extends Plugin {
         int durationSec,
         File outFile
     ) {
+        return extractVideoClipToMp4(streamUrl, userAgent, durationSec, outFile, "low");
+    }
+
+    private static boolean extractVideoClipToMp4(
+        String streamUrl,
+        String userAgent,
+        int durationSec,
+        File outFile,
+        String rawQuality
+    ) {
+        final long maxOutputBytes = getYtCanvasMaxOutputBytes(normalizeYtCanvasQuality(rawQuality));
         File tmpFile = new File(outFile.getParentFile(), outFile.getName() + ".tmp");
         if (tmpFile.exists()) {
             //noinspection ResultOfMethodCallIgnored
@@ -6913,7 +6970,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 } catch (IllegalArgumentException bFrameEx) {
                     droppedFrames++;
                 }
-                if (totalBytesWritten >= YT_CANVAS_MAX_OUTPUT_BYTES) {
+                if (totalBytesWritten >= maxOutputBytes) {
                     break;
                 }
                 if (!extractor.advance()) {
@@ -7000,11 +7057,15 @@ public class YouTubeDirectPlugin extends Plugin {
     }
 
     private static String tryServeCachedYtCanvas(Context ctx, String videoId, boolean forceRefresh) {
+        return tryServeCachedYtCanvas(ctx, videoId, forceRefresh, "low");
+    }
+
+    private static String tryServeCachedYtCanvas(Context ctx, String videoId, boolean forceRefresh, String quality) {
         if (forceRefresh || videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
             return null;
         }
         File cacheDir = getYtCanvasCacheDir(ctx);
-        File outFile = getYtCanvasClipFile(cacheDir, videoId);
+        File outFile = getYtCanvasClipFile(cacheDir, videoId, quality);
         if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
             //noinspection ResultOfMethodCallIgnored
             outFile.setLastModified(System.currentTimeMillis());
@@ -7183,21 +7244,23 @@ public class YouTubeDirectPlugin extends Plugin {
         String hintTitle,
         String hintArtist,
         int hintDurationSec,
-        boolean forceRefresh
+        boolean forceRefresh,
+        String rawQuality
     ) {
         if (videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) {
             return new YtCanvasResolveResult(null, false);
         }
+        final String quality = normalizeYtCanvasQuality(rawQuality);
+        final String stateKey = videoId + ":" + quality;
         File cacheDir = getYtCanvasCacheDir(ctx);
-        String fileName = YT_CANVAS_FILE_PREFIX + videoId + ".mp4";
-        File outFile = new File(cacheDir, fileName);
+        File outFile = getYtCanvasClipFile(cacheDir, videoId, quality);
         if (forceRefresh) {
             if (outFile.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 outFile.delete();
             }
-            YT_CANVAS_MISS_CACHE.remove(videoId);
-            YT_CANVAS_TRANSIENT_CACHE.remove(videoId);
+            YT_CANVAS_MISS_CACHE.remove(stateKey);
+            YT_CANVAS_TRANSIENT_CACHE.remove(stateKey);
         } else if (outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
             //noinspection ResultOfMethodCallIgnored
             outFile.setLastModified(System.currentTimeMillis());
@@ -7209,16 +7272,16 @@ public class YouTubeDirectPlugin extends Plugin {
         }
 
         long now = System.currentTimeMillis();
-        Long missAt = YT_CANVAS_MISS_CACHE.get(videoId);
+        Long missAt = YT_CANVAS_MISS_CACHE.get(stateKey);
         if (missAt != null && now - missAt < YT_CANVAS_MISS_TTL_MS) {
             return new YtCanvasResolveResult(null, false);
         }
-        Long transientAt = YT_CANVAS_TRANSIENT_CACHE.get(videoId);
+        Long transientAt = YT_CANVAS_TRANSIENT_CACHE.get(stateKey);
         if (transientAt != null && now - transientAt < YT_CANVAS_TRANSIENT_COOLDOWN_MS) {
             return new YtCanvasResolveResult(null, true);
         }
 
-        Object lock = INFLIGHT_YT_CANVAS_LOCKS.computeIfAbsent(videoId, k -> new Object());
+        Object lock = INFLIGHT_YT_CANVAS_LOCKS.computeIfAbsent(stateKey, k -> new Object());
         synchronized (lock) {
             try {
                 if (!forceRefresh && outFile.exists() && outFile.length() >= YT_CANVAS_MIN_OUTPUT_BYTES) {
@@ -7345,8 +7408,8 @@ public class YouTubeDirectPlugin extends Plugin {
                         JSONObject videoDetails = json.optJSONObject("videoDetails");
                         if (!isEligibleYouTubeMusicVideo(videoDetails, hintTitle, hintArtist)) {
                             Log.i("SoundifyYTCanvas", "skip non-MV videoId=" + videoId + " profile=" + profile.clientName);
-                            YT_CANVAS_MISS_CACHE.put(videoId, System.currentTimeMillis());
-                            YT_CANVAS_TRANSIENT_CACHE.remove(videoId);
+                            YT_CANVAS_MISS_CACHE.put(stateKey, System.currentTimeMillis());
+                            YT_CANVAS_TRANSIENT_CACHE.remove(stateKey);
                             return new YtCanvasResolveResult(null, false);
                         }
                         String mvAuthor = videoDetails != null ? videoDetails.optString("author", hintArtist) : hintArtist;
@@ -7354,8 +7417,8 @@ public class YouTubeDirectPlugin extends Plugin {
                         int durSec = videoDetails != null ? videoDetails.optInt("lengthSeconds", hintDurationSec) : hintDurationSec;
 
                         JSONObject streamingData = json.optJSONObject("streamingData");
-                        List<JSONObject> videoCands = collectOrderedVideoCanvasCandidates(streamingData);
-                        Log.i("SoundifyYTCanvas", "profile=" + profile.clientName + " ok cands=" + videoCands.size() + " dur=" + durSec);
+                        List<JSONObject> videoCands = collectOrderedVideoCanvasCandidates(streamingData, quality);
+                        Log.i("SoundifyYTCanvas", "profile=" + profile.clientName + " ok q=" + quality + " cands=" + videoCands.size() + " dur=" + durSec);
                         for (JSONObject fmt : videoCands) {
                             String rawUrl = fmt.optString("url", "").trim();
                             String sigCipher = fmt.optString("signatureCipher", fmt.optString("cipher", "")).trim();
@@ -7364,7 +7427,7 @@ public class YouTubeDirectPlugin extends Plugin {
                                 : rawUrl;
                             if (videoUrl == null || !videoUrl.startsWith("http")) continue;
                             int itag = fmt.optInt("itag", 0);
-                            if (profile.usePoToken && itag != 18 && videoUrl.contains("googlevideo.com") && !videoUrl.contains("pot=")) {
+                            if (profile.usePoToken && itag != 18 && itag != 22 && videoUrl.contains("googlevideo.com") && !videoUrl.contains("pot=")) {
                                 String pot = !visitorData.isEmpty() ? YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData) : "";
                                 if (pot == null || pot.isEmpty()) pot = YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, videoId);
                                 if (pot != null && !pot.isEmpty()) {
@@ -7376,15 +7439,15 @@ public class YouTubeDirectPlugin extends Plugin {
                                 Log.w("SoundifyYTCanvas", "skip unreachable profile=" + profile.clientName + " itag=" + itag);
                                 continue;
                             }
-                            Log.i("SoundifyYTCanvas", "trying cut profile=" + profile.clientName + " itag=" + itag);
-                            if (extractVideoClipToMp4(videoUrl, effectiveUa, durSec, outFile)) {
+                            Log.i("SoundifyYTCanvas", "trying cut profile=" + profile.clientName + " itag=" + itag + " q=" + quality);
+                            if (extractVideoClipToMp4(videoUrl, effectiveUa, durSec, outFile, quality)) {
                                 pruneYtCanvasCacheDir(cacheDir);
                                 pruneOrphanYtCanvasIndex(ctx, cacheDir);
                                 saveYtCanvasIndex(ctx, videoId, hintArtist, hintTitle);
                                 saveYtCanvasIndex(ctx, videoId, mvAuthor, mvTitle);
                                 String localUrl = buildYtCanvasLoopbackUrl(cacheDir, outFile);
-                                YT_CANVAS_MISS_CACHE.remove(videoId);
-                                YT_CANVAS_TRANSIENT_CACHE.remove(videoId);
+                                YT_CANVAS_MISS_CACHE.remove(stateKey);
+                                YT_CANVAS_TRANSIENT_CACHE.remove(stateKey);
                                 return new YtCanvasResolveResult(localUrl, false);
                             }
                             sawTransientFailure = true;
@@ -7395,13 +7458,13 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                 }
                 if (sawTransientFailure) {
-                    putBoundedYtCanvasTimestamp(YT_CANVAS_TRANSIENT_CACHE, videoId, System.currentTimeMillis());
+                    putBoundedYtCanvasTimestamp(YT_CANVAS_TRANSIENT_CACHE, stateKey, System.currentTimeMillis());
                 } else {
-                    putBoundedYtCanvasTimestamp(YT_CANVAS_MISS_CACHE, videoId, System.currentTimeMillis());
+                    putBoundedYtCanvasTimestamp(YT_CANVAS_MISS_CACHE, stateKey, System.currentTimeMillis());
                 }
                 return new YtCanvasResolveResult(null, sawTransientFailure);
             } finally {
-                INFLIGHT_YT_CANVAS_LOCKS.remove(videoId);
+                INFLIGHT_YT_CANVAS_LOCKS.remove(stateKey);
             }
         }
     }
@@ -7412,6 +7475,7 @@ public class YouTubeDirectPlugin extends Plugin {
         final String title = call.getString("title", "").trim();
         final String artist = call.getString("artist", "").trim();
         final int durationSec = call.getInt("durationSec", 0);
+        final String quality = normalizeYtCanvasQuality(call.getString("quality", "low"));
         final boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
         final boolean cacheOnly = Boolean.TRUE.equals(call.getBoolean("cacheOnly", false));
 
@@ -7429,7 +7493,7 @@ public class YouTubeDirectPlugin extends Plugin {
         YT_CANVAS_CACHE_EXECUTOR.execute(() -> {
             String cachedVideoId = hasDirectId ? requestedVideoId : lookupYtCanvasIndex(appCtx, artist, title);
             if (cachedVideoId != null) {
-                String cachedUrl = tryServeCachedYtCanvas(appCtx, cachedVideoId, forceRefresh);
+                String cachedUrl = tryServeCachedYtCanvas(appCtx, cachedVideoId, forceRefresh, quality);
                 if (cachedUrl != null && !cachedUrl.isEmpty()) {
                     if (hasDirectId) {
                         saveYtCanvasIndex(appCtx, cachedVideoId, artist, title);
@@ -7500,7 +7564,7 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
                     Log.i("SoundifyYTCanvas", "search mv hit videoId=" + targetVideoId + " for=" + artist + " - " + title);
                     saveYtCanvasIndex(appCtx, targetVideoId, artist, title);
-                    String alreadyCachedUrl = tryServeCachedYtCanvas(appCtx, targetVideoId, forceRefresh);
+                    String alreadyCachedUrl = tryServeCachedYtCanvas(appCtx, targetVideoId, forceRefresh, quality);
                     if (alreadyCachedUrl != null && !alreadyCachedUrl.isEmpty()) {
                         Log.i("SoundifyYTCanvas", "cache hit after search videoId=" + targetVideoId);
                         JSObject ret = new JSObject();
@@ -7513,7 +7577,7 @@ public class YouTubeDirectPlugin extends Plugin {
                         return;
                     }
                 }
-                YtCanvasResolveResult result = fetchAndCutYouTubeVideoCanvas(appCtx, targetVideoId, title, artist, durationSec, forceRefresh);
+                YtCanvasResolveResult result = fetchAndCutYouTubeVideoCanvas(appCtx, targetVideoId, title, artist, durationSec, forceRefresh, quality);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 if (result.url != null && !result.url.isEmpty()) {

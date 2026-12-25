@@ -99,7 +99,7 @@ describe("v1.3.11 YouTube Canvas stability & decoder release", () => {
     expect(javaSrc).toContain("findYouTubeMusicVideoIdForCanvas");
     expect(javaSrc).toContain("isStrictCanvasSearchMatch");
     expect(javaSrc).toContain("YT_CANVAS_MAX_FILES = 5;");
-    expect(javaSrc).toContain("YT_CANVAS_MAX_TOTAL_BYTES = 8L * 1024L * 1024L;");
+    expect(javaSrc).toContain("YT_CANVAS_MAX_TOTAL_BYTES = 24L * 1024L * 1024L;");
     expect(javaSrc).toContain("pruneOrphanYtCanvasIndex");
     expect(javaSrc).toContain("putBoundedYtCanvasTimestamp");
 

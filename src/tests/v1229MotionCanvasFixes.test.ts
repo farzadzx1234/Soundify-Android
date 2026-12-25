@@ -33,7 +33,8 @@ describe("v1.2.29 Motion Canvas Fixes: Zero Play-Icon Poster, HD SDR Selection &
     expect(plugin).toContain("bestAvcMobile");
     expect(plugin).toContain("width >= 450 && width <= 640");
     expect(plugin).toContain('lowerInf.contains("video-range=pq")');
-    expect(plugin).toContain('md5Hex("sd2:" + cleanUrl)');
+    expect(plugin).toContain('"sd2:"');
+    expect(plugin).toContain("md5Hex(cachePrefix + cleanUrl)");
   });
 
   it("strips generic platform album placeholders, VEVO/Lyrics noise, and falls back to title-embedded artist for YouTube/SoundCloud uploaders", () => {

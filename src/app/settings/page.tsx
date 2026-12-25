@@ -13,6 +13,7 @@ import {
   DeviceMobileIcon,
   DownloadSimpleIcon,
   FadersIcon,
+  FilmSlateIcon,
   FolderSimpleIcon,
   GlobeHemisphereWestIcon,
   GlobeIcon,
@@ -72,7 +73,13 @@ import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { clearYouTubeSignIn, getYouTubeAuthStatus, openYouTubeSignIn } from "@/lib/youtubeDirect";
 import { clearConnectedAccountCache, notifyConnectedAccountsChanged, useConnectedAccounts } from "@/lib/connectedAccounts";
-import { setMotionArtworkEnabled, useMotionArtworkEnabled } from "@/lib/motionArtwork";
+import {
+  setMotionArtworkEnabled,
+  setMotionArtworkQuality,
+  useMotionArtworkEnabled,
+  useMotionArtworkQuality,
+  type MotionArtworkQuality,
+} from "@/lib/motionArtwork";
 import { setDataSaverEnabled, useDataSaverEnabled } from "@/lib/dataSaver";
 import {
   exportBackupJsonFile,
@@ -157,6 +164,7 @@ export default function SettingsPage() {
   };
   const autoMixEnabled = useAutoMixEnabled();
   const motionArtworkEnabled = useMotionArtworkEnabled();
+  const motionArtworkQuality = useMotionArtworkQuality();
   const dataSaverEnabled = useDataSaverEnabled();
   const customPlaylists = useCustomPlaylists();
   const backupFileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -487,8 +495,11 @@ export default function SettingsPage() {
     "theme",
     "motion",
     "canvas",
+    "canvas quality",
     "animated cover",
     "کاور متحرک",
+    "کیفیت کانواس",
+    "رزولوشن",
     "زبان",
     "تم",
     "دارک",
@@ -920,6 +931,54 @@ export default function SettingsPage() {
                 setMotionArtworkEnabled(checked);
               }}
             />
+          </div>
+
+          <div
+            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 min-h-[60px] transition-opacity duration-200 ${
+              !motionArtworkEnabled || dataSaverEnabled ? "opacity-55 pointer-events-none" : ""
+            }`}
+            aria-disabled={!motionArtworkEnabled || dataSaverEnabled}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-fuchsia-500 text-white shadow-sm shrink-0">
+                <FilmSlateIcon size={17} weight="bold" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                  {lang === "fa" ? "کیفیت کاور متحرک (Canvas)" : "Animated Canvas Quality"}
+                </span>
+                <span className="block text-xs text-[var(--sf-muted)]">
+                  {lang === "fa"
+                    ? motionArtworkQuality === "high"
+                      ? "بالا — واضح‌ترین رزولوشن (تا 1080p)، مصرف اینترنت بیشتر"
+                      : motionArtworkQuality === "balanced"
+                        ? "متعادل — کیفیت بهتر (تا 720p) با مصرف مناسب"
+                        : "کم — سریع‌ترین بارگذاری و کمترین مصرف اینترنت (پیش‌فرض)"
+                    : motionArtworkQuality === "high"
+                      ? "High — sharpest resolution (up to 1080p), more data"
+                      : motionArtworkQuality === "balanced"
+                        ? "Balanced — crisper look (up to 720p), moderate data"
+                        : "Low — fastest load & lowest data usage (default)"}
+                </span>
+              </div>
+            </div>
+            <div data-testid="canvas-quality-control" className="w-full sm:w-auto shrink-0">
+              <GlassSegmented
+                aria-label={lang === "fa" ? "کیفیت کاور متحرک (Canvas)" : "Animated Canvas Quality"}
+                size="sm"
+                fullWidth
+                value={motionArtworkQuality}
+                onValueChange={(v) => {
+                  void triggerHapticFeedback("selection");
+                  setMotionArtworkQuality(v as MotionArtworkQuality);
+                }}
+                items={[
+                  { value: "low", label: lang === "fa" ? "کم" : "Low" },
+                  { value: "balanced", label: lang === "fa" ? "متعادل" : "Balanced" },
+                  { value: "high", label: lang === "fa" ? "بالا" : "High" },
+                ]}
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">

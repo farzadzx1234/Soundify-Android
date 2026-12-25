@@ -12,6 +12,9 @@ import type { Track } from "./types";
 
 export const MOTION_ARTWORK_STORAGE_KEY = "soundify_motion_artwork";
 export const MOTION_ARTWORK_CHANGED_EVENT = "soundify-motion-artwork-changed";
+export type MotionArtworkQuality = "low" | "balanced" | "high";
+export const MOTION_ARTWORK_QUALITY_STORAGE_KEY = "soundify_motion_artwork_quality";
+export const MOTION_ARTWORK_QUALITY_CHANGED_EVENT = "soundify-motion-artwork-quality-changed";
 
 export interface MotionArtworkResult {
   found: boolean;
@@ -59,6 +62,7 @@ interface MotionArtworkNativePlugin {
     artist: string;
     album?: string;
     trackId?: string;
+    quality?: MotionArtworkQuality;
   }) => Promise<{
     ok?: boolean;
     found?: boolean;
@@ -245,13 +249,65 @@ export function useMotionArtworkEnabled(): boolean {
   return enabled;
 }
 
-export async function lookupMotionArtwork(track: Track | null | undefined): Promise<MotionArtworkResult> {
+export function normalizeMotionArtworkQuality(raw: unknown): MotionArtworkQuality {
+  if (raw === "balanced" || raw === "high" || raw === "low") return raw;
+  return "low";
+}
+
+export function getMotionArtworkQuality(): MotionArtworkQuality {
+  if (typeof window === "undefined") return "low";
+  try {
+    return normalizeMotionArtworkQuality(
+      window.localStorage.getItem(MOTION_ARTWORK_QUALITY_STORAGE_KEY),
+    );
+  } catch {
+    return "low";
+  }
+}
+
+export function setMotionArtworkQuality(quality: MotionArtworkQuality): void {
+  const normalized = normalizeMotionArtworkQuality(quality);
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(MOTION_ARTWORK_QUALITY_STORAGE_KEY, normalized);
+    motionLruCache.clear();
+    window.dispatchEvent(
+      new CustomEvent(MOTION_ARTWORK_QUALITY_CHANGED_EVENT, { detail: normalized }),
+    );
+  } catch {}
+}
+
+export function useMotionArtworkQuality(): MotionArtworkQuality {
+  const [quality, setQuality] = useState<MotionArtworkQuality>(() => getMotionArtworkQuality());
+
+  useEffect(() => {
+    const sync = () => setQuality(getMotionArtworkQuality());
+    window.addEventListener(MOTION_ARTWORK_QUALITY_CHANGED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(MOTION_ARTWORK_QUALITY_CHANGED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  return quality;
+}
+
+export async function lookupMotionArtwork(
+  track: Track | null | undefined,
+  qualityOverride?: MotionArtworkQuality,
+): Promise<MotionArtworkResult> {
   if (!track || !track.title || !track.artistName) {
     return { found: false };
   }
 
+  const quality = qualityOverride
+    ? normalizeMotionArtworkQuality(qualityOverride)
+    : getMotionArtworkQuality();
   const hasAlbum = Boolean(track.album?.trim());
-  const key = track.id || `${track.title.trim().toLowerCase()}|${track.artistName.trim().toLowerCase()}`;
+  const baseKey =
+    track.id || `${track.title.trim().toLowerCase()}|${track.artistName.trim().toLowerCase()}`;
+  const key = `${baseKey}|q:${quality}`;
   const cached = motionLruCache.get(key);
   if (cached && (cached.found || cached.withAlbum || !hasAlbum)) {
     setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, cached);
@@ -276,6 +332,7 @@ export async function lookupMotionArtwork(track: Track | null | undefined): Prom
         artist: track.artistName,
         album: track.album || "",
         trackId: track.id,
+        quality,
       });
       if (!res?.ok) {
         return { found: false };
@@ -370,6 +427,31 @@ export function setArtistLookupSeed(
     album: seed.album?.trim() || undefined,
     trackId: seed.trackId?.trim() || undefined,
   });
+}
+
+export function getCachedArtistProfileSync(
+  artistName: string | null | undefined,
+  seedTitle?: string | null,
+): ArtistProfileResult | null {
+  const cleanArtist = (artistName || "").trim();
+  if (!cleanArtist) return null;
+  const lower = cleanArtist.toLowerCase();
+  const explicitSeed = seedTitle?.trim().toLowerCase() || "";
+  if (explicitSeed) {
+    const exact = artistProfileLruCache.get(`${lower}::${explicitSeed}`);
+    if (exact) return exact;
+  }
+  const storedSeed = artistLookupSeeds.get(lower);
+  if (storedSeed?.title) {
+    const seedHit = artistProfileLruCache.get(`${lower}::${storedSeed.title.trim().toLowerCase()}`);
+    if (seedHit) return seedHit;
+  }
+  const baseHit = artistProfileLruCache.get(lower);
+  if (baseHit) return baseHit;
+  for (const [k, val] of artistProfileLruCache.entries()) {
+    if (k.startsWith(`${lower}::`)) return val;
+  }
+  return null;
 }
 
 export async function lookupArtistProfile(

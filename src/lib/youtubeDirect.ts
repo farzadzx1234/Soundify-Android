@@ -7,6 +7,11 @@
  */
 
 import { isAndroidNative } from "./androidBridge";
+import {
+  getMotionArtworkQuality,
+  normalizeMotionArtworkQuality,
+  type MotionArtworkQuality,
+} from "./motionArtwork";
 import { recordExternalFailure } from "./networkErrorClassifier";
 import type { Track, User } from "./types";
 
@@ -82,6 +87,7 @@ interface YouTubeDirectNativePlugin {
     title?: string;
     artist?: string;
     durationSec?: number;
+    quality?: MotionArtworkQuality;
     forceRefresh?: boolean;
     cacheOnly?: boolean;
   }) => Promise<{ ok?: boolean; found?: boolean; url?: string; source?: string; transient?: boolean; cached?: boolean; cacheMiss?: boolean }>;
@@ -1281,7 +1287,11 @@ export function invalidateYouTubeVideoCanvasCache(videoId?: string): void {
     ytCanvasCache.clear();
     return;
   }
-  ytCanvasCache.delete(videoId.trim());
+  const clean = videoId.trim();
+  ytCanvasCache.delete(clean);
+  ytCanvasCache.delete(`${clean}|q:low`);
+  ytCanvasCache.delete(`${clean}|q:balanced`);
+  ytCanvasCache.delete(`${clean}|q:high`);
 }
 
 export function extractYouTubeVideoIdForCanvas(track: {
@@ -1337,6 +1347,7 @@ export async function resolveYouTubeVideoCanvas(options: {
   title?: string;
   artist?: string;
   durationSec?: number;
+  quality?: MotionArtworkQuality;
   forceRefresh?: boolean;
   cacheOnly?: boolean;
 }): Promise<{ found: boolean; url?: string }> {
@@ -1347,9 +1358,13 @@ export async function resolveYouTubeVideoCanvas(options: {
   if (!hasDirectId && (!cleanTitle || !cleanArtist)) {
     return { found: false };
   }
-  const cacheKey = hasDirectId
+  const quality = options.quality
+    ? normalizeMotionArtworkQuality(options.quality)
+    : getMotionArtworkQuality();
+  const baseKey = hasDirectId
     ? cleanId
     : `q:${cleanArtist.toLowerCase()}|${cleanTitle.toLowerCase()}`;
+  const cacheKey = `${baseKey}|q:${quality}`;
   const forceRefresh = Boolean(options.forceRefresh);
   const cacheOnly = Boolean(options.cacheOnly);
   if (forceRefresh) {
@@ -1390,6 +1405,7 @@ export async function resolveYouTubeVideoCanvas(options: {
             typeof options.durationSec === "number" && options.durationSec > 0
               ? Math.round(options.durationSec)
               : 0,
+          quality,
           forceRefresh,
           cacheOnly,
         }),

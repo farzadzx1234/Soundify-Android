@@ -48,7 +48,7 @@ describe("v1.2.31 lyrics translation, artist homonym disambiguation, and UI poli
     );
     expect(java).toContain("resolveCanonicalPersianArtistAlias");
     expect(java).toContain("Shervin Hajipour");
-    expect(java).toContain("overallDeadlineMs = System.currentTimeMillis() + 5400L");
+    expect(java).toContain("overallDeadlineMs = System.currentTimeMillis() + 3000L");
     expect(java).toContain("Future<?> deezerFuture = COVER_BATCH_EXECUTOR.submit");
     expect(java).toContain("Future<?> appleFuture = COVER_BATCH_EXECUTOR.submit");
     expect(java).toContain('cleanId.matches("^am-\\\\d+$")');

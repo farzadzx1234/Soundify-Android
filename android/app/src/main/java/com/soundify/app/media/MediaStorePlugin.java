@@ -1352,6 +1352,7 @@ public class MediaStorePlugin extends Plugin {
     @PluginMethod
     public void listDeviceSoundifyAudio(PluginCall call) {
         JSArray filesArray = new JSArray();
+        List<JSObject> collectedItems = new ArrayList<>();
         Set<String> seenFileNames = new HashSet<>();
         Set<String> seenTrackIds = new HashSet<>();
         Context context = getContext();
@@ -1412,11 +1413,12 @@ public class MediaStorePlugin extends Plugin {
                         item.put("durationSec", durationSec);
                     }
                     item.put("sizeBytes", f.length());
+                    item.put("modifiedAtMs", f.lastModified());
                     item.put("source", "private");
                     if (coverFile.exists() && coverFile.length() > 0L) {
                         item.put("coverUri", Uri.fromFile(coverFile).toString());
                     }
-                    filesArray.put(item);
+                    collectedItems.add(item);
                     seenFileNames.add(fileName.toLowerCase(Locale.US));
                     seenTrackIds.add(trackId);
                 }
@@ -1436,25 +1438,21 @@ public class MediaStorePlugin extends Plugin {
             String[] selectionArgs = new String[]{
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? "%Soundify%" : "%/Soundify/%"
             };
-            String[] projection = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-                ? new String[]{
-                    MediaStore.Audio.Media._ID,
-                    MediaStore.Audio.Media.DISPLAY_NAME,
-                    MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.DURATION,
-                    MediaStore.Audio.Media.SIZE
-                }
-                : new String[]{
-                    MediaStore.Audio.Media._ID,
-                    MediaStore.Audio.Media.DISPLAY_NAME,
-                    MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.DURATION,
-                    MediaStore.Audio.Media.SIZE
-                };
+            String[] projection = new String[]{
+                MediaStore.Audio.Media._ID,
+                MediaStore.Audio.Media.DISPLAY_NAME,
+                MediaStore.Audio.Media.TITLE,
+                MediaStore.Audio.Media.ARTIST,
+                MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.SIZE,
+                MediaStore.Audio.Media.DATE_MODIFIED,
+                MediaStore.Audio.Media.DATE_ADDED
+            };
+            String sortOrder = MediaStore.Audio.Media.DATE_MODIFIED + " DESC, "
+                + MediaStore.Audio.Media.DATE_ADDED + " DESC, "
+                + MediaStore.Audio.Media._ID + " DESC";
 
-            try (Cursor cursor = resolver.query(collection, projection, selection, selectionArgs, null)) {
+            try (Cursor cursor = resolver.query(collection, projection, selection, selectionArgs, sortOrder)) {
                 if (cursor != null) {
                     while (cursor.moveToNext()) {
                         long id = cursor.getLong(0);
@@ -1463,6 +1461,9 @@ public class MediaStorePlugin extends Plugin {
                         String artist = cursor.getString(3);
                         long durationMs = cursor.getLong(4);
                         long sizeBytes = cursor.getLong(5);
+                        long dateModifiedSec = cursor.getLong(6);
+                        long dateAddedSec = cursor.getLong(7);
+                        long modifiedAtMs = Math.max(dateModifiedSec * 1000L, dateAddedSec * 1000L);
 
                         if (displayName == null || !isSupportedAudioFileName(displayName)) {
                             continue;
@@ -1481,8 +1482,9 @@ public class MediaStorePlugin extends Plugin {
                             item.put("durationSec", Math.round(durationMs / 1000.0));
                         }
                         item.put("sizeBytes", sizeBytes);
+                        item.put("modifiedAtMs", modifiedAtMs);
                         item.put("source", "mediastore");
-                        filesArray.put(item);
+                        collectedItems.add(item);
                         seenFileNames.add(displayName.toLowerCase(Locale.US));
                     }
                 }
@@ -1512,12 +1514,19 @@ public class MediaStorePlugin extends Plugin {
                         item.put("title", "");
                         item.put("artist", "");
                         item.put("sizeBytes", pf.length());
+                        item.put("modifiedAtMs", pf.lastModified());
                         item.put("source", "filesystem");
-                        filesArray.put(item);
+                        collectedItems.add(item);
                     }
                 }
             }
         } catch (Exception ignored) {}
+
+        // Always return newest-first so reinstalled downloads keep their chronological order
+        collectedItems.sort((a, b) -> Long.compare(b.optLong("modifiedAtMs", 0L), a.optLong("modifiedAtMs", 0L)));
+        for (JSObject item : collectedItems) {
+            filesArray.put(item);
+        }
 
         JSObject ret = new JSObject();
         ret.put("files", filesArray);

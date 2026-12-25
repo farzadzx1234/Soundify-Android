@@ -63,6 +63,7 @@ interface MotionArtworkNativePlugin {
     album?: string;
     trackId?: string;
     quality?: MotionArtworkQuality;
+    preferPortrait?: boolean;
   }) => Promise<{
     ok?: boolean;
     found?: boolean;
@@ -274,6 +275,10 @@ export function setMotionArtworkQuality(quality: MotionArtworkQuality): void {
     motionLruCache.clear();
     motionInFlight.clear();
     void getMotionArtworkNativePlugin()?.clearNegativeCache?.().catch(() => {});
+    const ytPlugin = (window.Capacitor?.Plugins as Record<string, unknown> | undefined)?.YouTubeDirect as
+      | { clearCanvasNegativeCache?: () => Promise<unknown> }
+      | undefined;
+    void ytPlugin?.clearCanvasNegativeCache?.().catch(() => {});
     window.dispatchEvent(
       new CustomEvent(MOTION_ARTWORK_QUALITY_CHANGED_EVENT, { detail: normalized }),
     );
@@ -299,6 +304,7 @@ export function useMotionArtworkQuality(): MotionArtworkQuality {
 export async function lookupMotionArtwork(
   track: Track | null | undefined,
   qualityOverride?: MotionArtworkQuality,
+  preferPortrait = false,
 ): Promise<MotionArtworkResult> {
   if (!track || !track.title || !track.artistName) {
     return { found: false };
@@ -310,7 +316,7 @@ export async function lookupMotionArtwork(
   const hasAlbum = Boolean(track.album?.trim());
   const baseKey =
     track.id || `${track.title.trim().toLowerCase()}|${track.artistName.trim().toLowerCase()}`;
-  const key = `${baseKey}|q:${quality}`;
+  const key = `${baseKey}|q:${quality}|p:${preferPortrait ? 1 : 0}`;
   const cached = motionLruCache.get(key);
   if (cached && (cached.found || cached.withAlbum || !hasAlbum)) {
     setBoundedLruEntry(motionLruCache, LRU_LIMIT, key, cached);
@@ -336,6 +342,7 @@ export async function lookupMotionArtwork(
         album: track.album || "",
         trackId: track.id,
         quality,
+        preferPortrait,
       });
       if (!res?.ok) {
         return { found: false };

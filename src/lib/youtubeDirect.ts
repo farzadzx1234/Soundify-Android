@@ -1404,7 +1404,7 @@ export async function resolveYouTubeVideoCanvas(options: {
   if (!plugin?.resolveVideoCanvas) {
     return { found: false };
   }
-  const timeoutMs = cacheOnly ? 3000 : 25000;
+  const timeoutMs = cacheOnly ? 3000 : 30000;
   const promise = (async (): Promise<{ found: boolean; url?: string }> => {
     try {
       const res = await Promise.race([

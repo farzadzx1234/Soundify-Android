@@ -65,6 +65,22 @@ function formatSpeed(bytesPerSecond: number): string {
   return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
 }
 
+function formatEta(remainingBytes: number, bytesPerSecond: number, isFa: boolean): string {
+  if (!remainingBytes || remainingBytes <= 0 || !bytesPerSecond || bytesPerSecond <= 1024) {
+    return "";
+  }
+  const sec = Math.max(1, Math.ceil(remainingBytes / bytesPerSecond));
+  if (sec < 60) {
+    return isFa ? `حدود ${sec} ثانیه` : `~${sec}s`;
+  }
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  if (s === 0) {
+    return isFa ? `حدود ${m} دقیقه` : `~${m}m`;
+  }
+  return isFa ? `حدود ${m} دقیقه و ${s} ثانیه` : `~${m}m ${s}s`;
+}
+
 function formatReleaseDate(iso: string | null | undefined, isFa: boolean): string {
   if (!iso) return "";
   try {
@@ -345,6 +361,17 @@ export function AppUpdateDialog() {
   const showPercent = dlState.percent >= 0 ? Math.min(100, Math.max(0, dlState.percent)) : 0;
   const isIndeterminate = dlState.phase === "connecting" || dlState.percent < 0;
   const speedText = formatSpeed(dlState.bytesPerSecond);
+  const remainingBytes =
+    dlState.totalBytes > 0 ? Math.max(0, dlState.totalBytes - dlState.downloadedBytes) : 0;
+  const etaText =
+    dlState.phase === "downloading" ? formatEta(remainingBytes, dlState.bytesPerSecond, isFa) : "";
+  const activeStep =
+    dlState.phase === "installing" ? 2 : dlState.phase === "verifying" ? 1 : 0;
+  const ringCircumference = 182.21;
+  const ringDashOffset = ringCircumference * (1 - showPercent / 100);
+  const updateSteps = isFa
+    ? ["دریافت", "بررسی", "نصب"]
+    : ["Download", "Verify", "Install"];
   const progressLabel =
     dlState.phase === "connecting"
       ? isFa
@@ -382,29 +409,53 @@ export function AppUpdateDialog() {
               ? "در حال دانلود درون‌برنامه‌ای..."
               : "Downloading inside app...";
 
-  const eyebrowText = isForced
-    ? isFa
-      ? "به‌روزرسانی ضروری"
-      : "Required Update"
-    : hasUpdate
+  const eyebrowText = isDownloading
+    ? dlState.phase === "verifying"
       ? isFa
-        ? "به‌روزرسانی جدید"
-        : "Update Available"
-      : isFa
-        ? "نسخه فعلی به‌روز است"
-        : "Up to Date";
+        ? "تأیید امنیت"
+        : "Verifying"
+      : dlState.phase === "installing"
+        ? isFa
+          ? "آماده‌سازی نصب"
+          : "Installing"
+        : isFa
+          ? "در حال به‌روزرسانی"
+          : "Updating App"
+    : isForced
+      ? isFa
+        ? "به‌روزرسانی ضروری"
+        : "Required Update"
+      : hasUpdate
+        ? isFa
+          ? "به‌روزرسانی جدید"
+          : "Update Available"
+        : isFa
+          ? "نسخه فعلی به‌روز است"
+          : "Up to Date";
 
-  const sheetTitle = isForced
-    ? isFa
-      ? "نیاز به بروزرسانی ضروری"
-      : "Update Required"
-    : hasUpdate
+  const sheetTitle = isDownloading
+    ? dlState.phase === "verifying"
       ? isFa
-        ? "نسخه جدید ساندیفای آماده است"
-        : "Soundify Update Available"
-      : isFa
-        ? "ساندیفای به‌روز است"
-        : "Soundify is Up to Date";
+        ? "در حال بررسی سلامت فایل"
+        : "Verifying Update"
+      : dlState.phase === "installing"
+        ? isFa
+          ? "در حال باز کردن نصب‌کننده"
+          : "Launching Installer"
+        : isFa
+          ? "در حال به‌روزرسانی ساندیفای"
+          : "Updating Soundify"
+    : isForced
+      ? isFa
+        ? "نیاز به بروزرسانی ضروری"
+        : "Update Required"
+      : hasUpdate
+        ? isFa
+          ? "نسخه جدید ساندیفای آماده است"
+          : "Soundify Update Available"
+        : isFa
+          ? "ساندیفای به‌روز است"
+          : "Soundify is Up to Date";
 
   return (
     <dialog
@@ -464,7 +515,56 @@ export function AppUpdateDialog() {
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-1 items-center gap-3.5 min-w-0">
               <div className="relative h-14 w-14 shrink-0">
-                <div className="h-full w-full overflow-hidden rounded-[16px] border border-black/10 dark:border-white/15 bg-slate-950 shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
+                {isDownloading && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="sf-update-icon-aura pointer-events-none absolute -inset-2 rounded-[22px] bg-[radial-gradient(circle,rgba(99,102,241,0.42)_0%,rgba(56,189,248,0.18)_52%,transparent_75%)]"
+                    />
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 64 64"
+                      className="pointer-events-none absolute -inset-1 h-16 w-16 -rotate-90"
+                    >
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r="29"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.5"
+                        className="text-indigo-500/18 dark:text-indigo-300/20"
+                      />
+                      {!isIndeterminate && dlState.phase === "downloading" ? (
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r="29"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeDasharray={ringCircumference}
+                          strokeDashoffset={ringDashOffset}
+                          className="text-indigo-500 dark:text-sky-300 transition-[stroke-dashoffset] duration-300 ease-out"
+                        />
+                      ) : (
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r="29"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeDasharray="48 134"
+                          className="sf-update-ring-spin origin-center text-indigo-500 dark:text-sky-300"
+                        />
+                      )}
+                    </svg>
+                  </>
+                )}
+                <div className="relative h-full w-full overflow-hidden rounded-[16px] border border-black/10 dark:border-white/15 bg-slate-950 shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
                   <img
                     src="/icons/icon-192.png"
                     alt="Soundify"
@@ -477,7 +577,7 @@ export function AppUpdateDialog() {
                     needsInstallPermission || isForced
                       ? "bg-amber-500 text-white"
                       : isReadyToInstall || !hasUpdate
-                        ? "bg-emerald-600 text-white"
+                        ? "sf-update-state-in bg-emerald-600 text-white"
                         : "bg-indigo-500 text-white"
                   }`}
                 >
@@ -485,8 +585,13 @@ export function AppUpdateDialog() {
                     <ShieldCheckIcon className="h-3 w-3" weight="fill" />
                   ) : isReadyToInstall || !hasUpdate ? (
                     <CheckCircleIcon className="h-3.5 w-3.5" weight="fill" />
+                  ) : dlState.phase === "verifying" ? (
+                    <ShieldCheckIcon className="h-3 w-3 animate-pulse" weight="fill" />
                   ) : (
-                    <DownloadSimpleIcon className="h-3 w-3" weight="bold" />
+                    <DownloadSimpleIcon
+                      className={`h-3 w-3 ${dlState.phase === "downloading" ? "sf-update-arrow-bob" : ""}`}
+                      weight="bold"
+                    />
                   )}
                 </span>
               </div>
@@ -575,25 +680,86 @@ export function AppUpdateDialog() {
         {/* Content Surface (Grouped Material — zero glass-on-glass) */}
         <div className="relative mt-4 min-h-0 overflow-y-auto overscroll-contain space-y-3 [scrollbar-width:none]">
           {isDownloading ? (
-            <div className="rounded-[22px] border border-black/[0.06] dark:border-white/[0.09] bg-slate-900/[0.035] dark:bg-white/[0.05] p-4">
-              <div className="flex items-center justify-between gap-2 text-[13px] font-semibold">
-                <span
-                  dir={dlState.phase === "downloading" ? "ltr" : undefined}
-                  className="text-slate-800 dark:text-white/92 tabular-nums"
-                >
-                  {progressLabel}
-                </span>
-                <span
-                  dir="ltr"
-                  className="rounded-full bg-slate-900/[0.07] dark:bg-white/[0.12] px-2.5 py-0.5 text-[12px] tabular-nums font-bold text-slate-900 dark:text-white"
-                >
-                  {!isIndeterminate ? `${showPercent}%` : "..."}
-                </span>
+            <div className="sf-update-state-in rounded-[24px] border border-indigo-500/20 dark:border-indigo-400/20 bg-gradient-to-b from-indigo-500/[0.06] via-slate-900/[0.03] to-slate-900/[0.03] dark:from-indigo-400/[0.09] dark:via-white/[0.045] dark:to-white/[0.035] p-4 space-y-3.5">
+              {/* 3-Stage Animated Stepper */}
+              <div className="flex items-center gap-1.5" aria-hidden="true">
+                {updateSteps.map((label, idx) => {
+                  const isDone = idx < activeStep;
+                  const isActive = idx === activeStep;
+                  return (
+                    <React.Fragment key={label}>
+                      <div
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold transition-[background-color,color] duration-200 ${
+                          isDone
+                            ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                            : isActive
+                              ? "bg-indigo-500/14 text-indigo-700 dark:bg-indigo-400/20 dark:text-sky-200"
+                              : "bg-slate-900/[0.04] text-slate-500 dark:bg-white/[0.05] dark:text-white/45"
+                        }`}
+                      >
+                        <span className="relative flex h-2 w-2 items-center justify-center">
+                          {isActive && (
+                            <span className="sf-update-step-pulse absolute inset-0 rounded-full bg-indigo-500 dark:bg-sky-300" />
+                          )}
+                          <span
+                            className={`relative h-2 w-2 rounded-full ${
+                              isDone
+                                ? "bg-emerald-500 dark:bg-emerald-400"
+                                : isActive
+                                  ? "bg-indigo-500 dark:bg-sky-300"
+                                  : "bg-slate-400/50 dark:bg-white/25"
+                            }`}
+                          />
+                        </span>
+                        <span>{label}</span>
+                      </div>
+                      {idx < updateSteps.length - 1 && (
+                        <div
+                          className={`h-[1.5px] flex-1 rounded-full transition-colors duration-300 ${
+                            idx < activeStep
+                              ? "bg-emerald-500/45 dark:bg-emerald-400/45"
+                              : "bg-slate-900/10 dark:bg-white/10"
+                          }`}
+                        />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
               </div>
 
+              {/* Hero Percentage & Transfer Readout */}
+              <div className="flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  {!isIndeterminate ? (
+                    <div className="flex items-baseline gap-1.5" dir="ltr">
+                      <span className="text-[24px] leading-none font-black tabular-nums tracking-tight text-slate-900 dark:text-white">
+                        {showPercent}%
+                      </span>
+                      <span dir="ltr" className="text-[11.5px] font-semibold text-slate-600 dark:text-white/65 tabular-nums">
+                        {progressLabel}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="inline-block text-[13.5px] font-bold text-slate-800 dark:text-white/92 animate-pulse">
+                      {progressLabel}
+                    </span>
+                  )}
+                </div>
+
+                {speedText && dlState.phase === "downloading" && (
+                  <span
+                    dir="ltr"
+                    className="shrink-0 rounded-full bg-indigo-500/10 dark:bg-white/[0.1] px-2.5 py-0.5 text-[11px] tabular-nums font-bold text-indigo-700 dark:text-sky-200"
+                  >
+                    {speedText}
+                  </span>
+                )}
+              </div>
+
+              {/* Fluid Liquid-Sheen Progress Track */}
               <div
                 dir="ltr"
-                className="relative mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-900/12 dark:bg-white/15"
+                className="relative h-3 w-full overflow-hidden rounded-full bg-slate-900/12 dark:bg-white/14 shadow-inner"
                 role="progressbar"
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -601,28 +767,37 @@ export function AppUpdateDialog() {
               >
                 {!isIndeterminate ? (
                   <div
-                    className="h-full w-full origin-left rounded-full bg-slate-900 dark:bg-white transition-transform duration-150 ease-out motion-reduce:transition-none will-change-transform"
+                    className="relative h-full w-full origin-left overflow-hidden rounded-full bg-gradient-to-r from-indigo-600 via-sky-500 to-indigo-400 dark:from-indigo-400 dark:via-sky-300 dark:to-white transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none will-change-transform"
                     style={{ transform: `scaleX(${Math.max(0.02, showPercent / 100)})` }}
-                  />
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="sf-update-progress-sheen pointer-events-none absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-transparent via-white/55 to-transparent"
+                    />
+                  </div>
                 ) : (
-                  <div className="sf-progress-indeterminate h-full rounded-full bg-slate-900 dark:bg-white" />
+                  <div className="sf-progress-indeterminate h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-indigo-400 dark:from-indigo-400 dark:via-sky-300 dark:to-white" />
                 )}
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-slate-700 dark:text-white/78">
-                <span>{progressSubLabel}</span>
-                {speedText && dlState.phase === "downloading" && (
+              {/* Status & ETA Row */}
+              <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-700 dark:text-white/78">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
                   <span
-                    dir="ltr"
-                    className="rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 tabular-nums font-semibold text-slate-700 dark:text-white/80"
-                  >
-                    {speedText}
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500 dark:bg-sky-300 animate-pulse"
+                  />
+                  <span className="truncate">{progressSubLabel}</span>
+                </span>
+                {etaText && (
+                  <span className="shrink-0 rounded-full bg-black/[0.05] dark:bg-white/[0.08] px-2 py-0.5 tabular-nums font-semibold text-slate-700 dark:text-white/80">
+                    {etaText}
                   </span>
                 )}
               </div>
             </div>
           ) : needsInstallPermission ? (
-            <div className="rounded-[22px] border border-amber-500/25 bg-amber-500/10 p-4 text-[13px] leading-relaxed text-amber-900 dark:text-amber-100">
+            <div className="sf-update-state-in rounded-[22px] border border-amber-500/25 bg-amber-500/10 p-4 text-[13px] leading-relaxed text-amber-900 dark:text-amber-100">
               <div className="flex items-start gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300">
                   <ShieldCheckIcon className="h-5 w-5" weight="fill" aria-hidden="true" />
@@ -640,7 +815,7 @@ export function AppUpdateDialog() {
               </div>
             </div>
           ) : isReadyToInstall ? (
-            <div className="rounded-[22px] border border-emerald-500/25 bg-emerald-500/10 p-4 text-[13px] leading-relaxed text-emerald-900 dark:text-emerald-100">
+            <div className="sf-update-state-in rounded-[22px] border border-emerald-500/25 bg-emerald-500/10 p-4 text-[13px] leading-relaxed text-emerald-900 dark:text-emerald-100">
               <div className="flex items-start gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
                   <CheckCircleIcon className="h-5 w-5" weight="fill" aria-hidden="true" />
@@ -658,7 +833,7 @@ export function AppUpdateDialog() {
               </div>
             </div>
           ) : isError ? (
-            <div className="rounded-[22px] border border-rose-500/25 bg-rose-500/10 p-4 text-[13px] leading-relaxed text-rose-900 dark:text-rose-100">
+            <div className="sf-update-state-in rounded-[22px] border border-rose-500/25 bg-rose-500/10 p-4 text-[13px] leading-relaxed text-rose-900 dark:text-rose-100">
               <div className="flex items-start gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 text-rose-700 dark:text-rose-300">
                   <WarningCircleIcon className="h-5 w-5" weight="fill" aria-hidden="true" />
@@ -750,7 +925,7 @@ export function AppUpdateDialog() {
               type="button"
               disabled={rechecking}
               onClick={handlePrimaryAction}
-              className="flex h-12 min-h-[48px] w-full items-center justify-center gap-2 rounded-[18px] bg-slate-950 dark:bg-white px-5 text-[14.5px] font-bold text-white dark:text-slate-950 shadow-[0_6px_20px_rgba(15,23,42,0.18)] dark:shadow-[0_6px_22px_rgba(255,255,255,0.14)] transition active:scale-[0.975] hover:opacity-95 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/50 dark:focus-visible:ring-white/60 cursor-pointer"
+              className="flex h-12 min-h-[48px] w-full items-center justify-center gap-2 rounded-[18px] bg-slate-950 dark:bg-white px-5 text-[14.5px] font-bold text-white dark:text-slate-950 shadow-[0_6px_20px_rgba(15,23,42,0.18)] dark:shadow-[0_6px_22px_rgba(255,255,255,0.14)] transition-[transform,opacity,background-color] duration-[160ms] ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] hover:opacity-95 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/50 dark:focus-visible:ring-white/60 cursor-pointer"
             >
               {!hasUpdate && !needsInstallPermission && !isReadyToInstall && !isError ? (
                 <ArrowClockwiseIcon
@@ -807,7 +982,7 @@ export function AppUpdateDialog() {
                 <button
                   type="button"
                   onClick={requestClose}
-                  className="flex h-12 min-h-[48px] w-full items-center justify-center rounded-[18px] bg-slate-950 dark:bg-white px-5 text-[14px] font-bold text-white dark:text-slate-950 transition active:scale-[0.975] hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/50 dark:focus-visible:ring-white/60 cursor-pointer"
+                  className="flex h-12 min-h-[48px] w-full items-center justify-center rounded-[18px] bg-slate-950 dark:bg-white px-5 text-[14px] font-bold text-white dark:text-slate-950 transition-[transform,opacity,background-color] duration-[160ms] ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/50 dark:focus-visible:ring-white/60 cursor-pointer"
                 >
                   {isFa ? "ادامه دانلود در پس‌زمینه" : "Continue in Background"}
                 </button>
@@ -815,7 +990,7 @@ export function AppUpdateDialog() {
               <button
                 type="button"
                 onClick={() => void cancelInAppApkDownload()}
-                className="flex h-11 min-h-[44px] w-full items-center justify-center rounded-[16px] bg-black/[0.06] dark:bg-white/[0.11] px-5 text-[13.5px] font-semibold text-slate-800 dark:text-white transition active:scale-[0.975] hover:bg-black/[0.1] dark:hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
+                className="flex h-11 min-h-[44px] w-full items-center justify-center rounded-[16px] bg-black/[0.06] dark:bg-white/[0.11] px-5 text-[13.5px] font-semibold text-slate-800 dark:text-white transition-[transform,opacity,background-color] duration-[160ms] ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] hover:bg-black/[0.1] dark:hover:bg-white/[0.16] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 dark:focus-visible:ring-white/50 cursor-pointer"
               >
                 {isFa ? "لغو دانلود" : "Cancel Download"}
               </button>

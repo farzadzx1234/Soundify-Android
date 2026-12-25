@@ -35,6 +35,7 @@ export function PullToRefresh({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const indicatorRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLDivElement | null>(null);
   const spinnerRef = useRef<SVGSVGElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const startYRef = useRef(0);
@@ -48,17 +49,28 @@ export function PullToRefresh({
   const applyPullStyles = useCallback(
     (damped: number, pulling: boolean, refreshingNow: boolean) => {
       const ind = indicatorRef.current;
+      const pill = pillRef.current;
       const spin = spinnerRef.current;
       const content = contentRef.current;
+      const progress = Math.min(1, Math.max(0, damped / pullThreshold));
       if (ind) {
-        ind.style.transition = pulling ? "none" : "transform 0.2s ease-out, opacity 0.2s ease-out";
+        ind.style.transition = pulling
+          ? "none"
+          : "transform 260ms cubic-bezier(0.23, 1, 0.32, 1), opacity 220ms ease-out";
         ind.style.transform = `translate3d(0, ${damped - 44}px, 0)`;
         ind.style.opacity = String(
           refreshingNow ? 1 : Math.min(1, Math.max(0, (damped - 10) / 36)),
         );
       }
+      if (pill) {
+        pill.style.transition = pulling
+          ? "none"
+          : "transform 260ms cubic-bezier(0.23, 1, 0.32, 1)";
+        const scale = refreshingNow ? 1 : 0.9 + 0.1 * progress;
+        pill.style.transform = `scale3d(${scale.toFixed(3)}, ${scale.toFixed(3)}, 1)`;
+      }
       if (spin && !refreshingNow) {
-        const rotationDeg = Math.min(360, (damped / pullThreshold) * 360);
+        const rotationDeg = Math.min(360, progress * 360);
         spin.style.transition = pulling ? "none" : "transform 0.25s ease-out";
         spin.style.transform = `rotate(${rotationDeg}deg)`;
       } else if (spin && refreshingNow) {
@@ -67,7 +79,7 @@ export function PullToRefresh({
       if (content) {
         content.style.transition = pulling
           ? "none"
-          : "transform 0.32s cubic-bezier(0.18, 0.89, 0.32, 1)";
+          : "transform 340ms cubic-bezier(0.22, 1, 0.36, 1)";
         content.style.transform =
           damped > 0 ? `translate3d(0, ${damped}px, 0)` : "";
       }
@@ -291,12 +303,28 @@ export function PullToRefresh({
           opacity: 0,
         }}
       >
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0a0d14]/92 dark:bg-[#0c0e18]/94 border border-white/18 shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl text-white text-xs font-semibold">
-          <CircleNotchIcon
-            ref={spinnerRef}
-            size={16}
-            className={`shrink-0 ${isRefreshing ? "animate-spin text-indigo-400" : "text-white/85"}`}
-          />
+        <div
+          ref={pillRef}
+          style={{ transform: "scale3d(0.9, 0.9, 1)" }}
+          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0a0d14]/92 dark:bg-[#0c0e18]/94 border backdrop-blur-2xl text-white text-xs font-semibold transition-[border-color,box-shadow] duration-200 ${
+            thresholdReached || isRefreshing
+              ? "border-indigo-400/35 shadow-[0_12px_28px_rgba(0,0,0,0.48),0_0_20px_rgba(99,102,241,0.22),inset_0_1px_0_rgba(255,255,255,0.22)]"
+              : "border-white/18 shadow-[0_12px_28px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.18)]"
+          }`}
+        >
+          <span className="relative flex h-4 w-4 shrink-0 items-center justify-center">
+            {isRefreshing && (
+              <span
+                aria-hidden="true"
+                className="sf-update-icon-aura pointer-events-none absolute -inset-1 rounded-full bg-indigo-400/35"
+              />
+            )}
+            <CircleNotchIcon
+              ref={spinnerRef}
+              size={16}
+              className={`relative shrink-0 ${isRefreshing ? "animate-spin text-indigo-300" : "text-white/85"}`}
+            />
+          </span>
           <span className="tabular-nums">
             {isRefreshing
               ? t("refreshing")

@@ -181,6 +181,8 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         : canLookupCrossSourceYouTubeCanvas(ytCandidate),
     );
     let showedCachedYt = false;
+    let officialResolved = false;
+    let parallelYtTimer: ReturnType<typeof setTimeout> | null = null;
 
     const timer = setTimeout(() => {
       // Fast path: if a 15s YouTube MV clip is already cached on disk (by videoId or artist+title index),
@@ -210,6 +212,35 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         });
       }
 
+      // Parallel head-start for direct YouTube MV tracks: if Apple/Tidal haven't responded within 1.5s,
+      // begin resolving the YouTube MV clip concurrently so users don't wait for two sequential timeouts.
+      if (ytVideoId && eligibleYtMv) {
+        parallelYtTimer = setTimeout(() => {
+          if (!alive || officialResolved || showedCachedYt) return;
+          void resolveYouTubeVideoCanvas({
+            videoId: ytVideoId,
+            title: trackTitle,
+            artist: trackArtist,
+            durationSec: trackDurationRef.current,
+            quality: motionQuality,
+          }).then((ytCanvas) => {
+            if (!alive || officialResolved || !ytCanvas.found || !ytCanvas.url) return;
+            setResolved((prev) => {
+              if (prev?.trackId === trackId && prev.quality === motionQuality && prev.candidates.length > 0) {
+                return prev;
+              }
+              showedCachedYt = true;
+              return { trackId, quality: motionQuality, candidates: [ytCanvas.url!] };
+            });
+            setCandidateIdx((prev) =>
+              prev.trackId === trackId && prev.quality === motionQuality
+                ? prev
+                : { trackId, quality: motionQuality, idx: 0 },
+            );
+          });
+        }, 1500);
+      }
+
       void lookupMotionArtwork(
         {
           id: trackId,
@@ -218,6 +249,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
           album: trackAlbum,
         } as Track,
         motionQuality,
+        preferPortrait,
       ).then(async (res) => {
         if (!alive) return;
         if (res.found && res.url) {
@@ -228,6 +260,11 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             new Set(ordered.filter((u): u is string => typeof u === "string" && u.trim().length > 0)),
           );
           if (candidates.length > 0) {
+            officialResolved = true;
+            if (parallelYtTimer) {
+              clearTimeout(parallelYtTimer);
+              parallelYtTimer = null;
+            }
             setResolved({ trackId, quality: motionQuality, candidates });
             setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
             return;
@@ -243,7 +280,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             durationSec: trackDurationRef.current,
             quality: motionQuality,
           });
-          if (!alive) return;
+          if (!alive || officialResolved) return;
           if (ytCanvas.found && ytCanvas.url) {
             setResolved({ trackId, quality: motionQuality, candidates: [ytCanvas.url] });
             setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
@@ -254,6 +291,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
     return () => {
       alive = false;
       clearTimeout(timer);
+      if (parallelYtTimer) clearTimeout(parallelYtTimer);
     };
   }, [
     shouldLoad,
@@ -290,6 +328,66 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
       releaseVideoDecoder(el);
     };
   }, [trackId, videoUrl, shouldLoad]);
+
+  // Remote stall watchdog: if a remote HTTPS canvas fails to reach ready state within 10s,
+  // advance candidate or degrade gracefully to "low" quality once.
+  useEffect(() => {
+    if (!shouldLoad || !videoUrl || isVideoReady || isLoopbackCorsVideoUrl(videoUrl)) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
+      if (activeIdx + 1 < activeCandidates.length) {
+        setCandidateIdx({ trackId, quality: motionQuality, idx: activeIdx + 1 });
+        return;
+      }
+      const lowKey = `${trackId}|${motionQuality}`;
+      if (motionQuality !== "low" && !lowQualityFallbackRef.current.has(lowKey)) {
+        lowQualityFallbackRef.current.add(lowKey);
+        void lookupMotionArtwork(
+          {
+            id: trackId,
+            title: trackTitle,
+            artistName: trackArtist,
+            album: trackAlbum,
+          } as Track,
+          "low",
+          preferPortrait,
+        ).then((lowRes) => {
+          if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
+          if (lowRes.found && lowRes.url) {
+            const ordered = preferPortrait
+              ? [lowRes.portraitUrl, lowRes.url, lowRes.fallbackUrl]
+              : [lowRes.url, lowRes.fallbackUrl, lowRes.portraitUrl];
+            const candidates = Array.from(
+              new Set(ordered.filter((u): u is string => typeof u === "string" && u.trim().length > 0)),
+            );
+            if (candidates.length > 0) {
+              setResolved({ trackId, quality: motionQuality, candidates });
+              setCandidateIdx({ trackId, quality: motionQuality, idx: 0 });
+              return;
+            }
+          }
+          setFailedTrackId(trackId);
+        });
+      }
+    }, 15_000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [
+    shouldLoad,
+    videoUrl,
+    isVideoReady,
+    trackId,
+    trackTitle,
+    trackArtist,
+    trackAlbum,
+    motionQuality,
+    preferPortrait,
+    activeIdx,
+    activeCandidates.length,
+  ]);
 
   const markReadyIfRendering = useCallback(
     (el: HTMLVideoElement, allowSample = true) => {
@@ -416,6 +514,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
               album: trackAlbum,
             } as Track,
             "low",
+            preferPortrait,
           ).then((lowRes) => {
             if (activeTrackIdRef.current !== trackId || activeQualityRef.current !== motionQuality) return;
             if (lowRes.found && lowRes.url) {

@@ -752,7 +752,9 @@ public class AppUpdaterPlugin extends Plugin {
                 call.resolve(ret);
             } catch (Exception err) {
                 boolean wasCancelled = cancelRequested.get() || "CANCELLED".equals(err.getMessage());
-                if ((wasCancelled || shouldDeletePartOnError) && partFile.exists()) {
+                String errMsg = err.getMessage() != null ? err.getMessage() : "";
+                boolean isDeadRelease = "HTTP 404".equals(errMsg) || "HTTP 410".equals(errMsg);
+                if ((wasCancelled || shouldDeletePartOnError || isDeadRelease) && partFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     partFile.delete();
                 }

@@ -27,6 +27,7 @@ import {
   getDismissedUpdateVersion,
   installReadyApk,
   isInAppUpdaterSupported,
+  isStaleReleaseHttpError,
   isTrustedReleaseUrl,
   openInstallPermissionSettings,
   resetAppUpdateDownload,
@@ -160,6 +161,14 @@ export function AppUpdateDialog() {
       }
       setRecheckError(false);
       setManualOpen(true);
+      const curDl = getAppUpdateDownloadState();
+      if (curDl.phase === "error" || curDl.phase === "idle") {
+        void checkGitHubReleaseUpdate({ force: true, backendBaseUrl: getBackendUrl() }).then((fresh) => {
+          if (fresh) {
+            setReleaseInfo(fresh);
+          }
+        });
+      }
     };
     window.addEventListener(OPEN_APP_UPDATE_SHEET_EVENT, onOpenSheet);
     return () => window.removeEventListener(OPEN_APP_UPDATE_SHEET_EVENT, onOpenSheet);
@@ -343,6 +352,39 @@ export function AppUpdateDialog() {
       handleOpenGitHubPage();
       return;
     }
+    if (isError && isStaleReleaseHttpError(dlState.errorMessage)) {
+      void (async () => {
+        setRechecking(true);
+        try {
+          const fresh = await checkGitHubReleaseUpdate({ force: true, backendBaseUrl: getBackendUrl() });
+          if (!fresh) {
+            setRecheckError(true);
+            return;
+          }
+          setReleaseInfo(fresh);
+          if (!fresh.hasUpdate) {
+            resetAppUpdateDownload();
+            return;
+          }
+          if (!fresh.assetSha256) {
+            window.open(fresh.releasePageUrl, "_blank", "noopener,noreferrer");
+            return;
+          }
+          await startInAppApkDownload({
+            apkUrl: fresh.apkUrl,
+            releasePageUrl: fresh.releasePageUrl,
+            assetName: fresh.assetName,
+            assetSize: fresh.assetSize,
+            assetSha256: fresh.assetSha256,
+            latestVersion: fresh.latestVersion,
+            backendBaseUrl: getBackendUrl(),
+          });
+        } finally {
+          setRechecking(false);
+        }
+      })();
+      return;
+    }
     void startInAppApkDownload({
       apkUrl: trustedApkUrl,
       releasePageUrl: trustedReleasePage,
@@ -350,6 +392,7 @@ export function AppUpdateDialog() {
       assetSize: releaseInfo?.assetSize,
       assetSha256: releaseInfo?.assetSha256,
       latestVersion: targetVersion,
+      backendBaseUrl: getBackendUrl(),
     });
   };
 

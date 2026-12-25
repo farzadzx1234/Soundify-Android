@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.4.3";
-export const APP_BUILD_NUMBER = 204;
+export const APP_VERSION = "1.4.4";
+export const APP_BUILD_NUMBER = 205;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -184,6 +184,15 @@ function buildUpdateInfo(raw: {
   };
 }
 
+export function clearCachedReleaseUpdate(): void {
+  cachedReleaseResult = null;
+}
+
+export function isStaleReleaseHttpError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /\bHTTP\s+(?:404|410)\b/i.test(message);
+}
+
 export async function checkGitHubReleaseUpdate(
   options?: { force?: boolean; backendBaseUrl?: string },
 ): Promise<AppReleaseUpdateInfo | null> {
@@ -194,6 +203,7 @@ export async function checkGitHubReleaseUpdate(
 
   const tryGithubDirect = async (): Promise<AppReleaseUpdateInfo | null> => {
     const res = await fetch(GITHUB_RELEASES_API_URL, {
+      cache: "no-store",
       headers: { Accept: "application/vnd.github+json" },
       signal: AbortSignal.timeout(4500),
     });
@@ -231,6 +241,7 @@ export async function checkGitHubReleaseUpdate(
     const base = (options?.backendBaseUrl ?? "").replace(/\/+$/, "");
     const url = `${base}/api/mobile/v1/app-update`;
     const res = await fetch(url, {
+      cache: "no-store",
       signal: AbortSignal.timeout(4500),
     });
     if (!res.ok) return null;
@@ -502,6 +513,8 @@ export async function startInAppApkDownload(info: {
   assetSize?: number;
   assetSha256?: string | null;
   latestVersion?: string;
+  backendBaseUrl?: string;
+  _retryAttempt?: number;
 }): Promise<{ mode: "native" | "browser"; started: boolean }> {
   const safeApkUrl = isTrustedReleaseUrl(info.apkUrl)
     ? info.apkUrl
@@ -596,6 +609,35 @@ export async function startInAppApkDownload(info: {
     return { mode: "native", started: Boolean(res?.downloaded) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || "Download failed");
+    const retryAttempt = info._retryAttempt ?? 0;
+    // If the cached release tag was deleted/superseded (HTTP 404/410), automatically fetch the
+    // newest GitHub release once and retry downloading it instead of looping on the dead URL.
+    if (retryAttempt < 1 && isStaleReleaseHttpError(msg)) {
+      clearCachedReleaseUpdate();
+      const fresh = await checkGitHubReleaseUpdate({
+        force: true,
+        backendBaseUrl: info.backendBaseUrl,
+      });
+      if (fresh) {
+        if (!fresh.hasUpdate) {
+          setDownloadState({ ...initialDownloadState });
+          return { mode: "native", started: false };
+        }
+        if (fresh.apkUrl && fresh.apkUrl !== safeApkUrl && normalizeSha256Hex(fresh.assetSha256)) {
+          setDownloadState({ ...initialDownloadState });
+          return startInAppApkDownload({
+            apkUrl: fresh.apkUrl,
+            releasePageUrl: fresh.releasePageUrl,
+            assetName: fresh.assetName,
+            assetSize: fresh.assetSize,
+            assetSha256: fresh.assetSha256,
+            latestVersion: fresh.latestVersion,
+            backendBaseUrl: info.backendBaseUrl,
+            _retryAttempt: retryAttempt + 1,
+          });
+        }
+      }
+    }
     setDownloadState({
       phase: "error",
       bytesPerSecond: 0,

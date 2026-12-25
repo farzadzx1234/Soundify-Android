@@ -63,9 +63,23 @@ describe("v1.4.2 Animated Canvas quality selection & download speed fixes", () =
     expect(ytJava).toContain("overallDeadlineMs");
     expect(ytJava).toContain("muxVideoClipInternal");
     expect(ytJava).toContain("compactCandArtist.length() >= 4");
-    expect(ytJava).toContain("boolean isNativeDirectClient =");
-    expect(ytJava).toContain("boolean needsSolve =");
+    expect(ytJava).toContain("boolean needsSolve = !sigCipher.isEmpty() || rawUrl.contains(\"n=\");");
+    expect(ytJava).not.toContain("boolean isNativeDirectClient =");
+    expect(ytJava).toContain("downloadHttpBytesAttempt");
+    expect(ytJava).toContain("sliceDeadlineMs");
+    expect(ytJava).toContain("f.cancel(true);");
+    expect(ytJava).toContain("YT_CANVAS_ADAPTIVE_403_COOLDOWN");
+    expect(ytJava).toContain("adaptiveForbiddenOnProfile");
+    expect(ytJava).toContain("if (!usedLocalSlice)");
+    expect(ytJava).toContain("YouTubeBotGuardEngine.mintPoToken(ctx, visitorData)");
+    expect(ytJava).toContain("out.length != expectedLen");
+    expect(ytJava).toContain("sliceFile.length() == initLen + sliceLen");
     expect(ytJava).toContain("addAdaptiveAvc.accept(136);");
+    expect(ytJava).toContain("final boolean signedInNow = hasSignedInYouTubeCookie();");
+    expect(ytJava).toContain('attachYouTubeCookieAuth(headers, "https://www.youtube.com");');
+    expect(ytJava).toContain("if (!result.botBlocked)");
+    expect(ytJava).not.toContain("SFDYT");
+    expect(ytJava).not.toContain("diagYt");
     // Preserve strict disconnectOffMainThread invariant
     expect((ytJava.match(/conn\.disconnect\(\)/g) ?? []).length).toBe(2);
     // Preserve v1350 & v1311 invariants
@@ -96,7 +110,7 @@ describe("v1.4.2 Animated Canvas quality selection & download speed fixes", () =
     const ytTs = readRel("src/lib/youtubeDirect.ts");
     expect(ytTs).toContain("MOTION_ARTWORK_QUALITY_CHANGED_EVENT");
     expect(ytTs).toContain("invalidateYouTubeVideoCanvasCache()");
-    expect(ytTs).toContain("const timeoutMs = cacheOnly ? 3000 : 30000;");
+    expect(ytTs).toContain("const timeoutMs = cacheOnly ? 3000 : 35000;");
 
     const overlayTsx = readRel("src/components/MotionCoverOverlay.tsx");
     expect(overlayTsx).toContain("preferPortrait,");

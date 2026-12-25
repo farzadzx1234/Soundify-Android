@@ -212,8 +212,8 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
         });
       }
 
-      // Parallel head-start for direct YouTube MV tracks: if Apple/Tidal haven't responded within 1.5s,
-      // begin resolving the YouTube MV clip concurrently so users don't wait for two sequential timeouts.
+      // Parallel head-start for direct YouTube MV tracks: wait 3.2s so audio resolution/BotGuard
+      // initializes without lock contention before starting the concurrent YT canvas fetch.
       if (ytVideoId && eligibleYtMv) {
         parallelYtTimer = setTimeout(() => {
           if (!alive || officialResolved || showedCachedYt) return;
@@ -225,11 +225,11 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
             quality: motionQuality,
           }).then((ytCanvas) => {
             if (!alive || officialResolved || !ytCanvas.found || !ytCanvas.url) return;
+            showedCachedYt = true;
             setResolved((prev) => {
               if (prev?.trackId === trackId && prev.quality === motionQuality && prev.candidates.length > 0) {
                 return prev;
               }
-              showedCachedYt = true;
               return { trackId, quality: motionQuality, candidates: [ytCanvas.url!] };
             });
             setCandidateIdx((prev) =>
@@ -238,7 +238,7 @@ export const MotionCoverOverlay = memo(function MotionCoverOverlay({
                 : { trackId, quality: motionQuality, idx: 0 },
             );
           });
-        }, 1500);
+        }, 3200);
       }
 
       void lookupMotionArtwork(

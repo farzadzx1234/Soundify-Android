@@ -6391,7 +6391,8 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final long YT_CANVAS_MAX_WALL_MS = 14_000L;
     private static final long YT_CANVAS_MISS_TTL_MS = 10L * 60L * 1000L;
     private static final long YT_CANVAS_TRANSIENT_COOLDOWN_MS = 20L * 1000L;
-    private static final long YT_CANVAS_PROFILE_BOT_COOLDOWN_MS = 5L * 60L * 1000L;
+    private static final long YT_CANVAS_PROFILE_BOT_COOLDOWN_MS = 60L * 1000L;
+    private static final long YT_CANVAS_ADAPTIVE_403_COOLDOWN_MS = 5L * 60L * 1000L;
     private static final String YT_CANVAS_FILE_PREFIX = "ytcanvas_v3_";
     private static final int YT_CANVAS_MAX_FILES = 5;
     private static final long YT_CANVAS_MAX_TOTAL_BYTES = 24L * 1024L * 1024L;
@@ -6424,6 +6425,7 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final Map<String, Long> YT_CANVAS_MISS_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> YT_CANVAS_TRANSIENT_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> YT_CANVAS_PROFILE_BOT_COOLDOWN = new ConcurrentHashMap<>();
+    private static final Map<String, Long> YT_CANVAS_ADAPTIVE_403_COOLDOWN = new ConcurrentHashMap<>();
     private static final Map<String, Object> INFLIGHT_YT_CANVAS_LOCKS = new ConcurrentHashMap<>();
 
     private static final Pattern YT_CANVAS_EXPLICIT_MV_PATTERN = Pattern.compile(
@@ -6849,32 +6851,73 @@ public class YouTubeDirectPlugin extends Plugin {
     private static byte[] downloadHttpBytes(
         String streamUrl,
         String userAgent,
+        String originHost,
         long start,
         long end,
         int maxBytes,
-        long deadlineMs
+        long deadlineMs,
+        AtomicBoolean forbiddenFlag
+    ) {
+        byte[] data = downloadHttpBytesAttempt(streamUrl, userAgent, originHost, start, end, maxBytes, deadlineMs, true, forbiddenFlag);
+        if (data != null || (forbiddenFlag != null && forbiddenFlag.get())) {
+            return data;
+        }
+        // Fallback to standard HTTP Range header if googlevideo query-range fails or returns short bytes.
+        if (streamUrl != null && streamUrl.toLowerCase(Locale.ROOT).contains("googlevideo.com")
+            && !streamUrl.toLowerCase(Locale.ROOT).contains("range=")) {
+            return downloadHttpBytesAttempt(streamUrl, userAgent, originHost, start, end, maxBytes, deadlineMs, false, forbiddenFlag);
+        }
+        return null;
+    }
+
+    private static byte[] downloadHttpBytesAttempt(
+        String streamUrl,
+        String userAgent,
+        String originHost,
+        long start,
+        long end,
+        int maxBytes,
+        long deadlineMs,
+        boolean preferQueryRange,
+        AtomicBoolean forbiddenFlag
     ) {
         if (streamUrl == null || streamUrl.isEmpty() || start < 0L || end < start) return null;
         long expectedLen = end - start + 1L;
-        if (expectedLen <= 0L || expectedLen > maxBytes) return null;
+        if (expectedLen <= 0L || expectedLen > maxBytes) {
+            return null;
+        }
         long remMs = deadlineMs - System.currentTimeMillis();
-        if (remMs < 800L) return null;
-        String reqUrl = appendGoogleVideoRangeParam(streamUrl, start, end);
+        if (remMs < 800L) {
+            return null;
+        }
+        String reqUrl = preferQueryRange ? appendGoogleVideoRangeParam(streamUrl, start, end) : streamUrl;
         boolean usedQueryRange = !reqUrl.equals(streamUrl);
         HttpURLConnection conn = null;
         try {
             URL url = new URL(reqUrl);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout((int) Math.min(4000L, remMs));
+            conn.setConnectTimeout((int) Math.min(4500L, remMs));
             conn.setReadTimeout((int) Math.min(6000L, remMs));
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_IOS_PRODUCER_USER_AGENT);
+            if (originHost != null && !originHost.isEmpty()) {
+                conn.setRequestProperty("Origin", originHost);
+                conn.setRequestProperty("Referer", originHost + "/");
+            }
             if (!usedQueryRange) {
                 conn.setRequestProperty("Range", "bytes=" + start + "-" + end);
             }
             int code = conn.getResponseCode();
             if (code != HttpURLConnection.HTTP_OK && code != HttpURLConnection.HTTP_PARTIAL) {
+                if (code == HttpURLConnection.HTTP_FORBIDDEN && start > 0L && forbiddenFlag != null) {
+                    forbiddenFlag.set(true);
+                }
+                return null;
+            }
+            long cl = conn.getContentLengthLong();
+            if (cl > expectedLen + 4096L) {
+                // Server ignored range and started sending the full file.
                 return null;
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.min(expectedLen, 512L * 1024L));
@@ -6891,7 +6934,13 @@ public class YouTubeDirectPlugin extends Plugin {
                     baos.write(buf, 0, n);
                 }
             }
-            return baos.toByteArray();
+            byte[] out = baos.toByteArray();
+            if (out.length != expectedLen) {
+                // Reject truncated/mismatched byte ranges so we never corrupt an MP4 slice.
+                Log.w("SoundifyYTCanvas", "range dl size mismatch got=" + out.length + " want=" + expectedLen + " qRange=" + usedQueryRange);
+                return null;
+            }
+            return out;
         } catch (Throwable ex) {
             Log.w("SoundifyYTCanvas", "range dl failed: " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
             return null;
@@ -6928,11 +6977,13 @@ public class YouTubeDirectPlugin extends Plugin {
     private static boolean downloadDashSidxSliceToFile(
         String streamUrl,
         String userAgent,
+        String originHost,
         JSONObject fmt,
         int durationSec,
         long maxOutputBytes,
         File sliceFile,
-        long deadlineMs
+        long deadlineMs,
+        AtomicBoolean forbiddenFlag
     ) {
         if (fmt == null || streamUrl == null || sliceFile == null) return false;
         JSONObject initRange = fmt.optJSONObject("initRange");
@@ -6946,7 +6997,7 @@ public class YouTubeDirectPlugin extends Plugin {
             if (initStart != 0L || initEnd <= 16L || indexStart <= initEnd || indexEnd <= indexStart || indexEnd > 256L * 1024L) {
                 return false;
             }
-            byte[] hdrBuf = downloadHttpBytes(streamUrl, userAgent, 0L, indexEnd, (int) (indexEnd + 1L), deadlineMs);
+            byte[] hdrBuf = downloadHttpBytes(streamUrl, userAgent, originHost, 0L, indexEnd, (int) (indexEnd + 1L), deadlineMs, forbiddenFlag);
             if (hdrBuf == null || hdrBuf.length < indexEnd + 1L) return false;
 
             int sidxOff = (int) indexStart;
@@ -7024,29 +7075,71 @@ public class YouTubeDirectPlugin extends Plugin {
             int initLen = (int) (initEnd + 1L);
             if (sliceLen <= 16_384L || sliceLen > maxSliceBytes) return false;
 
-            byte[] segBytes;
-            if (sliceLen > 1_500_000L) {
-                final long mid = sliceStart + (sliceLen / 2L);
-                final int maxHalf = (int) Math.min(maxSliceBytes, (sliceLen / 2L) + 1024L);
-                final long fSliceStart = sliceStart;
-                final long fSliceEnd = sliceEnd;
-                Future<byte[]> f1 = IO_EXECUTOR.submit(() ->
-                    downloadHttpBytes(streamUrl, userAgent, fSliceStart, mid, maxHalf, deadlineMs));
-                Future<byte[]> f2 = IO_EXECUTOR.submit(() ->
-                    downloadHttpBytes(streamUrl, userAgent, mid + 1L, fSliceEnd, maxHalf, deadlineMs));
-                long remMs = Math.max(500L, deadlineMs - System.currentTimeMillis());
-                byte[] b1 = f1.get(remMs, TimeUnit.MILLISECONDS);
-                long remMs2 = Math.max(500L, deadlineMs - System.currentTimeMillis());
-                byte[] b2 = f2.get(remMs2, TimeUnit.MILLISECONDS);
-                if (b1 == null || b2 == null || b1.length == 0 || b2.length == 0) {
-                    return false;
+            // Bound each sidx slice cleanly while allowing enough time for HD segments over VPN.
+            final long sliceBudgetMs = maxOutputBytes > 6L * 1024L * 1024L ? 11_000L : 9_000L;
+            final long sliceDeadlineMs = Math.min(deadlineMs, System.currentTimeMillis() + sliceBudgetMs);
+            byte[] segBytes = null;
+            if (sliceLen > 1_200_000L) {
+                final int chunkCount = sliceLen > 3_500_000L ? 3 : 2;
+                final long chunkSize = (sliceLen + chunkCount - 1L) / chunkCount;
+                List<Future<byte[]>> futures = new ArrayList<>(chunkCount);
+                int[] expectedLens = new int[chunkCount];
+                for (int ci = 0; ci < chunkCount; ci++) {
+                    final long cStart = sliceStart + (ci * chunkSize);
+                    final long cEnd = Math.min(sliceEnd, cStart + chunkSize - 1L);
+                    if (cStart > cEnd) break;
+                    final int cLen = (int) (cEnd - cStart + 1L);
+                    expectedLens[futures.size()] = cLen;
+                    futures.add(IO_EXECUTOR.submit(() ->
+                        downloadHttpBytes(streamUrl, userAgent, originHost, cStart, cEnd, cLen, sliceDeadlineMs, forbiddenFlag)));
                 }
-                segBytes = new byte[b1.length + b2.length];
-                System.arraycopy(b1, 0, segBytes, 0, b1.length);
-                System.arraycopy(b2, 0, segBytes, b1.length, b2.length);
+                try {
+                    byte[] assembled = new byte[(int) sliceLen];
+                    int offset = 0;
+                    boolean allOk = true;
+                    for (int ci = 0; ci < futures.size(); ci++) {
+                        if (forbiddenFlag != null && forbiddenFlag.get()) {
+                            allOk = false;
+                            break;
+                        }
+                        long remMs = sliceDeadlineMs - System.currentTimeMillis();
+                        if (remMs <= 200L) {
+                            allOk = false;
+                            break;
+                        }
+                        byte[] part = futures.get(ci).get(remMs, TimeUnit.MILLISECONDS);
+                        if (part == null || part.length != expectedLens[ci]) {
+                            allOk = false;
+                            break;
+                        }
+                        System.arraycopy(part, 0, assembled, offset, part.length);
+                        offset += part.length;
+                    }
+                    if (allOk && offset == sliceLen) {
+                        segBytes = assembled;
+                    }
+                } catch (Throwable ignored) {
+                    segBytes = null;
+                } finally {
+                    for (Future<byte[]> f : futures) {
+                        f.cancel(true);
+                    }
+                }
+                if (segBytes == null && (forbiddenFlag == null || !forbiddenFlag.get())
+                    && sliceDeadlineMs - System.currentTimeMillis() > 1_500L) {
+                    byte[] single = downloadHttpBytes(streamUrl, userAgent, originHost, sliceStart, sliceEnd, (int) sliceLen, sliceDeadlineMs, forbiddenFlag);
+                    if (single != null && single.length == sliceLen) {
+                        segBytes = single;
+                    }
+                }
             } else {
-                segBytes = downloadHttpBytes(streamUrl, userAgent, sliceStart, sliceEnd, (int) sliceLen, deadlineMs);
-                if (segBytes == null || segBytes.length <= 16_384) return false;
+                byte[] single = downloadHttpBytes(streamUrl, userAgent, originHost, sliceStart, sliceEnd, (int) sliceLen, sliceDeadlineMs, forbiddenFlag);
+                if (single != null && single.length == sliceLen) {
+                    segBytes = single;
+                }
+            }
+            if (segBytes == null || segBytes.length != sliceLen || segBytes.length <= 16_384) {
+                return false;
             }
 
             try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(sliceFile))) {
@@ -7055,7 +7148,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 fos.write(segBytes);
                 fos.flush();
             }
-            return sliceFile.exists() && sliceFile.length() > initLen + 16_384L;
+            return sliceFile.exists() && sliceFile.length() == initLen + sliceLen;
         } catch (Throwable ex) {
             Log.w("SoundifyYTCanvas", "sidx slice failed: " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
             if (sliceFile.exists()) {
@@ -7072,7 +7165,7 @@ public class YouTubeDirectPlugin extends Plugin {
         int durationSec,
         File outFile
     ) {
-        return extractVideoClipToMp4(streamUrl, userAgent, durationSec, outFile, "low", null, System.currentTimeMillis() + YT_CANVAS_MAX_WALL_MS);
+        return extractVideoClipToMp4(streamUrl, userAgent, null, durationSec, outFile, "low", null, System.currentTimeMillis() + YT_CANVAS_MAX_WALL_MS, null);
     }
 
     private static boolean extractVideoClipToMp4(
@@ -7082,17 +7175,19 @@ public class YouTubeDirectPlugin extends Plugin {
         File outFile,
         String rawQuality
     ) {
-        return extractVideoClipToMp4(streamUrl, userAgent, durationSec, outFile, rawQuality, null, System.currentTimeMillis() + 20_000L);
+        return extractVideoClipToMp4(streamUrl, userAgent, null, durationSec, outFile, rawQuality, null, System.currentTimeMillis() + 20_000L, null);
     }
 
     private static boolean extractVideoClipToMp4(
         String streamUrl,
         String userAgent,
+        String originHost,
         int durationSec,
         File outFile,
         String rawQuality,
         JSONObject fmt,
-        long overallDeadlineMs
+        long overallDeadlineMs,
+        AtomicBoolean forbiddenFlag
     ) {
         final String normQuality = normalizeYtCanvasQuality(rawQuality);
         final long maxOutputBytes = getYtCanvasMaxOutputBytes(normQuality);
@@ -7100,24 +7195,22 @@ public class YouTubeDirectPlugin extends Plugin {
             ? 20_000L
             : ("balanced".equals(normQuality) ? 17_000L : YT_CANVAS_MAX_WALL_MS);
         final long maxWallMs = Math.min(baseMaxWallMs, Math.max(4_000L, overallDeadlineMs - System.currentTimeMillis()));
+        final boolean isAdaptiveDash = fmt != null && fmt.optJSONObject("indexRange") != null;
         File tmpSliceFile = new File(outFile.getParentFile(), outFile.getName() + ".slice.mp4");
         if (tmpSliceFile.exists()) {
             //noinspection ResultOfMethodCallIgnored
             tmpSliceFile.delete();
         }
         try {
-            boolean usedLocalSlice = fmt != null
-                && downloadDashSidxSliceToFile(streamUrl, userAgent, fmt, durationSec, maxOutputBytes, tmpSliceFile, overallDeadlineMs);
-            if (usedLocalSlice) {
-                boolean localOk = muxVideoClipInternal(tmpSliceFile.getAbsolutePath(), streamUrl, userAgent, durationSec, outFile, maxOutputBytes, maxWallMs);
-                if (localOk) {
-                    return true;
+            if (isAdaptiveDash) {
+                boolean usedLocalSlice = downloadDashSidxSliceToFile(
+                    streamUrl, userAgent, originHost, fmt, durationSec, maxOutputBytes, tmpSliceFile, overallDeadlineMs, forbiddenFlag
+                );
+                if (!usedLocalSlice) {
+                    // Never feed an adaptive DASH URL directly into MediaExtractor.setDataSource — it blocks 40s+ natively.
+                    return false;
                 }
-                long remAfterSlice = overallDeadlineMs - System.currentTimeMillis();
-                if (remAfterSlice > 4_000L) {
-                    return muxVideoClipInternal(null, streamUrl, userAgent, durationSec, outFile, maxOutputBytes, Math.min(baseMaxWallMs, remAfterSlice));
-                }
-                return false;
+                return muxVideoClipInternal(tmpSliceFile.getAbsolutePath(), streamUrl, userAgent, durationSec, outFile, maxOutputBytes, maxWallMs);
             }
             return muxVideoClipInternal(null, streamUrl, userAgent, durationSec, outFile, maxOutputBytes, maxWallMs);
         } finally {
@@ -7361,10 +7454,16 @@ public class YouTubeDirectPlugin extends Plugin {
     private static final class YtCanvasResolveResult {
         final String url;
         final boolean transientFailure;
+        final boolean botBlocked;
 
         YtCanvasResolveResult(String url, boolean transientFailure) {
+            this(url, transientFailure, false);
+        }
+
+        YtCanvasResolveResult(String url, boolean transientFailure, boolean botBlocked) {
             this.url = url;
             this.transientFailure = transientFailure;
+            this.botBlocked = botBlocked;
         }
     }
 
@@ -7603,10 +7702,22 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
 
                 long checkNow = System.currentTimeMillis();
+                final boolean signedInNow = hasSignedInYouTubeCookie();
                 List<InnerTubeClientProfile> orderedProfiles = new ArrayList<>();
+                // When the user is signed in, prioritize cookie-authenticated web clients first so we don't waste 2-3s
+                // hitting anonymous native profiles that return LOGIN_REQUIRED on VPN IPs.
+                if (signedInNow) {
+                    for (InnerTubeClientProfile profile : eligibleProfiles) {
+                        if ("WEB_REMIX".equals(profile.clientName) || "MWEB".equals(profile.clientName)) {
+                            orderedProfiles.add(profile);
+                        }
+                    }
+                }
                 for (InnerTubeClientProfile profile : eligibleProfiles) {
+                    if (orderedProfiles.contains(profile)) continue;
                     Long botUntil = YT_CANVAS_PROFILE_BOT_COOLDOWN.get(profile.clientName);
-                    if (botUntil == null || checkNow - botUntil >= YT_CANVAS_PROFILE_BOT_COOLDOWN_MS) {
+                    boolean skipAnonCooldown = signedInNow && ("ANDROID".equals(profile.clientName) || "IOS".equals(profile.clientName));
+                    if (skipAnonCooldown || botUntil == null || checkNow - botUntil >= YT_CANVAS_PROFILE_BOT_COOLDOWN_MS) {
                         orderedProfiles.add(profile);
                     }
                 }
@@ -7614,8 +7725,9 @@ public class YouTubeDirectPlugin extends Plugin {
                     orderedProfiles.addAll(eligibleProfiles);
                 }
 
-                final long overallDeadlineMs = System.currentTimeMillis() + 26_000L;
+                final long overallDeadlineMs = System.currentTimeMillis() + 28_000L;
                 boolean sawTransientFailure = false;
+                boolean sawBotCheck = false;
                 for (InnerTubeClientProfile profile : orderedProfiles) {
                     if (System.currentTimeMillis() >= overallDeadlineMs) {
                         sawTransientFailure = true;
@@ -7667,6 +7779,15 @@ public class YouTubeDirectPlugin extends Plugin {
                             String sessionPot = (contentPot != null && !contentPot.isEmpty())
                                 ? contentPot
                                 : YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData);
+                            if ((sessionPot == null || sessionPot.isEmpty()) && !"low".equals(quality)) {
+                                String minted = !visitorData.isEmpty()
+                                    ? YouTubeBotGuardEngine.mintPoToken(ctx, visitorData)
+                                    : "";
+                                if (minted == null || minted.isEmpty()) {
+                                    minted = YouTubeBotGuardEngine.mintPoToken(ctx, videoId);
+                                }
+                                sessionPot = minted;
+                            }
                             if (sessionPot != null && !sessionPot.isEmpty()) {
                                 JSONObject sid = new JSONObject();
                                 sid.put("poToken", sessionPot);
@@ -7682,6 +7803,8 @@ public class YouTubeDirectPlugin extends Plugin {
                             headers.put("Referer", profile.apiHost + "/watch?v=" + videoId);
                             headers.put("Cookie", YouTubeBotGuardEngine.getCookieForUrl(profile.apiHost + "/"));
                             attachYouTubeCookieAuth(headers, profile.apiHost);
+                        } else if (signedInNow && ("ANDROID".equals(profile.clientName) || "IOS".equals(profile.clientName))) {
+                            attachYouTubeCookieAuth(headers, "https://www.youtube.com");
                         }
                         if (!visitorData.isEmpty()) headers.put("X-Goog-Visitor-Id", visitorData);
 
@@ -7702,6 +7825,7 @@ public class YouTubeDirectPlugin extends Plugin {
                             if ("LOGIN_REQUIRED".equalsIgnoreCase(status)
                                 || lowerReason.contains("not a bot")
                                 || lowerReason.contains("sign in")) {
+                                sawBotCheck = true;
                                 YT_CANVAS_PROFILE_BOT_COOLDOWN.put(profile.clientName, System.currentTimeMillis());
                             }
                             Log.w("SoundifyYTCanvas", "profile=" + profile.clientName + " status=" + status + " reason=" + reason);
@@ -7723,25 +7847,32 @@ public class YouTubeDirectPlugin extends Plugin {
                         JSONObject streamingData = json.optJSONObject("streamingData");
                         List<JSONObject> videoCands = collectOrderedVideoCanvasCandidates(streamingData, quality);
                         Log.i("SoundifyYTCanvas", "profile=" + profile.clientName + " ok q=" + quality + " cands=" + videoCands.size() + " dur=" + durSec);
+                        Long adaptive403At = YT_CANVAS_ADAPTIVE_403_COOLDOWN.get(profile.clientName);
+                        boolean adaptiveForbiddenOnProfile = adaptive403At != null
+                            && (System.currentTimeMillis() - adaptive403At < YT_CANVAS_ADAPTIVE_403_COOLDOWN_MS);
                         for (JSONObject fmt : videoCands) {
                             if (System.currentTimeMillis() >= overallDeadlineMs) {
                                 sawTransientFailure = true;
                                 break;
                             }
+                            boolean fmtIsAdaptiveDash = fmt.optJSONObject("indexRange") != null;
+                            if (adaptiveForbiddenOnProfile && fmtIsAdaptiveDash) {
+                                // Skip remaining PO-gated adaptive formats on this profile after a 403 media-byte rejection.
+                                continue;
+                            }
                             String rawUrl = fmt.optString("url", "").trim();
                             String sigCipher = fmt.optString("signatureCipher", fmt.optString("cipher", "")).trim();
-                            boolean isNativeDirectClient = "IOS_PRODUCER".equals(profile.clientName)
-                                || "IOS".equals(profile.clientName)
-                                || "ANDROID_VR".equals(profile.clientName)
-                                || "ANDROID".equals(profile.clientName);
-                            boolean needsSolve = !sigCipher.isEmpty() || (!isNativeDirectClient && rawUrl.contains("n="));
+                            // Always solve sigCipher and n-throttle challenges (matches audio path; solveStreamUrl returns immediately if neither is present).
+                            boolean needsSolve = !sigCipher.isEmpty() || rawUrl.contains("n=");
                             if (needsSolve && !YouTubeBotGuardEngine.isPlayerSolverReady()) {
                                 YouTubeBotGuardEngine.ensurePlayerJsUrlFromIframeApi();
                             }
                             String videoUrl = needsSolve
                                 ? YouTubeBotGuardEngine.solveStreamUrl(ctx, rawUrl, sigCipher)
                                 : rawUrl;
-                            if (videoUrl == null || !videoUrl.startsWith("http")) continue;
+                            if (videoUrl == null || !videoUrl.startsWith("http")) {
+                                continue;
+                            }
                             int itag = fmt.optInt("itag", 0);
                             if (profile.usePoToken && itag != 18 && itag != 22 && videoUrl.contains("googlevideo.com") && !videoUrl.contains("pot=")) {
                                 String pot = !visitorData.isEmpty() ? YouTubeBotGuardEngine.mintPoTokenIfWarm(ctx, visitorData) : "";
@@ -7756,7 +7887,9 @@ public class YouTubeDirectPlugin extends Plugin {
                                 continue;
                             }
                             Log.i("SoundifyYTCanvas", "trying cut profile=" + profile.clientName + " itag=" + itag + " q=" + quality);
-                            if (extractVideoClipToMp4(videoUrl, effectiveUa, durSec, outFile, quality, fmt, overallDeadlineMs)) {
+                            String originHost = !profile.useNativeCleanHeaders ? profile.apiHost : null;
+                            AtomicBoolean forbiddenFlag = new AtomicBoolean(false);
+                            if (extractVideoClipToMp4(videoUrl, effectiveUa, originHost, durSec, outFile, quality, fmt, overallDeadlineMs, forbiddenFlag)) {
                                 pruneYtCanvasCacheDir(cacheDir);
                                 pruneOrphanYtCanvasIndex(ctx, cacheDir);
                                 saveYtCanvasIndex(ctx, videoId, hintArtist, hintTitle);
@@ -7765,6 +7898,10 @@ public class YouTubeDirectPlugin extends Plugin {
                                 YT_CANVAS_MISS_CACHE.remove(stateKey);
                                 YT_CANVAS_TRANSIENT_CACHE.remove(stateKey);
                                 return new YtCanvasResolveResult(localUrl, false);
+                            }
+                            if (forbiddenFlag.get() && fmtIsAdaptiveDash) {
+                                adaptiveForbiddenOnProfile = true;
+                                YT_CANVAS_ADAPTIVE_403_COOLDOWN.put(profile.clientName, System.currentTimeMillis());
                             }
                             sawTransientFailure = true;
                         }
@@ -7778,7 +7915,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 } else {
                     putBoundedYtCanvasTimestamp(YT_CANVAS_MISS_CACHE, stateKey, System.currentTimeMillis());
                 }
-                return new YtCanvasResolveResult(null, sawTransientFailure);
+                return new YtCanvasResolveResult(null, sawTransientFailure, sawBotCheck);
             } finally {
                 INFLIGHT_YT_CANVAS_LOCKS.remove(stateKey);
             }
@@ -7790,6 +7927,7 @@ public class YouTubeDirectPlugin extends Plugin {
         YT_CANVAS_MISS_CACHE.clear();
         YT_CANVAS_TRANSIENT_CACHE.clear();
         YT_CANVAS_PROFILE_BOT_COOLDOWN.clear();
+        YT_CANVAS_ADAPTIVE_403_COOLDOWN.clear();
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
@@ -7920,7 +8058,9 @@ public class YouTubeDirectPlugin extends Plugin {
                         call.resolve(fallbackRet);
                         return;
                     }
-                    result = fetchAndCutYouTubeVideoCanvas(appCtx, targetVideoId, title, artist, durationSec, false, "low");
+                    if (!result.botBlocked) {
+                        result = fetchAndCutYouTubeVideoCanvas(appCtx, targetVideoId, title, artist, durationSec, false, "low");
+                    }
                 }
                 JSObject ret = new JSObject();
                 ret.put("ok", true);

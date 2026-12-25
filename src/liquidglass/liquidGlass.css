@@ -317,19 +317,45 @@
 
 :root[data-ui-skin="liquid-glass"] .track-list-row {
   border-radius: 18px;
-  contain: layout style paint;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 66px;
   transition: background-color 0.15s ease;
 }
 
 :root[data-ui-skin="liquid-glass"] .sf-content-card {
-  contain: layout style paint;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 230px;
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease;
+}
+
+@media (min-width: 769px) and (pointer: fine) {
+  :root[data-ui-skin="liquid-glass"] .track-list-row {
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 66px;
+  }
+  :root[data-ui-skin="liquid-glass"] .sf-content-card {
+    contain: layout style paint;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 230px;
+  }
+}
+
+/* Lightweight frosted inline pill for scrolling action bars (avoids GPU tile eviction / blank buttons) */
+.sf-lg-static-pill {
+  position: relative;
+  background: linear-gradient(180deg, rgba(38, 41, 52, 0.88) 0%, rgba(22, 24, 31, 0.92) 100%);
+  border: 0.75px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-resolved-theme="light"] .sf-lg-static-pill,
+:root[data-theme="light"] .sf-lg-static-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 246, 251, 0.96) 100%);
+  border: 0.75px solid rgba(15, 23, 42, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 6px 16px rgba(15, 23, 42, 0.08);
 }
 
 /* ==========================================================================
@@ -673,10 +699,12 @@ dialog.sf-lg-now-playing-dialog[data-sheet-transitioning="true"] :is(.sf-lg-cont
   );
 }
 
-/* Offscreen grid card raster deferral (zero visual impact, cuts GL mtrack GPU texture usage) */
-:root[data-ui-skin="liquid-glass"] .sf-lg-track-grid-item {
-  content-visibility: auto;
-  contain-intrinsic-size: 220px;
+/* Offscreen grid card raster deferral on desktop only (prevents mobile WebView tile eviction) */
+@media (min-width: 769px) and (pointer: fine) {
+  :root[data-ui-skin="liquid-glass"] .sf-lg-track-grid-item {
+    content-visibility: auto;
+    contain-intrinsic-size: 220px;
+  }
 }
 
 /* Liquid Glass Context Menu */
@@ -1942,5 +1970,44 @@ dialog[data-player-theme="simple"] [data-testid="nowplaying-bottom-remote-pill"]
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
+  }
+}
+
+
+/* Refined Delete Confirmation Bottom Sheet: navbar-matched frosted glass + top-only specular rim on mobile */
+:root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface.sf-delete-sheet {
+  position: relative;
+  background: linear-gradient(180deg, rgba(24, 26, 36, 0.86) 0%, rgba(14, 15, 22, 0.92) 100%) !important;
+  backdrop-filter: blur(20px) saturate(1.85) brightness(1.04) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.85) brightness(1.04) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 -14px 48px rgba(0, 0, 0, 0.56) !important;
+}
+
+:root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-sheet-surface.sf-delete-sheet,
+:root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-sheet-surface.sf-delete-sheet {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(245, 247, 252, 0.92) 100%) !important;
+  backdrop-filter: blur(22px) saturate(1.85) brightness(1.02) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.85) brightness(1.02) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 -12px 40px rgba(15, 23, 42, 0.16) !important;
+}
+
+@media (max-width: 639px) {
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface.sf-delete-sheet::before {
+    content: none !important;
+    display: none !important;
+  }
+  :root[data-ui-skin="liquid-glass"] .sf-lg-sheet-surface.sf-delete-sheet {
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-bottom: 0 !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.22) !important;
+  }
+  :root[data-ui-skin="liquid-glass"][data-resolved-theme="light"] .sf-lg-sheet-surface.sf-delete-sheet,
+  :root[data-ui-skin="liquid-glass"][data-theme="light"] .sf-lg-sheet-surface.sf-delete-sheet {
+    border-top: 1px solid rgba(15, 23, 42, 0.12) !important;
   }
 }

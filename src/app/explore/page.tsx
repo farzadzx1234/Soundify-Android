@@ -243,8 +243,15 @@ export default function ExplorePage() {
     <PullToRefresh onRefresh={handleRefresh}>
       <div className="max-w-7xl mx-auto space-y-8">
         {/* Header Banner */}
-        <section className="relative overflow-hidden rounded-3xl p-6 sm:p-8 border border-white/10 bg-gradient-to-br from-indigo-950/60 via-purple-950/40 to-black/80 backdrop-blur-2xl shadow-2xl">
-          <div className="absolute -top-24 -end-24 w-80 h-80 rounded-full bg-indigo-500/15 blur-3xl pointer-events-none" />
+        <section className="relative overflow-hidden rounded-3xl p-6 sm:p-8 border border-white/12 bg-gradient-to-br from-indigo-950/92 via-purple-950/82 to-[#0b0d14]/95 shadow-2xl">
+          <div
+            aria-hidden="true"
+            className="absolute -top-24 -end-24 w-80 h-80 rounded-full pointer-events-none"
+            style={{
+              background:
+                "radial-gradient(circle, rgba(99,102,241,0.32) 0%, rgba(139,92,246,0.12) 48%, transparent 74%)",
+            }}
+          />
           <div className="relative z-10 space-y-3 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
               <CompassIcon size={14} weight="bold" />
@@ -289,7 +296,7 @@ export default function ExplorePage() {
                 </button>
                 <Link
                   href="/search"
-                  className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full text-sm font-semibold bg-slate-950/35 hover:bg-slate-950/50 dark:bg-white/12 dark:hover:bg-white/18 text-white border border-white/25 backdrop-blur-md active:scale-[0.96] transition-all cursor-pointer select-none"
+                  className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-full text-sm font-semibold bg-white/12 hover:bg-white/18 text-white border border-white/22 active:scale-[0.96] transition-all cursor-pointer select-none"
                 >
                   <MagnifyingGlassIcon size={17} className="text-white shrink-0" aria-hidden="true" />
                   <span>{t("navSearch")}</span>

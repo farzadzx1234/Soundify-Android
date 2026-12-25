@@ -103,11 +103,17 @@ const inFlightPlaylistSyncs = new Map<
 >();
 const lastAutoSyncAtByKey = new Map<string, number>();
 let accountRevision = 0;
+let allConnectedTracksMemCache: { tracks: Track[]; sources: ConnectedPlatformId[] } | null = null;
 const trackPrefixes = { youtube: "conn-yt-", soundcloud: "conn-sc-", spotify: "conn-sp-" };
+
+export function invalidateAllConnectedTracksCache(): void {
+  allConnectedTracksMemCache = null;
+}
 
 export function clearConnectedAccountCache(platform: ConnectedPlatformId): void {
   if (typeof window === "undefined") return;
   accountRevision++;
+  allConnectedTracksMemCache = null;
   inFlightPlaylistSyncs.clear();
   lastAutoSyncAtByKey.clear();
   try {
@@ -203,6 +209,7 @@ function readCachedPlaylists(): ConnectedPlatformPlaylist[] {
 
 function writeCachedPlaylists(playlists: ConnectedPlatformPlaylist[]): void {
   if (typeof window === "undefined") return;
+  allConnectedTracksMemCache = null;
   try {
     window.localStorage.setItem(PLAYLISTS_CACHE_KEY, JSON.stringify(playlists,
       (key, value) => key === "secretToken" ? undefined : value));
@@ -210,6 +217,7 @@ function writeCachedPlaylists(playlists: ConnectedPlatformPlaylist[]): void {
 }
 
 export function notifyConnectedAccountsChanged(): void {
+  allConnectedTracksMemCache = null;
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(CONNECTED_ACCOUNTS_CHANGED_EVENT));
   }
@@ -236,6 +244,7 @@ export function getCachedConnectedPlaylists(): ConnectedPlatformPlaylist[] {
 }
 
 export function getAllCachedConnectedTracks(): { tracks: Track[]; sources: ConnectedPlatformId[] } {
+  if (allConnectedTracksMemCache) return allConnectedTracksMemCache;
   const playlists = readCachedPlaylists();
   const tracks: Track[] = [];
   const sourceSet = new Set<ConnectedPlatformId>();
@@ -251,7 +260,9 @@ export function getAllCachedConnectedTracks(): { tracks: Track[]; sources: Conne
       tracks.push(tr);
     }
   }
-  return { tracks, sources: Array.from(sourceSet) };
+  const result = { tracks, sources: Array.from(sourceSet) };
+  allConnectedTracksMemCache = result;
+  return result;
 }
 
 export function getCachedConnectedPlaylistTracks(playlistId: string): Track[] {
@@ -273,6 +284,7 @@ export function getCachedConnectedPlaylistTracks(playlistId: string): Track[] {
 
 function saveCachedConnectedPlaylistTracks(playlistId: string, tracks: Track[]): void {
   if (typeof window === "undefined" || !playlistId || tracks.length === 0) return;
+  allConnectedTracksMemCache = null;
   try {
     window.localStorage.setItem(TRACKS_CACHE_PREFIX + playlistId, JSON.stringify(tracks.slice(0, 100)));
     const existingPls = readCachedPlaylists();

@@ -465,7 +465,7 @@ export default function LibraryPage() {
         <div
           role="tablist"
           aria-label={ariaLabel}
-          className="sf-lg-pill-glass inline-flex items-center gap-1 rounded-full p-1"
+          className="sf-lg-static-pill inline-flex items-center gap-1 rounded-full p-1"
         >
           <button
             type="button"
@@ -612,7 +612,7 @@ export default function LibraryPage() {
                 variant="glass"
                 onClick={() => openReplayModal()}
                 icon={<TrophyIcon size={16} weight="duotone" className="text-amber-500" aria-hidden="true" />}
-                className="sf-lg-pill-glass !min-h-[40px] !px-3.5 text-xs font-bold"
+                className="sf-lg-static-pill !min-h-[40px] !px-3.5 text-xs font-bold"
                 title="Soundify Replay"
               >
                 {lang === "fa" ? "خلاصه گوش‌دادن" : "Replay"}
@@ -839,7 +839,7 @@ export default function LibraryPage() {
                           <ArrowLineDownIcon size={16} weight="bold" aria-hidden="true" />
                         )
                       }
-                      className="sf-lg-pill-glass !min-h-[40px] !px-3.5 text-xs font-bold"
+                      className="sf-lg-static-pill !min-h-[40px] !px-3.5 text-xs font-bold"
                       title={t("exportAllToDevice")}
                     >
                       {exportAllRunning ? t("exportingToDevice") : pickText("Save to Phone", "ذخیره در گوشی")}
@@ -855,14 +855,14 @@ export default function LibraryPage() {
                         setSelectedTrackIds(new Set());
                         setConfirmDeleteSelected(false);
                       }}
-                      className={`${selectMode ? "" : "sf-lg-pill-glass "}!min-h-[40px] !px-3.5 text-xs font-bold`}
+                      className={`${selectMode ? "" : "sf-lg-static-pill "}!min-h-[40px] !px-3.5 text-xs font-bold`}
                     >
                       {selectMode ? t("cancelSelect") : t("selectMode")}
                     </Button>
 
                     {/* View Mode Toggle (List / Grid) anchored on far trailing edge */}
                     {!selectMode && (
-                      <div className="sf-lg-pill-glass inline-flex h-10 items-center rounded-full p-1">
+                      <div className="sf-lg-static-pill inline-flex h-10 items-center rounded-full p-1">
                         <button
                           type="button"
                           onClick={() => setDownloadViewMode("list")}
@@ -1834,35 +1834,50 @@ export default function LibraryPage() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="sf-lg-sheet-surface relative overflow-hidden sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#14161f]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.45)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4"
+              className="sf-lg-sheet-surface relative overflow-hidden sf-delete-sheet sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md text-[var(--sf-text)] rounded-t-[30px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] border-t sm:border border-black/[0.08] dark:border-white/[0.16] space-y-5"
             >
-              <div className="w-10 h-1.5 rounded-full bg-black/20 dark:bg-white/25 mx-auto -mt-1 sm:hidden" />
-              <div className="text-center space-y-2 pt-1">
-                <div className="h-12 w-12 rounded-2xl bg-rose-500/15 text-rose-500 mx-auto flex items-center justify-center ring-1 ring-rose-500/25">
-                  <TrashIcon size={24} weight="bold" aria-hidden="true" />
+              <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/25 mx-auto -mt-0.5 sm:hidden" />
+              <div className="text-center space-y-3 pt-0.5">
+                <div className="relative h-14 w-14 mx-auto flex items-center justify-center">
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full pointer-events-none"
+                    style={{
+                      background:
+                        "radial-gradient(circle, rgba(244,63,94,0.34) 0%, rgba(244,63,94,0.08) 62%, transparent 78%)",
+                    }}
+                  />
+                  <div className="relative h-12 w-12 rounded-full bg-rose-500/14 dark:bg-rose-500/18 text-rose-500 dark:text-rose-400 flex items-center justify-center border border-rose-500/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]">
+                    <TrashIcon size={22} weight="duotone" aria-hidden="true" />
+                  </div>
                 </div>
-                <h3 id="confirm-remove-playlist-title" className="text-base font-bold text-[var(--sf-text)]">
+                <h3 id="confirm-remove-playlist-title" className="text-[17px] font-extrabold tracking-tight text-[var(--sf-text)]">
                   {pickText("Delete Playlist?", "حذف پلی‌لیست؟")}
                 </h3>
-                <p className="text-xs text-[var(--sf-muted)] leading-relaxed px-2">
+                <div className="mx-auto max-w-full rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] px-3.5 py-2">
+                  <p dir="auto" className="text-[13px] font-bold text-[var(--sf-text)] truncate">
+                    <bdi>{playlistPendingDelete.title}</bdi>
+                  </p>
+                </div>
+                <p className="text-xs text-[var(--sf-muted)] leading-relaxed px-3">
                   {pickText(
-                    `"${playlistPendingDelete.title}" will be permanently removed from your playlists.`,
-                    `پلی‌لیست «${playlistPendingDelete.title}» از لیست پلی‌لیست‌های شما حذف می‌شود.`,
+                    "This playlist will be permanently removed from your library.",
+                    "این پلی‌لیست به‌صورت دائمی از فهرست پلی‌لیست‌های شما حذف می‌شود.",
                   )}
                 </p>
               </div>
-              <div className="space-y-2 pt-1">
+              <div className="space-y-2.5 pt-0.5">
                 <button
                   type="button"
                   onClick={() => void handleConfirmDeletePlaylist()}
-                  className="sf-press w-full min-h-[48px] rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-sm cursor-pointer shadow-sm"
+                  className="sf-press w-full min-h-[50px] rounded-[18px] bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-500 hover:to-rose-700 text-white font-bold text-sm cursor-pointer border border-rose-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.26),0_10px_24px_rgba(225,29,72,0.32)]"
                 >
                   {pickText("Yes, Delete", "بله، حذف شود")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPlaylistPendingDelete(null)}
-                  className="sf-press w-full min-h-[48px] rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/10 dark:hover:bg-white/15 text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/10"
+                  className="sf-press w-full min-h-[48px] rounded-[18px] bg-black/[0.05] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                 >
                   {pickText("Cancel", "لغو")}
                 </button>
@@ -1885,24 +1900,44 @@ export default function LibraryPage() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="sf-lg-sheet-surface relative overflow-hidden sf-sheet-up w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#14161f]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.45)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4"
+              className="sf-lg-sheet-surface relative overflow-hidden sf-delete-sheet sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md text-[var(--sf-text)] rounded-t-[30px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] border-t sm:border border-black/[0.08] dark:border-white/[0.16] space-y-5"
             >
-              <div className="w-10 h-1.5 rounded-full bg-black/20 dark:bg-white/25 mx-auto -mt-1 sm:hidden" />
-              <div className="text-center space-y-2 pt-1">
-                <div className="h-12 w-12 rounded-2xl bg-rose-500/15 text-rose-500 mx-auto flex items-center justify-center ring-1 ring-rose-500/25">
-                  <TrashIcon size={24} weight="bold" aria-hidden="true" />
+              <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/25 mx-auto -mt-0.5 sm:hidden" />
+              <div className="text-center space-y-3 pt-0.5">
+                <div className="relative h-14 w-14 mx-auto flex items-center justify-center">
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-full pointer-events-none"
+                    style={{
+                      background:
+                        "radial-gradient(circle, rgba(244,63,94,0.34) 0%, rgba(244,63,94,0.08) 62%, transparent 78%)",
+                    }}
+                  />
+                  <div className="relative h-12 w-12 rounded-full bg-rose-500/14 dark:bg-rose-500/18 text-rose-500 dark:text-rose-400 flex items-center justify-center border border-rose-500/28 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]">
+                    <TrashIcon size={22} weight="duotone" aria-hidden="true" />
+                  </div>
                 </div>
-                <h3 id="confirm-remove-download-title" className="text-base font-bold text-[var(--sf-text)]">
+                <h3 id="confirm-remove-download-title" className="text-[17px] font-extrabold tracking-tight text-[var(--sf-text)]">
                   {pickText("Remove Downloaded Track?", "حذف آهنگ از دانلودها و گوشی؟")}
                 </h3>
-                <p className="text-xs text-[var(--sf-muted)] leading-relaxed px-2">
+                <div className="mx-auto max-w-full rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] px-3.5 py-2.5 space-y-0.5">
+                  <p dir="auto" className="text-[13px] font-bold text-[var(--sf-text)] truncate">
+                    <bdi>{pickText(trackPendingDelete.track.title, trackPendingDelete.track.titleFa)}</bdi>
+                  </p>
+                  {trackPendingDelete.track.artistName && (
+                    <p dir="auto" className="text-[11.5px] text-[var(--sf-muted)] truncate">
+                      <bdi>{pickText(trackPendingDelete.track.artistName, trackPendingDelete.track.artistNameFa)}</bdi>
+                    </p>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--sf-muted)] leading-relaxed px-3">
                   {pickText(
-                    `"${trackPendingDelete.track.title}" will be permanently removed from Soundify offline downloads and your phone's Music/Soundify storage.`,
-                    `آهنگ «${pickText(trackPendingDelete.track.title, trackPendingDelete.track.titleFa)}» از لیست دانلودهای برنامه و حافظه گوشی (پوشه Music/Soundify) حذف می‌شود.`,
+                    "This track will be permanently removed from offline downloads and your phone's Music/Soundify folder.",
+                    "این آهنگ از فهرست دانلودهای برنامه و حافظه گوشی (پوشه Music/Soundify) حذف می‌شود.",
                   )}
                 </p>
               </div>
-              <div className="space-y-2 pt-1">
+              <div className="space-y-2.5 pt-0.5">
                 <button
                   type="button"
                   onClick={async () => {
@@ -1912,14 +1947,14 @@ export default function LibraryPage() {
                     setTrackPendingDelete(null);
                     await batchDeleteTracks(idsToRemove);
                   }}
-                  className="sf-press w-full min-h-[48px] rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-sm cursor-pointer shadow-sm"
+                  className="sf-press w-full min-h-[50px] rounded-[18px] bg-gradient-to-b from-rose-500 to-rose-600 hover:from-rose-500 hover:to-rose-700 text-white font-bold text-sm cursor-pointer border border-rose-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.26),0_10px_24px_rgba(225,29,72,0.32)]"
                 >
                   {pickText("Yes, Remove", "بله، حذف شود")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setTrackPendingDelete(null)}
-                  className="sf-press w-full min-h-[48px] rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/10 dark:hover:bg-white/15 text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/10"
+                  className="sf-press w-full min-h-[48px] rounded-[18px] bg-black/[0.05] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                 >
                   {pickText("Cancel", "لغو")}
                 </button>

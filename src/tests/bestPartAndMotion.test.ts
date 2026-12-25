@@ -63,7 +63,7 @@ describe("Liquid Glass v1.10+ Best Part, AutoMix Artwork, Lag Elimination & Andr
     expect(lgCss).toContain("backdrop-filter: blur(18px) saturate(1.9)");
     expect(lgCss).toContain(".sf-btn:not(");
     expect(library).toContain("VirtualizedRowList");
-    expect(library).toContain("sf-lg-pill-glass");
+    expect(library).toContain("sf-lg-static-pill");
 
     const homePage = fs.readFileSync(path.resolve("src/app/page.tsx"), "utf8");
     expect(homePage).toContain("HOME_TRACKS_PER_TAB = 16");

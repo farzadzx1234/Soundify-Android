@@ -1,6 +1,7 @@
 package com.soundify.app;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -38,6 +39,7 @@ import com.soundify.app.media.MediaStorePlugin;
 import com.soundify.app.media.MotionArtworkPlugin;
 import com.soundify.app.media.NativeAudioPlugin;
 import com.soundify.app.media.YouTubeDirectPlugin;
+import com.soundify.app.security.SecureVaultPlugin;
 import com.soundify.app.security.SecurityIntegrityPlugin;
 import com.soundify.app.update.AppUpdaterPlugin;
 
@@ -46,12 +48,16 @@ import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 public class MainActivity extends BridgeActivity {
 
@@ -432,6 +438,7 @@ public class MainActivity extends BridgeActivity {
 
         // Register native plugins
         registerPlugin(SecurityIntegrityPlugin.class);
+        registerPlugin(SecureVaultPlugin.class);
         registerPlugin(MediaSessionPlugin.class);
         registerPlugin(MediaStorePlugin.class);
         registerPlugin(NativeAudioPlugin.class);
@@ -569,8 +576,8 @@ public class MainActivity extends BridgeActivity {
                 // Disable form/password persistence in webview
                 settings.setSavePassword(false);
                 settings.setGeolocationEnabled(false);
-                // Allow mixed HTTP/HTTPS content so local LAN Wi-Fi testing (e.g. http://192.168.x.x:4100) works seamlessly from https://localhost
-                settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                // Disallow mixed HTTP/HTTPS content in the Capacitor WebView
+                settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
                 // Strip legacy/vulnerable JavaScript interfaces if present
                 webView.removeJavascriptInterface("searchBoxJavaBridge_");
@@ -619,6 +626,97 @@ public class MainActivity extends BridgeActivity {
         handleIncomingAudioIntent(intent);
     }
 
+    private static String normalizePathForBoundary(String path) {
+        if (path == null) return "";
+        String cleaned = path.trim().replace('\\', '/').replaceAll("/+", "/");
+        while (cleaned.length() > 1 && cleaned.endsWith("/")) {
+            cleaned = cleaned.substring(0, cleaned.length() - 1);
+        }
+        return cleaned;
+    }
+
+    private static void addDirWithCanonical(List<String> out, File dir) {
+        if (dir == null) return;
+        addDirWithCanonical(out, dir.getAbsolutePath());
+    }
+
+    private static void addDirWithCanonical(List<String> out, String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        String norm = normalizePathForBoundary(path);
+        if (!norm.isEmpty() && !"/".equals(norm) && !out.contains(norm)) {
+            out.add(norm);
+        }
+        try {
+            String canonical = normalizePathForBoundary(new File(path).getCanonicalPath());
+            if (!canonical.isEmpty() && !"/".equals(canonical) && !out.contains(canonical)) {
+                out.add(canonical);
+            }
+        } catch (IOException | SecurityException ignored) {}
+    }
+
+    private static boolean isPathWithinBoundary(String candidate, String dir) {
+        String normCandidate = normalizePathForBoundary(candidate);
+        String normDir = normalizePathForBoundary(dir);
+        if (normCandidate.isEmpty() || normDir.isEmpty()) {
+            return false;
+        }
+        return normCandidate.equals(normDir) || normCandidate.startsWith(normDir + File.separator);
+    }
+
+    private static boolean matchesUserPackageDir(String normalizedPath, String pkg) {
+        if (normalizedPath == null || normalizedPath.isEmpty() || pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        Pattern userPkgPattern = Pattern.compile(
+            "^/data/user(?:_de)?/\\d+/" + Pattern.quote(pkg) + "(?:" + Pattern.quote(File.separator) + ".*)?$"
+        );
+        return userPkgPattern.matcher(normalizedPath).matches();
+    }
+
+    static boolean isDisallowedFileIntentPath(Context ctx, String rawPath) {
+        if (ctx == null || rawPath == null || rawPath.trim().isEmpty()) {
+            return true;
+        }
+        String normalizedRaw = normalizePathForBoundary(rawPath);
+        if (normalizedRaw.isEmpty()) {
+            return true;
+        }
+        final String canonicalPath;
+        try {
+            canonicalPath = normalizePathForBoundary(new File(rawPath).getCanonicalPath());
+        } catch (IOException | SecurityException e) {
+            return true;
+        }
+        if (canonicalPath.isEmpty()) {
+            return true;
+        }
+
+        List<String> blockedDirs = new ArrayList<>();
+        addDirWithCanonical(blockedDirs, ctx.getApplicationInfo() != null ? ctx.getApplicationInfo().dataDir : null);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            addDirWithCanonical(blockedDirs, ctx.getDataDir());
+        }
+        addDirWithCanonical(blockedDirs, ctx.getFilesDir());
+        addDirWithCanonical(blockedDirs, ctx.getCacheDir());
+
+        String pkg = ctx.getPackageName();
+        if (pkg != null && !pkg.isEmpty()) {
+            addDirWithCanonical(blockedDirs, "/data/data/" + pkg);
+            if (matchesUserPackageDir(normalizedRaw, pkg) || matchesUserPackageDir(canonicalPath, pkg)) {
+                return true;
+            }
+        }
+        addDirWithCanonical(blockedDirs, "/proc");
+        addDirWithCanonical(blockedDirs, "/sys");
+
+        for (String dir : blockedDirs) {
+            if (isPathWithinBoundary(normalizedRaw, dir) || isPathWithinBoundary(canonicalPath, dir)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void handleIncomingAudioIntent(Intent intent) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
             return;
@@ -636,10 +734,13 @@ public class MainActivity extends BridgeActivity {
         if (uriKey.equals(lastHandledExternalUri)) {
             return;
         }
+        final Context appCtx = getApplicationContext();
+        if ("file".equals(scheme) && isDisallowedFileIntentPath(appCtx, data.getPath())) {
+            return;
+        }
         lastHandledExternalUri = uriKey;
         intent.putExtra("_soundify_handled", true);
 
-        final android.content.Context appCtx = getApplicationContext();
         externalOpenExecutor.execute(() -> {
             try {
                 File openDir = new File(appCtx.getCacheDir(), "external_open");

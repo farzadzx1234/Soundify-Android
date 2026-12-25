@@ -108,6 +108,7 @@ describe("v1.1.39: In-App APK Updater, Liquid Glass Update Sheet & Fast Search",
       apkUrl: "https://github.com/farzadzx1234/Soundify-Android/releases/download/v1.1.39/Soundify-v1.1.39.apk",
       assetName: "Soundify-v1.1.39.apk",
       assetSize: 50 * 1024 * 1024,
+      assetSha256: "a".repeat(64),
       latestVersion: "1.1.39",
     });
 
@@ -192,6 +193,7 @@ describe("v1.1.39: In-App APK Updater, Liquid Glass Update Sheet & Fast Search",
     await startInAppApkDownload({
       apkUrl: "https://github.com/farzadzx1234/Soundify-Android/releases/download/v1.1.46/Soundify-v1.1.46.apk",
       assetSize: 50 * 1024 * 1024,
+      assetSha256: "b".repeat(64),
       latestVersion: "1.1.46",
     });
     unsub();

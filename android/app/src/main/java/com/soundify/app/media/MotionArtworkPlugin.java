@@ -27,9 +27,11 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -281,6 +283,42 @@ public class MotionArtworkPlugin extends Plugin {
         private static int serverPort = -1;
         private static File rootDir;
         private static final ExecutorService CLIENT_EXEC = Executors.newCachedThreadPool();
+        private static final String SESSION_TOKEN = generateSessionToken();
+
+        private static String generateSessionToken() {
+            byte[] bytes = new byte[32];
+            new SecureRandom().nextBytes(bytes);
+            StringBuilder sb = new StringBuilder(bytes.length * 2);
+            for (byte b : bytes) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+            }
+            return sb.toString();
+        }
+
+        static String getSessionToken() {
+            return SESSION_TOKEN;
+        }
+
+        private static boolean isValidTokenQuery(String query) {
+            if (query == null || query.isEmpty()) return false;
+            String supplied = null;
+            for (String pair : query.split("&")) {
+                if (pair.startsWith("token=")) {
+                    supplied = pair.substring("token=".length());
+                    break;
+                }
+            }
+            if (supplied == null || supplied.isEmpty()) return false;
+            try {
+                supplied = URLDecoder.decode(supplied, StandardCharsets.UTF_8.name());
+            } catch (Throwable ignored) {
+                return false;
+            }
+            return MessageDigest.isEqual(
+                SESSION_TOKEN.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8)
+            );
+        }
 
         static synchronized int ensureStarted(File cacheDir) throws Exception {
             rootDir = cacheDir;
@@ -328,9 +366,32 @@ public class MotionArtworkPlugin extends Plugin {
                 String[] reqLine = lines[0].split(" ");
                 if (reqLine.length < 2) return;
                 String method = reqLine[0].toUpperCase(Locale.US);
-                String rawPath = reqLine[1];
-                int qIdx = rawPath.indexOf('?');
-                if (qIdx >= 0) rawPath = rawPath.substring(0, qIdx);
+                String requestTarget = reqLine[1];
+                int qIdx = requestTarget.indexOf('?');
+                String rawPath = qIdx >= 0 ? requestTarget.substring(0, qIdx) : requestTarget;
+                String query = (qIdx >= 0 && qIdx + 1 < requestTarget.length()) ? requestTarget.substring(qIdx + 1) : "";
+
+                if (!isValidTokenQuery(query)) {
+                    writeSimpleResponse(out, "403 Forbidden", 0);
+                    return;
+                }
+                if ("OPTIONS".equals(method)) {
+                    String hdr = "HTTP/1.1 204 No Content\r\n"
+                        + "Access-Control-Allow-Origin: https://localhost\r\n"
+                        + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n"
+                        + "Access-Control-Allow-Headers: Range\r\n"
+                        + "Vary: Origin\r\n"
+                        + "Content-Length: 0\r\n"
+                        + "Connection: close\r\n\r\n";
+                    out.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+                    out.flush();
+                    return;
+                }
+                if (!"GET".equals(method) && !"HEAD".equals(method)) {
+                    writeSimpleResponse(out, "405 Method Not Allowed", 0);
+                    return;
+                }
+
                 if (rawPath.startsWith("/")) rawPath = rawPath.substring(1);
 
                 if (rawPath.isEmpty() || rawPath.contains("..") || rawPath.contains("/") || rawPath.contains("\\") || rootDir == null) {
@@ -339,7 +400,9 @@ public class MotionArtworkPlugin extends Plugin {
                 }
 
                 File target = new File(rootDir, rawPath);
-                if (!target.exists() || !target.isFile() || !target.getCanonicalPath().startsWith(rootDir.getCanonicalPath())) {
+                String rootCanonical = rootDir.getCanonicalPath();
+                String rootPrefix = rootCanonical.endsWith(File.separator) ? rootCanonical : (rootCanonical + File.separator);
+                if (!target.exists() || !target.isFile() || !target.getCanonicalPath().startsWith(rootPrefix)) {
                     writeSimpleResponse(out, "404 Not Found", 0);
                     return;
                 }
@@ -393,7 +456,9 @@ public class MotionArtworkPlugin extends Plugin {
                 hdr.append(isPartial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
                 hdr.append("Content-Type: video/mp4\r\n");
                 hdr.append("Accept-Ranges: bytes\r\n");
-                hdr.append("Access-Control-Allow-Origin: *\r\n");
+                hdr.append("Access-Control-Allow-Origin: https://localhost\r\n");
+                hdr.append("Vary: Origin\r\n");
+                hdr.append("X-Content-Type-Options: nosniff\r\n");
                 hdr.append("Cache-Control: public, max-age=3600\r\n");
                 hdr.append("Content-Length: ").append(contentLen).append("\r\n");
                 if (isPartial) {
@@ -1167,7 +1232,7 @@ public class MotionArtworkPlugin extends Plugin {
             String hashName = md5Hex("sd2:" + cleanUrl) + ".mp4";
             File cachedFile = new File(motionDir, hashName);
             if (cachedFile.exists() && cachedFile.length() > 16_384L) {
-                return "http://127.0.0.1:" + port + "/" + cachedFile.getName();
+                return "http://127.0.0.1:" + port + "/" + cachedFile.getName() + "?token=" + MotionLoopbackServer.getSessionToken();
             }
 
             List<String[]> downloadSpecs = new ArrayList<>();
@@ -1214,7 +1279,7 @@ public class MotionArtworkPlugin extends Plugin {
                 return null;
             }
             pruneCacheDir(motionDir);
-            return "http://127.0.0.1:" + port + "/" + cachedFile.getName();
+            return "http://127.0.0.1:" + port + "/" + cachedFile.getName() + "?token=" + MotionLoopbackServer.getSessionToken();
         } catch (Throwable ignored) {}
         return null;
     }

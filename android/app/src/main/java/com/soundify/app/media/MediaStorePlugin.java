@@ -2686,8 +2686,27 @@ public class MediaStorePlugin extends Plugin {
         }
         try {
             File target = new File(filePath);
-            if (!target.exists()) {
+            if (!target.exists() || !target.isFile()) {
                 call.reject("File not found");
+                return;
+            }
+            String canonicalTarget = target.getCanonicalPath();
+            File[] allowedDirs = new File[] {
+                new File(ctx.getCacheDir(), "lyric_stories"),
+                new File(ctx.getCacheDir(), "auto_covers"),
+                new File(ctx.getFilesDir(), "soundify_offline")
+            };
+            boolean allowed = false;
+            for (File dir : allowedDirs) {
+                String dirCanonical = dir.getCanonicalPath();
+                String dirPrefix = dirCanonical.endsWith(File.separator) ? dirCanonical : (dirCanonical + File.separator);
+                if (canonicalTarget.startsWith(dirPrefix)) {
+                    allowed = true;
+                    break;
+                }
+            }
+            if (!allowed) {
+                call.reject("Invalid share file path");
                 return;
             }
             Uri shareUri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", target);

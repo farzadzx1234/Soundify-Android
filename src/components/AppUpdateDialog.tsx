@@ -165,6 +165,8 @@ export function AppUpdateDialog() {
   );
   const isOpen = isForced || showOptional || manualOpen;
   const hasUpdate = Boolean(isForced || releaseInfo?.hasUpdate);
+  const nativeUpdaterSupported = isInAppUpdaterSupported();
+  const missingNativeDigest = Boolean(hasUpdate && nativeUpdaterSupported && !releaseInfo?.assetSha256);
 
   const isDownloading =
     dlState.phase === "connecting" ||
@@ -319,6 +321,10 @@ export function AppUpdateDialog() {
     }
     if (!hasUpdate) {
       void handleRecheck();
+      return;
+    }
+    if (missingNativeDigest) {
+      handleOpenGitHubPage();
       return;
     }
     void startInAppApkDownload({
@@ -686,6 +692,19 @@ export function AppUpdateDialog() {
                 </div>
               )}
 
+              {missingNativeDigest && (
+                <div className="rounded-[20px] border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-[12.5px] leading-relaxed text-amber-900 dark:text-amber-100">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldCheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" weight="fill" aria-hidden="true" />
+                    <span>
+                      {isFa
+                        ? "هش تایید SHA-256 این نسخه در دسترس نیست؛ نصب مستقیم درون برنامه مسدود شد. می‌توانید نسخه را از صفحه گیت‌هاب بررسی و دریافت کنید."
+                        : "SHA-256 digest is unavailable for this release; direct in-app install is blocked. Open the GitHub Release page instead."}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {noteItems.length > 0 ? (
                 <div className="rounded-[22px] border border-black/[0.06] dark:border-white/[0.08] bg-slate-900/[0.032] dark:bg-white/[0.048] px-4 py-3.5">
                   <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -739,6 +758,8 @@ export function AppUpdateDialog() {
                   weight="bold"
                   aria-hidden="true"
                 />
+              ) : missingNativeDigest && !needsInstallPermission && !isReadyToInstall ? (
+                <ArrowSquareOutIcon className="h-5 w-5" weight="bold" aria-hidden="true" />
               ) : (
                 <DownloadSimpleIcon className="h-5 w-5" weight="bold" aria-hidden="true" />
               )}
@@ -751,29 +772,33 @@ export function AppUpdateDialog() {
                     ? isFa
                       ? `نصب نسخه v${targetVersion}`
                       : `Install v${targetVersion}`
-                    : isError
-                      ? dlState.downloadedBytes > 0
-                        ? isFa
-                          ? `ادامه دانلود (${formatMegabytes(dlState.downloadedBytes)})`
-                          : `Resume Download (${formatMegabytes(dlState.downloadedBytes)})`
-                        : isFa
-                          ? "تلاش مجدد برای دانلود"
-                          : "Retry In-App Download"
-                      : !hasUpdate
-                        ? rechecking
+                    : missingNativeDigest
+                      ? isFa
+                        ? "باز کردن صفحه گیت‌هاب"
+                        : "Open GitHub Release"
+                      : isError
+                        ? dlState.downloadedBytes > 0
                           ? isFa
-                            ? "در حال بررسی..."
-                            : "Checking..."
+                            ? `ادامه دانلود (${formatMegabytes(dlState.downloadedBytes)})`
+                            : `Resume Download (${formatMegabytes(dlState.downloadedBytes)})`
                           : isFa
-                            ? "بررسی مجدد به‌روزرسانی"
-                            : "Check Again"
-                        : isInAppUpdaterSupported()
-                          ? isFa
-                            ? "دانلود و نصب مستقیم"
-                            : "Download & Install"
-                          : isFa
-                            ? "دانلود از گیت‌هاب"
-                            : "Download from GitHub"}
+                            ? "تلاش مجدد برای دانلود"
+                            : "Retry In-App Download"
+                        : !hasUpdate
+                          ? rechecking
+                            ? isFa
+                              ? "در حال بررسی..."
+                              : "Checking..."
+                            : isFa
+                              ? "بررسی مجدد به‌روزرسانی"
+                              : "Check Again"
+                          : nativeUpdaterSupported
+                            ? isFa
+                              ? "دانلود و نصب مستقیم"
+                              : "Download & Install"
+                            : isFa
+                              ? "دانلود از گیت‌هاب"
+                              : "Download from GitHub"}
               </span>
             </button>
           ) : (

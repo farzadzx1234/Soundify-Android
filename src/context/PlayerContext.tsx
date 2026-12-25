@@ -17,7 +17,7 @@ import {
 } from "@/lib/api";
 import { isAndroidNative, isAppInForeground, startForegroundInterval, subscribeToAppState } from "@/lib/androidBridge";
 import { APP_VERSION } from "@/lib/appVersion";
-import { getServerConnectivityStatus, setServerConnectivityStatus } from "@/lib/mobileBackend";
+import { getServerConnectivityStatus, setServerConnectivityStatus, stripMediaAuthTokenQuery } from "@/lib/mobileBackend";
 import {
   clearPreservedPlaybackIntent,
   getPreservedPlaybackIntent,
@@ -2492,7 +2492,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               autoMixModeRef.current = mode;
               autoMixPreparedKeyRef.current = pairKey;
               await nativeAudioPrepareNextStream({
-                url: streamUrl,
+                url: stripMediaAuthTokenQuery(streamUrl),
                 authToken: getApiToken() || "",
                 startSec: targetPlan.mixInSec,
                 playbackRate: playbackRateRef.current || 1,
@@ -3220,7 +3220,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       nativeLoadedTrackIdRef.current = targetTrack.id;
       await nativeAudioPlayStream({
-        url: sanitizedStreamSource,
+        url: stripMediaAuthTokenQuery(sanitizedStreamSource),
         authToken: getApiToken() || "",
         startSec: startSec > 0 ? startSec : 0,
         playbackRate: playbackRateRef.current || 1,
@@ -5469,7 +5469,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 : "";
           return {
             id: tr.id,
-            url: resolvedUrl,
+            url: stripMediaAuthTokenQuery(resolvedUrl),
             pageUrl: tr.pageUrl || "",
             source: tr.source || "",
             title: tr.title || "Soundify",

@@ -373,6 +373,8 @@ body {
 html[data-app-state="background"] .animate-pulse,
 html[data-app-state="background"] .animate-spin,
 html[data-app-state="background"] .animate-bounce,
+html[data-app-state="background"] .sf-skeleton-shimmer,
+html[data-app-state="background"] .sf-progress-indeterminate,
 html[data-app-state="background"] .sf-float-orb,
 html[data-app-state="background"] .sf-animated-gradient {
   animation-play-state: paused !important;
@@ -1902,15 +1904,16 @@ html {
 /* Mobile Performance: Skeleton shimmer animation for cover image placeholders */
 @keyframes sf-shimmer {
   0% {
-    transform: translateX(-100%);
+    transform: translate3d(-100%, 0, 0);
   }
   100% {
-    transform: translateX(100%);
+    transform: translate3d(100%, 0, 0);
   }
 }
 
 .sf-skeleton-shimmer {
-  animation: sf-shimmer 1.8s infinite ease-in-out;
+  animation: sf-shimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
 }
 
 dialog.sf-picker-dialog {
@@ -2033,7 +2036,7 @@ html.sf-theme-fading section > div {
 
 .sf-progress-indeterminate {
   width: 40%;
-  animation: sf-progress-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: sf-progress-slide 1.35s cubic-bezier(0.37, 0, 0.23, 1) infinite;
   will-change: transform;
 }
 

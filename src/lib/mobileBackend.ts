@@ -137,19 +137,58 @@ export function resolveMobileV1Url(subPath: string): string {
 }
 
 /**
+ * Strips auth `token=` query parameter from media URLs before passing them to
+ * native ExoPlayer (which authenticates via `Authorization: Bearer` headers).
+ */
+export function stripMediaAuthTokenQuery(url: string): string {
+  if (!url || typeof url !== "string") return url;
+  if (!url.includes("token=")) return url;
+  return url
+    .replace(/([?&])token=[^&#]*&?/gi, "$1")
+    .replace(/[?&]#/, "#")
+    .replace(/[?&]$/, "")
+    .replace(/\?&/, "?");
+}
+
+/**
  * Resolves media stream URLs and cover art images for audio playback on Android.
  */
 export function resolveMediaUrl(url: string | null | undefined): string {
   if (!url || typeof url !== "string") return "";
 
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.startsWith("//")) {
+    return "";
+  }
+
   // Helper to ensure external audio stream URLs include appVersion (HTTP 426 gate) and token (HTTP 403 cross-origin <audio> auth),
   // and ephemeral local-relay Connect streams include authenticated Bearer token query param for <audio> / ExoPlayer.
+  // Enforces strict origin / single-slash relative path checks before appending token=.
   const ensureAppVersion = (target: string): string => {
     const isRelay = target.includes("/api/devices/local-relay/");
     const isExternal = target.includes("/api/stream/external");
     if (!isExternal && !isRelay) {
       return target;
     }
+
+    const base = getBackendUrl();
+    let isTrustedTarget = false;
+    if (base) {
+      try {
+        const targetUrl = new URL(target);
+        const backendUrl = new URL(base);
+        isTrustedTarget = targetUrl.origin === backendUrl.origin;
+      } catch {
+        isTrustedTarget = false;
+      }
+    } else {
+      isTrustedTarget = target.startsWith("/") && !target.startsWith("//");
+    }
+
+    if (!isTrustedTarget) {
+      return target;
+    }
+
     let next = target;
     if (isExternal && !next.includes("appVersion=")) {
       const sep = next.includes("?") ? "&" : "?";
@@ -166,36 +205,36 @@ export function resolveMediaUrl(url: string | null | undefined): string {
   };
 
   if (
-    url.startsWith("http://") ||
-    url.startsWith("https://") ||
-    url.startsWith("blob:") ||
-    url.startsWith("data:")
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("data:")
   ) {
-    return ensureAppVersion(url);
+    return ensureAppVersion(trimmed);
   }
 
-  if (url.startsWith("content://") || url.startsWith("file://")) {
-    return url;
+  if (trimmed.startsWith("content://") || trimmed.startsWith("file://")) {
+    return trimmed;
   }
 
   // Preserve local bundled static assets so they load directly from APK / public assets
   if (
-    url.startsWith("/covers/") ||
-    url.startsWith("/audio/") ||
-    url.startsWith("/icons/") ||
-    url.startsWith("/images/") ||
-    url.startsWith("/fonts/")
+    trimmed.startsWith("/covers/") ||
+    trimmed.startsWith("/audio/") ||
+    trimmed.startsWith("/icons/") ||
+    trimmed.startsWith("/images/") ||
+    trimmed.startsWith("/fonts/")
   ) {
-    return url;
+    return trimmed;
   }
 
   const base = getBackendUrl();
   if (base) {
-    const cleanPath = url.startsWith("/") ? url : `/${url}`;
+    const cleanPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
     return ensureAppVersion(`${base}${cleanPath}`);
   }
 
-  return ensureAppVersion(url);
+  return ensureAppVersion(trimmed);
 }
 
 export interface BackendHealthResult {

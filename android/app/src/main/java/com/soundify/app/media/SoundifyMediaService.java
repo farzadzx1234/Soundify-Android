@@ -38,6 +38,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
@@ -111,8 +112,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.3.48";
-    private static final String APP_VERSION_HEADER = "1.3.48";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.3.49";
+    private static final String APP_VERSION_HEADER = "1.3.49";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -3418,7 +3419,14 @@ public class SoundifyMediaService extends Service {
                     if (location == null || location.trim().isEmpty()) {
                         return null;
                     }
-                    currentUrl = new URL(url, location.trim()).toString();
+                    URL nextUrl = new URL(url, location.trim());
+                    String nextProtocol = nextUrl.getProtocol() != null
+                        ? nextUrl.getProtocol().toLowerCase(java.util.Locale.US)
+                        : "";
+                    if ("https".equals(protocol) && "http".equals(nextProtocol)) {
+                        return null;
+                    }
+                    currentUrl = nextUrl.toString();
                     continue;
                 }
                 if (code == HttpURLConnection.HTTP_OK) {
@@ -4023,6 +4031,7 @@ public class SoundifyMediaService extends Service {
 
                 String uriStr = dataSpec.uri != null ? dataSpec.uri.toString() : "";
                 boolean isExternal = YouTubeDirectPlugin.isExternalCdnUrl(uriStr);
+                boolean isBackend = !isExternal && YouTubeDirectPlugin.isSoundifyBackendUrl(uriStr);
                 String lower = uriStr.toLowerCase(java.util.Locale.ROOT);
                 boolean isMonochrome = lower.contains("tracks.monochrome.st");
                 String streamUa = isExternal
@@ -4031,10 +4040,11 @@ public class SoundifyMediaService extends Service {
 
                 DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                     .setUserAgent(streamUa)
-                    .setAllowCrossProtocolRedirects(true)
+                    .setAllowCrossProtocolRedirects(isExternal)
                     .setConnectTimeoutMs(isMonochrome ? 10_000 : 6_000)
                     .setReadTimeoutMs(60_000);
                 Map<String, String> headers = new HashMap<>();
+                String tok = lastNativeAuthToken;
                 if (isExternal) {
                     if (isMonochrome) {
                         headers.put("Accept", "application/octet-stream");
@@ -4052,15 +4062,24 @@ public class SoundifyMediaService extends Service {
                             }
                         }
                     }
-                } else {
+                } else if (isBackend) {
                     headers.put("X-App-Version", APP_VERSION_HEADER);
-                    String tok = lastNativeAuthToken;
                     if (tok != null && !tok.trim().isEmpty()) {
                         headers.put("Authorization", "Bearer " + tok.trim());
                     }
                 }
                 if (!headers.isEmpty()) {
                     httpFactory.setDefaultRequestProperties(headers);
+                }
+
+                if (isBackend && (lower.startsWith("http://") || lower.startsWith("https://"))) {
+                    delegate = new RedirectGuardedBackendDataSource(
+                        APP_USER_AGENT,
+                        APP_VERSION_HEADER,
+                        tok != null ? tok.trim() : ""
+                    );
+                    attachListeners(delegate);
+                    return delegate.open(dataSpec);
                 }
 
                 boolean useChunkedYt = isExternal
@@ -4164,6 +4183,249 @@ public class SoundifyMediaService extends Service {
                 closeDelegateQuietly();
             }
         };
+    }
+
+    private static final class RedirectGuardedBackendDataSource extends BaseDataSource {
+        private static final int MAX_REDIRECTS = 5;
+        private final String backendUserAgent;
+        private final String appVersionHeader;
+        private final String authToken;
+
+        private HttpURLConnection connection;
+        private InputStream inputStream;
+        private android.net.Uri resolvedUri;
+        private Map<String, List<String>> responseHeaders = Collections.emptyMap();
+        private long bytesToRead = C.LENGTH_UNSET;
+        private long bytesRead = 0L;
+        private boolean opened = false;
+
+        RedirectGuardedBackendDataSource(String backendUserAgent, String appVersionHeader, String authToken) {
+            super(true);
+            this.backendUserAgent = backendUserAgent;
+            this.appVersionHeader = appVersionHeader;
+            this.authToken = authToken != null ? authToken : "";
+        }
+
+        @Override
+        public long open(DataSpec dataSpec) throws java.io.IOException {
+            transferInitializing(dataSpec);
+            String currentUrl = dataSpec.uri != null ? dataSpec.uri.toString() : "";
+            for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                URL url = new URL(currentUrl);
+                String protocol = url.getProtocol() != null
+                    ? url.getProtocol().toLowerCase(java.util.Locale.ROOT)
+                    : "";
+                if (!"http".equals(protocol) && !"https".equals(protocol)) {
+                    throw new HttpDataSource.HttpDataSourceException(
+                        "Unsupported stream protocol",
+                        dataSpec,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                    );
+                }
+
+                boolean hopIsBackend = YouTubeDirectPlugin.isSoundifyBackendUrl(currentUrl);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(6_000);
+                conn.setReadTimeout(60_000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod(dataSpec.httpMethod == DataSpec.HTTP_METHOD_HEAD ? "HEAD" : "GET");
+                conn.setRequestProperty(
+                    "User-Agent",
+                    hopIsBackend ? backendUserAgent : YouTubeDirectPlugin.getUserAgentForStreamUrl(currentUrl)
+                );
+                conn.setRequestProperty("Accept-Encoding", "identity");
+
+                if (dataSpec.httpRequestHeaders != null) {
+                    for (Map.Entry<String, String> entry : dataSpec.httpRequestHeaders.entrySet()) {
+                        String hdrName = entry.getKey();
+                        if (hdrName == null) continue;
+                        if (!hopIsBackend && ("authorization".equalsIgnoreCase(hdrName) || "x-app-version".equalsIgnoreCase(hdrName))) {
+                            continue;
+                        }
+                        conn.setRequestProperty(hdrName, entry.getValue());
+                    }
+                }
+
+                if (hopIsBackend) {
+                    conn.setRequestProperty("X-App-Version", appVersionHeader);
+                    if (!authToken.isEmpty()) {
+                        conn.setRequestProperty("Authorization", "Bearer " + authToken);
+                    }
+                }
+
+                if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET) {
+                    StringBuilder range = new StringBuilder("bytes=").append(dataSpec.position).append("-");
+                    if (dataSpec.length != C.LENGTH_UNSET) {
+                        range.append(dataSpec.position + dataSpec.length - 1);
+                    }
+                    conn.setRequestProperty("Range", range.toString());
+                }
+
+                int code;
+                try {
+                    conn.connect();
+                    code = conn.getResponseCode();
+                } catch (java.io.IOException ioe) {
+                    conn.disconnect();
+                    throw HttpDataSource.HttpDataSourceException.createForIOException(
+                        ioe,
+                        dataSpec,
+                        HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                    );
+                }
+
+                if (code == HttpURLConnection.HTTP_MULT_CHOICE
+                    || code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307
+                    || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (location == null || location.trim().isEmpty()) {
+                        throw new HttpDataSource.HttpDataSourceException(
+                            "Redirect missing Location header",
+                            dataSpec,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                            HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                        );
+                    }
+                    URL nextUrl = new URL(url, location.trim());
+                    String nextProtocol = nextUrl.getProtocol() != null
+                        ? nextUrl.getProtocol().toLowerCase(java.util.Locale.ROOT)
+                        : "";
+                    if (!protocol.equals(nextProtocol)) {
+                        throw new HttpDataSource.HttpDataSourceException(
+                            "Cross-protocol redirect blocked for backend stream",
+                            dataSpec,
+                            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                            HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                        );
+                    }
+                    currentUrl = nextUrl.toString();
+                    continue;
+                }
+
+                if (code < 200 || code >= 300) {
+                    Map<String, List<String>> hdrs = conn.getHeaderFields();
+                    String msg = conn.getResponseMessage();
+                    conn.disconnect();
+                    throw new HttpDataSource.InvalidResponseCodeException(
+                        code,
+                        msg,
+                        null,
+                        hdrs != null ? hdrs : Collections.emptyMap(),
+                        dataSpec,
+                        new byte[0]
+                    );
+                }
+
+                this.connection = conn;
+                this.resolvedUri = android.net.Uri.parse(currentUrl);
+                this.responseHeaders = conn.getHeaderFields() != null
+                    ? conn.getHeaderFields()
+                    : Collections.emptyMap();
+                this.inputStream = conn.getInputStream();
+
+                long bytesToSkip = (code == 200 && dataSpec.position > 0) ? dataSpec.position : 0L;
+                if (bytesToSkip > 0) {
+                    byte[] skipBuf = new byte[4096];
+                    while (bytesToSkip > 0) {
+                        int skipped = inputStream.read(skipBuf, 0, (int) Math.min(bytesToSkip, skipBuf.length));
+                        if (skipped == -1) {
+                            close();
+                            throw new HttpDataSource.HttpDataSourceException(
+                                dataSpec,
+                                PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                                HttpDataSource.HttpDataSourceException.TYPE_OPEN
+                            );
+                        }
+                        bytesToSkip -= skipped;
+                    }
+                }
+
+                if (dataSpec.length != C.LENGTH_UNSET) {
+                    this.bytesToRead = dataSpec.length;
+                } else {
+                    long contentLength = -1L;
+                    String clHeader = conn.getHeaderField("Content-Length");
+                    if (clHeader != null) {
+                        try {
+                            contentLength = Long.parseLong(clHeader.trim());
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    this.bytesToRead = contentLength >= 0L ? contentLength : C.LENGTH_UNSET;
+                }
+
+                this.bytesRead = 0L;
+                this.opened = true;
+                transferStarted(dataSpec);
+                return this.bytesToRead;
+            }
+
+            throw new HttpDataSource.HttpDataSourceException(
+                "Too many redirects",
+                dataSpec,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                HttpDataSource.HttpDataSourceException.TYPE_OPEN
+            );
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+            if (length == 0) {
+                return 0;
+            }
+            if (inputStream == null) {
+                return C.RESULT_END_OF_INPUT;
+            }
+            if (bytesToRead != C.LENGTH_UNSET) {
+                long remaining = bytesToRead - bytesRead;
+                if (remaining <= 0L) {
+                    return C.RESULT_END_OF_INPUT;
+                }
+                length = (int) Math.min(length, remaining);
+            }
+            int read = inputStream.read(buffer, offset, length);
+            if (read == -1) {
+                return C.RESULT_END_OF_INPUT;
+            }
+            bytesRead += read;
+            bytesTransferred(read);
+            return read;
+        }
+
+        @Override
+        public android.net.Uri getUri() {
+            return resolvedUri;
+        }
+
+        @Override
+        public Map<String, List<String>> getResponseHeaders() {
+            return responseHeaders;
+        }
+
+        @Override
+        public void close() throws java.io.IOException {
+            try {
+                if (inputStream != null) {
+                    inputStream.close();
+                }
+            } finally {
+                inputStream = null;
+                if (connection != null) {
+                    connection.disconnect();
+                    connection = null;
+                }
+                resolvedUri = null;
+                responseHeaders = Collections.emptyMap();
+                if (opened) {
+                    opened = false;
+                    transferEnded();
+                }
+            }
+        }
     }
 
     private ExoPlayer buildDspExoPlayer(final AutoMixDspProcessor dspProcessor) {
@@ -4543,7 +4805,10 @@ public class SoundifyMediaService extends Service {
                 final Map<String, String> analyzerHeaders = new HashMap<>();
                 analyzerHeaders.put("User-Agent", APP_USER_AGENT);
                 analyzerHeaders.put("X-App-Version", APP_VERSION_HEADER);
-                if (authToken != null && !authToken.trim().isEmpty()) {
+                final boolean isBackendPair =
+                    YouTubeDirectPlugin.isSoundifyBackendUrl(captureAUrl) &&
+                    YouTubeDirectPlugin.isSoundifyBackendUrl(captureBUrl);
+                if (authToken != null && !authToken.trim().isEmpty() && isBackendPair) {
                     analyzerHeaders.put("Authorization", "Bearer " + authToken.trim());
                 }
 

@@ -6,4 +6,9 @@
     <exclude domain="sharedpref" path="soundify_yt_direct.xml" />
     <exclude domain="sharedpref" path="soundify_sc_direct.xml" />
     <exclude domain="sharedpref" path="soundify_playback_snapshot.xml" />
+    <exclude domain="sharedpref" path="soundify_custom_playlists_vault.xml" />
+    <exclude domain="sharedpref" path="soundify_yt_canvas_idx.xml" />
+    <exclude domain="sharedpref" path="soundify_audio_fx.xml" />
+    <exclude domain="sharedpref" path="soundify_app_meta.xml" />
+    <exclude domain="sharedpref" path="soundify_auth_vault_v1.xml" />
 </full-backup-content>

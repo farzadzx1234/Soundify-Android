@@ -3,8 +3,8 @@
  * Automatically kept in sync with package.json, android/app/build.gradle, and public/sw.js
  * via `scripts/bump-version.mjs`.
  */
-export const APP_VERSION = "1.3.48";
-export const APP_BUILD_NUMBER = 199;
+export const APP_VERSION = "1.3.49";
+export const APP_BUILD_NUMBER = 200;
 export const APP_CHANNEL = "Android";
 
 /**
@@ -211,15 +211,18 @@ export async function checkGitHubReleaseUpdate(
     const apkAsset = (json.assets || []).find(
       (a) => typeof a?.browser_download_url === "string" && a.browser_download_url.toLowerCase().endsWith(".apk"),
     );
+    const bodyText = typeof json.body === "string" ? json.body : "";
+    const bodyShaMatch = bodyText.match(/sha-?256[:\s`*]+([a-f0-9]{64})/i);
+    const resolvedSha256 = apkAsset?.digest ?? bodyShaMatch?.[1] ?? null;
     return buildUpdateInfo({
       latestVersion: ver,
       tagName: tag,
       apkUrl: apkAsset?.browser_download_url,
       releasePageUrl: json.html_url,
-      releaseNotes: typeof json.body === "string" ? json.body : "",
+      releaseNotes: bodyText,
       assetName: apkAsset?.name,
       assetSize: apkAsset?.size,
-      assetSha256: apkAsset?.digest,
+      assetSha256: resolvedSha256,
       publishedAt: json.published_at || null,
     });
   };
@@ -514,6 +517,20 @@ export async function startInAppApkDownload(info: {
     return { mode: "browser", started: true };
   }
 
+  const normalizedExpectedSha = normalizeSha256Hex(info.assetSha256);
+  if (!normalizedExpectedSha) {
+    setDownloadState({
+      phase: "error",
+      targetVersion: info.latestVersion || "",
+      downloadedBytes: 0,
+      totalBytes: typeof info.assetSize === "number" && info.assetSize > 0 ? info.assetSize : 0,
+      percent: 0,
+      bytesPerSecond: 0,
+      errorMessage: "Missing APK SHA-256 digest; in-app install blocked",
+    });
+    return { mode: "native", started: false };
+  }
+
   await ensureNativeProgressSubscription(plugin);
 
   // Never interrupt or restart an active download if the user reopened the update sheet
@@ -546,12 +563,11 @@ export async function startInAppApkDownload(info: {
   });
 
   try {
-    const normalizedExpectedSha = normalizeSha256Hex(info.assetSha256);
     const res = await plugin.downloadApk({
       url: safeApkUrl,
       fileName: info.assetName || `Soundify-v${info.latestVersion || "latest"}.apk`,
       expectedBytes: info.assetSize || 0,
-      ...(normalizedExpectedSha ? { expectedSha256: normalizedExpectedSha } : {}),
+      expectedSha256: normalizedExpectedSha,
       autoInstall: true,
     });
     if (res?.cancelled) {

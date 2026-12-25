@@ -10,7 +10,9 @@ let hasShownLaunchSplash = false;
 export function AppLaunchSplash() {
   const { lang } = useI18n();
   const [visible, setVisible] = useState<boolean>(() => !hasShownLaunchSplash);
+  const [ready, setReady] = useState(false);
   const [fading, setFading] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -21,17 +23,20 @@ export function AppLaunchSplash() {
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const holdMs = prefersReducedMotion ? 260 : 760;
-    const fadeMs = prefersReducedMotion ? 120 : 420;
+    const holdMs = prefersReducedMotion ? 240 : 760;
+    const fadeMs = prefersReducedMotion ? 140 : 480;
 
     let fadeTimer = 0;
     let unmountTimer = 0;
     let raf1 = 0;
     let raf2 = 0;
 
-    // Dismiss smoothly once the underlying app has committed its first two painted frames
+    // Start fill & dismiss timers together once the underlying app commits two painted frames
     raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
+        setReducedMotion(prefersReducedMotion);
+        setReady(true);
+
         fadeTimer = window.setTimeout(() => {
           setFading(true);
         }, holdMs);
@@ -57,8 +62,9 @@ export function AppLaunchSplash() {
       role="status"
       aria-live="polite"
       aria-label={lang === "fa" ? "در حال آماده‌سازی ساندیفای" : "Loading Soundify"}
-      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[var(--sf-bg)] text-[var(--sf-text)] select-none will-change-[opacity,transform] [backface-visibility:hidden] transition-[opacity,transform] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-        fading ? "opacity-0 scale-[1.03] pointer-events-none" : "opacity-100 scale-100"
+      style={{ contain: "strict" }}
+      className={`fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-[var(--sf-bg)] text-[var(--sf-text)] select-none will-change-opacity [backface-visibility:hidden] transition-opacity duration-[480ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        fading ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
     >
       {/* Subtle Apple-style atmospheric center glow (zero live GPU blur cost) */}
@@ -67,7 +73,11 @@ export function AppLaunchSplash() {
         className="pointer-events-none absolute h-72 w-72 rounded-full bg-[radial-gradient(circle,rgba(99,102,241,0.18)_0%,rgba(99,102,241,0.06)_45%,transparent_72%)]"
       />
 
-      <div className="relative z-10 flex flex-col items-center gap-5 px-6 text-center">
+      <div
+        className={`relative z-10 flex flex-col items-center gap-5 px-6 text-center will-change-[opacity,transform] [backface-visibility:hidden] transition-[opacity,transform] duration-[460ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          fading ? "opacity-0 scale-[1.02]" : "opacity-100 scale-100"
+        }`}
+      >
         <div className="relative h-20 w-20 rounded-[22px] overflow-hidden shadow-[0_18px_40px_rgba(99,102,241,0.28)] ring-1 ring-black/10 dark:ring-white/15 bg-black/5 dark:bg-white/5">
           <img
             src="/icons/icon-192.png"
@@ -95,25 +105,41 @@ export function AppLaunchSplash() {
           <div
             className="h-full w-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-indigo-400 origin-left will-change-transform"
             style={{
-              animation: "soundifyLaunchFill 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards",
+              transform: "scale3d(0.03, 1, 1)",
+              animation: ready
+                ? `soundifyLaunchFill ${reducedMotion ? 240 : 800}ms cubic-bezier(0.22, 1, 0.36, 1) forwards`
+                : "none",
             }}
           />
+          {!reducedMotion && (
+            <div
+              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/40 to-transparent will-change-transform"
+              style={{
+                transform: "translate3d(-120%, 0, 0)",
+                animation: ready
+                  ? "soundifyLaunchSheen 820ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards"
+                  : "none",
+              }}
+            />
+          )}
         </div>
       </div>
 
       <style jsx>{`
         @keyframes soundifyLaunchFill {
           0% {
-            transform: scaleX(0.04);
-          }
-          35% {
-            transform: scaleX(0.42);
-          }
-          70% {
-            transform: scaleX(0.8);
+            transform: scale3d(0.03, 1, 1);
           }
           100% {
-            transform: scaleX(1);
+            transform: scale3d(1, 1, 1);
+          }
+        }
+        @keyframes soundifyLaunchSheen {
+          0% {
+            transform: translate3d(-120%, 0, 0);
+          }
+          100% {
+            transform: translate3d(260%, 0, 0);
           }
         }
       `}</style>

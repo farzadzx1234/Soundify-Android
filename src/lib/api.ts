@@ -79,6 +79,7 @@ import {
 import {
   encryptPayload,
   decryptPayload,
+  getActiveSession,
   performClientHandshake,
 } from "./mobileCrypto";
 import { getCachedUserSync, queueOfflineLike } from "./mobileSync";
@@ -3852,6 +3853,13 @@ export const api = {
     return performClientHandshake(base, deviceId);
   },
   async sendEncryptedEnvelope<T = unknown>(action: string, data: unknown): Promise<T> {
+    if (!getActiveSession()) {
+      try {
+        await performClientHandshake(getBackendUrl());
+      } catch {
+        // Allow structural framing fallback when handshake endpoint is unavailable
+      }
+    }
     const envelope = await encryptPayload({ action, data });
     const resEnvelope = await apiFetch<EncryptedEnvelope>("/api/mobile/sec/envelope", {
       method: "POST",

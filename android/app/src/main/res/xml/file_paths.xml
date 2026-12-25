@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
     <cache-path name="apk_updates" path="apk_updates/" />
+    <cache-path name="auto_covers" path="auto_covers/" />
+    <cache-path name="lyric_stories" path="lyric_stories/" />
     <files-path name="offline_media" path="soundify_offline/" />
 </paths>

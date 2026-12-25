@@ -12,9 +12,12 @@
 
 import type { EncryptedEnvelope, SecurityHandshakeResult } from "./types";
 
+// Non-confidential structural framing seed used ONLY when no ephemeral P-256 ECDH
+// session is active (e.g., unit tests or pre-handshake fallback). Transport confidentiality
+// relies on TLS + ephemeral P-256 ECDH session keys via performClientHandshake().
 const APP_SECRET_BASE =
   (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_APP_TRANSPORT_SECRET) ||
-  "soundify-mobile-transport-secret-v3-e2ee-production-grade-shield-2026";
+  "soundify-mobile-v3-structural-framing-2026";
 
 function getCryptoSubtle(): SubtleCrypto {
   if (typeof window !== "undefined" && window.crypto && window.crypto.subtle) {
@@ -224,6 +227,10 @@ export function setActiveSession(session: ActiveSession | null): void {
 
 export function clearActiveSession(): void {
   activeSession = null;
+}
+
+export function hasActiveEcdhSession(): boolean {
+  return getActiveSession() !== null;
 }
 
 export async function performClientHandshake(

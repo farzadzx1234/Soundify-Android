@@ -2,7 +2,10 @@ package com.soundify.app.update;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -23,8 +26,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -55,6 +62,7 @@ public class AppUpdaterPlugin extends Plugin {
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
     private volatile HttpURLConnection activeConnection = null;
     private volatile String lastReadyApkPath = null;
+    private volatile String lastReadyExpectedSha256 = null;
 
     /**
      * Validates that a download URL or redirect hop is HTTPS on Soundify's GitHub Release hosts.
@@ -68,8 +76,15 @@ public class AppUpdaterPlugin extends Plugin {
             if (!"https".equalsIgnoreCase(url.getProtocol())) {
                 return false;
             }
+            if (url.getUserInfo() != null) {
+                return false;
+            }
+            String authority = url.getAuthority();
+            if (authority != null && (authority.indexOf('@') >= 0 || authority.indexOf('\\') >= 0)) {
+                return false;
+            }
             String host = url.getHost();
-            if (host == null || host.isEmpty()) {
+            if (host == null || host.isEmpty() || host.indexOf('@') >= 0 || host.indexOf('\\') >= 0) {
                 return false;
             }
             String lowerHost = host.toLowerCase(Locale.ROOT);
@@ -215,6 +230,81 @@ public class AppUpdaterPlugin extends Plugin {
             int read = fis.read(sig);
             return read == 4 && sig[0] == 0x50 && sig[1] == 0x4B && sig[2] == 0x03 && sig[3] == 0x04;
         } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static Signature[] extractPackageSignatures(PackageInfo info) {
+        if (info == null) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            SigningInfo signingInfo = info.signingInfo;
+            if (signingInfo == null) return null;
+            // Strictly match current APK signers (never accept rotated signing history)
+            return signingInfo.getApkContentsSigners();
+        }
+        @SuppressWarnings("deprecation")
+        Signature[] legacySigs = info.signatures;
+        return legacySigs;
+    }
+
+    private static Set<String> computeSignerSha256Digests(Signature[] sigs) {
+        if (sigs == null || sigs.length == 0) return Collections.emptySet();
+        Set<String> digests = new HashSet<>(sigs.length);
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            for (Signature sig : sigs) {
+                if (sig == null) continue;
+                byte[] certBytes = sig.toByteArray();
+                if (certBytes == null || certBytes.length == 0) continue;
+                md.reset();
+                byte[] digest = md.digest(certBytes);
+                StringBuilder sb = new StringBuilder(digest.length * 2);
+                for (byte b : digest) {
+                    sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+                }
+                digests.add(sb.toString());
+            }
+        } catch (Throwable ignored) {
+            return Collections.emptySet();
+        }
+        return digests;
+    }
+
+    @SuppressWarnings("deprecation")
+    static boolean verifyApkSigningCertificate(Context ctx, File apkFile) {
+        if (ctx == null || apkFile == null || !apkFile.isFile()) return false;
+        PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return false;
+        try {
+            String pkgName = ctx.getPackageName();
+            if (pkgName == null || pkgName.isEmpty()) return false;
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? PackageManager.GET_SIGNING_CERTIFICATES
+                : PackageManager.GET_SIGNATURES;
+
+            PackageInfo installedInfo = pm.getPackageInfo(pkgName, flags);
+            PackageInfo archiveInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), flags);
+            if (installedInfo == null || archiveInfo == null) return false;
+            if (!pkgName.equals(archiveInfo.packageName)) return false;
+
+            Set<String> installedDigests = computeSignerSha256Digests(extractPackageSignatures(installedInfo));
+            Set<String> archiveDigests = computeSignerSha256Digests(extractPackageSignatures(archiveInfo));
+            if (installedDigests.isEmpty() || archiveDigests.isEmpty()) return false;
+            if (installedDigests.size() != archiveDigests.size()) return false;
+
+            for (String expectedDigest : installedDigests) {
+                byte[] expectedBytes = expectedDigest.getBytes(StandardCharsets.UTF_8);
+                boolean matched = false;
+                for (String actualDigest : archiveDigests) {
+                    if (MessageDigest.isEqual(expectedBytes, actualDigest.getBytes(StandardCharsets.UTF_8))) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) return false;
+            }
+            return true;
+        } catch (Throwable ignored) {
             return false;
         }
     }
@@ -390,14 +480,32 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void installDownloadedApk(PluginCall call) {
         String path = lastReadyApkPath;
-        if (path == null || path.isEmpty()) {
+        String expectedSha = lastReadyExpectedSha256;
+        if (path == null || path.isEmpty() || expectedSha == null || expectedSha.isEmpty()) {
+            lastReadyApkPath = null;
+            lastReadyExpectedSha256 = null;
             call.reject("No verified APK is ready to install");
             return;
         }
         File apkFile = new File(path);
         if (!hasValidApkZipHeader(apkFile)) {
             lastReadyApkPath = null;
+            lastReadyExpectedSha256 = null;
             call.reject("Downloaded APK file is missing or invalid");
+            return;
+        }
+        String actualSha = normalizeSha256Hex(computeFileSha256Hex(apkFile));
+        if (actualSha.isEmpty()
+            || !MessageDigest.isEqual(
+                actualSha.getBytes(StandardCharsets.UTF_8),
+                expectedSha.getBytes(StandardCharsets.UTF_8))
+            || !verifyApkSigningCertificate(getContext(), apkFile)) {
+            lastReadyApkPath = null;
+            lastReadyExpectedSha256 = null;
+            //noinspection ResultOfMethodCallIgnored
+            apkFile.delete();
+            emitProgress("error", 0L, 0L, 0, 0L, "APK verification failed before install");
+            call.reject("Downloaded APK failed integrity or signature verification");
             return;
         }
         if (!canInstallPackagesCompat()) {
@@ -433,6 +541,10 @@ public class AppUpdaterPlugin extends Plugin {
             call.reject("Untrusted update download URL");
             return;
         }
+        if (expectedSha256.isEmpty()) {
+            call.reject("Missing expected APK SHA-256 digest");
+            return;
+        }
         if (!downloadActive.compareAndSet(false, true)) {
             call.reject("An update download is already in progress");
             return;
@@ -446,6 +558,7 @@ public class AppUpdaterPlugin extends Plugin {
             // Preserve partial file for the same release so retries resume via HTTP Range
             cleanupOldUpdates(updatesDir, finalFile);
             lastReadyApkPath = null;
+            lastReadyExpectedSha256 = null;
 
             long existingBytes = (partFile.exists() && partFile.isFile()) ? Math.max(0L, partFile.length()) : 0L;
             if (expectedBytesHint > 0L && existingBytes >= expectedBytesHint) {
@@ -589,15 +702,25 @@ public class AppUpdaterPlugin extends Plugin {
                     finalFile.delete();
                     throw new IOException("Downloaded file failed APK integrity verification");
                 }
-                String actualSha256 = computeFileSha256Hex(finalFile);
-                if (!expectedSha256.isEmpty() && (actualSha256.isEmpty() || !actualSha256.equalsIgnoreCase(expectedSha256))) {
+                String actualSha256 = normalizeSha256Hex(computeFileSha256Hex(finalFile));
+                if (actualSha256.isEmpty()
+                    || !MessageDigest.isEqual(
+                        actualSha256.getBytes(StandardCharsets.UTF_8),
+                        expectedSha256.getBytes(StandardCharsets.UTF_8))) {
                     shouldDeletePartOnError = true;
                     //noinspection ResultOfMethodCallIgnored
                     finalFile.delete();
                     throw new SecurityException("APK SHA-256 verification failed");
                 }
+                if (!verifyApkSigningCertificate(getContext(), finalFile)) {
+                    shouldDeletePartOnError = true;
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.delete();
+                    throw new SecurityException("APK signing certificate mismatch");
+                }
 
                 lastReadyApkPath = finalFile.getAbsolutePath();
+                lastReadyExpectedSha256 = expectedSha256;
                 long finalSize = finalFile.length();
                 boolean canInstall = canInstallPackagesCompat();
 
@@ -605,7 +728,8 @@ public class AppUpdaterPlugin extends Plugin {
                 ret.put("downloaded", true);
                 ret.put("fileSize", finalSize);
                 ret.put("sha256", actualSha256);
-                ret.put("sha256Verified", !expectedSha256.isEmpty());
+                ret.put("sha256Verified", true);
+                ret.put("signatureVerified", true);
                 ret.put("canInstall", canInstall);
 
                 if (autoInstall) {

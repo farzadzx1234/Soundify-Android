@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CompassIcon,
@@ -30,7 +30,7 @@ import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { FALLBACK_PLAYLISTS, FALLBACK_TRACKS } from "@/lib/fallbackSeedData";
 import {
   CONNECTED_ACCOUNTS_CHANGED_EVENT,
-  getAllCachedConnectedTracks,
+  getAllCachedConnectedTracksAsync,
 } from "@/lib/connectedAccounts";
 import {
   buildWeeklyCrossPlatformMixes,
@@ -43,6 +43,24 @@ import type { Playlist, Track } from "@/lib/types";
 import { mixes, getCachedDiscoveryMix, getDiscoveryMix, prefetchDiscoveryMixes } from "@/lib/discoveryMixes";
 
 const subscribeToHydration = () => () => {};
+
+function areCatalogListsEquivalent<T extends { id: string; title?: string; coverUrl?: string; coverUrls?: string[] }>(
+  prev: T[],
+  next: T[],
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  if (prev.length === 0) return true;
+  const indices = [0, Math.floor(prev.length / 2), prev.length - 1];
+  for (const idx of indices) {
+    const a = prev[idx];
+    const b = next[idx];
+    if (!a || !b) return false;
+    if (a.id !== b.id || a.title !== b.title || a.coverUrl !== b.coverUrl) return false;
+    if (a.coverUrls?.[0] !== b.coverUrls?.[0]) return false;
+  }
+  return true;
+}
 
 const EXPLORE_CATEGORIES = [
   { id: "all", label: "All Curations", labelFa: "تمام بخش‌ها" },
@@ -69,6 +87,22 @@ export default function ExplorePage() {
   const [mixResult, setMixResult] = useState<{id: string; tracks: Track[]; stale: boolean} | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [connectedVersion, setConnectedVersion] = useState(0);
+  const [belowFoldReady, setBelowFoldReady] = useState(false);
+  useEffect(() => {
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        React.startTransition(() => {
+          setBelowFoldReady(true);
+        });
+      });
+    });
+    return () => {
+      if (raf1) window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, []);
   useEffect(() => {
     const onConnectedChange = () => setConnectedVersion((n) => n + 1);
     window.addEventListener(CONNECTED_ACCOUNTS_CHANGED_EVENT, onConnectedChange);
@@ -92,9 +126,17 @@ export default function ExplorePage() {
     let active = true;
     const update = (force: boolean) => {
       void getDiscoveryMix(mix.id, force, (fresh) => {
-        if (active) setMixResult({ id: mix.id, ...fresh });
+        if (active) {
+          React.startTransition(() => {
+            setMixResult({ id: mix.id, ...fresh });
+          });
+        }
       }).then((result) => {
-        if (active && result) setMixResult({ id: mix.id, ...result });
+        if (active && result) {
+          React.startTransition(() => {
+            setMixResult({ id: mix.id, ...result });
+          });
+        }
       });
     };
     update(refresh > 0);
@@ -127,8 +169,10 @@ export default function ExplorePage() {
     Promise.all([api.getTracks(), api.getPlaylists()])
       .then(([tRes, pRes]) => {
         if (!active) return;
-        setTracks(tRes.tracks);
-        setPlaylists(pRes.playlists);
+        React.startTransition(() => {
+          setTracks((prev) => (areCatalogListsEquivalent(prev, tRes.tracks) ? prev : tRes.tracks));
+          setPlaylists((prev) => (areCatalogListsEquivalent(prev, pRes.playlists) ? prev : pRes.playlists));
+        });
       })
       .catch(() => {})
       .finally(() => {
@@ -175,16 +219,27 @@ export default function ExplorePage() {
   const [personalizedMixes, setPersonalizedMixes] = useState<PersonalizedMix[]>(() =>
     historyReady ? getCachedWeeklyCrossPlatformMixes(undefined, lang) ?? [] : [],
   );
+  const hasWarmWeeklyCacheRef = useRef(personalizedMixes.length > 0);
 
-  // Defer heavy connected-playlist JSON parsing & clustering until after the Explore tab transition paints
+  // Skip recomputing when a fresh current-week cache is already painted; otherwise parse
+  // connected playlists asynchronously in small chunks so 120Hz scrolling stays locked.
   useEffect(() => {
     if (!historyReady) return;
+    if (
+      refresh === 0 &&
+      connectedVersion === 0 &&
+      hasWarmWeeklyCacheRef.current &&
+      getCachedWeeklyCrossPlatformMixes(undefined, lang) !== null
+    ) {
+      return;
+    }
     let cancelled = false;
-    const compute = () => {
+    const compute = async () => {
       if (cancelled) return;
       try {
         const likedOnly = tracks.filter((tr) => Boolean(tr.likedByMe));
-        const connectedCache = getAllCachedConnectedTracks();
+        const connectedCache = await getAllCachedConnectedTracksAsync(8);
+        if (cancelled) return;
         const hasAccountOrExternal = Boolean(user) || connectedCache.tracks.length > 0;
         const nextMixes = hasAccountOrExternal
           ? buildWeeklyCrossPlatformMixes({
@@ -208,6 +263,7 @@ export default function ExplorePage() {
               serverOnly: true,
             });
         if (!cancelled) {
+          hasWarmWeeklyCacheRef.current = nextMixes.length > 0;
           React.startTransition(() => {
             setPersonalizedMixes(nextMixes);
           });
@@ -217,13 +273,15 @@ export default function ExplorePage() {
       }
     };
 
-    const delayMs = refresh > 0 ? 0 : 220;
+    const delayMs = refresh > 0 ? 0 : 280;
     const timer = window.setTimeout(() => {
       const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
       if (refresh === 0 && typeof ric === "function") {
-        ric.call(window, compute, { timeout: 600 });
+        ric.call(window, () => {
+          void compute();
+        }, { timeout: 800 });
       } else {
-        compute();
+        void compute();
       }
     }, delayMs);
 
@@ -445,12 +503,12 @@ export default function ExplorePage() {
           {mix && mixResult?.id === mix.id && mixResult.stale && (
             <p role="status">{lang === "fa" ? "دریافت از دیزر انجام نشد. برای تلاش دوباره صفحه را پایین بکشید." : "Deezer unavailable. Pull down to retry."}</p>
           )}
-          {loading || (mix && mixResult?.id !== mix.id) ? (
+          {loading || !belowFoldReady || (mix && mixResult?.id !== mix.id) ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {Array.from({ length: 10 }).map((_, i) => (
+              {Array.from({ length: 6 }).map((_, i) => (
                 <div
                   key={i}
-                  className="aspect-square rounded-2xl bg-black/[0.04] dark:bg-white/5 animate-pulse border border-black/[0.06] dark:border-white/5"
+                  className="aspect-square rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.06]"
                 />
               ))}
             </div>
@@ -472,7 +530,7 @@ export default function ExplorePage() {
         </section>
 
         {/* Curated Playlists */}
-        {playlists.length > 0 && (
+        {belowFoldReady && playlists.length > 0 && (
           <section className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">

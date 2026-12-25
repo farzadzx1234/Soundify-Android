@@ -505,7 +505,7 @@ export function buildWeeklyCrossPlatformMixes(params: {
   } = params;
 
   const profile = profileOverride ?? getListeningProfile();
-  const effectiveExternal = serverOnly ? [] : externalTracks;
+  const rawExternal = serverOnly ? [] : externalTracks;
   const effectiveDownloaded = serverOnly ? [] : downloadedTracks;
   const listenedSnapshots: Track[] = serverOnly
     ? []
@@ -513,7 +513,7 @@ export function buildWeeklyCrossPlatformMixes(params: {
         .map((stat) => stat.trackSnapshot)
         .filter((tr): tr is Track => Boolean(tr && tr.id));
 
-  const fingerprint = `${weekKey}|ext:${effectiveExternal.length}|src:${externalSources.join(",")}|dl:${effectiveDownloaded.length}|cat:${catalogTracks.length}|hist:${Object.keys(profile.tracks).length}|lang:${lang}`;
+  const fingerprint = `${weekKey}|ext:${rawExternal.length}|src:${externalSources.join(",")}|dl:${effectiveDownloaded.length}|cat:${catalogTracks.length}|hist:${Object.keys(profile.tracks).length}|lang:${lang}`;
 
   if (!forceRefresh && typeof window !== "undefined" && !profileOverride) {
     try {
@@ -527,6 +527,16 @@ export function buildWeeklyCrossPlatformMixes(params: {
       }
     } catch {}
   }
+
+  // Deterministic stride sample when connected libraries hold thousands of tracks so
+  // clustering stays under ~8ms on mobile CPUs while keeping weekly cache fingerprints exact.
+  const MAX_EXTERNAL_SAMPLE = 320;
+  const effectiveExternal =
+    rawExternal.length > MAX_EXTERNAL_SAMPLE
+      ? Array.from({ length: MAX_EXTERNAL_SAMPLE }, (_, i) =>
+          rawExternal[Math.floor((i * rawExternal.length) / MAX_EXTERNAL_SAMPLE)],
+        )
+      : rawExternal;
 
   const pool = dedupeTracks([
     ...effectiveExternal,

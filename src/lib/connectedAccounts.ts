@@ -265,6 +265,45 @@ export function getAllCachedConnectedTracks(): { tracks: Track[]; sources: Conne
   return result;
 }
 
+/**
+ * Chunked async reader for all cached connected-platform tracks so parsing dozens of
+ * localStorage playlist entries yields between batches and never drops frames on 120Hz screens.
+ */
+export async function getAllCachedConnectedTracksAsync(
+  batchSize = 8,
+): Promise<{ tracks: Track[]; sources: ConnectedPlatformId[] }> {
+  if (allConnectedTracksMemCache) return allConnectedTracksMemCache;
+  const safeBatch = Math.max(1, Math.min(32, Math.floor(batchSize)));
+  const playlists = readCachedPlaylists();
+  const tracks: Track[] = [];
+  const sourceSet = new Set<ConnectedPlatformId>();
+  const seenIds = new Set<string>();
+  const startRevision = accountRevision;
+  for (let i = 0; i < playlists.length; i += safeBatch) {
+    const end = Math.min(playlists.length, i + safeBatch);
+    for (let j = i; j < end; j++) {
+      const pl = playlists[j];
+      if (!pl?.id) continue;
+      const cached = getCachedConnectedPlaylistTracks(pl.id);
+      if (cached.length === 0) continue;
+      sourceSet.add(pl.source);
+      for (const tr of cached) {
+        if (!tr?.id || seenIds.has(tr.id)) continue;
+        seenIds.add(tr.id);
+        tracks.push(tr);
+      }
+    }
+    if (end < playlists.length) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  const result = { tracks, sources: Array.from(sourceSet) };
+  if (accountRevision === startRevision) {
+    allConnectedTracksMemCache = result;
+  }
+  return result;
+}
+
 export function getCachedConnectedPlaylistTracks(playlistId: string): Track[] {
   if (typeof window === "undefined" || !playlistId) return [];
   try {

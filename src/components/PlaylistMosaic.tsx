@@ -52,7 +52,7 @@ function canonicalizeMosaicCoverKey(rawUrl: string): string {
   return trimmed;
 }
 
-function MosaicTile({
+const MosaicTile = React.memo(function MosaicTile({
   src,
   trackId = "",
   pageUrl = "",
@@ -140,10 +140,18 @@ function MosaicTile({
           }
         }
         if (!memCachedSync && cleanRaw && !cleanRaw.startsWith("content://") && isCoverCached(cleanRaw)) {
-          const cachedUrl = await getCachedCoverUrl(cleanRaw).catch(() => null);
-          if (active && cachedUrl) {
-            setOverride({ forBase: baseSrc, src: cachedUrl });
-            return;
+          const skipEagerCacheRead =
+            !offlineId &&
+            !isDeviceLocalTile &&
+            loadingAttr === "lazy" &&
+            typeof navigator !== "undefined" &&
+            navigator.onLine !== false;
+          if (!skipEagerCacheRead) {
+            const cachedUrl = await getCachedCoverUrl(cleanRaw).catch(() => null);
+            if (active && cachedUrl) {
+              setOverride({ forBase: baseSrc, src: cachedUrl });
+              return;
+            }
           }
         }
         if (active && (offlineId || isDeviceLocalTile)) {
@@ -158,7 +166,7 @@ function MosaicTile({
     return () => {
       active = false;
     };
-  }, [trackId, offlineId, offlineSync, memCachedSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion]);
+  }, [trackId, offlineId, offlineSync, memCachedSync, cleanRaw, baseSrc, title, artistName, pageUrl, audioUri, isDeviceLocalTile, ytFallbackRaw, downloadIndexVersion, loadingAttr]);
 
   const handleError = () => {
     if (
@@ -252,13 +260,13 @@ function MosaicTile({
       className={`${className} ${isLetterboxTile ? "scale-[1.35]" : ""}`}
     />
   );
-}
+});
 
 /**
  * Adaptive 1/2/3/4-tile artwork mosaic for playlists without empty gray grid cells.
  * Resolves offline downloaded cover blobs by trackId when coverUrls are empty/non-persistent.
  */
-export function PlaylistMosaic({
+export const PlaylistMosaic = React.memo(function PlaylistMosaic({
   coverUrls = [],
   tracks,
   className = "h-20 w-20 rounded-2xl",
@@ -513,4 +521,4 @@ export function PlaylistMosaic({
       ))}
     </div>,
   );
-}
+});

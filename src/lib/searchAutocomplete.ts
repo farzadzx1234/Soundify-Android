@@ -11,6 +11,9 @@ export interface SearchAutocompleteSuggestion {
   kind: "artist" | "track" | "recent" | "playlist";
   label: string;
   subtitle?: string;
+  secondaryLabel?: string;
+  artworkUrl?: string;
+  artistKey?: string;
   query: string;
   preferredExtKind?: "tracks" | "playlists";
 }
@@ -51,6 +54,15 @@ export function buildLiveAutocompleteSuggestions({
 
   const scored: Array<{ score: number; item: SearchAutocompleteSuggestion }> = [];
   const seenKeys = new Set<string>();
+  const artistCoverMap = new Map<string, string>();
+  for (const tr of catalogTracks) {
+    const cover = (tr.coverUrl || "").trim();
+    if (!cover) continue;
+    const normEn = canonicalizeArtistString(tr.artistName || "");
+    const normFa = canonicalizeArtistString(tr.artistNameFa || "");
+    if (normEn && !artistCoverMap.has(normEn)) artistCoverMap.set(normEn, cover);
+    if (normFa && !artistCoverMap.has(normFa)) artistCoverMap.set(normFa, cover);
+  }
 
   const pushUnique = (score: number, item: SearchAutocompleteSuggestion) => {
     const dedupeKey = `${item.kind}:${item.preferredExtKind || "tracks"}:${canonicalizeArtistString(item.query)}`;
@@ -120,11 +132,18 @@ export function buildLiveAutocompleteSuggestions({
           ? "هنرمند"
           : "Artist";
       const searchQuery = entry.en || entry.fa;
+      const artworkUrl =
+        artistCoverMap.get(canonicalizeArtistString(entry.en || "")) ||
+        artistCoverMap.get(canonicalizeArtistString(entry.fa || "")) ||
+        undefined;
       pushUnique(bestScore, {
         id: `artist:${entry.key}`,
         kind: "artist",
         label,
         subtitle,
+        secondaryLabel: altName || undefined,
+        artworkUrl,
+        artistKey: entry.key,
         query: searchQuery,
       });
       if (!topArtist || bestScore > topArtist.score) {
@@ -156,6 +175,8 @@ export function buildLiveAutocompleteSuggestions({
         kind: "track",
         label: title,
         subtitle: artist ? `${artist} · ${lang === "fa" ? "آهنگ" : "Track"}` : (lang === "fa" ? "آهنگ" : "Track"),
+        secondaryLabel: artist || undefined,
+        artworkUrl: (tr.coverUrl || "").trim() || undefined,
         query: `${artist ? `${artist} ` : ""}${title}`.trim(),
       });
       addedTracks += 1;

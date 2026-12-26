@@ -380,6 +380,7 @@ html[data-app-state="background"] .sf-update-icon-aura,
 html[data-app-state="background"] .sf-update-arrow-bob,
 html[data-app-state="background"] .sf-update-step-pulse,
 html[data-app-state="background"] .sf-update-ring-spin,
+html[data-app-state="background"] .sf-update-ring-sweep,
 html[data-app-state="background"] .sf-float-orb,
 html[data-app-state="background"] .sf-animated-gradient {
   animation-play-state: paused !important;
@@ -2126,6 +2127,35 @@ html.sf-theme-fading section > div {
   animation: sf-update-ring-spin 1.4s linear infinite;
 }
 
+@keyframes sf-update-ring-sweep {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+.sf-update-ring-sweep {
+  animation: sf-update-ring-sweep 1.5s linear infinite;
+}
+
+@keyframes sf-autocomplete-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.sf-autocomplete-in {
+  transform-origin: top center;
+  animation: sf-autocomplete-in 170ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
 @media (max-width: 768px), (pointer: coarse) {
   .sf-scroll-card {
     contain: layout style paint;
@@ -2175,7 +2205,9 @@ html.sf-theme-fading section > div {
   .sf-update-arrow-bob,
   .sf-update-step-pulse,
   .sf-update-state-in,
-  .sf-update-ring-spin {
+  .sf-update-ring-spin,
+  .sf-update-ring-sweep,
+  .sf-autocomplete-in {
     animation: none !important;
   }
 }

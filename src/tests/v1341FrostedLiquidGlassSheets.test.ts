@@ -542,9 +542,11 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     const settingsSrc = readRepoFile("src/app/settings/page.tsx");
     expect(settingsSrc.match(/sf-lg-sheet-surface relative overflow-hidden/g)?.length).toBe(2);
 
-    // search/page.tsx: autocomplete listbox uses sf-lg-glass-menu relative; Global Access modal uses sf-dialog overflow-hidden + inner scroll + Light-safe card contrast
+    // search/page.tsx: delegates autocomplete listbox to redesigned SearchAutocompletePanel (no double-glass glare); Global Access modal uses sf-dialog overflow-hidden + inner scroll + Light-safe card contrast
     const searchSrc = readRepoFile("src/app/search/page.tsx");
-    expect(searchSrc).toMatch(/role="listbox"[\s\S]{0,200}sf-lg-glass-menu relative/);
+    expect(searchSrc).toContain("<SearchAutocompletePanel");
+    const acPanelSrc = readRepoFile("src/components/SearchAutocompletePanel.tsx");
+    expect(acPanelSrc).toMatch(/role="listbox"[\s\S]{0,200}sf-autocomplete-in relative/);
     expect(searchSrc).toMatch(/aria-labelledby="global-access-dialog-title"[\s\S]{0,120}sf-dialog overflow-hidden/);
     expect(searchSrc).toMatch(/aria-labelledby="global-access-dialog-title"[\s\S]{0,300}max-h-\[85dvh\] overflow-y-auto overscroll-contain/);
     expect(searchSrc).toMatch(/aria-labelledby="global-access-dialog-title"[\s\S]{0,1800}bg-black\/\[0\.04\] dark:bg-white\/\[0\.04\] border border-black\/\[0\.08\] dark:border-white\/\[0\.08\]/);

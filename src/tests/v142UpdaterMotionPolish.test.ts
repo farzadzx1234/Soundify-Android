@@ -10,9 +10,11 @@ describe("Updater & PullToRefresh smooth GPU motion polish", () => {
     const src = read("src/components/AppUpdateDialog.tsx");
     expect(src).not.toContain("from-emerald-500");
     expect(src).toContain("formatEta");
-    expect(src).toContain("ringCircumference = 182.21");
+    expect(src).toContain("squirclePath");
+    expect(src).toContain("pathLength={100}");
     expect(src).toContain("sf-update-icon-aura");
-    expect(src).toContain("sf-update-ring-spin");
+    expect(src).toContain("sf-update-ring-sweep");
+    expect(src).not.toContain('r="29"');
     expect(src).toContain("sf-update-arrow-bob");
     expect(src).toContain("sf-update-step-pulse");
     expect(src).toContain("sf-update-progress-sheen");
@@ -33,17 +35,19 @@ describe("Updater & PullToRefresh smooth GPU motion polish", () => {
       "sf-update-step-pulse",
       "sf-update-state-in",
       "sf-update-ring-spin",
+      "sf-update-ring-sweep",
     ]) {
       expect(css, name).toContain(`@keyframes ${name}`);
     }
     const bgStart = css.indexOf('html[data-app-state="background"] .sf-skeleton-shimmer');
-    const bgSlice = css.slice(bgStart, bgStart + 500);
+    const bgSlice = css.slice(bgStart, bgStart + 560);
     for (const cls of [
       ".sf-update-progress-sheen",
       ".sf-update-icon-aura",
       ".sf-update-arrow-bob",
       ".sf-update-step-pulse",
       ".sf-update-ring-spin",
+      ".sf-update-ring-sweep",
     ]) {
       expect(bgSlice, `bg pause ${cls}`).toContain(cls);
     }
@@ -56,6 +60,7 @@ describe("Updater & PullToRefresh smooth GPU motion polish", () => {
       ".sf-update-step-pulse",
       ".sf-update-state-in",
       ".sf-update-ring-spin",
+      ".sf-update-ring-sweep",
     ]) {
       expect(rmSlice, `reduced-motion ${cls}`).toContain(cls);
     }

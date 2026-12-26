@@ -18,12 +18,10 @@ import {
   MusicNotesSimpleIcon,
   PauseIcon,
   PlayIcon,
-  PlaylistIcon,
   PlusCircleIcon,
   SoundcloudLogoIcon,
   SparkleIcon,
   SpotifyLogoIcon,
-  UserIcon,
   XIcon,
   YoutubeLogoIcon,
 } from "@phosphor-icons/react";
@@ -47,6 +45,7 @@ import { Button, Glass, GlassSegmented, SearchField } from "@/components/GlassCo
 import { ExternalPlaylistImporter } from "@/components/ExternalPlaylistImporter";
 import { ExternalTrackCard } from "@/components/ExternalTrackCard";
 import { PullToRefresh } from "@/components/PullToRefresh";
+import { SearchAutocompletePanel } from "@/components/SearchAutocompletePanel";
 import { VirtualizedTrackGrid } from "@/components/VirtualizedTrackGrid";
 import { filterSensitiveTracks, isSearchQuerySensitive } from "@/lib/contentFilter";
 import { detectExternalMediaLink } from "@/lib/externalPlaylist";
@@ -950,58 +949,11 @@ function SearchPageInner() {
           </form>
 
           {showAutocomplete && (
-            <div
-              role="listbox"
-              aria-label={pickText("Search suggestions", "پیشنهادهای جستجو")}
-              className="sf-lg-glass-menu relative mt-2 rounded-[22px] border border-black/[0.08] dark:border-white/[0.12] bg-white/95 dark:bg-[#141720]/96 backdrop-blur-xl shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:shadow-[0_22px_50px_rgba(0,0,0,0.55)] overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]"
-            >
-              {autocompleteSuggestions.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={false}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    handleSelectAutocomplete(item);
-                  }}
-                  onClick={() => handleSelectAutocomplete(item)}
-                  className="sf-row-press w-full min-h-[48px] px-3.5 py-2 flex items-center gap-3 text-start hover:bg-black/[0.04] dark:hover:bg-white/[0.06] cursor-pointer"
-                >
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                      item.kind === "artist"
-                        ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
-                        : item.kind === "playlist"
-                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-                          : item.kind === "recent"
-                            ? "bg-slate-500/15 text-slate-600 dark:text-zinc-300"
-                            : "bg-rose-500/15 text-rose-600 dark:text-rose-300"
-                    }`}
-                  >
-                    {item.kind === "artist" ? (
-                      <UserIcon size={15} weight="bold" aria-hidden="true" />
-                    ) : item.kind === "playlist" ? (
-                      <PlaylistIcon size={15} weight="bold" aria-hidden="true" />
-                    ) : item.kind === "recent" ? (
-                      <ClockCounterClockwiseIcon size={15} weight="bold" aria-hidden="true" />
-                    ) : (
-                      <MusicNotesSimpleIcon size={15} weight="bold" aria-hidden="true" />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13.5px] font-bold text-slate-950 dark:text-white">
-                      <bdi>{item.label}</bdi>
-                    </p>
-                    {item.subtitle && (
-                      <p className="truncate text-[11px] font-medium text-[var(--sf-muted)]">
-                        <bdi>{item.subtitle}</bdi>
-                      </p>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
+            <SearchAutocompletePanel
+              suggestions={autocompleteSuggestions}
+              isFa={lang === "fa"}
+              onSelect={handleSelectAutocomplete}
+            />
           )}
         </div>
 

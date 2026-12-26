@@ -410,8 +410,9 @@ export function AppUpdateDialog() {
     dlState.phase === "downloading" ? formatEta(remainingBytes, dlState.bytesPerSecond, isFa) : "";
   const activeStep =
     dlState.phase === "installing" ? 2 : dlState.phase === "verifying" ? 1 : 0;
-  const ringCircumference = 182.21;
-  const ringDashOffset = ringCircumference * (1 - showPercent / 100);
+  const squirclePath =
+    "M 32 2.5 H 44 A 17.5 17.5 0 0 1 61.5 20 V 44 A 17.5 17.5 0 0 1 44 61.5 H 20 A 17.5 17.5 0 0 1 2.5 44 V 20 A 17.5 17.5 0 0 1 20 2.5 Z";
+  const squircleDashOffset = Math.max(0, 100 - showPercent);
   const updateSteps = isFa
     ? ["دریافت", "بررسی", "نصب"]
     : ["Download", "Verify", "Install"];
@@ -557,57 +558,53 @@ export function AppUpdateDialog() {
 
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-1 items-center gap-3.5 min-w-0">
-              <div className="relative h-14 w-14 shrink-0">
+              <div className="relative flex h-16 w-16 shrink-0 items-center justify-center">
                 {isDownloading && (
                   <>
                     <div
                       aria-hidden="true"
-                      className="sf-update-icon-aura pointer-events-none absolute -inset-2 rounded-[22px] bg-[radial-gradient(circle,rgba(99,102,241,0.42)_0%,rgba(56,189,248,0.18)_52%,transparent_75%)]"
+                      className="sf-update-icon-aura pointer-events-none absolute inset-1 rounded-[18px] bg-[radial-gradient(circle,rgba(99,102,241,0.26)_0%,rgba(56,189,248,0.10)_56%,transparent_78%)]"
                     />
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 64 64"
-                      className="pointer-events-none absolute -inset-1 h-16 w-16 -rotate-90"
+                      className="pointer-events-none absolute inset-0 h-full w-full"
                     >
-                      <circle
-                        cx="32"
-                        cy="32"
-                        r="29"
+                      <path
+                        d={squirclePath}
                         fill="none"
                         stroke="currentColor"
                         strokeWidth="2.5"
-                        className="text-indigo-500/18 dark:text-indigo-300/20"
+                        className="text-indigo-500/18 dark:text-white/14"
                       />
                       {!isIndeterminate && dlState.phase === "downloading" ? (
-                        <circle
-                          cx="32"
-                          cy="32"
-                          r="29"
+                        <path
+                          d={squirclePath}
+                          pathLength={100}
                           fill="none"
                           stroke="currentColor"
                           strokeWidth="2.5"
                           strokeLinecap="round"
-                          strokeDasharray={ringCircumference}
-                          strokeDashoffset={ringDashOffset}
-                          className="text-indigo-500 dark:text-sky-300 transition-[stroke-dashoffset] duration-300 ease-out"
+                          strokeDasharray={100}
+                          strokeDashoffset={squircleDashOffset}
+                          className="text-indigo-500 dark:text-sky-400 transition-[stroke-dashoffset] duration-300 ease-out"
                         />
                       ) : (
-                        <circle
-                          cx="32"
-                          cy="32"
-                          r="29"
+                        <path
+                          d={squirclePath}
+                          pathLength={100}
                           fill="none"
                           stroke="currentColor"
                           strokeWidth="2.5"
                           strokeLinecap="round"
-                          strokeDasharray="48 134"
-                          className="sf-update-ring-spin origin-center text-indigo-500 dark:text-sky-300"
+                          strokeDasharray="28 72"
+                          className="sf-update-ring-sweep text-indigo-500 dark:text-sky-400"
                         />
                       )}
                     </svg>
                   </>
                 )}
-                <div className="relative h-full w-full overflow-hidden rounded-[16px] border border-black/10 dark:border-white/15 bg-slate-950 shadow-[0_8px_24px_rgba(0,0,0,0.22)]">
+                <div className="relative z-10 h-[50px] w-[50px] overflow-hidden rounded-[13px] border border-black/10 dark:border-white/15 bg-slate-950 shadow-[0_8px_20px_rgba(0,0,0,0.22)]">
                   <img
                     src="/icons/icon-192.png"
                     alt="Soundify"
@@ -616,7 +613,7 @@ export function AppUpdateDialog() {
                 </div>
                 <span
                   aria-hidden="true"
-                  className={`absolute -bottom-1 -end-1 flex h-5 w-5 items-center justify-center rounded-full ring-2 ring-white dark:ring-[#11131a] shadow-sm ${
+                  className={`absolute bottom-0 end-0 z-20 flex h-[22px] w-[22px] items-center justify-center rounded-full ring-2 ring-[#f8f9fc] dark:ring-[#12141c] shadow-sm ${
                     needsInstallPermission || isForced
                       ? "bg-amber-500 text-white"
                       : isReadyToInstall || !hasUpdate

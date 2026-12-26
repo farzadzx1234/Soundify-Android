@@ -63,6 +63,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -3310,8 +3311,8 @@ public class YouTubeDirectPlugin extends Plugin {
             body,
             WEB_USER_AGENT,
             headers,
-            4000,
-            6000
+            2200,
+            3000
         );
 
         JSONObject json = new JSONObject(raw);
@@ -3344,6 +3345,9 @@ public class YouTubeDirectPlugin extends Plugin {
                 }
             }
 
+            String publishedText = extractTextField(vr.optJSONObject("publishedTimeText"));
+            String derivedReleaseDate = deriveReleaseDateFromRelativeText(publishedText);
+
             JSObject item = new JSObject();
             item.put("id", "ext-youtube-" + videoId);
             item.put("videoId", videoId);
@@ -3352,11 +3356,31 @@ public class YouTubeDirectPlugin extends Plugin {
             item.put("durationSec", durationSec);
             item.put("coverUrl", coverUrl);
             item.put("pageUrl", "https://www.youtube.com/watch?v=" + videoId);
+            if (!derivedReleaseDate.isEmpty()) {
+                item.put("releaseDate", derivedReleaseDate);
+            }
             item.put("source", "youtube");
             items.add(item);
         }
         return items;
     }
+
+    private static final class CachedArtistTracks {
+        final long cachedAtMs;
+        final List<JSObject> items;
+        CachedArtistTracks(long cachedAtMs, List<JSObject> items) {
+            this.cachedAtMs = cachedAtMs;
+            this.items = items;
+        }
+    }
+    private static final long YT_ARTIST_TRACKS_CACHE_TTL_MS = 5 * 60 * 1000L;
+    private static final Map<String, CachedArtistTracks> YT_ARTIST_TRACKS_CACHE =
+        Collections.synchronizedMap(new LinkedHashMap<String, CachedArtistTracks>(48, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, CachedArtistTracks> eldest) {
+                return size() > 48;
+            }
+        });
 
     @PluginMethod
     public void searchYouTubeArtistTracks(PluginCall call) {
@@ -3370,16 +3394,49 @@ public class YouTubeDirectPlugin extends Plugin {
             return;
         }
 
+        final String cacheKey = normalizeStrictKey(artist) + ":" + limit;
+        CachedArtistTracks cached = YT_ARTIST_TRACKS_CACHE.get(cacheKey);
+        if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs) < YT_ARTIST_TRACKS_CACHE_TTL_MS) {
+            JSArray cachedArr = new JSArray();
+            for (JSObject it : cached.items) cachedArr.put(it);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("results", cachedArr);
+            call.resolve(ret);
+            return;
+        }
+
         IO_EXECUTOR.execute(() -> {
             JSArray results = new JSArray();
+            List<JSObject> resultList = new ArrayList<>();
             boolean ok = false;
             try {
-                List<JSObject> topicItems = fetchYouTubeSearchItemsInternal(artist + " - Topic", 24);
-                List<JSObject> directItems = fetchYouTubeSearchItemsInternal(artist + " official audio", 16);
-                ok = true;
+                Future<List<JSObject>> topicF = SEARCH_EXECUTOR.submit(() ->
+                    fetchYouTubeSearchItemsInternal(artist + " - Topic", 24)
+                );
+                Future<List<JSObject>> directF = SEARCH_EXECUTOR.submit(() ->
+                    fetchYouTubeSearchItemsInternal(artist + " official audio", 16)
+                );
+                long deadline = System.currentTimeMillis() + 2800L;
+                List<JSObject> topicItems = Collections.emptyList();
+                List<JSObject> directItems = Collections.emptyList();
+                try {
+                    long rem = Math.max(200L, deadline - System.currentTimeMillis());
+                    topicItems = topicF.get(rem, TimeUnit.MILLISECONDS);
+                    ok = true;
+                } catch (Throwable ignored) {
+                    topicF.cancel(true);
+                }
+                try {
+                    long rem = Math.max(200L, deadline - System.currentTimeMillis());
+                    directItems = directF.get(rem, TimeUnit.MILLISECONDS);
+                    ok = true;
+                } catch (Throwable ignored) {
+                    directF.cancel(true);
+                }
 
                 Set<String> seenIds = new HashSet<>();
-                List<JSObject> combined = new ArrayList<>();
+                List<JSObject> combined = new ArrayList<>(topicItems.size() + directItems.size());
                 combined.addAll(topicItems);
                 combined.addAll(directItems);
 
@@ -3399,6 +3456,10 @@ public class YouTubeDirectPlugin extends Plugin {
                         item.put("artistName", artist);
                     }
                     results.put(item);
+                    resultList.add(item);
+                }
+                if (ok && !resultList.isEmpty()) {
+                    YT_ARTIST_TRACKS_CACHE.put(cacheKey, new CachedArtistTracks(System.currentTimeMillis(), resultList));
                 }
             } catch (Throwable ignored) {}
 
@@ -5428,7 +5489,7 @@ public class YouTubeDirectPlugin extends Plugin {
         final String trackId = call.getString("trackId", "").trim();
         final String pageUrl = call.getString("pageUrl", "").trim();
         final String explicitYtId = call.getString("youtubeId", "").trim();
-        final int limit = Math.max(8, Math.min(call.getInt("limit", 20), 60));
+        final int limit = Math.max(8, Math.min(call.getInt("limit", 40), 80));
         final Context appCtx = getContext() != null ? getContext().getApplicationContext() : null;
 
         if (title.isEmpty() && trackId.isEmpty() && pageUrl.isEmpty()) {
@@ -5496,9 +5557,9 @@ public class YouTubeDirectPlugin extends Plugin {
                     }
 
                     if (dzArtistId > 0L) {
-                        // Fetch Deezer related-artists graph first for genuine multi-artist same-style diversity
+                        // Fetch Deezer related-artists graph in parallel for genuine multi-artist same-style diversity
                         try {
-                            String rawRelated = getText("https://api.deezer.com/artist/" + dzArtistId + "/related?limit=8", WEB_USER_AGENT, null, 1500, 1900);
+                            String rawRelated = getText("https://api.deezer.com/artist/" + dzArtistId + "/related?limit=14", WEB_USER_AGENT, null, 1400, 1800);
                             JSONArray relArr = new JSONObject(rawRelated).optJSONArray("data");
                             if (relArr != null && relArr.length() > 0) {
                                 List<Long> relIds = new ArrayList<>();
@@ -5510,19 +5571,25 @@ public class YouTubeDirectPlugin extends Plugin {
                                     }
                                 }
                                 Collections.shuffle(relIds);
-                                int maxRel = Math.min(5, relIds.size());
+                                int maxRel = Math.min(8, relIds.size());
+                                List<Future<?>> relJobs = new ArrayList<>(maxRel);
                                 for (int ri = 0; ri < maxRel; ri++) {
-                                    try {
-                                        String rawTop = getText("https://api.deezer.com/artist/" + relIds.get(ri) + "/top?limit=3", WEB_USER_AGENT, null, 1400, 1800);
-                                        JSONArray topArr = new JSONObject(rawTop).optJSONArray("data");
-                                        if (topArr != null && topArr.length() > 0) {
-                                            int pickIdx = (int) (Math.random() * Math.min(3, topArr.length()));
-                                            JSONObject r = topArr.optJSONObject(pickIdx);
-                                            if (r == null) r = topArr.optJSONObject(0);
-                                            if (r != null) {
-                                                long tid = r.optLong("id", 0L);
-                                                String rTitle = r.optString("title", "").trim();
-                                                if (tid > 0L && !rTitle.isEmpty()) {
+                                    final long relArtistId = relIds.get(ri);
+                                    relJobs.add(BRIDGE_EXECUTOR.submit(() -> {
+                                        try {
+                                            String rawTop = getText("https://api.deezer.com/artist/" + relArtistId + "/top?limit=4", WEB_USER_AGENT, null, 1300, 1700);
+                                            JSONArray topArr = new JSONObject(rawTop).optJSONArray("data");
+                                            if (topArr != null && topArr.length() > 0) {
+                                                List<Integer> pickIndices = new ArrayList<>();
+                                                for (int pi = 0; pi < Math.min(4, topArr.length()); pi++) pickIndices.add(pi);
+                                                Collections.shuffle(pickIndices);
+                                                int pickCount = Math.min(2, pickIndices.size());
+                                                for (int pc = 0; pc < pickCount; pc++) {
+                                                    JSONObject r = topArr.optJSONObject(pickIndices.get(pc));
+                                                    if (r == null) continue;
+                                                    long tid = r.optLong("id", 0L);
+                                                    String rTitle = r.optString("title", "").trim();
+                                                    if (tid <= 0L || rTitle.isEmpty()) continue;
                                                     JSONObject aObj = r.optJSONObject("artist");
                                                     JSONObject alObj = r.optJSONObject("album");
                                                     String rArtist = aObj != null ? aObj.optString("name", "Artist").trim() : "Artist";
@@ -5542,8 +5609,17 @@ public class YouTubeDirectPlugin extends Plugin {
                                                     deezerTracks.add(item);
                                                 }
                                             }
-                                        }
-                                    } catch (Throwable ignored) {}
+                                        } catch (Throwable ignored) {}
+                                    }));
+                                }
+                                long relDeadline = System.currentTimeMillis() + 1800L;
+                                for (Future<?> rf : relJobs) {
+                                    long rem = Math.max(50L, relDeadline - System.currentTimeMillis());
+                                    try {
+                                        rf.get(rem, TimeUnit.MILLISECONDS);
+                                    } catch (Throwable ignored) {
+                                        rf.cancel(true);
+                                    }
                                 }
                             }
                         } catch (Throwable ignored) {}
@@ -5720,7 +5796,7 @@ public class YouTubeDirectPlugin extends Plugin {
                 } catch (Throwable ignored) {}
             }));
 
-            long waitDeadline = System.currentTimeMillis() + 3600L;
+            long waitDeadline = System.currentTimeMillis() + 4200L;
             for (Future<?> f : jobs) {
                 long rem = Math.max(50L, waitDeadline - System.currentTimeMillis());
                 try {

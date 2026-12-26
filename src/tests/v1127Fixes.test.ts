@@ -14,7 +14,7 @@ describe("v1.1.27 regression fixes: verified artist scan, SoundCloud playback, h
     const src = fs.readFileSync(javaPath, "utf8");
     expect(src).toContain("/top?limit=50");
     expect(src).toContain("entity=musicArtist");
-    expect(src).toContain("entity=song&limit=40");
+    expect(src).toContain("entity=song&limit=50");
     expect(src).toContain('ret.put("tracks", entry.tracks)');
   });
 

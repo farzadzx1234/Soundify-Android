@@ -100,7 +100,12 @@ import {
   syncAndroidAutoLikeState,
 } from "@/lib/androidAutoCatalog";
 import { recordListeningEvent, recordReplaySeconds } from "@/lib/listeningPersonalization";
-import { buildSongRadioQueue, rememberRadioQueue } from "@/lib/songRadio";
+import {
+  buildRadioContinuationTracks,
+  buildSongRadioQueue,
+  DEFAULT_RADIO_QUEUE_SIZE,
+  rememberRadioQueue,
+} from "@/lib/songRadio";
 import { needsSmartMetadataRepair, resolveSmartTrackMetadata } from "@/lib/smartMetadataResolver";
 import {
   consumePendingExternalAudioIntent,
@@ -1548,6 +1553,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [audioDeckVersion, setAudioDeckVersion] = useState(0);
   const [playbackContextId, setPlaybackContextId] = useState<string | null>(null);
   const playbackContextIdRef = useRef<string | null>(null);
+  const radioSeedTrackRef = useRef<Track | null>(null);
+  const radioSeenTracksRef = useRef<Track[]>([]);
+  const radioReplenishInFlightRef = useRef<Promise<Track[]> | null>(null);
+  const replenishRadioQueueRef = useRef<((forceNow?: boolean) => Promise<Track[]>) | null>(null);
 
   const autoMixTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoMixRafRef = useRef<number | null>(null);
@@ -3791,6 +3800,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (playbackContextIdRef.current !== targetContextId) {
           playbackContextIdRef.current = targetContextId;
           setPlaybackContextId(targetContextId);
+          if (!targetContextId?.startsWith("radio:")) {
+            radioSeedTrackRef.current = null;
+            radioSeenTracksRef.current = [];
+          }
         }
         if (resolvedAutoPlay) {
           setIsPlaying(true);
@@ -3862,6 +3875,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (playbackContextIdRef.current !== targetContextId) {
         playbackContextIdRef.current = targetContextId;
         setPlaybackContextId(targetContextId);
+        if (!targetContextId?.startsWith("radio:")) {
+          radioSeedTrackRef.current = null;
+          radioSeenTracksRef.current = [];
+        }
       }
       if (
         normalizedTrack.coverUrl &&
@@ -4955,6 +4972,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           nextIdx = Math.floor(Math.random() * q.length);
         } while (nextIdx === idx);
       } else if (nextIdx >= q.length) {
+        const activeCtx = playbackContextIdRef.current;
+        if (activeCtx?.startsWith("radio:") && !checkIsOffline() && replenishRadioQueueRef.current) {
+          const activeTrackId = curr.id;
+          void replenishRadioQueueRef.current(true).then((added) => {
+            if (playbackContextIdRef.current !== activeCtx) return;
+            if (added.length > 0 && currentTrackRef.current?.id === activeTrackId) {
+              void playTrack(added[0], undefined, 0, true, activeCtx);
+              return;
+            }
+            if (activeRepeat === "all" || !fromEnded) {
+              if (q[0]) void playTrack(q[0], undefined, 0, true, activeCtx);
+            } else {
+              setIsPlaying(false);
+              isPlayingRef.current = false;
+              broadcastLeaderState();
+            }
+          });
+          return;
+        }
         if (activeRepeat === "all" || !fromEnded) nextIdx = 0;
         else {
           setIsPlaying(false);
@@ -5747,6 +5783,89 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [broadcastCurrentState, broadcastLeaderState, savePlayerState],
   );
 
+  const replenishRadioQueueIfNeeded = useCallback(
+    async (forceNow = false): Promise<Track[]> => {
+      const activeContextId = playbackContextIdRef.current;
+      const curr = currentTrackRef.current;
+      if (!activeContextId?.startsWith("radio:") || checkIsOffline() || !curr) {
+        return [];
+      }
+      const q = queueRef.current;
+      const currIdx = q.findIndex((t) => t.id === curr.id);
+      const remaining = currIdx >= 0 ? q.length - 1 - currIdx : 0;
+      if (!forceNow && remaining > 5) {
+        return [];
+      }
+      if (radioReplenishInFlightRef.current) {
+        return radioReplenishInFlightRef.current;
+      }
+
+      const seed = radioSeedTrackRef.current || curr;
+      const account = String(user?.id ?? "guest");
+      const task = (async () => {
+        try {
+          const fresh = await buildRadioContinuationTracks(
+            seed,
+            queueRef.current,
+            radioSeenTracksRef.current,
+            25,
+            account,
+          );
+          if (playbackContextIdRef.current !== activeContextId || fresh.length === 0) {
+            return [];
+          }
+          const latestQ = queueRef.current;
+          const seenPool = radioSeenTracksRef.current;
+          const added: Track[] = [];
+          for (const cand of fresh) {
+            if (
+              latestQ.some((t) => t.id === cand.id || areTracksSameIdentity(t, cand)) ||
+              seenPool.some((t) => t.id === cand.id || areTracksSameIdentity(t, cand)) ||
+              added.some((t) => t.id === cand.id || areTracksSameIdentity(t, cand))
+            ) {
+              continue;
+            }
+            added.push(cand);
+          }
+          if (added.length === 0) return [];
+
+          const nextQ = [...latestQ, ...added];
+          queueRef.current = nextQ;
+          setQueue(nextQ);
+          radioSeenTracksRef.current = [...seenPool, ...added].slice(-400);
+          rememberRadioQueue(added, account);
+          if (currentTrackRef.current) {
+            syncNativeQueueSnapshot(nextQ, currentTrackRef.current, shuffleRef.current, repeatRef.current);
+          }
+          savePlayerState(currentTimeRef.current);
+          broadcastLeaderState();
+          broadcastCurrentState();
+          return added;
+        } catch {
+          return [];
+        } finally {
+          radioReplenishInFlightRef.current = null;
+        }
+      })();
+      radioReplenishInFlightRef.current = task;
+      return task;
+    },
+    [broadcastCurrentState, broadcastLeaderState, savePlayerState, syncNativeQueueSnapshot, user?.id],
+  );
+
+  useEffect(() => {
+    replenishRadioQueueRef.current = replenishRadioQueueIfNeeded;
+  }, [replenishRadioQueueIfNeeded]);
+
+  useEffect(() => {
+    if (!playbackContextId?.startsWith("radio:") || !currentTrack?.id || queue.length === 0) return;
+    const currIdx = queue.findIndex((t) => t.id === currentTrack.id);
+    const remaining = currIdx >= 0 ? queue.length - 1 - currIdx : 0;
+    if (remaining <= 5) {
+      void replenishRadioQueueIfNeeded(false);
+    }
+  }, [currentTrack?.id, playbackContextId, queue, replenishRadioQueueIfNeeded]);
+
   const radioRequestRef = useRef(0);
   const startSongRadio = useCallback(
     async (seedTrack: Track) => {
@@ -5757,7 +5876,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const account = String(user?.id ?? "guest");
       setRadioLoading(true);
       try {
-        const radioQueue = await buildSongRadioQueue(normalizedSeed, [], 18, account);
+        const radioQueue = await buildSongRadioQueue(
+          normalizedSeed,
+          [],
+          DEFAULT_RADIO_QUEUE_SIZE,
+          account,
+        );
         if (request !== radioRequestRef.current || originalTrack !== currentTrackRef.current?.id ||
             originalContext !== playbackContextIdRef.current) return;
         if (radioQueue.length < 2) {
@@ -5782,6 +5906,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setQueue(mergedQueue);
           playbackContextIdRef.current = radioContextId;
           setPlaybackContextId(radioContextId);
+          radioSeedTrackRef.current = normalizedSeed;
+          radioSeenTracksRef.current = [...mergedQueue];
           syncNativeQueueSnapshot(mergedQueue, curr, false, repeatRef.current);
           if (!isPlayingRef.current && !isBufferingRef.current) await togglePlay();
           savePlayerState(currentTimeRef.current);
@@ -5789,10 +5915,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           broadcastCurrentState();
         } else {
           await playTrack(normalizedSeed, radioQueue, 0, true, radioContextId);
+          radioSeedTrackRef.current = normalizedSeed;
+          radioSeenTracksRef.current = [...radioQueue];
         }
         if (request !== radioRequestRef.current || playbackContextIdRef.current !== radioContextId) return;
         rememberRadioQueue(radioQueue, account);
         emitQueueToast("radio", normalizedSeed);
+        if (radioQueue.length < 36 && !checkIsOffline()) {
+          void replenishRadioQueueIfNeeded(true);
+        }
       } catch {
         if (request === radioRequestRef.current) {
           setOfflineNotice(lang === "fa" ? "شروع رادیو ممکن نشد." : "Could not start radio.");
@@ -5801,7 +5932,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (request === radioRequestRef.current) setRadioLoading(false);
       }
     },
-    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, savePlayerState, lang, user?.id, syncNativeQueueSnapshot, togglePlay],
+    [broadcastCurrentState, broadcastLeaderState, emitQueueToast, playTrack, replenishRadioQueueIfNeeded, savePlayerState, lang, user?.id, syncNativeQueueSnapshot, togglePlay],
   );
 
   const adjustLyricsOffset = useCallback((deltaMs: number) => {

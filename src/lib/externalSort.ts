@@ -44,6 +44,19 @@ function parseReleaseTimestampMs(raw: unknown): number | null {
     return isReasonableYear(yr) ? Date.UTC(yr, 5, 15) : null;
   }
 
+  // Normalize SoundCloud slash dates (e.g. "2025/04/12 18:30:00 +0000") for cross-runtime parsing
+  const scMatch = trimmed.match(/^(\d{4})\/(\d{2})\/(\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?(?:\s*([+-]\d{4}|Z))?$/i);
+  if (scMatch) {
+    const isoCandidate = scMatch[4]
+      ? `${scMatch[1]}-${scMatch[2]}-${scMatch[3]}T${scMatch[4]}${scMatch[5] ? scMatch[5].replace(/^([+-]\d{2})(\d{2})$/, "$1:$2") : "Z"}`
+      : `${scMatch[1]}-${scMatch[2]}-${scMatch[3]}T12:00:00Z`;
+    const scParsed = Date.parse(isoCandidate);
+    if (Number.isFinite(scParsed)) {
+      const yr = new Date(scParsed).getUTCFullYear();
+      if (isReasonableYear(yr)) return scParsed;
+    }
+  }
+
   const parsed = Date.parse(trimmed);
   if (Number.isFinite(parsed)) {
     const yr = new Date(parsed).getUTCFullYear();

@@ -2882,7 +2882,7 @@ public class MotionArtworkPlugin extends Plugin {
                     try {
                         String plSearchUrl = DEEZER_API_URL + "/search/playlist?q="
                             + URLEncoder.encode(lookupArtist.trim(), "UTF-8") + "&limit=8";
-                        String plBody = httpGet(plSearchUrl, headers, 2200, 3000);
+                        String plBody = httpGet(plSearchUrl, headers, 1100, 1500);
                         if (plBody != null && !plBody.isEmpty()) {
                             anyResponded[0] = true;
                             JSONArray data = new JSONObject(plBody).optJSONArray("data");
@@ -3041,10 +3041,19 @@ public class MotionArtworkPlugin extends Plugin {
                     if (appleArtistId > 0L) {
                         final long resolvedAmId = appleArtistId;
                         final String resolvedAmName = appleArtName;
+                        final String portraitQueryName = appleArtName;
+                        Future<?> portraitF = COVER_BATCH_EXECUTOR.submit(() -> {
+                            try {
+                                String apPortrait = fetchAppleArtistPortraitUrl(portraitQueryName, anyResponded);
+                                if (isValidArtistPortraitUrl(apPortrait)) {
+                                    applePortraitRef[0] = apPortrait;
+                                }
+                            } catch (Throwable ignored) {}
+                        });
                         Future<?> amSongsF = COVER_BATCH_EXECUTOR.submit(() -> {
                             try {
-                                String amSongsUrl = "https://itunes.apple.com/lookup?id=" + resolvedAmId + "&entity=song&limit=40&sort=recent";
-                                String amSongsBody = httpGet(amSongsUrl, headers, 2400, 3200);
+                                String amSongsUrl = "https://itunes.apple.com/lookup?id=" + resolvedAmId + "&entity=song&limit=50&sort=recent";
+                                String amSongsBody = httpGet(amSongsUrl, headers, 1400, 2200);
                                 if (amSongsBody != null && !amSongsBody.isEmpty()) {
                                     JSONArray songs = new JSONObject(amSongsBody).optJSONArray("results");
                                     if (songs != null) {
@@ -3086,7 +3095,7 @@ public class MotionArtworkPlugin extends Plugin {
                         Future<?> amAlbumsF = COVER_BATCH_EXECUTOR.submit(() -> {
                             try {
                                 String amAlbUrl = "https://itunes.apple.com/lookup?id=" + resolvedAmId + "&entity=album&limit=16&sort=recent";
-                                String amAlbBody = httpGet(amAlbUrl, headers, 2200, 3000);
+                                String amAlbBody = httpGet(amAlbUrl, headers, 1400, 2200);
                                 if (amAlbBody != null && !amAlbBody.isEmpty()) {
                                     JSONArray colls = new JSONObject(amAlbBody).optJSONArray("results");
                                     if (colls != null) {
@@ -3129,24 +3138,30 @@ public class MotionArtworkPlugin extends Plugin {
                                 af.cancel(true);
                             }
                         }
+                        try {
+                            long remPortrait = Math.min(1100L, Math.max(150L, overallDeadlineMs - System.currentTimeMillis()));
+                            portraitF.get(remPortrait, TimeUnit.MILLISECONDS);
+                        } catch (Throwable ignored) {
+                            portraitF.cancel(true);
+                        }
+                    } else {
+                        final String portraitQueryName = appleArtName;
+                        Future<?> portraitF = COVER_BATCH_EXECUTOR.submit(() -> {
+                            try {
+                                String apPortrait = fetchAppleArtistPortraitUrl(portraitQueryName, anyResponded);
+                                if (isValidArtistPortraitUrl(apPortrait)) {
+                                    applePortraitRef[0] = apPortrait;
+                                }
+                            } catch (Throwable ignored) {}
+                        });
+                        try {
+                            long remPortrait = Math.min(1100L, Math.max(150L, overallDeadlineMs - System.currentTimeMillis()));
+                            portraitF.get(remPortrait, TimeUnit.MILLISECONDS);
+                        } catch (Throwable ignored) {
+                            portraitF.cancel(true);
+                        }
                     }
                 } catch (Throwable ignored) {}
-
-                final String portraitQueryName = appleArtName;
-                Future<?> portraitF = COVER_BATCH_EXECUTOR.submit(() -> {
-                    try {
-                        String apPortrait = fetchAppleArtistPortraitUrl(portraitQueryName, anyResponded);
-                        if (isValidArtistPortraitUrl(apPortrait)) {
-                            applePortraitRef[0] = apPortrait;
-                        }
-                    } catch (Throwable ignored) {}
-                });
-                try {
-                    long remPortrait = Math.min(2200L, Math.max(150L, overallDeadlineMs - System.currentTimeMillis()));
-                    portraitF.get(remPortrait, TimeUnit.MILLISECONDS);
-                } catch (Throwable ignored) {
-                    portraitF.cancel(true);
-                }
             });
 
             for (Future<?> rootTask : Arrays.asList(deezerFuture, appleFuture)) {
@@ -3258,19 +3273,66 @@ public class MotionArtworkPlugin extends Plugin {
             for (JSONObject pl : playlistEntries) {
                 playlists.put(pl);
             }
-            JSONArray officialTracks = new JSONArray();
-            Set<String> seenTrackKeys = new HashSet<>();
-            for (JSONObject tObj : deezerTrackEntries) {
-                String k = normalizeForMatch(tObj.optString("title", ""));
-                if (!k.isEmpty() && seenTrackKeys.add(k)) {
-                    officialTracks.put(tObj);
+            // Build releaseDate lookup maps so Deezer tracks inherit exact YYYY-MM-DD dates
+            Map<String, String> albumRelMap = new HashMap<>();
+            for (JSONObject aObj : appleAlbumEntries) {
+                String ak = normalizeForMatch(aObj.optString("title", ""));
+                String rd = aObj.optString("releaseDate", "").trim();
+                if (!ak.isEmpty() && !rd.isEmpty()) albumRelMap.put(ak, rd);
+            }
+            for (JSONObject aObj : albumEntries) {
+                String ak = normalizeForMatch(aObj.optString("title", ""));
+                String rd = aObj.optString("releaseDate", "").trim();
+                if (!ak.isEmpty() && !rd.isEmpty() && !albumRelMap.containsKey(ak)) {
+                    albumRelMap.put(ak, rd);
                 }
             }
+            Map<String, String> appleTrackRelMap = new HashMap<>();
+            for (JSONObject tObj : appleTrackEntries) {
+                String tk = normalizeForMatch(tObj.optString("title", ""));
+                String rd = tObj.optString("releaseDate", "").trim();
+                if (!tk.isEmpty() && !rd.isEmpty()) appleTrackRelMap.put(tk, rd);
+            }
+            for (JSONObject tObj : deezerTrackEntries) {
+                if (tObj.optString("releaseDate", "").trim().isEmpty()) {
+                    String tk = normalizeForMatch(tObj.optString("title", ""));
+                    String ak = normalizeForMatch(tObj.optString("album", ""));
+                    String rd = appleTrackRelMap.get(tk);
+                    if (rd == null || rd.isEmpty()) rd = albumRelMap.get(ak);
+                    if (rd != null && !rd.isEmpty()) {
+                        try {
+                            tObj.put("releaseDate", rd);
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+
+            List<JSONObject> officialTracksList = new ArrayList<>();
+            Set<String> seenTrackKeys = new HashSet<>();
+            // Merge Apple Music FIRST so exact YYYY-MM-DD release dates take priority
             for (JSONObject tObj : appleTrackEntries) {
                 String k = normalizeForMatch(tObj.optString("title", ""));
                 if (!k.isEmpty() && seenTrackKeys.add(k)) {
-                    officialTracks.put(tObj);
+                    officialTracksList.add(tObj);
                 }
+            }
+            for (JSONObject tObj : deezerTrackEntries) {
+                String k = normalizeForMatch(tObj.optString("title", ""));
+                if (!k.isEmpty() && seenTrackKeys.add(k)) {
+                    officialTracksList.add(tObj);
+                }
+            }
+            Collections.sort(officialTracksList, (a, b) -> {
+                String ra = a.optString("releaseDate", "").trim();
+                String rb = b.optString("releaseDate", "").trim();
+                if (!ra.isEmpty() && !rb.isEmpty()) return rb.compareTo(ra);
+                if (!rb.isEmpty()) return 1;
+                if (!ra.isEmpty()) return -1;
+                return 0;
+            });
+            JSONArray officialTracks = new JSONArray();
+            for (JSONObject tObj : officialTracksList) {
+                officialTracks.put(tObj);
             }
 
             ArtistProfileCacheEntry result = new ArtistProfileCacheEntry(

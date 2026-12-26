@@ -38,14 +38,45 @@ const CLASSIC_ROCK_KEYS = new Set([
   "led_zeppelin", "scorpions", "bon_jovi",
 ]);
 
+export const DEFAULT_RADIO_QUEUE_SIZE = 40;
+
 const PERSIAN_POP_PEERS = [
   "Behnam Bani", "Mohsen Yeganeh", "Alireza Talischi", "Majid Razavi",
   "Haamim", "Reza Bahram", "Garsha Rezaei", "Aron Afshar",
-  "Mohsen Ebrahimzadeh", "Macan Band",
+  "Mohsen Ebrahimzadeh", "Macan Band", "Sina Shabankhani", "Masih",
+  "Hoorosh Band", "Babak Jahanbakhsh", "Sirvan Khosravi", "Xaniar Khosravi",
+  "Saman Jalili", "Morteza Pashaei", "Ali Yasini", "Ehsan Khajeh Amiri",
 ];
 const PERSIAN_RAP_PEERS = [
   "Shayea", "Yas", "Ho3ein", "Reza Pishro",
   "Ali Sorena", "Mehrad Hidden", "Behzad Leito", "Dorcci",
+  "Putak", "Hiphopologist", "Sijal", "Sohrab MJ",
+  "Koorosh", "Arta", "Vinak", "Chvrsi",
+  "Poori", "Shayan Yo", "Erfan", "Khalse",
+  "Hichkas", "Fadaei", "Bahram",
+];
+const PERSIAN_NOSTALGIA_PEERS = [
+  "Ebi", "Dariush", "Moein", "Hayedeh", "Mahasti", "Googoosh",
+  "Siavash Ghomayshi", "Shadmehr Aghili", "Omid", "Viguen",
+  "Farhad Mehrad", "Martik", "Shohreh", "Leila Forouhar", "Homeyra",
+];
+const FOREIGN_POP_PEERS = [
+  "The Weeknd", "Dua Lipa", "Bruno Mars", "Taylor Swift", "Billie Eilish",
+  "Ariana Grande", "Justin Bieber", "Harry Styles", "Ed Sheeran", "Shawn Mendes",
+  "Sia", "Adele", "Rihanna", "Katy Perry", "Lady Gaga",
+];
+const FOREIGN_HIPHOP_PEERS = [
+  "Drake", "Travis Scott", "Kendrick Lamar", "21 Savage", "Future",
+  "Metro Boomin", "J. Cole", "Post Malone", "Central Cee", "Eminem",
+  "Kanye West", "Gunna", "Lil Baby", "Don Toliver",
+];
+const FOREIGN_RNB_PEERS = [
+  "Frank Ocean", "SZA", "Daniel Caesar", "Brent Faiyaz", "Giveon",
+  "Bryson Tiller", "Khalid", "H.E.R.", "Summer Walker", "Steve Lacy",
+];
+const FOREIGN_ELECTRONIC_PEERS = [
+  "Calvin Harris", "David Guetta", "Avicii", "Kygo", "Martin Garrix",
+  "Zedd", "Marshmello", "Tiesto", "Alan Walker", "Disclosure",
 ];
 
 const TITLE_CONSONANTS: Record<string, string> = {
@@ -317,11 +348,19 @@ function isAcceptableRadioTrack(seed: Track, cand: Track, seedFamily: RadioStyle
 export async function buildSongRadioQueue(
   seedTrack: Track,
   existingPool: Track[] = [],
-  limit = 18,
+  limit = DEFAULT_RADIO_QUEUE_SIZE,
   account = "guest",
+  excludeTracks: Track[] = [],
 ): Promise<Track[]> {
   const seed = normalizeTrack(seedTrack);
   const recent = new Set(recentRadio(account).flatMap(row => row.keys));
+  const excludeIds = new Set<string>();
+  const validExcludes: Track[] = [];
+  for (const ex of excludeTracks) {
+    if (!ex || !ex.id) continue;
+    excludeIds.add(ex.id);
+    validExcludes.push(ex);
+  }
   const { title: cleanT, artist: cleanA } = extractCleanTitleAndArtist(seed.title, seed.artistName);
   const effectiveArtist =
     cleanA && !GENERIC_ARTIST_RE.test(cleanA.trim())
@@ -353,7 +392,7 @@ export async function buildSongRadioQueue(
           source: seed.source,
           trackId: seed.id,
           pageUrl: seed.pageUrl || seed.audioUrl || "",
-          limit: Math.max(limit * 3, 40),
+          limit: Math.max(limit * 2, 70),
         }).catch(() => null),
         4200,
         null,
@@ -372,7 +411,7 @@ export async function buildSongRadioQueue(
   if (effectiveArtist.length >= 2) {
     tasks.push(
       withTimeout(
-        api.getTracks({ q: effectiveArtist, limit: 8 }).catch(() => ({ tracks: [] })),
+        api.getTracks({ q: effectiveArtist, limit: 14 }).catch(() => ({ tracks: [] })),
         3500,
         { tracks: [] },
       ).then((r) => {
@@ -384,7 +423,7 @@ export async function buildSongRadioQueue(
     const styleQuery = `${effectiveArtist} ${styleTerm || "similar artists mix"}`.trim();
     if (isYouTubeDirectAvailable() && isExternalTrack(seed)) {
       tasks.push(
-        withTimeout(searchYouTubeArtistTracks(effectiveArtist, 6).catch(() => []), 4200, []).then((list) => {
+        withTimeout(searchYouTubeArtistTracks(effectiveArtist, 10).catch(() => []), 4200, []).then((list) => {
           for (const t of list || []) artistBucket.push(t);
         }),
       );
@@ -425,7 +464,7 @@ export async function buildSongRadioQueue(
   if (initialUseGenre) {
     tasks.push(
       withTimeout(
-        api.getTracks({ genre: initialGenre, sort: "popular", limit: 60 }).catch(() => ({ tracks: [] })),
+        api.getTracks({ genre: initialGenre, sort: "popular", limit: Math.max(limit * 2, 80) }).catch(() => ({ tracks: [] })),
         3500,
         { tracks: [] },
       ).then((r) => {
@@ -478,6 +517,7 @@ export async function buildSongRadioQueue(
       if (!raw) continue;
       const cand = normalizeTrack(raw);
       if (recent.size && historyKeys(cand).some(key => recent.has(key))) continue;
+      if (excludeIds.has(cand.id) || validExcludes.some((ex) => isSameRadioSong(ex, cand))) continue;
       if (holiday && !holidaySong.test([cand.title, cand.titleFa, cand.album].join(" "))) continue;
       if (!isAcceptableRadioTrack(effectiveSeed, cand, seedFamily)) continue;
       const dupIdx = dedupedValid.findIndex((x) => isSameRadioSong(x, cand));
@@ -503,14 +543,6 @@ export async function buildSongRadioQueue(
   if (dedupedValid.length < limit) registerValid(existingPool);
 
   const seedKey = cleanArtistKey(effectiveSeed);
-  const countDistinctNonSeed = (): number => {
-    const distinct = new Set<string>();
-    for (const tr of dedupedValid) {
-      const k = cleanArtistKey(tr);
-      if (k && k !== seedKey) distinct.add(k);
-    }
-    return distinct.size;
-  };
 
   const shuffleInPlace = <T,>(arr: T[]) => {
     for (let i = arr.length - 1; i > 0; i--) {
@@ -519,8 +551,8 @@ export async function buildSongRadioQueue(
     }
   };
 
-  // Sparse-station multi-artist backfill (guards native Deezer calls so Vitest/Node never hits live HTTP)
-  if (!holiday && countDistinctNonSeed() < 4 && dedupedValid.length < limit) {
+  // Multi-artist backfill whenever the station hasn't filled its target length (guards native calls for tests)
+  if (!holiday && dedupedValid.length < limit) {
     const isCapacitorNative =
       typeof window !== "undefined" && Boolean((window as Window & { Capacitor?: unknown }).Capacitor);
 
@@ -529,6 +561,8 @@ export async function buildSongRadioQueue(
       if (PERSIAN_NOSTALGIA_KEYS.has(seedKey)) mixId = "classic-fa";
       else if (CLASSIC_FOREIGN_POP_KEYS.has(seedKey)) mixId = "eighties";
       else if (CLASSIC_ROCK_KEYS.has(seedKey) || seedFamily === "rock") mixId = "rock";
+      else if (seedFamily === "pop") mixId = Math.random() < 0.5 ? "tens" : "trending";
+      else if (seedFamily === "rnb" || seedFamily === "hiphop" || seedFamily === "electronic") mixId = "trending";
 
       if (mixId) {
         const mixRes = await withTimeout(getDiscoveryMix(mixId).catch(() => null), 2600, null);
@@ -538,10 +572,10 @@ export async function buildSongRadioQueue(
       }
     }
 
-    if (seedFamily === "persian-pop" && !PERSIAN_NOSTALGIA_KEYS.has(seedKey) && countDistinctNonSeed() < 4) {
+    if (seedFamily === "persian-pop" && !PERSIAN_NOSTALGIA_KEYS.has(seedKey) && dedupedValid.length < limit) {
       if (!(initialUseGenre && initialGenre.toLowerCase() === "persian pop")) {
         const popCat = await withTimeout(
-          api.getTracks({ genre: "Persian Pop", sort: "popular", limit: 20 }).catch(() => ({ tracks: [] })),
+          api.getTracks({ genre: "Persian Pop", sort: "popular", limit: 36 }).catch(() => ({ tracks: [] })),
           2000,
           { tracks: [] },
         );
@@ -549,19 +583,33 @@ export async function buildSongRadioQueue(
       }
     }
     const peerPool = seedFamily === "persian-rap" ? PERSIAN_RAP_PEERS
-      : seedFamily === "persian-pop" && !PERSIAN_NOSTALGIA_KEYS.has(seedKey) ? PERSIAN_POP_PEERS
+      : PERSIAN_NOSTALGIA_KEYS.has(seedKey) ? PERSIAN_NOSTALGIA_PEERS
+      : seedFamily === "persian-pop" ? PERSIAN_POP_PEERS
       : seedFamily === "rock" && rockStyle(effectiveSeed) === "classic"
         ? ["Queen", "Pink Floyd", "Eagles", "Fleetwood Mac", "The Beatles", "Led Zeppelin", "Scorpions", "Bon Jovi"]
-        : [];
-    if (peerPool.length && countDistinctNonSeed() < 4 && isYouTubeDirectAvailable()) {
+      : seedFamily === "pop" ? FOREIGN_POP_PEERS
+      : seedFamily === "hiphop" ? FOREIGN_HIPHOP_PEERS
+      : seedFamily === "rnb" ? FOREIGN_RNB_PEERS
+      : seedFamily === "electronic" ? FOREIGN_ELECTRONIC_PEERS
+      : [];
+    if (peerPool.length && dedupedValid.length < limit && isYouTubeDirectAvailable()) {
       const peers = peerPool.filter(p => toPhoneticSkeleton(p) !== seedKey);
       shuffleInPlace(peers);
-      const picked = peers.slice(0, 4);
-      const peerResults = await Promise.all(
-        picked.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 7).catch(() => []), 2600, [])),
+      const pickedWave1 = peers.slice(0, 8);
+      const wave1Results = await Promise.all(
+        pickedWave1.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 14).catch(() => []), 3200, [])),
       );
-      for (const list of peerResults) {
+      for (const list of wave1Results) {
         registerValid(list);
+      }
+      if (dedupedValid.length < limit && peers.length > 8) {
+        const pickedWave2 = peers.slice(8, 14);
+        const wave2Results = await Promise.all(
+          pickedWave2.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 12).catch(() => []), 2800, [])),
+        );
+        for (const list of wave2Results) {
+          registerValid(list);
+        }
       }
     }
   }
@@ -613,7 +661,21 @@ export async function buildSongRadioQueue(
       }
     }
   }
-  // Pass 3: Fallback when pool has very few artists (keeps same-artist tracks like unit test pools)
+  // Pass 3: When enough distinct artists exist (>=3), allow up to 3–5 tracks/artist (still no consecutive duplicates)
+  if (collected.length < limit && buckets.size >= 3) {
+    const maxCap = buckets.size >= 5 ? 5 : 3;
+    for (let cap = 3; cap <= maxCap && collected.length < limit; cap++) {
+      let progressed = true;
+      while (collected.length < limit && progressed) {
+        progressed = false;
+        for (const key of orderedKeys) {
+          if (collected.length >= limit) break;
+          if (tryPickFromBucket(key, cap, false)) progressed = true;
+        }
+      }
+    }
+  }
+  // Pass 4: Fallback when pool has very few artists (keeps same-artist tracks like unit test pools)
   if (buckets.size === 1) {
     while (collected.length < limit && tryPickFromBucket(orderedKeys[0], 2, true)) {
       // A sparse station should end rather than turn into an artist discography.
@@ -621,4 +683,69 @@ export async function buildSongRadioQueue(
   }
 
   return [seed, ...collected.slice(0, Math.max(1, limit))];
+}
+
+/**
+ * Fetches a fresh, non-repeating continuation batch when an active Radio queue is running low
+ * or reaches its end. Anchors from a recent style-matched tail track so YouTube/Deezer graphs
+ * unlock brand-new songs instead of repeating the initial seed's neighborhood.
+ */
+export async function buildRadioContinuationTracks(
+  originalSeed: Track,
+  currentQueue: Track[],
+  seenTracks: Track[],
+  batchSize = 25,
+  account = "guest",
+): Promise<Track[]> {
+  const seed = normalizeTrack(originalSeed);
+  const seedFamily = classifyTrackStyleFamily(seed);
+  const excludeList: Track[] = [...currentQueue, ...seenTracks, seed];
+  const excludeIds = new Set(excludeList.map((t) => t.id));
+
+  let anchor = seed;
+  for (let i = currentQueue.length - 1; i >= 0; i--) {
+    const cand = currentQueue[i];
+    if (!cand || cand.id === seed.id || areTracksSameIdentity(cand, seed)) continue;
+    if (isGenreCompatible(seed, seedFamily, cand)) {
+      anchor = cand;
+      break;
+    }
+  }
+
+  const fresh: Track[] = [];
+  const appendFresh = (items: Track[]) => {
+    for (const raw of items) {
+      if (!raw || !raw.id) continue;
+      if (raw.id === anchor.id || raw.id === seed.id) continue;
+      if (excludeIds.has(raw.id)) continue;
+      if (excludeList.some((ex) => isSameRadioSong(ex, raw))) continue;
+      if (fresh.some((f) => isSameRadioSong(f, raw))) continue;
+      if (!isGenreCompatible(seed, seedFamily, raw)) continue;
+      excludeIds.add(raw.id);
+      fresh.push(raw);
+      if (fresh.length >= batchSize) break;
+    }
+  };
+
+  const firstBatch = await buildSongRadioQueue(
+    anchor,
+    [],
+    Math.max(batchSize, 25),
+    account,
+    excludeList,
+  );
+  appendFresh(firstBatch);
+
+  if (fresh.length < 10 && anchor.id !== seed.id) {
+    const secondBatch = await buildSongRadioQueue(
+      seed,
+      [],
+      batchSize,
+      account,
+      [...excludeList, ...fresh],
+    );
+    appendFresh(secondBatch);
+  }
+
+  return fresh.slice(0, batchSize);
 }

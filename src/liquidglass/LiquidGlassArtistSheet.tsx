@@ -50,6 +50,7 @@ import {
   type ArtistReleaseItem,
 } from "@/lib/motionArtwork";
 import {
+  isYouTubeDirectAvailable,
   searchSoundCloudArtistTracks,
   searchYouTubeArtistTracks,
 } from "@/lib/youtubeDirect";
@@ -142,6 +143,11 @@ function resolveTrackSourceBucket(track: Track): "spotify" | "youtube" | "soundc
   return "other";
 }
 
+function isExactCalendarDate(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  return /^\d{4}[-/]\d{2}[-/]\d{2}/.test(raw.trim());
+}
+
 function mergeTrackMetadata(existing: Track, incoming: Track): Track {
   const existingInfo = extractTrackReleaseInfo(existing);
   const incomingInfo = extractTrackReleaseInfo(incoming);
@@ -166,25 +172,34 @@ function mergeTrackMetadata(existing: Track, incoming: Track): Track {
       ? incoming.albumFa
       : existing.albumFa || incoming.albumFa;
 
+  const existingHasExact = isExactCalendarDate(existing.releaseDate) || isExactCalendarDate(existing.uploadDate);
+  const incomingHasExact = isExactCalendarDate(incoming.releaseDate) || isExactCalendarDate(incoming.uploadDate);
+  const preferIncomingDate =
+    (incomingHasExact && !existingHasExact) ||
+    (incomingInfo.timestampMs !== null &&
+      existingInfo.timestampMs === null) ||
+    (incomingInfo.source === "metadata" && existingInfo.source !== "metadata");
+
   return {
     ...existing,
     coverUrl: betterCover,
     album: betterAlbum,
     albumFa: betterAlbumFa,
     durationSec: existing.durationSec > 0 ? existing.durationSec : incoming.durationSec,
-    releaseTimestamp: existing.releaseTimestamp ?? incoming.releaseTimestamp,
-    releaseDate: existing.releaseDate || incoming.releaseDate,
-    uploadDate: existing.uploadDate || incoming.uploadDate,
-    publishedAt: existing.publishedAt || incoming.publishedAt,
+    releaseTimestamp: preferIncomingDate
+      ? (incoming.releaseTimestamp ?? incomingInfo.timestampMs ?? existing.releaseTimestamp)
+      : (existing.releaseTimestamp ?? incoming.releaseTimestamp),
+    releaseDate: preferIncomingDate
+      ? (incoming.releaseDate || existing.releaseDate)
+      : (existing.releaseDate || incoming.releaseDate),
+    uploadDate: preferIncomingDate
+      ? (incoming.uploadDate || existing.uploadDate)
+      : (existing.uploadDate || incoming.uploadDate),
+    publishedAt: preferIncomingDate
+      ? (incoming.publishedAt || existing.publishedAt)
+      : (existing.publishedAt || incoming.publishedAt),
     explicit: Boolean(existing.explicit || existing.isExplicit || incoming.explicit || incoming.isExplicit),
     isExplicit: Boolean(existing.explicit || existing.isExplicit || incoming.explicit || incoming.isExplicit),
-    ...(incomingInfo.timestampMs !== null &&
-    (existingInfo.timestampMs === null || incomingInfo.source === "metadata")
-      ? {
-          releaseTimestamp: incoming.releaseTimestamp ?? incomingInfo.timestampMs,
-          releaseDate: incoming.releaseDate || existing.releaseDate,
-        }
-      : {}),
   };
 }
 
@@ -512,7 +527,10 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
             setRemoteTracks((prev) => {
               const next = [...prev];
               for (const item of validIncoming) {
-                if (!next.some((existing) => existing.id === item.id)) {
+                const existingIdx = next.findIndex((existing) => existing.id === item.id);
+                if (existingIdx >= 0) {
+                  next[existingIdx] = mergeTrackMetadata(next[existingIdx], item);
+                } else {
                   next.push(item);
                 }
               }
@@ -572,54 +590,56 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           return tracks;
         });
 
-        const fastDeezerPromise = fetchFastArtistTracks(
-          `https://api.deezer.com/search/track?q=artist:%22${encodedArtist}%22&limit=20`,
-          (raw) => {
-            const items = (raw as { data?: Array<Record<string, unknown>> })?.data;
-            if (!Array.isArray(items)) return [];
-            return items
-              .filter((r) => Boolean(r?.id && r?.title))
-              .map((r) => {
-                const art = (r.artist as Record<string, unknown>) || {};
-                const alb = (r.album as Record<string, unknown>) || {};
-                return {
-                  id: `ext-spotify-dz-${String(r.id)}`,
-                  title: String(r.title),
-                  titleFa: String(r.title),
-                  artistId: `dz-${String(art.id || "")}`,
-                  artistName: String(art.name || artistName),
-                  artistNameFa: String(art.name || artistName),
-                  artistAvatarColor: "#1DB954",
-                  album: String(alb.title || "Single"),
-                  albumFa: String(alb.title || "Single"),
-                  genre: "Music",
-                  mood: "All",
-                  durationSec: Math.max(0, Number(r.duration || 0)),
-                  coverUrl: String(alb.cover_big || alb.cover_medium || alb.cover || ""),
-                  audioUrl: "",
-                  waveform: [],
-                  accentColor: "#6366f1",
-                  hasLyrics: false,
-                  lyricsSource: "none",
-                  likesCount: 0,
-                  repostsCount: 0,
-                  playsCount: 0,
-                  likedByMe: false,
-                  repostedByMe: false,
-                  createdAt: new Date().toISOString(),
-                  explicit: Boolean(r.explicit_lyrics),
-                  isExplicit: Boolean(r.explicit_lyrics),
-                  source: "spotify" as const,
-                };
-              });
-          },
-          1800,
-        ).then((tracks) => {
-          mergeTracksIncremental(tracks);
-          return tracks;
-        });
+        const fastDeezerPromise = isYouTubeDirectAvailable()
+          ? Promise.resolve([] as Track[])
+          : fetchFastArtistTracks(
+              `https://api.deezer.com/search/track?q=artist:%22${encodedArtist}%22&limit=20`,
+              (raw) => {
+                const items = (raw as { data?: Array<Record<string, unknown>> })?.data;
+                if (!Array.isArray(items)) return [];
+                return items
+                  .filter((r) => Boolean(r?.id && r?.title))
+                  .map((r) => {
+                    const art = (r.artist as Record<string, unknown>) || {};
+                    const alb = (r.album as Record<string, unknown>) || {};
+                    return {
+                      id: `ext-spotify-dz-${String(r.id)}`,
+                      title: String(r.title),
+                      titleFa: String(r.title),
+                      artistId: `dz-${String(art.id || "")}`,
+                      artistName: String(art.name || artistName),
+                      artistNameFa: String(art.name || artistName),
+                      artistAvatarColor: "#1DB954",
+                      album: String(alb.title || "Single"),
+                      albumFa: String(alb.title || "Single"),
+                      genre: "Music",
+                      mood: "All",
+                      durationSec: Math.max(0, Number(r.duration || 0)),
+                      coverUrl: String(alb.cover_big || alb.cover_medium || alb.cover || ""),
+                      audioUrl: "",
+                      waveform: [],
+                      accentColor: "#6366f1",
+                      hasLyrics: false,
+                      lyricsSource: "none",
+                      likesCount: 0,
+                      repostsCount: 0,
+                      playsCount: 0,
+                      likedByMe: false,
+                      repostedByMe: false,
+                      createdAt: new Date().toISOString(),
+                      explicit: Boolean(r.explicit_lyrics),
+                      isExplicit: Boolean(r.explicit_lyrics),
+                      source: "spotify" as const,
+                    };
+                  });
+              },
+              1800,
+            ).then((tracks) => {
+              mergeTracksIncremental(tracks);
+              return tracks;
+            });
 
-        // 1. Fetch fast local server catalog immediately without blocking behind global APIs
+        // 1. Fetch fast local server catalog + native YouTube artist tracks immediately in parallel
         const localPromise = api.getTracks({ q: artistName, limit: 32 }).then((res) => {
           if (active && Array.isArray(res?.tracks) && res.tracks.length > 0) {
             mergeTracksIncremental(res.tracks);
@@ -627,10 +647,17 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           return res;
         });
 
-        // 2. Run global profile lookup in parallel with bounded timeout
+        const ytImmediatePromise = searchYouTubeArtistTracks(artistName, 30).then((ytList) => {
+          if (active && Array.isArray(ytList)) {
+            mergeTracksIncremental(ytList);
+          }
+          return ytList;
+        });
+
+        // 2. Run global profile lookup in parallel with bounded timeout matching native 3.0s deadline
         const profilePromise = Promise.race([
           lookupArtistProfile(artistName).catch(() => null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 3400)),
         ]).then((profile) => {
           if (!active) return null;
           if (profile) {
@@ -650,13 +677,12 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
         // 3. Defer heavier secondary JNI/external platform searches by 160ms so the opening
         // slide-in completes cleanly with zero frame drops.
         const secondaryPromise = new Promise<{
-          ytArtistDirect: Track[] | null;
           scArtistDirect: Awaited<ReturnType<typeof searchSoundCloudArtistTracks>> | null;
         }>((resolve) => {
           secondaryTimer = window.setTimeout(() => {
             secondaryTimer = null;
             if (!active) {
-              resolve({ ytArtistDirect: null, scArtistDirect: null });
+              resolve({ scArtistDirect: null });
               return;
             }
             const spPromise = api.searchExternal(artistName, "spotify", 24).then((sp) => {
@@ -665,32 +691,26 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
               }
               return sp;
             });
-            const ytPromise = searchYouTubeArtistTracks(artistName, 24).then((ytList) => {
-              if (active && Array.isArray(ytList)) {
-                mergeTracksIncremental(ytList);
-              }
-              return ytList;
-            });
             const scPromise = searchSoundCloudArtistTracks(artistName, knownTitles, 24).then((scRes) => {
               if (active && scRes?.verifiedCreator && Array.isArray(scRes.tracks)) {
                 mergeTracksIncremental(scRes.tracks);
               }
               return scRes;
             });
-            void Promise.allSettled([spPromise, ytPromise, scPromise]).then(([, ytRes, scRes]) => {
+            void Promise.allSettled([spPromise, scPromise]).then(([, scRes]) => {
               resolve({
-                ytArtistDirect: ytRes.status === "fulfilled" ? ytRes.value : null,
                 scArtistDirect: scRes.status === "fulfilled" ? scRes.value : null,
               });
             });
           }, 160);
         });
 
-        const [profileRes, , , , secRes] = await Promise.allSettled([
+        const [profileRes, , , , ytRes, secRes] = await Promise.allSettled([
           profilePromise,
           localPromise,
           fastItunesPromise,
           fastDeezerPromise,
+          ytImmediatePromise,
           secondaryPromise,
         ]);
         if (!active) return;
@@ -750,7 +770,7 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
           ].filter(Boolean)),
         );
 
-        const nativeYtTracks = secRes.status === "fulfilled" ? secRes.value.ytArtistDirect : null;
+        const nativeYtTracks = ytRes.status === "fulfilled" ? ytRes.value : null;
         if (nativeYtTracks === null) {
           const ytFallback = await api.searchExternal(`${artistName} - Topic`, "youtube", 16).catch(() => null);
           if (active && ytFallback?.results) {
@@ -902,8 +922,22 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       }
     }
 
-    return sortExternalTracksByReleaseDate(deduped);
-  }, [artistName, downloadedTracks, pickText, remoteTracks, resolvedArtistAlias, seedTrack, verifiedDisambigTitles]);
+    // Enrich undated tracks from official album release dates before newest-first sorting
+    const albumDateMap = new Map<string, string>();
+    for (const alb of artistProfile?.albums ?? []) {
+      const ak = canonicalizeArtistString(alb.title || "");
+      const rd = (alb.releaseDate || "").trim();
+      if (ak && rd && !albumDateMap.has(ak)) albumDateMap.set(ak, rd);
+    }
+    const enrichedDeduped = deduped.map((tr) => {
+      if (extractTrackReleaseInfo(tr).source === "metadata") return tr;
+      const ak = canonicalizeArtistString(tr.album || tr.albumFa || "");
+      const rd = ak ? albumDateMap.get(ak) : undefined;
+      return rd ? { ...tr, releaseDate: rd } : tr;
+    });
+
+    return sortExternalTracksByReleaseDate(enrichedDeduped);
+  }, [artistName, artistProfile?.albums, downloadedTracks, pickText, remoteTracks, resolvedArtistAlias, seedTrack, verifiedDisambigTitles]);
 
   const sourceCounts = useMemo(() => {
     const counts = { spotify: 0, youtube: 0, soundcloud: 0 };
@@ -977,6 +1011,14 @@ export function LiquidGlassArtistSheet({ artistName, seedTrack, onClose }: Liqui
       });
     }
 
+    combined.sort((a, b) => {
+      const da = (a.releaseDate || "").trim();
+      const db = (b.releaseDate || "").trim();
+      if (da && db && da !== db) return db.localeCompare(da);
+      if (db && !da) return 1;
+      if (da && !db) return -1;
+      return 0;
+    });
     return combined;
   }, [artistProfile?.albums, localAlbums]);
 

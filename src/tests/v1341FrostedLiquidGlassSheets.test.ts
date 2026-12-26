@@ -247,9 +247,9 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
       for (const token of syncedTokens) {
         expect(darkBlock.body, `dark block -> ${token}`).toContain(token);
       }
-      expect(darkBlock.body).toContain("rgba(24, 28, 42, 0.58)");
-      expect(darkBlock.body).toContain("rgba(12, 15, 24, 0.66)");
-      expect(darkBlock.body).toContain("--sf-lg-sheet-scrim: rgba(4, 6, 14, 0.36);");
+      expect(darkBlock.body).toContain("rgba(24, 24, 24, 0.56)");
+      expect(darkBlock.body).toContain("rgba(12, 12, 12, 0.66)");
+      expect(darkBlock.body).toContain("--sf-lg-sheet-scrim: rgba(0, 0, 0, 0.38);");
       expect(darkBlock.body).toContain("--lg-muted: rgba(248, 248, 255, 0.88);");
       expect(darkBlock.body).toContain("--sf-lg-sheet-rim:");
     }
@@ -270,9 +270,9 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     ]) {
       expect(rootBaselineBlock!.body, sheetToken).toContain(sheetToken);
     }
-    expect(rootBaselineBlock!.body).toContain("rgba(255, 255, 255, 0.62)");
-    expect(rootBaselineBlock!.body).toContain("rgba(242, 245, 252, 0.70)");
-    expect(rootBaselineBlock!.body).toContain("--sf-lg-sheet-scrim: rgba(15, 23, 42, 0.24);");
+    expect(rootBaselineBlock!.body).toContain("rgba(255, 255, 255, 0.64)");
+    expect(rootBaselineBlock!.body).toContain("rgba(245, 245, 245, 0.72)");
+    expect(rootBaselineBlock!.body).toContain("--sf-lg-sheet-scrim: rgba(0, 0, 0, 0.22);");
     expect(rootBaselineBlock!.body).toContain("--lg-muted: #18181b;");
 
     // Light scope (root light excluding .dark)
@@ -285,8 +285,8 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     for (const token of syncedTokens) {
       expect(lightTokenBlock!.body, `light block -> ${token}`).toContain(token);
     }
-    expect(lightTokenBlock!.body).toContain("rgba(255, 255, 255, 0.62)");
-    expect(lightTokenBlock!.body).toContain("rgba(242, 245, 252, 0.70)");
+    expect(lightTokenBlock!.body).toContain("rgba(255, 255, 255, 0.64)");
+    expect(lightTokenBlock!.body).toContain("rgba(245, 245, 245, 0.72)");
     expect(lightTokenBlock!.body).toContain("--lg-muted: #18181b;");
   });
 
@@ -375,8 +375,8 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     const backdropBlocks = extractCssBlocks(lgCss, /::backdrop/);
     expect(backdropBlocks.length).toBeGreaterThan(0);
     expect(backdropBlocks.some((b) => b.body.includes("backdrop-filter: none !important"))).toBe(true);
-    expect(backdropBlocks.some((b) => b.body.includes("background: rgba(15, 23, 42, 0.24);") && b.body.includes("background: var(--sf-lg-sheet-scrim, rgba(15, 23, 42, 0.24));"))).toBe(true);
-    expect(backdropBlocks.some((b) => b.body.includes("background: rgba(4, 6, 14, 0.36);") && b.body.includes("background: var(--sf-lg-sheet-scrim, rgba(4, 6, 14, 0.36));"))).toBe(true);
+    expect(backdropBlocks.some((b) => b.body.includes("background: rgba(0, 0, 0, 0.22);") && b.body.includes("background: var(--sf-lg-sheet-scrim, rgba(0, 0, 0, 0.22));"))).toBe(true);
+    expect(backdropBlocks.some((b) => b.body.includes("background: rgba(0, 0, 0, 0.38);") && b.body.includes("background: var(--sf-lg-sheet-scrim, rgba(0, 0, 0, 0.38));"))).toBe(true);
     expect(cleanLg).toMatch(/dialog\.sf-picker-dialog\[data-custom-backdrop="true"\]::backdrop\s*\{\s*background:\s*transparent;/);
 
     // 3. :has(> div.rounded-t-3xl) rules MUST be in standalone blocks (never comma-grouped with core selectors)
@@ -562,12 +562,12 @@ describe("v1.3.41 balanced frosted liquid-glass sheet backgrounds & WebView poli
     const mobileStart = lgCss.indexOf("@media (max-width: 639px)");
     expect(mobileStart).toBeGreaterThan(-1);
     const mobileSlice = lgCss.slice(mobileStart, mobileStart + 1600);
-    expect(mobileSlice).toContain("rgba(28, 30, 38, 0.44) 0%, rgba(16, 17, 23, 0.56) 100%");
+    expect(mobileSlice).toContain("rgba(26, 26, 26, 0.48) 0%, rgba(14, 14, 14, 0.60) 100%");
     expect(mobileSlice).toContain("--lg-blur: 20px;");
     expect(mobileSlice).toContain("inset 0 0.75px 0 rgba(255, 255, 255, 0.24)");
     expect(mobileSlice).toContain('[data-resolved-theme="light"] .sf-update-dialog > .sf-lg-sheet-surface');
     expect(mobileSlice).toContain('[data-theme="light"] .sf-update-dialog > .sf-lg-sheet-surface');
-    expect(mobileSlice).toContain("rgba(255, 255, 255, 0.66) 0%, rgba(245, 247, 252, 0.74) 100%");
+    expect(mobileSlice).toContain("rgba(255, 255, 255, 0.68) 0%, rgba(245, 245, 245, 0.76) 100%");
     expect(mobileSlice).toContain("--lg-blur: 22px;");
     expect(mobileSlice).toContain("inset 0 1px 0 rgba(255, 255, 255, 0.96)");
     expect(mobileSlice).toContain(".sf-update-dialog > .sf-lg-sheet-surface::before");

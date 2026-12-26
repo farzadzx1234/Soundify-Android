@@ -160,10 +160,10 @@
   --sf-lg-fill: #0f172a;
   --lg-rail: rgba(15, 23, 42, 0.12);
   --lg-blur: 24px;
-  --lg-surface: rgb(250 252 255 / 0.64);
+  --lg-surface: rgb(252 252 252 / 0.64);
   --lg-surface-edge: rgba(255, 255, 255, 0.96);
   --lg-shadow: rgba(15, 23, 42, 0.18);
-  --lg-glass: rgba(252, 253, 255, 0.62);
+  --lg-glass: rgba(252, 252, 252, 0.62);
   --lg-rim-shine: 0.68;
   --lg-edge: rgba(255, 255, 255, 0.92);
   --lg-foreground: #09090b;
@@ -201,10 +201,10 @@
     --sf-lg-fill: #ffffff;
     --lg-rail: rgba(255, 255, 255, 0.16);
     --lg-blur: 24px;
-    --lg-surface: rgb(18 20 30 / 0.58);
+    --lg-surface: rgb(20 20 20 / 0.58);
     --lg-surface-edge: rgba(255, 255, 255, 0.36);
     --lg-shadow: rgba(0, 0, 0, 0.70);
-    --lg-glass: rgba(20, 22, 34, 0.58);
+    --lg-glass: rgba(22, 22, 22, 0.58);
     --lg-rim-shine: 0.52;
     --lg-edge: rgba(255, 255, 255, 0.34);
     --lg-foreground: #ffffff;
@@ -236,10 +236,10 @@
   --sf-lg-fill: #ffffff;
   --lg-rail: rgba(255, 255, 255, 0.16);
   --lg-blur: 24px;
-  --lg-surface: rgb(18 20 30 / 0.58);
+  --lg-surface: rgb(20 20 20 / 0.58);
   --lg-surface-edge: rgba(255, 255, 255, 0.36);
   --lg-shadow: rgba(0, 0, 0, 0.70);
-  --lg-glass: rgba(20, 22, 34, 0.58);
+  --lg-glass: rgba(22, 22, 22, 0.58);
   --lg-rim-shine: 0.52;
   --lg-edge: rgba(255, 255, 255, 0.34);
   --lg-foreground: #ffffff;
@@ -269,10 +269,10 @@
   --sf-lg-fill: #0f172a;
   --lg-rail: rgba(15, 23, 42, 0.12);
   --lg-blur: 24px;
-  --lg-surface: rgb(250 252 255 / 0.64);
+  --lg-surface: rgb(252 252 252 / 0.64);
   --lg-surface-edge: rgba(255, 255, 255, 0.96);
   --lg-shadow: rgba(15, 23, 42, 0.18);
-  --lg-glass: rgba(252, 253, 255, 0.62);
+  --lg-glass: rgba(252, 252, 252, 0.62);
   --lg-rim-shine: 0.68;
   --lg-edge: rgba(255, 255, 255, 0.92);
   --lg-foreground: #09090b;
@@ -301,10 +301,10 @@
     --sf-lg-fill: light-dark(#0f172a, #ffffff);
     --lg-rail: light-dark(rgba(15, 23, 42, 0.12), rgba(255, 255, 255, 0.16));
     --lg-blur: 24px;
-    --lg-surface: light-dark(rgb(250 252 255 / 0.64), rgb(18 20 30 / 0.58));
+    --lg-surface: light-dark(rgb(252 252 252 / 0.64), rgb(20 20 20 / 0.58));
     --lg-surface-edge: light-dark(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.36));
     --lg-shadow: light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.70));
-    --lg-glass: light-dark(rgba(252, 253, 255, 0.62), rgba(20, 22, 34, 0.58));
+    --lg-glass: light-dark(rgba(252, 252, 252, 0.62), rgba(22, 22, 22, 0.58));
     --lg-rim-shine: light-dark(0.68, 0.52);
     --lg-edge: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.34));
     --lg-foreground: light-dark(#09090b, #ffffff);
@@ -960,7 +960,7 @@ dialog.sf-update-dialog::backdrop {
   --sf-subtle-hover: rgba(255, 255, 255, 0.14) !important;
   --sf-lg-fill: #ffffff !important;
   --lg-rail: rgba(255, 255, 255, 0.22) !important;
-  --lg-glass: rgba(14, 16, 26, 0.72) !important;
+  --lg-glass: rgba(16, 16, 16, 0.72) !important;
 }
 
 /* Slim iPhone Liquid Glass Slider proportions (preserves glisse spring + refraction while aligning track insets + LTR axis + light/dark contrast) */

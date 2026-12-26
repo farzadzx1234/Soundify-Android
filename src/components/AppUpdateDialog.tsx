@@ -538,7 +538,7 @@ export function AppUpdateDialog() {
             isForced
               ? "bg-gradient-to-b from-amber-500/[0.12] via-amber-500/[0.03] to-transparent dark:from-amber-400/[0.12]"
               : hasUpdate
-                ? "bg-gradient-to-b from-indigo-500/[0.11] via-sky-500/[0.03] to-transparent dark:from-indigo-400/[0.14]"
+                ? "bg-gradient-to-b from-black/[0.04] via-transparent to-transparent dark:from-white/[0.06]"
                 : "bg-gradient-to-b from-slate-500/[0.07] via-transparent to-transparent dark:from-white/[0.06]"
           }`}
           aria-hidden="true"

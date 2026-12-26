@@ -137,9 +137,9 @@ describe("Lyrics close radio flash fix, Explore weekly cross-platform mixes & sm
     expect(modalSrc).not.toContain('contentVisibility: "auto"');
     expect(modalSrc).toContain("const accumulatedCovers: Record<string, string> = {};");
     expect(lgCss).toContain('[data-testid="connected-playlist-detail-modal"] > .sf-lg-sheet-surface');
-    expect(lgCss).toContain("rgba(16, 18, 28, 0.78) 0%, rgba(10, 12, 20, 0.86) 100%");
-    expect(lgCss).toContain("rgba(250, 251, 255, 0.82) 0%, rgba(238, 242, 250, 0.88) 100%");
-    expect(lgCss).toContain("rgba(4, 6, 14, 0.52)");
-    expect(lgCss).toContain("rgba(15, 23, 42, 0.34)");
+    expect(lgCss).toContain("rgba(18, 18, 18, 0.76) 0%, rgba(10, 10, 10, 0.84) 100%");
+    expect(lgCss).toContain("rgba(252, 252, 252, 0.82) 0%, rgba(242, 242, 242, 0.88) 100%");
+    expect(lgCss).toContain("rgba(0, 0, 0, 0.52)");
+    expect(lgCss).toContain("rgba(0, 0, 0, 0.28)");
   });
 });

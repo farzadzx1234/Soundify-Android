@@ -104,6 +104,23 @@ public class LyricsDirectPlugin extends Plugin {
         "<text[^>]*start=\"([0-9.]+)\"[^>]*>(.*?)</text>",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
+    private static final Pattern YT_SRV3_P_PATTERN = Pattern.compile(
+        "<p[^>]*\\bt=\"([0-9]+)\"[^>]*>(.*?)</p>",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern YT_NON_VOCAL_CUE_PATTERN = Pattern.compile(
+        "(?:\\[|\\()\\s*(?:(?:صدای\\s+|افکت\\s+)?(?:موسیقی|موزیک|آواز|اواز|آهنگ|اهنگ|هم[\\u200c\\s]?خوانی|بی[\\u200c\\s]?کلام|اینترو|اوترو|سکوت|تشویق|دست\\s*زدن|خنده|گریه|سرفه|نفس|هق[\\u200c\\s]?هق|فریاد|جیغ|آه|پس[\\u200c\\s]?زمینه|متن|صوت[یی])(?:\\s*(?:و|یا|پس[\\u200c\\s]?زمینه|متن|بی[\\u200c\\s]?کلام|بیکلام|ملایم|شاد|غمگین|آرام|بلند|کوتاه|صوتی|موسیقی|موزیک|آواز|اواز|هم[\\u200c\\s]?خوانی|تشویق|خنده|گریه|نفس|آه))*|(?:music|singing|applause|cheering|laughter|laughing|laughs?|chuckle[sd]?|sigh[sd]?|gasp[sd]?|cough[sd]?|groan[sd]?|grunt[sd]?|scream[sd]?|screaming|whisper[sd]?|whispering|crying|sobbing|panting|snort[sd]?|snicker[sd]?|clearing\\s+throat|instrumental|intro|outro|silence|beat(?:\\s+drops?)?|background\\s+music|upbeat\\s+music|dramatic\\s+music|sad\\s+music|slow\\s+music|soft\\s+music|loud\\s+music|guitar|piano|drums|bass|synth|vocals?|vocalizing|humming|rapping|sound\\s+effects?|sfx|crowd|clapping|snapping|whistling|no\\s+music|foreign|inaudible|unintelligible|speaking|talking)(?:\\s*(?:and|&|or|/|,)\\s*(?:music|singing|applause|cheering|laughter|laughing|vocals?|vocalizing|humming|instrumental|guitar|piano|drums|bass|beat|crowd|clapping|sfx|sound\\s+effects?|whistling|sighs?|screaming|whispering))*)\\s*(?:\\]|\\))",
+        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+    private static final Pattern YT_MUSIC_NOTE_SYMBOL_PATTERN = Pattern.compile("[\\u266A\\u266B\\u266C\\uD83C\\uDFB5\\uD83C\\uDFB6]+");
+    private static final Pattern YT_LEADING_MARKER_PATTERN = Pattern.compile("^(?:>>+|>\\s*|[-\\u2022]\\s+)+");
+    private static final Pattern HTML_NUMERIC_ENTITY_PATTERN = Pattern.compile("&#(x[0-9a-fA-F]+|\\d+);");
+    private static final Map<String, String> YT_LYRICS_VID_CACHE = new LinkedHashMap<String, String>(96, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > 96;
+        }
+    };
     private static final Pattern LRC_LINE_PATTERN = Pattern.compile("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]");
 
     private static final class TimedLine {
@@ -357,7 +374,7 @@ public class LyricsDirectPlugin extends Plugin {
         else if ("qq-music".equals(c.source)) sourceBonus = 8.0;
         else if ("netease".equals(c.source)) sourceBonus = 7.0;
         else if ("kugou".equals(c.source)) sourceBonus = 6.0;
-        else if ("youtube-captions".equals(c.source)) sourceBonus = 5.0;
+        else if ("youtube-captions".equals(c.source)) sourceBonus = 3.0;
 
         return titleScore + artistScore + sourceBonus + (c.isSynced ? 15.0 : 0.0);
     }
@@ -553,16 +570,170 @@ public class LyricsDirectPlugin extends Plugin {
 
     private static String decodeHtmlEntities(String s) {
         if (s == null || s.isEmpty()) return "";
-        return s.replaceAll("<[^>]+>", " ")
+        String decoded = s.replaceAll("<[^>]+>", " ")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&apos;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
             .replace("&#10;", " ")
-            .replaceAll("\\s+", " ")
-            .trim();
+            .replace("&#13;", " ");
+        Matcher nm = HTML_NUMERIC_ENTITY_PATTERN.matcher(decoded);
+        StringBuffer sb = new StringBuffer(decoded.length());
+        while (nm.find()) {
+            String tok = nm.group(1);
+            try {
+                int cp = (tok.startsWith("x") || tok.startsWith("X"))
+                    ? Integer.parseInt(tok.substring(1), 16)
+                    : Integer.parseInt(tok, 10);
+                if (cp > 0 && cp <= 0x10FFFF) {
+                    nm.appendReplacement(sb, Matcher.quoteReplacement(new String(Character.toChars(cp))));
+                } else {
+                    nm.appendReplacement(sb, "");
+                }
+            } catch (Throwable ignored) {
+                nm.appendReplacement(sb, "");
+            }
+        }
+        nm.appendTail(sb);
+        return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    private static String cleanYouTubeCaptionLine(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String s = decodeHtmlEntities(raw);
+        if (s.isEmpty()) return "";
+        s = YT_MUSIC_NOTE_SYMBOL_PATTERN.matcher(s).replaceAll(" ");
+        s = YT_NON_VOCAL_CUE_PATTERN.matcher(s).replaceAll(" ");
+        s = s.replaceAll("\\s+", " ").trim();
+        s = YT_LEADING_MARKER_PATTERN.matcher(s).replaceAll("").trim();
+        if (s.isEmpty()) return "";
+        boolean hasLetterOrDigit = false;
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isLetterOrDigit(s.charAt(i))) {
+                hasLetterOrDigit = true;
+                break;
+            }
+        }
+        return hasLetterOrDigit ? s : "";
+    }
+
+    private static List<TimedLine> parseYouTubeJson3ToTimedLines(String jsonRaw) {
+        List<TimedLine> out = new ArrayList<>();
+        if (jsonRaw == null || jsonRaw.trim().isEmpty()) return out;
+        try {
+            JSONObject root = new JSONObject(jsonRaw);
+            JSONArray events = root.optJSONArray("events");
+            if (events == null || events.length() == 0) return out;
+            String lastText = "";
+            long lastMs = -10_000L;
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject ev = events.optJSONObject(i);
+                if (ev == null) continue;
+                long tStartMs = ev.optLong("tStartMs", -1L);
+                if (tStartMs < 0L) continue;
+                JSONArray segs = ev.optJSONArray("segs");
+                if (segs == null || segs.length() == 0) continue;
+                StringBuilder rawLine = new StringBuilder();
+                for (int j = 0; j < segs.length(); j++) {
+                    JSONObject seg = segs.optJSONObject(j);
+                    if (seg == null) continue;
+                    String utf8 = seg.optString("utf8", "");
+                    if (!utf8.isEmpty()) rawLine.append(utf8);
+                }
+                String cleaned = cleanYouTubeCaptionLine(rawLine.toString());
+                if (cleaned.isEmpty()) continue;
+                if (cleaned.equals(lastText) && Math.abs(tStartMs - lastMs) < 1500L) continue;
+                out.add(new TimedLine(tStartMs, cleaned));
+                lastText = cleaned;
+                lastMs = tStartMs;
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static List<TimedLine> parseYouTubeCaptionXmlToTimedLines(String xmlRaw) {
+        List<TimedLine> out = new ArrayList<>();
+        if (xmlRaw == null || xmlRaw.trim().isEmpty()) return out;
+        String lastText = "";
+        long lastMs = -10_000L;
+        Matcher pm = YT_SRV3_P_PATTERN.matcher(xmlRaw);
+        while (pm.find()) {
+            try {
+                long ms = Long.parseLong(pm.group(1));
+                String cleaned = cleanYouTubeCaptionLine(pm.group(2));
+                if (cleaned.isEmpty()) continue;
+                if (cleaned.equals(lastText) && Math.abs(ms - lastMs) < 1500L) continue;
+                out.add(new TimedLine(ms, cleaned));
+                lastText = cleaned;
+                lastMs = ms;
+            } catch (Throwable ignored) {}
+        }
+        if (out.size() >= 4) return out;
+        out.clear();
+        lastText = "";
+        lastMs = -10_000L;
+        Matcher xm = YT_XML_TEXT_PATTERN.matcher(xmlRaw);
+        while (xm.find()) {
+            try {
+                long ms = Math.round(Double.parseDouble(xm.group(1)) * 1000.0);
+                String cleaned = cleanYouTubeCaptionLine(xm.group(2));
+                if (cleaned.isEmpty()) continue;
+                if (cleaned.equals(lastText) && Math.abs(ms - lastMs) < 1500L) continue;
+                out.add(new TimedLine(ms, cleaned));
+                lastText = cleaned;
+                lastMs = ms;
+            } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    private static String[] selectBestYouTubeCaptionTrack(JSONArray tracks) {
+        if (tracks == null || tracks.length() == 0) return null;
+        String manualPrefUrl = null;
+        String manualAnyUrl = null;
+        String asrPrefUrl = null;
+        String firstAnyUrl = null;
+        String firstAnyKind = "";
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject tr = tracks.optJSONObject(i);
+            if (tr == null) continue;
+            String baseUrl = tr.optString("baseUrl", "").trim();
+            if (baseUrl.isEmpty()) continue;
+            String kind = tr.optString("kind", "").trim().toLowerCase(Locale.ROOT);
+            String lang = tr.optString("languageCode", "").trim().toLowerCase(Locale.ROOT);
+            boolean isAsr = "asr".equals(kind);
+            boolean isPrefLang = lang.startsWith("fa") || lang.startsWith("en");
+            if (firstAnyUrl == null) {
+                firstAnyUrl = baseUrl;
+                firstAnyKind = kind;
+            }
+            if (!isAsr && isPrefLang && manualPrefUrl == null) {
+                manualPrefUrl = baseUrl;
+                break;
+            }
+            if (!isAsr && manualAnyUrl == null) {
+                manualAnyUrl = baseUrl;
+            }
+            if (isAsr && isPrefLang && asrPrefUrl == null) {
+                asrPrefUrl = baseUrl;
+            }
+        }
+        if (manualPrefUrl != null) return new String[] { manualPrefUrl, "0" };
+        if (manualAnyUrl != null) return new String[] { manualAnyUrl, "0" };
+        if (asrPrefUrl != null) return new String[] { asrPrefUrl, "1" };
+        if (firstAnyUrl != null) return new String[] { firstAnyUrl, "asr".equals(firstAnyKind) ? "1" : "0" };
+        return null;
+    }
+
+    private static String appendYouTubeFmtJson3(String baseUrl) {
+        if (baseUrl == null || baseUrl.isEmpty()) return "";
+        if (baseUrl.contains("fmt=")) {
+            return baseUrl.replaceAll("([?&])fmt=[^&]*", "$1fmt=json3");
+        }
+        return baseUrl + (baseUrl.contains("?") ? "&" : "?") + "fmt=json3";
     }
 
     private static String httpRequest(String method, String urlStr, Map<String, String> headers, String jsonBody) {
@@ -1214,70 +1385,190 @@ public class LyricsDirectPlugin extends Plugin {
         return null;
     }
 
-    // 7. YouTube Captions (TimedText XML -> LRC)
-    private static LyricsCandidate fetchFromYouTubeCaptions(String videoId, String title, String artist, boolean[] responded) {
-        if (videoId == null || !videoId.matches("^[a-zA-Z0-9_-]{11}$")) return null;
+    // 7. YouTube Captions / Transcripts (json3 / srv3 / legacy TimedText XML -> cleaned LRC)
+    private static LyricsCandidate fetchFromYouTubeCaptions(String videoId, String title, String artist, int durationSec, boolean[] responded) {
+        String safeVid = videoId != null ? videoId.trim() : "";
+        if (!safeVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+            String metaKey = normalizeTokens(artist) + "|" + normalizeTokens(title);
+            if (!metaKey.equals("|") && !metaKey.endsWith("|") && !metaKey.startsWith("|")) {
+                synchronized (YT_LYRICS_VID_CACHE) {
+                    String cachedVid = YT_LYRICS_VID_CACHE.get(metaKey);
+                    if (cachedVid != null && cachedVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+                        safeVid = cachedVid;
+                    }
+                }
+                if (!safeVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+                    String foundVid = YouTubeDirectPlugin.findYouTubeVideoIdForLyrics(title, artist, durationSec);
+                    if (foundVid != null && foundVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+                        safeVid = foundVid;
+                        synchronized (YT_LYRICS_VID_CACHE) {
+                            YT_LYRICS_VID_CACHE.put(metaKey, safeVid);
+                        }
+                    }
+                }
+            }
+        }
+        if (!safeVid.matches("^[a-zA-Z0-9_-]{11}$")) return null;
+
         try {
-            JSONObject client = new JSONObject();
-            client.put("clientName", "ANDROID_VR");
-            client.put("clientVersion", "1.60.19");
-            client.put("hl", "en");
-            client.put("gl", "US");
-            JSONObject context = new JSONObject();
-            context.put("client", client);
-            JSONObject body = new JSONObject();
-            body.put("context", context);
-            body.put("videoId", videoId);
+            boolean signedIn = YouTubeDirectPlugin.hasSignedInYouTubeCookiePublic();
+            String authCookie = signedIn ? YouTubeDirectPlugin.getYouTubeAuthCookieStringPublic() : "";
+            String visitorData = "";
+            try {
+                visitorData = YouTubeBotGuardEngine.getCachedVisitorData();
+            } catch (Throwable ignored) {}
 
-            Map<String, String> headers = new HashMap<>();
-            headers.put("User-Agent", UA);
-            String raw = httpRequest("POST", "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", headers, body.toString());
-            if (raw == null) return null;
-            responded[0] = true;
+            // { clientName, clientVersion, apiHost, origin, referer, userAgent, androidSdkVersion, useCookie }
+            List<String[]> profiles = new ArrayList<>();
+            if (signedIn) {
+                profiles.add(new String[] {
+                    "WEB_REMIX", "1.20260707.12.00", "https://music.youtube.com",
+                    "https://music.youtube.com", "https://music.youtube.com/",
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                    "", "1"
+                });
+                profiles.add(new String[] {
+                    "WEB", "2.20260708.00.00", "https://www.youtube.com",
+                    "https://www.youtube.com", "https://www.youtube.com/watch?v=" + safeVid,
+                    UA, "", "1"
+                });
+                profiles.add(new String[] {
+                    "MWEB", "2.20260708.05.00", "https://m.youtube.com",
+                    "https://m.youtube.com", "https://m.youtube.com/watch?v=" + safeVid,
+                    "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
+                    "", "1"
+                });
+            }
+            profiles.add(new String[] {
+                "ANDROID", "21.26.364", "https://youtubei.googleapis.com",
+                "", "", "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+                "30", "0"
+            });
+            profiles.add(new String[] {
+                "ANDROID_VR", "1.65.10", "https://youtubei.googleapis.com",
+                "", "", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                "32", "0"
+            });
+            profiles.add(new String[] {
+                "IOS", "21.26.4", "https://youtubei.googleapis.com",
+                "", "", "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                "", "0"
+            });
+            if (!signedIn) {
+                profiles.add(new String[] {
+                    "WEB", "2.20260708.00.00", "https://www.youtube.com",
+                    "https://www.youtube.com", "https://www.youtube.com/watch?v=" + safeVid,
+                    UA, "", "0"
+                });
+            }
 
-            JSONObject json = new JSONObject(raw);
-            JSONObject captions = json.optJSONObject("captions");
-            JSONObject renderer = captions != null ? captions.optJSONObject("playerCaptionsTracklistRenderer") : null;
-            JSONArray tracks = renderer != null ? renderer.optJSONArray("captionTracks") : null;
-            if (tracks == null || tracks.length() == 0) return null;
+            String[] selected = null;
+            for (String[] p : profiles) {
+                try {
+                    String clientName = p[0];
+                    String clientVersion = p[1];
+                    String apiHost = p[2];
+                    String origin = p[3];
+                    String referer = p[4];
+                    String userAgent = p[5];
+                    String androidSdk = p[6];
+                    boolean useCookie = "1".equals(p[7]);
 
-            String bestUrl = null;
-            for (int i = 0; i < tracks.length(); i++) {
-                JSONObject tr = tracks.optJSONObject(i);
-                if (tr == null) continue;
-                String baseUrl = tr.optString("baseUrl", "");
-                if (baseUrl.isEmpty()) continue;
-                String kind = tr.optString("kind", "");
-                String lang = tr.optString("languageCode", "");
-                if (!"asr".equals(kind) && ("en".equals(lang) || "fa".equals(lang))) {
-                    bestUrl = baseUrl;
-                    break;
-                }
-                if (bestUrl == null && !"asr".equals(kind)) {
-                    bestUrl = baseUrl;
+                    JSONObject client = new JSONObject();
+                    client.put("clientName", clientName);
+                    client.put("clientVersion", clientVersion);
+                    client.put("hl", "fa");
+                    client.put("gl", "US");
+                    if (!androidSdk.isEmpty()) {
+                        client.put("androidSdkVersion", Integer.parseInt(androidSdk));
+                    }
+                    if (visitorData != null && !visitorData.isEmpty()) {
+                        client.put("visitorData", visitorData);
+                    }
+                    JSONObject context = new JSONObject();
+                    context.put("client", client);
+                    JSONObject body = new JSONObject();
+                    body.put("context", context);
+                    body.put("videoId", safeVid);
+                    body.put("contentCheckOk", true);
+                    body.put("racyCheckOk", true);
+
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("User-Agent", userAgent);
+                    headers.put("Accept-Language", "fa,en;q=0.9");
+                    if (!origin.isEmpty()) headers.put("Origin", origin);
+                    if (!referer.isEmpty()) headers.put("Referer", referer);
+                    if (visitorData != null && !visitorData.isEmpty()) {
+                        headers.put("X-Goog-Visitor-Id", visitorData);
+                    }
+                    if (useCookie) {
+                        YouTubeDirectPlugin.attachYouTubeCookieAuthPublic(headers, apiHost);
+                    } else if ("WEB".equals(clientName)) {
+                        headers.put("Cookie", "CONSENT=YES+cb.20210328-17-p0.en+FX+917;");
+                    }
+
+                    String raw = httpRequest("POST", apiHost + "/youtubei/v1/player?prettyPrint=false", headers, body.toString());
+                    if (raw == null || raw.isEmpty()) continue;
+                    responded[0] = true;
+
+                    JSONObject json = new JSONObject(raw);
+                    JSONObject captions = json.optJSONObject("captions");
+                    JSONObject renderer = captions != null ? captions.optJSONObject("playerCaptionsTracklistRenderer") : null;
+                    JSONArray tracks = renderer != null ? renderer.optJSONArray("captionTracks") : null;
+                    if (tracks == null || tracks.length() == 0) continue;
+
+                    selected = selectBestYouTubeCaptionTrack(tracks);
+                    if (selected != null && !selected[0].isEmpty()) {
+                        break;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (selected == null || selected[0].isEmpty()) return null;
+
+            String baseUrl = selected[0];
+            boolean isAsr = "1".equals(selected[1]);
+
+            Map<String, String> capHeaders = new HashMap<>();
+            capHeaders.put("User-Agent", UA);
+            capHeaders.put("Accept-Language", "fa,en;q=0.9");
+            capHeaders.put("Referer", "https://www.youtube.com/watch?v=" + safeVid);
+            if (signedIn && authCookie != null && !authCookie.isEmpty()) {
+                capHeaders.put("Cookie", authCookie);
+            }
+
+            List<TimedLine> timedLines = null;
+            String json3Url = appendYouTubeFmtJson3(baseUrl);
+            if (!json3Url.isEmpty()) {
+                String json3Body = httpRequest("GET", json3Url, capHeaders, null);
+                if (json3Body != null && !json3Body.isEmpty()) {
+                    List<TimedLine> parsedJson3 = parseYouTubeJson3ToTimedLines(json3Body);
+                    if (parsedJson3.size() >= 4) {
+                        timedLines = parsedJson3;
+                    }
                 }
             }
-            if (bestUrl == null) {
-                bestUrl = tracks.optJSONObject(0).optString("baseUrl", "");
-            }
-            if (bestUrl.isEmpty()) return null;
-
-            String xml = httpRequest("GET", bestUrl, headers, null);
-            if (xml == null || xml.isEmpty()) return null;
-
-            Matcher xm = YT_XML_TEXT_PATTERN.matcher(xml);
-            StringBuilder lrc = new StringBuilder();
-            int count = 0;
-            while (xm.find()) {
-                long ms = Math.round(Double.parseDouble(xm.group(1)) * 1000.0);
-                String line = decodeHtmlEntities(xm.group(2));
-                if (!line.isEmpty()) {
-                    lrc.append(formatLrcTimeMs(ms)).append(' ').append(line).append('\n');
-                    count++;
+            if (timedLines == null || timedLines.size() < 4) {
+                String xmlBody = httpRequest("GET", baseUrl, capHeaders, null);
+                if (xmlBody != null && !xmlBody.isEmpty()) {
+                    List<TimedLine> parsedXml = parseYouTubeCaptionXmlToTimedLines(xmlBody);
+                    if (parsedXml.size() >= 4) {
+                        timedLines = parsedXml;
+                    }
                 }
             }
-            if (count >= 4) {
-                return new LyricsCandidate("youtube-captions", true, lrc.toString().trim(), "", title, artist, count, 6);
+            if (timedLines == null || timedLines.size() < 4) return null;
+
+            int effDurSec = durationSec;
+            if (effDurSec <= 0) {
+                long lastMs = timedLines.get(timedLines.size() - 1).timeMs;
+                if (lastMs > 10_000L) {
+                    effDurSec = (int) Math.ceil((lastMs + 5_000L) / 1000.0);
+                }
+            }
+            String lrc = buildSortedLrcFromTimedLines(timedLines, effDurSec);
+            int syncedCount = countSyncedLines(lrc);
+            if (lrc != null && syncedCount >= 4) {
+                return new LyricsCandidate("youtube-captions", true, lrc, "", title, artist, syncedCount, isAsr ? 8 : 6);
             }
         } catch (Throwable ignored) {}
         return null;
@@ -1367,7 +1658,7 @@ public class LyricsDirectPlugin extends Plugin {
             tasks.add(() -> fetchFromLyricsOvh(title, artist, anyResponded));
             if (!videoId.isEmpty()) {
                 tasks.add(() -> fetchFromYouTubeMusic(videoId, title, artist, anyResponded));
-                tasks.add(() -> fetchFromYouTubeCaptions(videoId, title, artist, anyResponded));
+                tasks.add(() -> fetchFromYouTubeCaptions(videoId, title, artist, durationSec, anyResponded));
             }
 
             CompletionService<LyricsCandidate> ecs = new ExecutorCompletionService<>(IO_EXECUTOR);
@@ -1415,6 +1706,15 @@ public class LyricsDirectPlugin extends Plugin {
                         }
                     }
                 } catch (Throwable ignored) {}
+            }
+
+            if (bestSynced == null && videoId.isEmpty() && !artist.isEmpty()) {
+                LyricsCandidate ytFallback = fetchFromYouTubeCaptions("", title, artist, durationSec, anyResponded);
+                if (ytFallback != null && ytFallback.isSynced && !ytFallback.lrcContent.isEmpty()
+                    && isScriptCompatible(title, artist, ytFallback.lrcContent)
+                    && scoreLyricsCandidate(ytFallback, title, artist) >= 10.0) {
+                    bestSynced = ytFallback;
+                }
             }
 
             LyricsCandidate winner = bestSynced != null ? bestSynced : bestPlain;
@@ -1537,8 +1837,8 @@ public class LyricsDirectPlugin extends Plugin {
             if (!videoId.isEmpty() && (searchAll || "ytmusic".equals(preferredSource) || "youtube".equals(preferredSource))) {
                 tasks.add(() -> fetchFromYouTubeMusic(videoId, title, artist, anyResponded));
             }
-            if (!videoId.isEmpty() && (searchAll || "youtube-captions".equals(preferredSource) || "youtube".equals(preferredSource))) {
-                tasks.add(() -> fetchFromYouTubeCaptions(videoId, title, artist, anyResponded));
+            if (searchAll || "youtube-captions".equals(preferredSource) || "youtube".equals(preferredSource)) {
+                tasks.add(() -> fetchFromYouTubeCaptions(videoId, title, artist, durationSec, anyResponded));
             }
 
             List<LyricsCandidate> collected = new ArrayList<>();
@@ -1617,7 +1917,7 @@ public class LyricsDirectPlugin extends Plugin {
         tasks.add(() -> fetchFromKuGou(title, artist, durationSec, anyResponded));
         tasks.add(() -> fetchFromNetEase(title, artist, durationSec, anyResponded));
         if (!safeVid.isEmpty()) {
-            tasks.add(() -> fetchFromYouTubeCaptions(safeVid, title, artist, anyResponded));
+            tasks.add(() -> fetchFromYouTubeCaptions(safeVid, title, artist, durationSec, anyResponded));
         }
 
         LyricsCandidate bestSynced = null;

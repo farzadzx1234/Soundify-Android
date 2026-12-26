@@ -7627,6 +7627,83 @@ public class YouTubeDirectPlugin extends Plugin {
         return bestId;
     }
 
+    private static final Pattern YT_LYRICS_REJECT_TITLE_PATTERN = Pattern.compile(
+        "\\b(?:reaction|review|interview|podcast|karaoke|instrumental|cover|remix|mashup|top\\s*\\d+|mix|teaser|trailer|shorts|behind\\s+the\\s+scenes|8d|slowed|sped\\s*up)\\b|ری\\s*اکشن|ریمیکس|رمیکس|کاور|بی\\s*کلام|بیکلام|پادکست|مصاحبه|تیزر",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    public static String findYouTubeVideoIdForLyrics(String title, String artist, int hintDurationSec) {
+        String cleanTitle = normalizeYtCanvasToken(title);
+        String cleanArtist = normalizeYtCanvasToken(artist);
+        if (cleanTitle.isEmpty() || cleanArtist.isEmpty()) return null;
+        String query = cleanArtist + " " + cleanTitle;
+        List<JSONObject> renderers = executeYouTubeSearchRequest("WEB", "2.20260708.00.00", WEB_USER_AGENT, query, 10);
+        if (renderers.isEmpty()) {
+            renderers = executeYouTubeSearchRequest("MWEB", "2.20260708.05.00", WEB_USER_AGENT, query, 10);
+        }
+        if (renderers.isEmpty()) return null;
+        JSArray results = buildJsArrayFromRenderers(renderers, 10);
+        boolean hintHasReject = YT_LYRICS_REJECT_TITLE_PATTERN.matcher(title != null ? title : "").find();
+        String compactHintArtist = cleanArtist.replace(" ", "");
+        String[] titleTokens = cleanTitle.split(" ");
+        String bestId = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject item = results.optJSONObject(i);
+            if (item == null) continue;
+            String candId = item.optString("videoId", "").trim();
+            if (!candId.matches("^[a-zA-Z0-9_-]{11}$")) continue;
+            String candTitle = item.optString("title", "");
+            if (candTitle.trim().isEmpty()) continue;
+            String candArtist = item.optString("artistName", "");
+            int candDur = item.optInt("durationSec", 0);
+            if (candDur > 0 && (candDur < 45 || candDur > 540)) continue;
+            if (hintDurationSec > 20 && candDur > 20 && Math.abs(candDur - hintDurationSec) > 45) continue;
+            if (!hintHasReject && YT_LYRICS_REJECT_TITLE_PATTERN.matcher(candTitle).find()) continue;
+
+            String normCandTitle = normalizeYtCanvasToken(candTitle);
+            String normCandArtist = normalizeYtCanvasToken(candArtist);
+            String compactCandArtist = normCandArtist.replace(" ", "");
+            String compactCandCombined = (normCandArtist + " " + normCandTitle).replace(" ", "");
+            boolean artistMatches = compactHintArtist.length() < 2
+                || compactCandCombined.contains(compactHintArtist)
+                || (compactCandArtist.length() >= 4 && compactHintArtist.contains(compactCandArtist));
+            if (!artistMatches) continue;
+
+            boolean allTitleTokensMatch = true;
+            for (String tok : titleTokens) {
+                if (tok.length() < 2) continue;
+                if (!normCandTitle.contains(tok)) {
+                    allTitleTokensMatch = false;
+                    break;
+                }
+            }
+            if (!allTitleTokensMatch) continue;
+
+            int score = 0;
+            if (hintDurationSec > 0 && candDur > 0) {
+                score += Math.abs(candDur - hintDurationSec);
+            }
+            score += Math.abs(candTitle.length() - (artist.length() + title.length())) / 4;
+            String lowerTitle = candTitle.toLowerCase(Locale.ROOT);
+            if (lowerTitle.contains("official")
+                || lowerTitle.contains("visualizer")
+                || lowerTitle.contains("audio")
+                || lowerTitle.contains("music video")
+                || lowerTitle.contains("lyrics")) {
+                score -= 25;
+            }
+            if (candArtist.toLowerCase(Locale.ROOT).endsWith("- topic")) {
+                score -= 10;
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                bestId = candId;
+            }
+        }
+        return bestId;
+    }
+
     private static YtCanvasResolveResult fetchAndCutYouTubeVideoCanvas(
         Context ctx,
         String videoId,

@@ -95,7 +95,7 @@ describe("v1.4.1 Home Made For You cover recovery and fast-scroll optimization",
   it("loads first 2 Made For You cards eagerly and removes in-flow mobile blur on Home", () => {
     const home = read("src/app/page.tsx");
     expect(home).toContain("lazy={mixIdx >= 2}");
-    expect(home).toContain("sf-lg-static-pill inline-flex items-center gap-1 rounded-full p-1");
+    expect(home).toContain("sf-lg-pagination-glass inline-flex items-center gap-1 rounded-full p-1");
     expect(home).toContain("md:backdrop-blur-md");
     expect(home).toContain("md:backdrop-blur-xl");
     expect(home).not.toContain("bg-black/42 backdrop-blur-md");

@@ -1340,7 +1340,7 @@ interface PlayerContextValue {
   addToQueue: (track: Track) => void;
   playNextInQueue: (track: Track) => void;
   removeFromQueue: (trackId: string) => void;
-  startSongRadio: (seedTrack: Track) => Promise<void>;
+  startSongRadio: (seedTrack: Track, options?: { forceRebuild?: boolean }) => Promise<void>;
   warmTracksForInstantPlay?: (tracks: Track[], maxCount?: number) => void;
   radioLoading: boolean;
   lyricsOffsetMs: number;
@@ -5868,12 +5868,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const radioRequestRef = useRef(0);
   const startSongRadio = useCallback(
-    async (seedTrack: Track) => {
+    async (seedTrack: Track, options?: { forceRebuild?: boolean }) => {
       const normalizedSeed = normalizeTrack(seedTrack);
       const request = ++radioRequestRef.current;
       const originalTrack = currentTrackRef.current?.id;
       const originalContext = playbackContextIdRef.current;
       const account = String(user?.id ?? "guest");
+      const excludeCurrent = options?.forceRebuild
+        ? queueRef.current.filter(
+            (t) => t.id !== normalizedSeed.id && !areTracksSameIdentity(t, normalizedSeed),
+          )
+        : [];
       setRadioLoading(true);
       try {
         const radioQueue = await buildSongRadioQueue(
@@ -5881,6 +5886,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           [],
           DEFAULT_RADIO_QUEUE_SIZE,
           account,
+          excludeCurrent,
+          options,
         );
         if (request !== radioRequestRef.current || originalTrack !== currentTrackRef.current?.id ||
             originalContext !== playbackContextIdRef.current) return;

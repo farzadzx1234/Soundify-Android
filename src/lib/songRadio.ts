@@ -53,7 +53,11 @@ const PERSIAN_RAP_PEERS = [
   "Putak", "Hiphopologist", "Sijal", "Sohrab MJ",
   "Koorosh", "Arta", "Vinak", "Chvrsi",
   "Poori", "Shayan Yo", "Erfan", "Khalse",
-  "Hichkas", "Fadaei", "Bahram",
+  "Hichkas", "Fadaei", "Bahram", "HesamTiem",
+  "Kagan", "021kid", "021g", "Gdaal",
+  "Sadegh", "Sina Sae", "Young Sudden", "Isam",
+  "Bamdad", "MahyaR", "Sajad Shahi", "Alireza JJ",
+  "The Wantons", "Zedbazi",
 ];
 const PERSIAN_NOSTALGIA_PEERS = [
   "Ebi", "Dariush", "Moein", "Hayedeh", "Mahasti", "Googoosh",
@@ -280,9 +284,28 @@ function rockStyle(track: Track): string {
   return "rock";
 }
 
-function isGenreCompatible(seed: Track, seedFamily: RadioStyleFamily, cand: Track): boolean {
+function isGenreCompatible(
+  seed: Track,
+  seedFamily: RadioStyleFamily,
+  cand: Track,
+  fromNativeRadioGraph = false,
+): boolean {
   const family = classifyTrackStyleFamily(cand);
-  if (seedFamily === "unknown" || family === "unknown") {
+  if (seedFamily === "unknown") {
+    if (fromNativeRadioGraph) {
+      if (family !== "unknown") {
+        return isTurkishTrack(seed, seedFamily) === isTurkishTrack(cand, family);
+      }
+      return true;
+    }
+    const genre = seed.genre?.trim().toLowerCase();
+    return areRadioArtistsRelated(seed, cand) || Boolean(genre && !GENERIC_GENRE_RE.test(genre) &&
+      genre === cand.genre?.trim().toLowerCase());
+  }
+  if (family === "unknown") {
+    if (fromNativeRadioGraph && isTurkishTrack(seed, seedFamily) === isTurkishTrack(cand, family)) {
+      return true;
+    }
     const genre = seed.genre?.trim().toLowerCase();
     return areRadioArtistsRelated(seed, cand) || Boolean(genre && !GENERIC_GENRE_RE.test(genre) &&
       genre === cand.genre?.trim().toLowerCase());
@@ -330,13 +353,18 @@ export function rememberRadioQueue(queue: Track[], account = "guest") {
   } catch { /* Storage may be unavailable. Playback can continue. */ }
 }
 
-function isAcceptableRadioTrack(seed: Track, cand: Track, seedFamily: RadioStyleFamily): boolean {
+function isAcceptableRadioTrack(
+  seed: Track,
+  cand: Track,
+  seedFamily: RadioStyleFamily,
+  fromNativeRadioGraph = false,
+): boolean {
   if (!cand || !cand.id) return false;
   if (isSameRadioSong(seed, cand)) return false;
   if (typeof cand.durationSec === "number" && cand.durationSec > 660) return false;
   if (typeof cand.durationSec === "number" && cand.durationSec > 0 && cand.durationSec < 35) return false;
   if (hasMismatchedVersionQualifier(seed.title || "", cand.title || "")) return false;
-  if (!isGenreCompatible(seed, seedFamily, cand)) return false;
+  if (!isGenreCompatible(seed, seedFamily, cand, fromNativeRadioGraph)) return false;
   return true;
 }
 
@@ -351,6 +379,7 @@ export async function buildSongRadioQueue(
   limit = DEFAULT_RADIO_QUEUE_SIZE,
   account = "guest",
   excludeTracks: Track[] = [],
+  options?: { forceRebuild?: boolean },
 ): Promise<Track[]> {
   const seed = normalizeTrack(seedTrack);
   const recent = new Set(recentRadio(account).flatMap(row => row.keys));
@@ -489,7 +518,32 @@ export async function buildSongRadioQueue(
 
   const effectiveGenre = initialUseGenre ? initialGenre : inferredGenre;
   const effectiveSeed = effectiveGenre && effectiveGenre !== seed.genre ? { ...seed, genre: effectiveGenre } : seed;
-  const seedFamily = classifyTrackStyleFamily(effectiveSeed);
+  let seedFamily = classifyTrackStyleFamily(effectiveSeed);
+  if (seedFamily === "unknown" && multiArtistBucket.length > 0) {
+    const votes = new Map<RadioStyleFamily, number>();
+    let totalClassified = 0;
+    for (const neighborRaw of multiArtistBucket) {
+      if (!neighborRaw) continue;
+      const neighbor = normalizeTrack(neighborRaw);
+      if (areRadioArtistsRelated(effectiveSeed, neighbor)) continue;
+      const fam = classifyTrackStyleFamily(neighbor);
+      if (fam !== "unknown") {
+        votes.set(fam, (votes.get(fam) || 0) + 1);
+        totalClassified++;
+      }
+    }
+    let bestFam: RadioStyleFamily = "unknown";
+    let bestCount = 0;
+    for (const [fam, cnt] of votes.entries()) {
+      if (cnt > bestCount) {
+        bestFam = fam;
+        bestCount = cnt;
+      }
+    }
+    if (bestFam !== "unknown" && (bestCount >= 2 || (totalClassified <= 3 && bestCount >= 1))) {
+      seedFamily = bestFam;
+    }
+  }
   const holiday = /\b(?:christmas|xmas|yuletide|navidad|noël|کریسمس)\b/i.test(effectiveTitle);
   const holidaySong = /christmas|xmas|navidad|noël|yuletide|کریسمس|winter wonderland|santa|snowman|sleigh|jingle|mistletoe|let it snow|silent night|holiday|deck the halls|last december|snowfall|frosty|rudolph|o holy night/i;
 
@@ -511,15 +565,19 @@ export async function buildSongRadioQueue(
   // 4) Pass 2 (only if still below limit) adds a 2nd track per artist with zero consecutive same-artist tracks.
   // 5) Pass 3 (only when pool is tiny / single-artist) appends remaining deduplicated style-matched tracks.
   const dedupedValid: Track[] = [];
-  const registerValid = (items: Track[] | null | undefined) => {
+  const registerValid = (
+    items: Track[] | null | undefined,
+    fromNativeRadioGraph = false,
+    ignoreRecent = false,
+  ) => {
     if (!Array.isArray(items)) return;
     for (const raw of items) {
       if (!raw) continue;
       const cand = normalizeTrack(raw);
-      if (recent.size && historyKeys(cand).some(key => recent.has(key))) continue;
+      if (!ignoreRecent && recent.size && historyKeys(cand).some(key => recent.has(key))) continue;
       if (excludeIds.has(cand.id) || validExcludes.some((ex) => isSameRadioSong(ex, cand))) continue;
       if (holiday && !holidaySong.test([cand.title, cand.titleFa, cand.album].join(" "))) continue;
-      if (!isAcceptableRadioTrack(effectiveSeed, cand, seedFamily)) continue;
+      if (!isAcceptableRadioTrack(effectiveSeed, cand, seedFamily, fromNativeRadioGraph)) continue;
       const dupIdx = dedupedValid.findIndex((x) => isSameRadioSong(x, cand));
       if (dupIdx >= 0) {
         if (isExternalTrack(dedupedValid[dupIdx]) && !isExternalTrack(cand)) {
@@ -531,16 +589,10 @@ export async function buildSongRadioQueue(
     }
   };
 
-  const combinedVibe: Track[] = [];
-  const maxVibeLen = Math.max(multiArtistBucket.length, vibeBucket.length);
-  for (let i = 0; i < maxVibeLen; i++) {
-    if (i < multiArtistBucket.length) combinedVibe.push(multiArtistBucket[i]);
-    if (i < vibeBucket.length) combinedVibe.push(vibeBucket[i]);
-  }
-
-  registerValid(combinedVibe);
-  registerValid(artistBucket);
-  if (dedupedValid.length < limit) registerValid(existingPool);
+  registerValid(multiArtistBucket, true);
+  registerValid(vibeBucket, false);
+  registerValid(artistBucket, false);
+  if (dedupedValid.length < limit) registerValid(existingPool, false);
 
   const seedKey = cleanArtistKey(effectiveSeed);
 
@@ -567,7 +619,7 @@ export async function buildSongRadioQueue(
       if (mixId) {
         const mixRes = await withTimeout(getDiscoveryMix(mixId).catch(() => null), 2600, null);
         if (mixRes?.tracks?.length) {
-          registerValid(mixRes.tracks);
+          registerValid(mixRes.tracks, false);
         }
       }
     }
@@ -579,7 +631,7 @@ export async function buildSongRadioQueue(
           2000,
           { tracks: [] },
         );
-        registerValid(popCat.tracks);
+        registerValid(popCat.tracks, false);
       }
     }
     const peerPool = seedFamily === "persian-rap" ? PERSIAN_RAP_PEERS
@@ -600,7 +652,7 @@ export async function buildSongRadioQueue(
         pickedWave1.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 14).catch(() => []), 3200, [])),
       );
       for (const list of wave1Results) {
-        registerValid(list);
+        registerValid(list, false);
       }
       if (dedupedValid.length < limit && peers.length > 8) {
         const pickedWave2 = peers.slice(8, 14);
@@ -608,10 +660,41 @@ export async function buildSongRadioQueue(
           pickedWave2.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 12).catch(() => []), 2800, [])),
         );
         for (const list of wave2Results) {
-          registerValid(list);
+          registerValid(list, false);
+        }
+      }
+    } else if (peerPool.length === 0 && dedupedValid.length < limit && isYouTubeDirectAvailable()) {
+      const hopArtists: string[] = [];
+      const seenHopKeys = new Set<string>(seedKey ? [seedKey] : []);
+      for (const raw of [...multiArtistBucket, ...artistBucket]) {
+        if (!raw) continue;
+        for (const name of splitTrackArtists(raw.artistName || "", raw.title || "")) {
+          const trimmed = name.trim();
+          if (trimmed.length < 2 || GENERIC_ARTIST_RE.test(trimmed)) continue;
+          const sk = toPhoneticSkeleton(trimmed) || canonicalizeArtistString(trimmed);
+          if (!sk || seenHopKeys.has(sk)) continue;
+          seenHopKeys.add(sk);
+          hopArtists.push(trimmed);
+          if (hopArtists.length >= 6) break;
+        }
+        if (hopArtists.length >= 6) break;
+      }
+      if (hopArtists.length > 0) {
+        const hopResults = await Promise.all(
+          hopArtists.map((peer) => withTimeout(searchYouTubeArtistTracks(peer, 10).catch(() => []), 3000, [])),
+        );
+        for (const list of hopResults) {
+          registerValid(list, true);
         }
       }
     }
+  }
+
+  if (options?.forceRebuild && dedupedValid.length < Math.min(limit, 15)) {
+    registerValid(multiArtistBucket, true, true);
+    registerValid(vibeBucket, false, true);
+    registerValid(artistBucket, false, true);
+    registerValid(existingPool, false, true);
   }
 
   const buckets = new Map<string, Track[]>();

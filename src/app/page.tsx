@@ -752,7 +752,7 @@ export default function HomePage() {
                       <div
                         role="tablist"
                         aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
-                        className="sf-lg-static-pill inline-flex items-center gap-1 rounded-full p-1"
+                        className="sf-lg-pagination-glass inline-flex items-center gap-1 rounded-full p-1"
                       >
                         <button
                           type="button"

@@ -1386,30 +1386,8 @@ public class LyricsDirectPlugin extends Plugin {
     }
 
     // 7. YouTube Captions / Transcripts (json3 / srv3 / legacy TimedText XML -> cleaned LRC)
-    private static LyricsCandidate fetchFromYouTubeCaptions(String videoId, String title, String artist, int durationSec, boolean[] responded) {
-        String safeVid = videoId != null ? videoId.trim() : "";
-        if (!safeVid.matches("^[a-zA-Z0-9_-]{11}$")) {
-            String metaKey = normalizeTokens(artist) + "|" + normalizeTokens(title);
-            if (!metaKey.equals("|") && !metaKey.endsWith("|") && !metaKey.startsWith("|")) {
-                synchronized (YT_LYRICS_VID_CACHE) {
-                    String cachedVid = YT_LYRICS_VID_CACHE.get(metaKey);
-                    if (cachedVid != null && cachedVid.matches("^[a-zA-Z0-9_-]{11}$")) {
-                        safeVid = cachedVid;
-                    }
-                }
-                if (!safeVid.matches("^[a-zA-Z0-9_-]{11}$")) {
-                    String foundVid = YouTubeDirectPlugin.findYouTubeVideoIdForLyrics(title, artist, durationSec);
-                    if (foundVid != null && foundVid.matches("^[a-zA-Z0-9_-]{11}$")) {
-                        safeVid = foundVid;
-                        synchronized (YT_LYRICS_VID_CACHE) {
-                            YT_LYRICS_VID_CACHE.put(metaKey, safeVid);
-                        }
-                    }
-                }
-            }
-        }
-        if (!safeVid.matches("^[a-zA-Z0-9_-]{11}$")) return null;
-
+    private static LyricsCandidate fetchYouTubeCaptionsForVideoId(String safeVid, String title, String artist, int durationSec, boolean[] responded) {
+        if (safeVid == null || !safeVid.matches("^[a-zA-Z0-9_-]{11}$")) return null;
         try {
             boolean signedIn = YouTubeDirectPlugin.hasSignedInYouTubeCookiePublic();
             String authCookie = signedIn ? YouTubeDirectPlugin.getYouTubeAuthCookieStringPublic() : "";
@@ -1418,8 +1396,24 @@ public class LyricsDirectPlugin extends Plugin {
                 visitorData = YouTubeBotGuardEngine.getCachedVisitorData();
             } catch (Throwable ignored) {}
 
+            // Order ANDROID / ANDROID_VR / IOS first: they return direct timedtext URLs without PO tokens.
             // { clientName, clientVersion, apiHost, origin, referer, userAgent, androidSdkVersion, useCookie }
             List<String[]> profiles = new ArrayList<>();
+            profiles.add(new String[] {
+                "ANDROID", "21.26.364", "https://youtubei.googleapis.com",
+                "", "", "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+                "30", "0"
+            });
+            profiles.add(new String[] {
+                "ANDROID_VR", "1.65.10", "https://youtubei.googleapis.com",
+                "", "", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                "32", "0"
+            });
+            profiles.add(new String[] {
+                "IOS", "21.26.4", "https://youtubei.googleapis.com",
+                "", "", "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                "", "0"
+            });
             if (signedIn) {
                 profiles.add(new String[] {
                     "WEB_REMIX", "1.20260707.12.00", "https://music.youtube.com",
@@ -1438,23 +1432,7 @@ public class LyricsDirectPlugin extends Plugin {
                     "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
                     "", "1"
                 });
-            }
-            profiles.add(new String[] {
-                "ANDROID", "21.26.364", "https://youtubei.googleapis.com",
-                "", "", "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
-                "30", "0"
-            });
-            profiles.add(new String[] {
-                "ANDROID_VR", "1.65.10", "https://youtubei.googleapis.com",
-                "", "", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-                "32", "0"
-            });
-            profiles.add(new String[] {
-                "IOS", "21.26.4", "https://youtubei.googleapis.com",
-                "", "", "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                "", "0"
-            });
-            if (!signedIn) {
+            } else {
                 profiles.add(new String[] {
                     "WEB", "2.20260708.00.00", "https://www.youtube.com",
                     "https://www.youtube.com", "https://www.youtube.com/watch?v=" + safeVid,
@@ -1462,7 +1440,6 @@ public class LyricsDirectPlugin extends Plugin {
                 });
             }
 
-            String[] selected = null;
             for (String[] p : profiles) {
                 try {
                     String clientName = p[0];
@@ -1517,60 +1494,90 @@ public class LyricsDirectPlugin extends Plugin {
                     JSONArray tracks = renderer != null ? renderer.optJSONArray("captionTracks") : null;
                     if (tracks == null || tracks.length() == 0) continue;
 
-                    selected = selectBestYouTubeCaptionTrack(tracks);
-                    if (selected != null && !selected[0].isEmpty()) {
-                        break;
+                    String[] selected = selectBestYouTubeCaptionTrack(tracks);
+                    if (selected == null || selected[0].isEmpty()) continue;
+
+                    String baseUrl = selected[0];
+                    boolean isAsr = "1".equals(selected[1]);
+
+                    Map<String, String> capHeaders = new HashMap<>();
+                    capHeaders.put("User-Agent", userAgent);
+                    capHeaders.put("Accept-Language", "fa,en;q=0.9");
+                    if (!referer.isEmpty()) capHeaders.put("Referer", referer);
+                    if (useCookie && authCookie != null && !authCookie.isEmpty()) {
+                        capHeaders.put("Cookie", authCookie);
+                    }
+
+                    // Validate json3/XML payload immediately so a PO-token-gated client falls through to the next profile.
+                    List<TimedLine> timedLines = null;
+                    String json3Url = appendYouTubeFmtJson3(baseUrl);
+                    if (!json3Url.isEmpty()) {
+                        String json3Body = httpRequest("GET", json3Url, capHeaders, null);
+                        if (json3Body != null && !json3Body.isEmpty()) {
+                            List<TimedLine> parsedJson3 = parseYouTubeJson3ToTimedLines(json3Body);
+                            if (parsedJson3.size() >= 4) {
+                                timedLines = parsedJson3;
+                            }
+                        }
+                    }
+                    if (timedLines == null || timedLines.size() < 4) {
+                        String xmlBody = httpRequest("GET", baseUrl, capHeaders, null);
+                        if (xmlBody != null && !xmlBody.isEmpty()) {
+                            List<TimedLine> parsedXml = parseYouTubeCaptionXmlToTimedLines(xmlBody);
+                            if (parsedXml.size() >= 4) {
+                                timedLines = parsedXml;
+                            }
+                        }
+                    }
+                    if (timedLines == null || timedLines.size() < 4) continue;
+
+                    int effDurSec = durationSec;
+                    if (effDurSec <= 0) {
+                        long lastMs = timedLines.get(timedLines.size() - 1).timeMs;
+                        if (lastMs > 10_000L) {
+                            effDurSec = (int) Math.ceil((lastMs + 5_000L) / 1000.0);
+                        }
+                    }
+                    String lrc = buildSortedLrcFromTimedLines(timedLines, effDurSec);
+                    int syncedCount = countSyncedLines(lrc);
+                    if (lrc != null && syncedCount >= 4) {
+                        return new LyricsCandidate("youtube-captions", true, lrc, "", title, artist, syncedCount, isAsr ? 8 : 6);
                     }
                 } catch (Throwable ignored) {}
             }
-            if (selected == null || selected[0].isEmpty()) return null;
-
-            String baseUrl = selected[0];
-            boolean isAsr = "1".equals(selected[1]);
-
-            Map<String, String> capHeaders = new HashMap<>();
-            capHeaders.put("User-Agent", UA);
-            capHeaders.put("Accept-Language", "fa,en;q=0.9");
-            capHeaders.put("Referer", "https://www.youtube.com/watch?v=" + safeVid);
-            if (signedIn && authCookie != null && !authCookie.isEmpty()) {
-                capHeaders.put("Cookie", authCookie);
-            }
-
-            List<TimedLine> timedLines = null;
-            String json3Url = appendYouTubeFmtJson3(baseUrl);
-            if (!json3Url.isEmpty()) {
-                String json3Body = httpRequest("GET", json3Url, capHeaders, null);
-                if (json3Body != null && !json3Body.isEmpty()) {
-                    List<TimedLine> parsedJson3 = parseYouTubeJson3ToTimedLines(json3Body);
-                    if (parsedJson3.size() >= 4) {
-                        timedLines = parsedJson3;
-                    }
-                }
-            }
-            if (timedLines == null || timedLines.size() < 4) {
-                String xmlBody = httpRequest("GET", baseUrl, capHeaders, null);
-                if (xmlBody != null && !xmlBody.isEmpty()) {
-                    List<TimedLine> parsedXml = parseYouTubeCaptionXmlToTimedLines(xmlBody);
-                    if (parsedXml.size() >= 4) {
-                        timedLines = parsedXml;
-                    }
-                }
-            }
-            if (timedLines == null || timedLines.size() < 4) return null;
-
-            int effDurSec = durationSec;
-            if (effDurSec <= 0) {
-                long lastMs = timedLines.get(timedLines.size() - 1).timeMs;
-                if (lastMs > 10_000L) {
-                    effDurSec = (int) Math.ceil((lastMs + 5_000L) / 1000.0);
-                }
-            }
-            String lrc = buildSortedLrcFromTimedLines(timedLines, effDurSec);
-            int syncedCount = countSyncedLines(lrc);
-            if (lrc != null && syncedCount >= 4) {
-                return new LyricsCandidate("youtube-captions", true, lrc, "", title, artist, syncedCount, isAsr ? 8 : 6);
-            }
         } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static LyricsCandidate fetchFromYouTubeCaptions(String videoId, String title, String artist, int durationSec, boolean[] responded) {
+        String safeVid = videoId != null ? videoId.trim() : "";
+        if (safeVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+            LyricsCandidate direct = fetchYouTubeCaptionsForVideoId(safeVid, title, artist, durationSec, responded);
+            if (direct != null) return direct;
+        }
+
+        String metaKey = normalizeTokens(artist) + "|" + normalizeTokens(title);
+        if (!metaKey.equals("|") && !metaKey.endsWith("|") && !metaKey.startsWith("|")) {
+            String fallbackVid = null;
+            synchronized (YT_LYRICS_VID_CACHE) {
+                String cachedVid = YT_LYRICS_VID_CACHE.get(metaKey);
+                if (cachedVid != null && cachedVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+                    fallbackVid = cachedVid;
+                }
+            }
+            if (fallbackVid == null || !fallbackVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+                String foundVid = YouTubeDirectPlugin.findYouTubeVideoIdForLyrics(title, artist, durationSec);
+                if (foundVid != null && foundVid.matches("^[a-zA-Z0-9_-]{11}$")) {
+                    fallbackVid = foundVid;
+                    synchronized (YT_LYRICS_VID_CACHE) {
+                        YT_LYRICS_VID_CACHE.put(metaKey, fallbackVid);
+                    }
+                }
+            }
+            if (fallbackVid != null && fallbackVid.matches("^[a-zA-Z0-9_-]{11}$") && !fallbackVid.equals(safeVid)) {
+                return fetchYouTubeCaptionsForVideoId(fallbackVid, title, artist, durationSec, responded);
+            }
+        }
         return null;
     }
 

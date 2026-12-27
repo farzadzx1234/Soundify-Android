@@ -56,7 +56,7 @@ describe("Lyrics close radio flash fix, Explore weekly cross-platform mixes & sm
     expect(panelStageSlice).toContain('{activePanelTab === "lyrics" ? (');
     expect(panelStageSlice).toContain('activePanelTab === "lyrics" ? (');
     expect(panelStageSlice).not.toContain('{mobileTab === "lyrics" ? (');
-    expect(panelStageSlice).toContain("from-black/28 via-black/22 to-transparent");
+    expect(panelStageSlice).not.toContain("from-black/28 via-black/22 to-transparent");
   });
 
   it("renders weekly cross-platform personalized mixes on the Explore page from Spotify/YouTube/SoundCloud caches", () => {

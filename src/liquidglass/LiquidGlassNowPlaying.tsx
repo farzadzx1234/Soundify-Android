@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
+  ArrowsClockwiseIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
   BroadcastIcon,
@@ -881,10 +882,32 @@ export function LiquidGlassNowPlaying() {
     }
   }
 
+  const [radioRebuildHintOpen, setRadioRebuildHintOpen] = useState(false);
+  const radioHoldTimerRef = useRef<number | null>(null);
+  const radioHideTimerRef = useRef<number | null>(null);
+  const radioHoldConsumedRef = useRef(false);
+
+  const clearRadioHintTimers = useCallback(() => {
+    if (radioHoldTimerRef.current !== null) {
+      window.clearTimeout(radioHoldTimerRef.current);
+      radioHoldTimerRef.current = null;
+    }
+    if (radioHideTimerRef.current !== null) {
+      window.clearTimeout(radioHideTimerRef.current);
+      radioHideTimerRef.current = null;
+    }
+  }, []);
+
   const triggerQueueRadio = useCallback(async () => {
     if (!currentTrack || radioLoading) return;
     void triggerHapticFeedback("selection");
     await startSongRadio(currentTrack);
+  }, [currentTrack, radioLoading, startSongRadio]);
+
+  const rebuildQueueRadio = useCallback(async () => {
+    if (!currentTrack || radioLoading) return;
+    void triggerHapticFeedback("modeToggle");
+    await startSongRadio(currentTrack, { forceRebuild: true });
   }, [currentTrack, radioLoading, startSongRadio]);
 
   useEffect(() => {
@@ -892,9 +915,10 @@ export function LiquidGlassNowPlaying() {
     return () => {
       if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
       if (swipe.rafId !== null) window.cancelAnimationFrame(swipe.rafId);
+      clearRadioHintTimers();
       stopSheetSpring();
     };
-  }, [stopSheetSpring]);
+  }, [clearRadioHintTimers, stopSheetSpring]);
 
   const togglePlayerTheme = useCallback(() => {
     void triggerHapticFeedback("selection");
@@ -2652,37 +2676,121 @@ export function LiquidGlassNowPlaying() {
                     </div>
                   ) : (
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={radioLoading}
-                        aria-pressed={isRadioActive}
-                        onClick={() => {
-                          void triggerQueueRadio();
-                        }}
-                        className={`sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-[transform,background-color,border-color] cursor-pointer disabled:opacity-60 ${
-                          isRadioActive && !radioLoading
-                            ? "bg-white text-black border-white shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
-                            : "bg-white/14 hover:bg-white/22 border-white/15 text-white"
-                        }`}
-                      >
-                        {isRadioActive && !radioLoading ? (
-                          <CheckIcon size={13} weight="bold" aria-hidden="true" />
-                        ) : (
+                      {isRadioActive ? (
+                        <div
+                          data-testid="radio-active-split-pill"
+                          className="sf-radio-split-in h-9 inline-flex items-center rounded-full border border-white bg-white text-black px-2.5 text-[11px] font-bold shadow-[0_4px_14px_rgba(255,255,255,0.22)]"
+                        >
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <CheckIcon size={13} weight="bold" aria-hidden="true" />
+                            <span>{lang === "fa" ? "رادیو فعال" : "Radio On"}</span>
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            data-testid="radio-active-divider"
+                            className="mx-2 h-3.5 w-px shrink-0 bg-black/20 rounded-full"
+                          />
+                          <button
+                            type="button"
+                            data-testid="radio-rebuild-btn"
+                            disabled={radioLoading}
+                            aria-label={lang === "fa" ? "بازسازی رادیو" : "Rebuild Radio"}
+                            title={lang === "fa" ? "بازسازی رادیو" : "Rebuild Radio"}
+                            onContextMenu={(e) => e.preventDefault()}
+                            onPointerDown={() => {
+                              if (radioLoading) return;
+                              clearRadioHintTimers();
+                              radioHoldConsumedRef.current = false;
+                              radioHoldTimerRef.current = window.setTimeout(() => {
+                                radioHoldConsumedRef.current = true;
+                                setRadioRebuildHintOpen(true);
+                                void triggerHapticFeedback("selection");
+                              }, 220);
+                            }}
+                            onPointerUp={() => {
+                              if (radioHoldTimerRef.current !== null) {
+                                window.clearTimeout(radioHoldTimerRef.current);
+                                radioHoldTimerRef.current = null;
+                              }
+                              if (radioHoldConsumedRef.current) {
+                                radioHideTimerRef.current = window.setTimeout(() => {
+                                  setRadioRebuildHintOpen(false);
+                                }, 1800);
+                              }
+                            }}
+                            onPointerCancel={() => {
+                              if (radioHoldTimerRef.current !== null) {
+                                window.clearTimeout(radioHoldTimerRef.current);
+                                radioHoldTimerRef.current = null;
+                              }
+                              if (radioHoldConsumedRef.current) {
+                                radioHideTimerRef.current = window.setTimeout(() => {
+                                  setRadioRebuildHintOpen(false);
+                                }, 1800);
+                              }
+                            }}
+                            onMouseEnter={() => {
+                              if (typeof window !== "undefined" && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches) {
+                                setRadioRebuildHintOpen(true);
+                              }
+                            }}
+                            onMouseLeave={() => {
+                              clearRadioHintTimers();
+                              setRadioRebuildHintOpen(false);
+                            }}
+                            onClick={() => {
+                              if (radioHoldConsumedRef.current) {
+                                radioHoldConsumedRef.current = false;
+                                return;
+                              }
+                              clearRadioHintTimers();
+                              setRadioRebuildHintOpen(false);
+                              void rebuildQueueRadio();
+                            }}
+                            className="inline-flex items-center justify-center rounded-full -my-1 -me-1 px-1.5 py-1 text-black/85 hover:text-black active:scale-[0.94] transition-transform duration-150 cursor-pointer select-none disabled:opacity-55"
+                          >
+                            <ArrowsClockwiseIcon
+                              size={14}
+                              weight="bold"
+                              className={radioLoading ? "animate-spin shrink-0" : "shrink-0 transition-transform duration-200"}
+                              aria-hidden="true"
+                            />
+                            <span
+                              data-testid="radio-rebuild-hint"
+                              data-open={radioRebuildHintOpen || radioLoading ? "true" : "false"}
+                              className="sf-radio-rebuild-label text-[10.5px] font-bold"
+                            >
+                              <span className="overflow-hidden whitespace-nowrap">
+                                {radioLoading
+                                  ? (lang === "fa" ? "در حال بازسازی..." : "Rebuilding...")
+                                  : (lang === "fa" ? "بازسازی رادیو" : "Rebuild Radio")}
+                              </span>
+                            </span>
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={radioLoading}
+                          aria-pressed={false}
+                          onClick={() => {
+                            void triggerQueueRadio();
+                          }}
+                          className="sf-lg-control-btn h-9 inline-flex items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-bold transition-[transform,background-color,border-color] cursor-pointer disabled:opacity-60 bg-white/14 hover:bg-white/22 border-white/15 text-white"
+                        >
                           <BroadcastIcon
                             size={14}
                             weight="bold"
                             className={radioLoading ? "animate-pulse" : undefined}
                             aria-hidden="true"
                           />
-                        )}
-                        <span className="whitespace-nowrap">
-                          {radioLoading
-                            ? (lang === "fa" ? "در حال ساخت..." : "Starting...")
-                            : isRadioActive
-                              ? (lang === "fa" ? "رادیو فعال" : "Radio On")
+                          <span className="whitespace-nowrap">
+                            {radioLoading
+                              ? (lang === "fa" ? "در حال ساخت..." : "Starting...")
                               : (lang === "fa" ? "شروع رادیو" : "Start Radio")}
-                        </span>
-                      </button>
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setContextMenuOpen(true)}
@@ -2718,7 +2826,7 @@ export function LiquidGlassNowPlaying() {
                       />
                     </div>
                   ) : (
-                    <div key="panel-queue" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col rounded-t-[24px] bg-gradient-to-b from-black/28 via-black/22 to-transparent px-2 pt-2 -mx-2">
+                    <div key="panel-queue" className="sf-lg-panel-content-in flex-1 min-h-0 flex flex-col">
                       <div className="flex items-baseline gap-2 pb-1 shrink-0 min-w-0">
                         <h3 className="text-lg font-extrabold text-white">
                           {lang === "fa" ? "صف پخش" : "Queue"}
@@ -2868,7 +2976,7 @@ export function LiquidGlassNowPlaying() {
                         aria-pressed={shuffle}
                         className={`h-9 min-w-[46px] px-3 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-[0.94] ${
                           shuffle
-                            ? "bg-emerald-400/24 text-emerald-200 ring-1 ring-emerald-300/45 shadow-[0_2px_10px_rgba(16,185,129,0.28)]"
+                            ? "bg-white text-slate-950 ring-1 ring-white/80 shadow-[0_2px_12px_rgba(255,255,255,0.26)]"
                             : "bg-white/[0.06] text-white/75 hover:text-white hover:bg-white/[0.14]"
                         }`}
                       >
@@ -2891,7 +2999,7 @@ export function LiquidGlassNowPlaying() {
                         aria-pressed={repeat !== "off"}
                         className={`h-9 min-w-[46px] px-3 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-[0.94] ${
                           repeat !== "off"
-                            ? "bg-emerald-400/24 text-emerald-200 ring-1 ring-emerald-300/45 shadow-[0_2px_10px_rgba(16,185,129,0.28)]"
+                            ? "bg-white text-slate-950 ring-1 ring-white/80 shadow-[0_2px_12px_rgba(255,255,255,0.26)]"
                             : "bg-white/[0.06] text-white/75 hover:text-white hover:bg-white/[0.14]"
                         }`}
                       >
@@ -2918,7 +3026,7 @@ export function LiquidGlassNowPlaying() {
                         aria-pressed={autoMixEnabled}
                         className={`h-9 min-w-[46px] px-3 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-150 cursor-pointer active:scale-[0.94] ${
                           autoMixEnabled
-                            ? "bg-emerald-400/24 text-emerald-200 ring-1 ring-emerald-300/45 shadow-[0_2px_10px_rgba(16,185,129,0.28)]"
+                            ? "bg-white text-slate-950 ring-1 ring-white/80 shadow-[0_2px_12px_rgba(255,255,255,0.26)]"
                             : "bg-white/[0.06] text-white/75 hover:text-white hover:bg-white/[0.14]"
                         }`}
                       >

@@ -47,6 +47,7 @@ import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeChoice } from "@/context/ThemeContext";
 import { Button, GlassSegmented, Switch } from "@/components/GlassControls";
 import { useDownloadedTracks } from "@/lib/downloadManager";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import {
   APP_BUILD_NUMBER,
   APP_CHANNEL,
@@ -297,6 +298,24 @@ export default function SettingsPage() {
   const [allCacheCleared, setAllCacheCleared] = useState(false);
   const [confirmClearAllCache, setConfirmClearAllCache] = useState(false);
   const [confirmDeleteAllDownloads, setConfirmDeleteAllDownloads] = useState(false);
+  const {
+    sheetRef: clearCacheSheetRef,
+    backdropRef: clearCacheBackdropRef,
+    requestClose: requestCloseClearCache,
+    dragHandlers: clearCacheDragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: confirmClearAllCache,
+    onDismissComplete: () => setConfirmClearAllCache(false),
+  });
+  const {
+    sheetRef: deleteAllSheetRef,
+    backdropRef: deleteAllBackdropRef,
+    requestClose: requestCloseDeleteAll,
+    dragHandlers: deleteAllDragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: confirmDeleteAllDownloads,
+    onDismissComplete: () => setConfirmDeleteAllDownloads(false),
+  });
 
   // Collapsible disclosure panels (smooth GPU accordion)
   const [editProfileOpen, setEditProfileOpen] = useState(false);
@@ -2133,14 +2152,28 @@ export default function SettingsPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="clear-cache-dialog-title"
-          className="sf-lg-sheet-backdrop fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65"
-          onClick={() => setConfirmClearAllCache(false)}
+          className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div
-            className="sf-lg-sheet-surface relative overflow-hidden sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#12141e]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4"
+            ref={clearCacheBackdropRef}
+            data-sheet-backdrop="true"
+            onClick={() => requestCloseClearCache()}
+            aria-hidden="true"
+            className="sf-lg-sheet-backdrop fixed inset-0 bg-black/65"
+          />
+          <div
+            ref={clearCacheSheetRef}
+            {...clearCacheDragHandlers}
+            className="sf-lg-sheet-surface relative overflow-hidden z-10 w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#12141e]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4 touch-none select-none"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1.5 rounded-full bg-black/20 dark:bg-white/30 mx-auto -mt-1 mb-2.5 sm:hidden" />
+            <div
+              data-sheet-drag-handle="true"
+              aria-hidden="true"
+              className="h-8 w-28 -mt-3.5 mb-1 mx-auto flex items-center justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden"
+            >
+              <span className="h-[4.5px] w-10 rounded-full bg-black/20 dark:bg-white/30" />
+            </div>
             <div className="text-center space-y-2 pt-1">
               <div className="h-12 w-12 rounded-2xl bg-amber-500/15 text-amber-500 mx-auto flex items-center justify-center mb-1 ring-1 ring-amber-500/25">
                 <BroomIcon size={24} weight="bold" />
@@ -2162,7 +2195,7 @@ export default function SettingsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmClearAllCache(false)}
+                onClick={() => requestCloseClearCache()}
                 className="sf-press w-full min-h-[50px] rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/10 dark:hover:bg-white/15 text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/10"
               >
                 {lang === "fa" ? "لغو" : "Cancel"}
@@ -2179,14 +2212,28 @@ export default function SettingsPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-all-dialog-title"
-          className="sf-lg-sheet-backdrop fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65"
-          onClick={() => setConfirmDeleteAllDownloads(false)}
+          className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div
-            className="sf-lg-sheet-surface relative overflow-hidden sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#12141e]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4"
+            ref={deleteAllBackdropRef}
+            data-sheet-backdrop="true"
+            onClick={() => requestCloseDeleteAll()}
+            aria-hidden="true"
+            className="sf-lg-sheet-backdrop fixed inset-0 bg-black/65"
+          />
+          <div
+            ref={deleteAllSheetRef}
+            {...deleteAllDragHandlers}
+            className="sf-lg-sheet-surface relative overflow-hidden z-10 w-full max-w-sm sm:max-w-md bg-white/98 dark:bg-[#12141e]/98 text-[var(--sf-text)] rounded-t-[28px] sm:rounded-3xl p-6 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] shadow-[0_25px_60px_rgba(0,0,0,0.35)] border-t border-x sm:border border-black/[0.08] dark:border-white/10 space-y-4 touch-none select-none"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1.5 rounded-full bg-black/20 dark:bg-white/30 mx-auto -mt-1 mb-2.5 sm:hidden" />
+            <div
+              data-sheet-drag-handle="true"
+              aria-hidden="true"
+              className="h-8 w-28 -mt-3.5 mb-1 mx-auto flex items-center justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden"
+            >
+              <span className="h-[4.5px] w-10 rounded-full bg-black/20 dark:bg-white/30" />
+            </div>
             <div className="text-center space-y-2 pt-1">
               <div className="h-12 w-12 rounded-2xl bg-rose-500/15 text-rose-500 mx-auto flex items-center justify-center mb-1 ring-1 ring-rose-500/25">
                 <TrashIcon size={24} weight="bold" />
@@ -2208,7 +2255,7 @@ export default function SettingsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmDeleteAllDownloads(false)}
+                onClick={() => requestCloseDeleteAll()}
                 className="sf-press w-full min-h-[50px] rounded-2xl bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/10 dark:hover:bg-white/15 text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/10"
               >
                 {lang === "fa" ? "لغو" : "Cancel"}

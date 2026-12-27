@@ -43,6 +43,7 @@ import { useDownloadedTracks, useActiveDownloads } from "@/lib/downloadManager";
 import { exportTrackToDeviceStorage, getExportedTrackIds, listAllDeviceMusicTracks } from "@/lib/mediaExport";
 import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { buildPersonalizedMixes } from "@/lib/listeningPersonalization";
 import {
   createCustomPlaylist,
@@ -118,6 +119,15 @@ export default function LibraryPage() {
   const [importPlaylistLinkOpen, setImportPlaylistLinkOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [playlistPendingDelete, setPlaylistPendingDelete] = useState<{ id: string; title: string; isCustom: boolean } | null>(null);
+  const {
+    sheetRef: plDeleteSheetRef,
+    backdropRef: plDeleteBackdropRef,
+    requestClose: requestClosePlDelete,
+    dragHandlers: plDeleteDragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: Boolean(playlistPendingDelete),
+    onDismissComplete: () => setPlaylistPendingDelete(null),
+  });
   const [actionErr, setActionErr] = useState("");
   const [confirmDeleteSelected, setConfirmDeleteSelected] = useState(false);
 
@@ -132,6 +142,15 @@ export default function LibraryPage() {
   const [exportAllRunning, setExportAllRunning] = useState(false);
   const [exportToast, setExportToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
   const [trackPendingDelete, setTrackPendingDelete] = useState<{ track: Track; trackId: string } | null>(null);
+  const {
+    sheetRef: trDeleteSheetRef,
+    backdropRef: trDeleteBackdropRef,
+    requestClose: requestCloseTrDelete,
+    dragHandlers: trDeleteDragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: Boolean(trackPendingDelete),
+    onDismissComplete: () => setTrackPendingDelete(null),
+  });
   const [localDeviceTracks, setLocalDeviceTracks] = useState<Track[]>([]);
   const [localLoading, setLocalLoading] = useState(false);
   const [localPermissionDenied, setLocalPermissionDenied] = useState(false);
@@ -1829,14 +1848,28 @@ export default function LibraryPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-remove-playlist-title"
-            className="sf-lg-sheet-backdrop fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65"
-            onClick={() => setPlaylistPendingDelete(null)}
+            className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <div
+              ref={plDeleteBackdropRef}
+              data-sheet-backdrop="true"
+              onClick={() => requestClosePlDelete()}
+              aria-hidden="true"
+              className="sf-lg-sheet-backdrop fixed inset-0 bg-black/65"
+            />
+            <div
+              ref={plDeleteSheetRef}
+              {...plDeleteDragHandlers}
               onClick={(e) => e.stopPropagation()}
-              className="sf-lg-sheet-surface relative overflow-hidden sf-delete-sheet sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md text-[var(--sf-text)] rounded-t-[30px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] border-t sm:border border-black/[0.08] dark:border-white/[0.16] space-y-5"
+              className="sf-lg-sheet-surface relative overflow-hidden z-10 sf-delete-sheet w-full max-w-sm sm:max-w-md text-[var(--sf-text)] rounded-t-[30px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] border-t sm:border border-black/[0.08] dark:border-white/[0.16] space-y-5 touch-none select-none"
             >
-              <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/25 mx-auto -mt-0.5 sm:hidden" />
+              <div
+                data-sheet-drag-handle="true"
+                aria-hidden="true"
+                className="h-8 w-28 -mt-3 mb-0.5 mx-auto flex items-center justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden"
+              >
+                <span className="h-[4.5px] w-10 rounded-full bg-black/15 dark:bg-white/25" />
+              </div>
               <div className="text-center space-y-3 pt-0.5">
                 <div className="relative h-14 w-14 mx-auto flex items-center justify-center">
                   <div
@@ -1876,7 +1909,7 @@ export default function LibraryPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPlaylistPendingDelete(null)}
+                  onClick={() => requestClosePlDelete()}
                   className="sf-press w-full min-h-[48px] rounded-[18px] bg-black/[0.05] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                 >
                   {pickText("Cancel", "لغو")}
@@ -1895,14 +1928,28 @@ export default function LibraryPage() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirm-remove-download-title"
-            className="sf-lg-sheet-backdrop fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65"
-            onClick={() => setTrackPendingDelete(null)}
+            className="fixed inset-0 z-[140] flex items-end sm:items-center justify-center p-0 sm:p-4"
           >
             <div
+              ref={trDeleteBackdropRef}
+              data-sheet-backdrop="true"
+              onClick={() => requestCloseTrDelete()}
+              aria-hidden="true"
+              className="sf-lg-sheet-backdrop fixed inset-0 bg-black/65"
+            />
+            <div
+              ref={trDeleteSheetRef}
+              {...trDeleteDragHandlers}
               onClick={(e) => e.stopPropagation()}
-              className="sf-lg-sheet-surface relative overflow-hidden sf-delete-sheet sf-sheet-up sm:sf-modal-pop w-full max-w-sm sm:max-w-md text-[var(--sf-text)] rounded-t-[30px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] border-t sm:border border-black/[0.08] dark:border-white/[0.16] space-y-5"
+              className="sf-lg-sheet-surface relative overflow-hidden z-10 sf-delete-sheet w-full max-w-sm sm:max-w-md text-[var(--sf-text)] rounded-t-[30px] sm:rounded-3xl p-5 sm:p-6 pb-[max(2.25rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.5rem))] border-t sm:border border-black/[0.08] dark:border-white/[0.16] space-y-5 touch-none select-none"
             >
-              <div className="w-10 h-1 rounded-full bg-black/15 dark:bg-white/25 mx-auto -mt-0.5 sm:hidden" />
+              <div
+                data-sheet-drag-handle="true"
+                aria-hidden="true"
+                className="h-8 w-28 -mt-3 mb-0.5 mx-auto flex items-center justify-center cursor-grab active:cursor-grabbing touch-none sm:hidden"
+              >
+                <span className="h-[4.5px] w-10 rounded-full bg-black/15 dark:bg-white/25" />
+              </div>
               <div className="text-center space-y-3 pt-0.5">
                 <div className="relative h-14 w-14 mx-auto flex items-center justify-center">
                   <div
@@ -1953,7 +2000,7 @@ export default function LibraryPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTrackPendingDelete(null)}
+                  onClick={() => requestCloseTrDelete()}
                   className="sf-press w-full min-h-[48px] rounded-[18px] bg-black/[0.05] hover:bg-black/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-[var(--sf-text)] font-semibold text-sm cursor-pointer border border-black/[0.08] dark:border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                 >
                   {pickText("Cancel", "لغو")}

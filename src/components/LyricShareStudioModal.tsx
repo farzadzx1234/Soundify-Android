@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CheckCircleIcon,
@@ -20,6 +20,7 @@ import { isAndroidNative, registerBackButtonHandler } from "@/lib/androidBridge"
 import { resolveLocalDeviceAudioUri } from "@/lib/downloadManager";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import {
   computeClipWindowForLines,
   getMaxSelectableLyricsForDuration,
@@ -115,7 +116,7 @@ function LyricShareStudioModalContent({
     [translatedLines],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) {
       try {
@@ -135,12 +136,26 @@ function LyricShareStudioModalContent({
     };
   }, []);
 
+  const {
+    sheetRef,
+    backdropRef,
+    isClosing,
+    requestClose,
+    dragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: true,
+    canDismiss: !busyMode,
+    onDismissComplete: onClose,
+    dialogRef,
+    scrollSelector: '[data-sheet-scroll="true"]',
+  });
+
   useEffect(() => {
     return registerBackButtonHandler(() => {
-      onClose();
+      if (!busyMode) requestClose();
       return true;
     });
-  }, [onClose]);
+  }, [busyMode, requestClose]);
 
   useEffect(() => {
     if (busyMode !== "mp4") return;
@@ -419,23 +434,40 @@ function LyricShareStudioModalContent({
     <dialog
       ref={dialogRef}
       dir={dir}
+      data-custom-backdrop="true"
       className="sf-picker-dialog"
       aria-label={isFa ? "استوری لیریک" : "Lyric Story"}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busyMode) onClose();
+        if (!busyMode) requestClose();
       }}
-      onClick={(e) => {
-        if (e.target === dialogRef.current && !busyMode) onClose();
-      }}
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
     >
       <div
-        className="sf-picker-sheet sf-lg-sheet-surface relative w-full max-w-[480px] max-h-[84dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)]"
+        ref={backdropRef}
+        data-sheet-backdrop="true"
+        onClick={() => {
+          if (!busyMode) requestClose();
+        }}
+        aria-hidden="true"
+        className="sf-lg-sheet-backdrop fixed inset-0 bg-black/55"
+      />
+      <div
+        ref={sheetRef}
+        className={`sf-picker-sheet sf-lg-sheet-surface relative z-10 w-full max-w-[480px] max-h-[84dvh] flex flex-col overflow-hidden rounded-t-[28px] sm:rounded-[28px] bg-white/96 dark:bg-[#121215]/96 border border-black/[0.08] dark:border-white/[0.12] shadow-[0_24px_72px_rgba(0,0,0,0.52)] text-[var(--sf-text)] ${isClosing ? "pointer-events-none" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Minimal Fixed Header */}
-        <div className="shrink-0 px-5 pt-3 pb-2">
-          <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-black/15 dark:bg-white/20 sm:hidden" />
+        {/* Minimal Draggable Fixed Header */}
+        <div {...dragHandlers} className="shrink-0 px-5 pt-1.5 pb-2 touch-none select-none cursor-grab active:cursor-grabbing">
+          <div
+            data-sheet-drag-handle="true"
+            aria-hidden="true"
+            className="mx-auto h-8 w-28 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing sm:hidden"
+          >
+            <span className="h-[4.5px] w-10 rounded-full bg-black/15 dark:bg-white/25" />
+          </div>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-[16px] font-bold tracking-tight truncate">
               {isFa ? "استوری و ویدیو لیریک" : "Lyric Story & Video"}
@@ -444,14 +476,14 @@ function LyricShareStudioModalContent({
               variant="ghost"
               icon={<XIcon size={18} weight="bold" />}
               disabled={Boolean(busyMode)}
-              onClick={onClose}
+              onClick={() => requestClose()}
               aria-label={isFa ? "بستن" : "Close"}
             />
           </div>
         </div>
 
         {/* Scrollable Clean Workspace */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-3 space-y-3">
+        <div data-sheet-scroll="true" className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 pb-3 space-y-3">
           {/* Centered WYSIWYG Editorial Poster Preview Card */}
           <div
             style={vibrantCardStyle}

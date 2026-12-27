@@ -73,6 +73,7 @@ import { getCustomPlaylists } from "@/lib/customPlaylists";
 import { cancelTrackDownload, startTrackDownload, useTrackDownload } from "@/lib/downloadManager";
 import { detectTrackExplicit } from "@/lib/explicitContent";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { formatDuration } from "@/lib/lrc";
 import {
   getCachedCoverBlobUrl,
@@ -635,6 +636,15 @@ export function LiquidGlassNowPlaying() {
   const [customSleepMinutes, setCustomSleepMinutes] = useState("20");
   const [songInfoOpen, setSongInfoOpen] = useState(false);
   const [lyricsOffsetSheetOpen, setLyricsOffsetSheetOpen] = useState(false);
+  const {
+    sheetRef: lyricsOffsetSheetRef,
+    backdropRef: lyricsOffsetBackdropRef,
+    requestClose: requestCloseLyricsOffset,
+    dragHandlers: lyricsOffsetDragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: lyricsOffsetSheetOpen,
+    onDismissComplete: () => setLyricsOffsetSheetOpen(false),
+  });
   const [optimisticLike, setOptimisticLike] = useState<{
     trackId: string;
     liked: boolean;
@@ -1200,8 +1210,9 @@ export function LiquidGlassNowPlaying() {
   }, [expanded, contextMenuOpen, dismissWithPhysics]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (isClosingRef.current || isDesktop || contextMenuOpen || songInfoOpen || lyricsOffsetSheetOpen || e.touches.length !== 1) return;
+    if (isClosingRef.current || isDesktop || contextMenuOpen || songInfoOpen || lyricsOffsetSheetOpen || lyricsSourcesOpen || e.touches.length !== 1) return;
     const targetEl = e.target as HTMLElement | null;
+    if (containerRef.current && targetEl && !containerRef.current.contains(targetEl)) return;
     const isTopHandle = Boolean(targetEl?.closest('[data-sheet-drag-handle="true"]'));
     if (
       !isTopHandle &&
@@ -3739,19 +3750,17 @@ export function LiquidGlassNowPlaying() {
           LYRICS OFFSET BOTTOM SHEET
          ================================================================= */}
       {lyricsOffsetSheetOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("lyricsSyncOffset")}
-          className="sf-lg-sheet-backdrop fixed inset-0 z-[75] flex items-end justify-center bg-black/45"
-          onClick={() => setLyricsOffsetSheetOpen(false)}
-        >
-          <div
-            className="sf-lg-sheet-in sf-lg-glass-menu relative overflow-hidden w-full max-w-lg rounded-t-[28px] px-6 pt-3 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] text-white space-y-5"
-            onClick={(e) => e.stopPropagation()}
-          >
+        <div role="dialog" aria-modal="true" aria-label={t("lyricsSyncOffset")} className="fixed inset-0 z-[75] flex items-end justify-center">
+          <div ref={lyricsOffsetBackdropRef} data-sheet-backdrop="true" onClick={() => requestCloseLyricsOffset()} aria-hidden="true" className="sf-lg-sheet-backdrop fixed inset-0 bg-black/45" />
+          <div ref={lyricsOffsetSheetRef} {...lyricsOffsetDragHandlers} className="sf-lg-glass-menu relative overflow-hidden z-10 w-full max-w-lg rounded-t-[28px] px-6 pt-1.5 pb-[max(1.5rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.25rem))] text-white space-y-5 touch-none select-none" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-center">
-              <span className="h-1 w-10 rounded-full bg-white/35" />
+              <div
+                data-sheet-drag-handle="true"
+                aria-hidden="true"
+                className="h-8 w-28 mx-auto flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+              >
+                <span className="h-[4.5px] w-10 rounded-full bg-white/35" />
+              </div>
             </div>
 
             <div>
@@ -3822,7 +3831,7 @@ export function LiquidGlassNowPlaying() {
                 type="button"
                 onClick={() => {
                   void saveLyricsOffset(lyricsOffsetMs);
-                  setLyricsOffsetSheetOpen(false);
+                  requestCloseLyricsOffset();
                 }}
                 className="flex-1 py-2.5 rounded-2xl bg-white text-slate-950 text-xs font-extrabold cursor-pointer"
               >

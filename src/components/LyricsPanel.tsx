@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/GlassControls";
 import { createPortal } from "react-dom";
 import {
@@ -25,6 +25,7 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { formatDuration } from "@/lib/lrc";
+import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { api } from "@/lib/api";
 import type { LyricsSourceCandidate } from "@/lib/types";
 
@@ -152,16 +153,18 @@ export interface LyricsPanelProps {
 function LyricsSourcesDialog({
   open,
   onClose,
+  dialogRef,
+  backdropRef,
   children,
 }: {
   open: boolean;
   onClose: () => void;
+  dialogRef: React.RefObject<HTMLDialogElement | null>;
+  backdropRef: React.RefObject<HTMLDivElement | null>;
   children: React.ReactNode;
 }) {
-  const dlgRef = useRef<HTMLDialogElement | null>(null);
-
-  useEffect(() => {
-    const dlg = dlgRef.current;
+  useLayoutEffect(() => {
+    const dlg = dialogRef.current;
     if (!dlg) return;
     if (open) {
       if (!dlg.open) {
@@ -178,25 +181,33 @@ function LyricsSourcesDialog({
         dlg.removeAttribute("open");
       }
     }
-  }, [open]);
+  }, [dialogRef, open]);
 
   if (!open || typeof document === "undefined") return null;
 
   return createPortal(
     <dialog
-      ref={dlgRef}
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       data-testid="lyrics-sources-dialog"
+      data-custom-backdrop="true"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
-      onClick={(e) => {
-        if (e.target === dlgRef.current) onClose();
-      }}
-      className="dark sf-device-picker-dialog fixed inset-0 z-[140] m-0 bg-transparent p-0 sm:p-4 border-0 flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
+      onTouchStart={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onTouchEnd={(e) => e.stopPropagation()}
+      className="dark sf-device-picker-dialog fixed inset-0 z-[140] m-0 bg-transparent p-0 sm:p-4 border-0 overflow-hidden flex items-end sm:items-center justify-center outline-none max-w-none max-h-none w-full h-full"
     >
+      <div
+        ref={backdropRef}
+        data-sheet-backdrop="true"
+        onClick={onClose}
+        aria-hidden="true"
+        className="sf-lg-sheet-backdrop fixed inset-0 bg-black/55"
+      />
       {children}
     </dialog>,
     document.body,
@@ -286,6 +297,22 @@ export function LyricsPanel({
     },
     [onExternalSourcesOpenChange, showSourcesModal],
   );
+  const srcDlgRef = useRef<HTMLDialogElement | null>(null);
+  const {
+    sheetRef: sourcesSheetRef,
+    backdropRef: srcBgRef,
+    isClosing: sourcesClosing,
+    requestClose: requestCloseSources,
+    dragHandlers: sourcesDragHandlers,
+  } = useSmoothSheetMotion({
+    isOpen: showSourcesModal,
+    onDismissComplete: () => setShowSourcesModal(false),
+    dialogRef: srcDlgRef,
+    scrollSelector: '[data-sheet-scroll="true"]',
+  });
+  const closeSources = useCallback(() => {
+    requestCloseSources();
+  }, [requestCloseSources]);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [availableSources, setAvailableSources] = useState<LyricsSourceCandidate[]>([]);
   const [savingOffset, setSavingOffset] = useState(false);
@@ -1507,36 +1534,44 @@ export function LyricsPanel({
       )}
 
       {/* Multi-Source Lyrics Switcher Bottom Sheet (native Top-Layer <dialog>, escapes transformed ancestors) */}
-      <LyricsSourcesDialog open={showSourcesModal} onClose={() => setShowSourcesModal(false)}>
+      <LyricsSourcesDialog open={showSourcesModal} onClose={closeSources} dialogRef={srcDlgRef} backdropRef={srcBgRef}>
         <div
-          className="sf-lg-sheet-surface sf-sheet-up relative w-full max-w-xl max-h-[82dvh] flex flex-col rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/95 border-t sm:border border-white/[0.12] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.8] text-white overflow-hidden"
+          className="sf-lg-sheet-surface relative z-10 w-full max-w-xl max-h-[82dvh] flex flex-col rounded-t-[32px] sm:rounded-[28px] bg-[#11131a]/95 border-t sm:border border-white/[0.12] px-5 pt-2.5 pb-[max(2rem,calc(var(--sab,env(safe-area-inset-bottom,0px))+1.1rem))] sm:p-6 shadow-[0_24px_64px_rgba(0,0,0,0.82),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-3xl backdrop-saturate-[1.8] text-white overflow-hidden"
+          ref={sourcesSheetRef}
+          style={sourcesClosing ? { pointerEvents: "none" } : undefined}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Sheet Grabber */}
-          <div className="flex justify-center pb-2 sm:hidden shrink-0">
-            <div aria-hidden="true" className="h-4 w-12 flex items-center justify-center">
-              <span className="h-[4.5px] w-10 rounded-full bg-white/28" />
+          {/* Draggable Sheet Grabber + Header */}
+          <div {...sourcesDragHandlers} className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing">
+            <div className="flex justify-center pb-1 sm:hidden shrink-0">
+              <div
+                data-sheet-drag-handle="true"
+                aria-hidden="true"
+                className="h-8 w-28 -mt-1.5 flex items-center justify-center touch-none cursor-grab active:cursor-grabbing"
+              >
+                <span className="h-[4.5px] w-10 rounded-full bg-white/30" />
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08] shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-9 w-9 shrink-0 rounded-2xl bg-white/[0.1] text-white flex items-center justify-center border border-white/[0.14]">
-                <ListDashesIcon size={18} weight="bold" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 shrink-0 rounded-2xl bg-white/[0.1] text-white flex items-center justify-center border border-white/[0.14]">
+                  <ListDashesIcon size={18} weight="bold" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-[15.5px] font-extrabold tracking-tight truncate">{t("lyricsSources")}</h3>
+                  <p className="text-[11px] text-white/55 truncate">{t("lyricsSourcesDesc")}</p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h3 className="text-[15.5px] font-extrabold tracking-tight truncate">{t("lyricsSources")}</h3>
-                <p className="text-[11px] text-white/55 truncate">{t("lyricsSourcesDesc")}</p>
-              </div>
+              <button
+                type="button"
+                onClick={closeSources}
+                aria-label={t("close")}
+                className="h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] flex items-center justify-center text-white/85 active:scale-95 transition-all cursor-pointer"
+              >
+                <XIcon size={17} weight="bold" aria-hidden="true" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowSourcesModal(false)}
-              aria-label={t("close")}
-              className="h-10 w-10 min-h-[40px] min-w-[40px] shrink-0 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] flex items-center justify-center text-white/85 active:scale-95 transition-all cursor-pointer"
-            >
-              <XIcon size={17} weight="bold" aria-hidden="true" />
-            </button>
           </div>
 
           {/* Sleek Single-Row Interactive Multi-Source Query Form */}
@@ -1579,7 +1614,7 @@ export function LyricsPanel({
             </button>
           </form>
 
-          <div className="flex-1 overflow-y-auto py-4 space-y-2.5 [scrollbar-width:thin]">
+          <div data-sheet-scroll="true" className="flex-1 overflow-y-auto py-4 space-y-2.5 [scrollbar-width:thin]">
             {sourcesLoading ? (
               <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
                 <div className="h-8 w-8 rounded-full border-2 border-emerald-400/90 border-t-transparent animate-spin" />

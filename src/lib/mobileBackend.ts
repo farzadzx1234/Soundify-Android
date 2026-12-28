@@ -167,7 +167,11 @@ export function resolveMediaUrl(url: string | null | undefined): string {
   const ensureAppVersion = (target: string): string => {
     const isRelay = target.includes("/api/devices/local-relay/");
     const isExternal = target.includes("/api/stream/external");
-    if (!isExternal && !isRelay) {
+    const isArchiveMedia =
+      !isExternal &&
+      !target.includes("/api/external/") &&
+      /\/api\/(?:mobile\/v1\/)?tracks\/[^/?#]+\/(?:stream|cover)(?:[?#]|$)/i.test(target);
+    if (!isExternal && !isRelay && !isArchiveMedia) {
       return target;
     }
 

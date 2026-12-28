@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { api } from "@/lib/api";
+import { api, setApiTokens } from "@/lib/api";
 import { APP_VERSION, APP_BUILD_NUMBER } from "@/lib/appVersion";
 import {
   clearExportedTrackMemory,
@@ -116,6 +116,7 @@ describe("Soundify v1.0.20 Upgrades & Regression Suite", () => {
   describe("2. Strict Liked Tracks Filtering (Empty by Default)", () => {
     it("never returns unliked catalog/fallback tracks when liked=true offline", async () => {
       globalThis.fetch = vi.fn().mockRejectedValue(new Error("Offline")) as unknown as typeof fetch;
+      setApiTokens("test_v1020_token", null);
       const res = await api.getTracks({ liked: true });
       expect(Array.isArray(res.tracks)).toBe(true);
       expect(res.tracks.length).toBe(0);
@@ -133,6 +134,7 @@ describe("Soundify v1.0.20 Upgrades & Regression Suite", () => {
         }),
       ) as unknown as typeof fetch;
 
+      setApiTokens("test_v1020_token", null);
       const res = await api.getTracks({ liked: true });
       expect(res.tracks.map((t) => t.id)).toEqual(["t-liked"]);
     });

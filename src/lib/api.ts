@@ -1056,6 +1056,7 @@ export function setApiTokens(token: string | null, newRefreshToken?: string | nu
     void secureStorage.setItem("soundify_token", token);
   } else {
     void secureStorage.removeItem("soundify_token");
+    clearCatalogCache();
   }
 
   if (newRefreshToken !== undefined) {
@@ -1193,7 +1194,20 @@ function writeCatalogCache<T>(key: string, data: T): void {
   }
 }
 
+export function clearCatalogCache(): void {
+  memoryCatalogCache.delete("tracks");
+  memoryCatalogCache.delete("playlists");
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${CATALOG_CACHE_PREFIX}tracks`);
+    window.localStorage.removeItem(`${CATALOG_CACHE_PREFIX}playlists`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getCachedCatalogTracks(): Track[] | null {
+  if (!getApiToken()) return null;
   try {
     const cached = readCatalogCache<Track[]>("tracks");
     if (!Array.isArray(cached) || cached.length === 0) return null;
@@ -1207,6 +1221,7 @@ export function getCachedCatalogTracks(): Track[] | null {
 }
 
 export function getCachedCatalogPlaylists(): Playlist[] | null {
+  if (!getApiToken()) return null;
   try {
     const cached = readCatalogCache<Playlist[]>("playlists");
     if (!Array.isArray(cached) || cached.length === 0) return null;
@@ -1450,9 +1465,19 @@ export function normalizePlaylist(playlist: Playlist): Playlist {
 }
 
 export const api = {
-  async getTracks(params?: { q?: string; genre?: string; mood?: string; sort?: string; liked?: boolean; reposted?: boolean; limit?: number }) {
+  async getTracks(params?: { q?: string; genre?: string; mood?: string; sort?: string; liked?: boolean; reposted?: boolean; limit?: number }): Promise<{
+    tracks: Track[];
+    archiveLocked?: boolean;
+    archiveReason?: string;
+    globalArchiveEnabled?: boolean;
+    errorFa?: string;
+  }> {
     if (params?.q && isSearchQuerySensitive(params.q)) {
       return { tracks: [] };
+    }
+    if (!getApiToken()) {
+      clearCatalogCache();
+      return { tracks: [], archiveLocked: true, archiveReason: "auth_required" };
     }
     try {
       const qs = new URLSearchParams();
@@ -1464,7 +1489,26 @@ export const api = {
       if (params?.liked) qs.set("liked", "true");
       if (params?.reposted) qs.set("reposted", "true");
       const suffix = qs.toString() ? `?${qs.toString()}` : "";
-      const res = await apiFetch<{ tracks: Track[] }>(`/api/mobile/v1/tracks${suffix}`);
+      const res = await apiFetch<{
+        tracks: Track[];
+        archiveLocked?: boolean;
+        archiveReason?: string;
+        globalArchiveEnabled?: boolean;
+        error?: string;
+        errorFa?: string;
+      }>(`/api/mobile/v1/tracks${suffix}`);
+      if (res?.archiveLocked) {
+        if (!params?.liked && !params?.reposted) {
+          clearCatalogCache();
+        }
+        return {
+          tracks: Array.isArray(res.tracks) ? res.tracks.map(normalizeTrack) : [],
+          archiveLocked: true,
+          archiveReason: res.archiveReason,
+          globalArchiveEnabled: res.globalArchiveEnabled,
+          errorFa: res.errorFa,
+        };
+      }
       if (res?.tracks && Array.isArray(res.tracks)) {
         const normalized = res.tracks.map(normalizeTrack);
         const serverOnlyCatalog = normalized.filter(
@@ -1492,10 +1536,10 @@ export const api = {
         if (isDefaultCatalogQuery && filtered.length > 0) {
           writeCatalogCache("tracks", filtered);
         }
-        return { tracks: filtered };
+        return { tracks: filtered, archiveLocked: false };
       }
     } catch {
-      // Backend unreachable or offline: try cached live server catalog before bundled fallback
+      // Backend unreachable or offline: try cached live server catalog only when authenticated
     }
 
     const filterTrackList = (sourceList: Track[]) => {
@@ -1529,7 +1573,7 @@ export const api = {
       return { tracks: filterTrackList(cachedLiveTracks) };
     }
 
-    return { tracks: filterTrackList(FALLBACK_TRACKS) };
+    return { tracks: [], archiveLocked: true, archiveReason: "offline" };
   },
   async searchExternal(
     q: string,
@@ -2224,10 +2268,12 @@ export const api = {
       return { track: inCatalog };
     }
 
-    // 3. Exact match in fallback seeds
-    const found = FALLBACK_TRACKS.find((t) => t.id === id);
-    if (found) {
-      return { track: normalizeTrack(found) };
+    // 3. Exact match in fallback seeds only when authorized
+    if (getApiToken()) {
+      const found = FALLBACK_TRACKS.find((t) => t.id === id);
+      if (found) {
+        return { track: normalizeTrack(found) };
+      }
     }
 
     // 4. If ID is an external track (ext-..., youtube-..., soundcloud-..., spotify-..., or direct URL), reconstruct valid external track
@@ -2654,44 +2700,58 @@ export const api = {
       body: JSON.stringify({ body, timestampSec }),
     });
   },
-  async getPlaylists(mine = false) {
+  async getPlaylists(mine = false): Promise<{
+    playlists: Playlist[];
+    archiveLocked?: boolean;
+    archiveReason?: string;
+    globalArchiveEnabled?: boolean;
+  }> {
+    if (!getApiToken()) {
+      return { playlists: [], archiveLocked: true, archiveReason: "auth_required" };
+    }
     try {
       const suffix = mine ? "" : "?all=true";
-      const res = await apiFetch<{ playlists: Playlist[] }>(`/api/mobile/v1/playlists${suffix}`);
+      const res = await apiFetch<{
+        playlists: Playlist[];
+        archiveLocked?: boolean;
+        archiveReason?: string;
+        globalArchiveEnabled?: boolean;
+      }>(`/api/mobile/v1/playlists${suffix}`);
       if (res?.playlists && Array.isArray(res.playlists)) {
         const normalized = res.playlists.map(normalizePlaylist);
-        if (!mine && normalized.length > 0) {
+        if (res.archiveLocked && !mine) {
+          memoryCatalogCache.delete("playlists");
+          if (typeof window !== "undefined") {
+            try { window.localStorage.removeItem(`${CATALOG_CACHE_PREFIX}playlists`); } catch {}
+          }
+        } else if (!mine && normalized.length > 0) {
           writeCatalogCache("playlists", normalized);
         }
-        return { playlists: normalized };
+        return {
+          playlists: normalized,
+          archiveLocked: Boolean(res.archiveLocked),
+          archiveReason: res.archiveReason,
+          globalArchiveEnabled: res.globalArchiveEnabled,
+        };
       }
     } catch {
-      // Offline fallback
+      // Offline fallback (authenticated only)
     }
     const cachedPlaylists = !mine ? getCachedCatalogPlaylists() : null;
     if (cachedPlaylists) {
       return { playlists: cachedPlaylists };
     }
-    return { playlists: FALLBACK_PLAYLISTS.map(normalizePlaylist) };
+    return { playlists: [], archiveLocked: true, archiveReason: "offline" };
   },
   async getPlaylist(id: string) {
-    try {
-      const res = await apiFetch<{ playlist: Playlist; tracks: Track[] }>(`/api/mobile/v1/playlists/${encodeURIComponent(id)}`);
-      if (res?.playlist) {
-        return {
-          playlist: normalizePlaylist(res.playlist),
-          tracks: Array.isArray(res.tracks) ? res.tracks.map(normalizeTrack) : [],
-        };
-      }
-    } catch {
-      // Fallback
+    const res = await apiFetch<{ playlist: Playlist; tracks: Track[] }>(`/api/mobile/v1/playlists/${encodeURIComponent(id)}`);
+    if (res?.playlist) {
+      return {
+        playlist: normalizePlaylist(res.playlist),
+        tracks: Array.isArray(res.tracks) ? res.tracks.map(normalizeTrack) : [],
+      };
     }
-    const pl = FALLBACK_PLAYLISTS.find((p) => p.id === id) || FALLBACK_PLAYLISTS[0];
-    const tracks = FALLBACK_TRACKS.slice(0, pl.trackCount || 4);
-    return {
-      playlist: normalizePlaylist(pl),
-      tracks: tracks.map(normalizeTrack),
-    };
+    throw new Error(`Playlist not found: ${id}`);
   },
   createPlaylist(payload: PlaylistCreatePayload) {
     return apiFetch<{ playlist: Playlist }>("/api/mobile/v1/playlists", {
@@ -3393,10 +3453,32 @@ export const api = {
       body: JSON.stringify({ isActive }),
     });
   },
-  adminUpdateUserPermissions(id: string, permissions: { canAccessGlobalSearch: boolean }) {
+  adminUpdateUserPermissions(
+    id: string,
+    permissions: { canAccessGlobalSearch?: boolean; canAccessArchive?: boolean },
+  ) {
     return apiFetch<{ user: AdminUser }>(`/api/admin/users/${encodeURIComponent(id)}/permissions`, {
       method: "PATCH",
       body: JSON.stringify(permissions),
+    });
+  },
+  adminGetArchiveAccess() {
+    return apiFetch<{
+      globalArchiveEnabled: boolean;
+      updatedAt: string | null;
+      updatedBy: string | null;
+      stats: { totalUsers: number; archiveAllowedUsers: number; archiveBlockedUsers: number };
+    }>("/api/admin/settings/archive-access");
+  },
+  adminSetArchiveAccess(globalArchiveEnabled: boolean) {
+    return apiFetch<{
+      globalArchiveEnabled: boolean;
+      updatedAt: string | null;
+      updatedBy: string | null;
+      stats: { totalUsers: number; archiveAllowedUsers: number; archiveBlockedUsers: number };
+    }>("/api/admin/settings/archive-access", {
+      method: "PUT",
+      body: JSON.stringify({ globalArchiveEnabled }),
     });
   },
   adminDeleteUser(id: string) {

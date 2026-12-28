@@ -384,6 +384,9 @@ export default function SettingsPage() {
   const [adminUsersLoading, setAdminUsersLoading] = useState(false);
   const [adminSearchQuery, setAdminSearchQuery] = useState("");
   const [adminActionFeedback, setAdminActionFeedback] = useState<string | null>(null);
+  const [globalArchiveEnabled, setGlobalArchiveEnabled] = useState(false);
+  const [globalArchiveBusy, setGlobalArchiveBusy] = useState(false);
+  const [archiveStats, setArchiveStats] = useState<{ totalUsers: number; archiveAllowedUsers: number; archiveBlockedUsers: number } | null>(null);
   const [settingsSearchQuery, setSettingsSearchQuery] = useState("");
 
   const matchesSettingsSearch = useCallback(
@@ -399,8 +402,15 @@ export default function SettingsPage() {
     if (!user || (user.role !== "admin" && !user.isAdmin)) return;
     setAdminUsersLoading(true);
     try {
-      const res = await api.adminGetUsers({ limit: 50 });
+      const [res, archiveRes] = await Promise.all([
+        api.adminGetUsers({ limit: 50 }),
+        api.adminGetArchiveAccess().catch(() => null),
+      ]);
       setAdminUsers(Array.isArray(res?.users) ? res.users : []);
+      if (archiveRes) {
+        setGlobalArchiveEnabled(Boolean(archiveRes.globalArchiveEnabled));
+        setArchiveStats(archiveRes.stats);
+      }
     } catch {
       // Ignore
     } finally {
@@ -417,11 +427,72 @@ export default function SettingsPage() {
           if (active) setAdminUsers(Array.isArray(res?.users) ? res.users : []);
         })
         .catch(() => {});
+      api
+        .adminGetArchiveAccess()
+        .then((res) => {
+          if (active && res) {
+            setGlobalArchiveEnabled(Boolean(res.globalArchiveEnabled));
+            setArchiveStats(res.stats);
+          }
+        })
+        .catch(() => {});
     }
     return () => {
       active = false;
     };
   }, [user]);
+
+  const handleToggleGlobalArchive = async (nextValue: boolean) => {
+    const prev = globalArchiveEnabled;
+    setGlobalArchiveEnabled(nextValue);
+    setGlobalArchiveBusy(true);
+    try {
+      const res = await api.adminSetArchiveAccess(nextValue);
+      setGlobalArchiveEnabled(Boolean(res.globalArchiveEnabled));
+      setArchiveStats(res.stats);
+      setAdminActionFeedback(
+        lang === "fa"
+          ? res.globalArchiveEnabled
+            ? "آرشیو ساندیفای برای کاربران مجاز باز شد."
+            : "آرشیو ساندیفای به‌صورت همگانی موقتاً بسته شد."
+          : res.globalArchiveEnabled
+            ? "Soundify archive opened for allowed users."
+            : "Soundify archive temporarily closed for all users.",
+      );
+      setTimeout(() => setAdminActionFeedback(null), 3500);
+    } catch {
+      setGlobalArchiveEnabled(prev);
+      setAdminActionFeedback(
+        lang === "fa" ? "خطا در تغییر وضعیت همگانی آرشیو" : "Failed to update global archive access",
+      );
+      setTimeout(() => setAdminActionFeedback(null), 3500);
+    } finally {
+      setGlobalArchiveBusy(false);
+    }
+  };
+
+  const handleToggleUserArchiveAccess = async (targetUserId: string, nextValue: boolean) => {
+    setAdminUsers((prev) =>
+      prev.map((u) => (u.id === targetUserId ? { ...u, canAccessArchive: nextValue } : u)),
+    );
+    try {
+      await api.adminUpdateUserPermissions(targetUserId, { canAccessArchive: nextValue });
+      setAdminActionFeedback(
+        lang === "fa"
+          ? `دسترسی آرشیو ساندیفای کاربر ${nextValue ? "فعال" : "مسدود"} شد.`
+          : `User archive access ${nextValue ? "granted" : "revoked"}.`,
+      );
+      setTimeout(() => setAdminActionFeedback(null), 3000);
+    } catch {
+      setAdminUsers((prev) =>
+        prev.map((u) => (u.id === targetUserId ? { ...u, canAccessArchive: !nextValue } : u)),
+      );
+      setAdminActionFeedback(
+        lang === "fa" ? "خطا در به‌روزرسانی دسترسی آرشیو کاربر" : "Failed to update user archive permission",
+      );
+      setTimeout(() => setAdminActionFeedback(null), 3000);
+    }
+  };
 
   const handleToggleUserGlobalSearch = async (targetUserId: string, nextValue: boolean) => {
     setAdminUsers((prev) =>
@@ -1640,6 +1711,53 @@ export default function SettingsPage() {
               </div>
             </div>
 
+            <div className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
+              globalArchiveEnabled
+                ? "border-emerald-500/30 bg-emerald-500/[0.08]"
+                : "border-amber-500/30 bg-amber-500/[0.08]"
+            }`}>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="font-bold text-xs text-[var(--sf-text)]">
+                    {lang === "fa" ? "دسترسی همگانی آرشیو ساندیفای" : "Global Archive Access"}
+                  </p>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                      globalArchiveEnabled
+                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                        : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                    }`}
+                  >
+                    {globalArchiveEnabled
+                      ? lang === "fa" ? "باز" : "Open"
+                      : lang === "fa" ? "قفل همگانی" : "Locked"}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--sf-muted)] leading-snug">
+                  {globalArchiveEnabled
+                    ? lang === "fa"
+                      ? "کاربران دارای مجوز به آرشیو ساندیفای دسترسی دارند."
+                      : "Allowed users can view and stream the archive."
+                    : lang === "fa"
+                      ? "بسته برای همه کاربران عادی؛ فقط مدیر دسترسی دارد."
+                      : "Closed for all non-admin users; admins only."}
+                </p>
+                {archiveStats && (
+                  <p className="text-[10px] text-[var(--sf-muted)]">
+                    {lang === "fa"
+                      ? `مجاز: ${archiveStats.archiveAllowedUsers} از ${archiveStats.totalUsers}`
+                      : `Allowed: ${archiveStats.archiveAllowedUsers}/${archiveStats.totalUsers}`}
+                  </p>
+                )}
+              </div>
+              <Switch
+                checked={globalArchiveEnabled}
+                disabled={globalArchiveBusy}
+                onCheckedChange={(next) => void handleToggleGlobalArchive(next)}
+                aria-label="Toggle global Soundify archive access"
+              />
+            </div>
+
             <input
               type="text"
               value={adminSearchQuery}
@@ -1664,10 +1782,11 @@ export default function SettingsPage() {
               ) : (
                 filteredAdminUsers.map((u) => {
                   const isEnabled = Boolean(u.canAccessGlobalSearch || u.role === "admin" || u.isAdmin);
+                  const isArchiveEnabled = Boolean(u.role === "admin" || u.isAdmin || u.canAccessArchive !== false);
                   const isSelf = user ? u.id === user.id : false;
 
                   return (
-                    <div key={u.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div key={u.id} className="p-3 space-y-2.5">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
                           className="h-8 w-8 rounded-full flex items-center justify-center font-bold text-xs text-white shrink-0"
@@ -1675,7 +1794,7 @@ export default function SettingsPage() {
                         >
                           {(u.displayName || u.username || "U").slice(0, 1).toUpperCase()}
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-xs truncate text-[var(--sf-text)]">{u.displayName || u.username}</span>
                             {u.role === "admin" && (
@@ -1690,22 +1809,48 @@ export default function SettingsPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isEnabled
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                              : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                          }`}
-                        >
-                          {isEnabled ? (lang === "fa" ? "فعال" : "Enabled") : (lang === "fa" ? "غیرفعال" : "Disabled")}
-                        </span>
-                        <Switch
-                          checked={isEnabled}
-                          disabled={isSelf || u.role === "admin" || Boolean(u.isAdmin)}
-                          onCheckedChange={(next) => void handleToggleUserGlobalSearch(u.id, next)}
-                          aria-label={`Toggle global search access for ${u.username}`}
-                        />
+                      <div className="flex flex-wrap items-center justify-between gap-2 ps-10">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10.5px] font-semibold text-[var(--sf-muted)]">
+                            {lang === "fa" ? "سرچ جهانی:" : "Global:"}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                              isEnabled
+                                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                            }`}
+                          >
+                            {isEnabled ? (lang === "fa" ? "فعال" : "On") : (lang === "fa" ? "قفل" : "Off")}
+                          </span>
+                          <Switch
+                            checked={isEnabled}
+                            disabled={isSelf || u.role === "admin" || Boolean(u.isAdmin)}
+                            onCheckedChange={(next) => void handleToggleUserGlobalSearch(u.id, next)}
+                            aria-label={`Toggle global search access for ${u.username}`}
+                          />
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10.5px] font-semibold text-[var(--sf-muted)]">
+                            {lang === "fa" ? "آرشیو ساندیفای:" : "Archive:"}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                              isArchiveEnabled
+                                ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
+                                : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {isArchiveEnabled ? (lang === "fa" ? "مجاز" : "On") : (lang === "fa" ? "مسدود" : "Off")}
+                          </span>
+                          <Switch
+                            checked={isArchiveEnabled}
+                            disabled={isSelf || u.role === "admin" || Boolean(u.isAdmin)}
+                            onCheckedChange={(next) => void handleToggleUserArchiveAccess(u.id, next)}
+                            aria-label={`Toggle Soundify archive access for ${u.username}`}
+                          />
+                        </div>
                       </div>
                     </div>
                   );

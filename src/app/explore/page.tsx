@@ -78,10 +78,10 @@ export default function ExplorePage() {
   const { downloadedTracks } = useDownloadedTracks();
   const historyReady = React.useSyncExternalStore(subscribeToHydration, () => true, () => false);
 
-  const [deviceTracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
-  const [devicePlaylists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
-  const tracks = historyReady ? deviceTracks : FALLBACK_TRACKS;
-  const playlists = historyReady ? devicePlaylists : FALLBACK_PLAYLISTS;
+  const [deviceTracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? []);
+  const [devicePlaylists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? []);
+  const tracks = historyReady ? deviceTracks : [];
+  const playlists = historyReady ? devicePlaylists : [];
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [loading, setLoading] = useState(false);
   const [mixResult, setMixResult] = useState<{id: string; tracks: Track[]; stale: boolean} | null>(null);
@@ -169,17 +169,30 @@ export default function ExplorePage() {
     Promise.all([api.getTracks(), api.getPlaylists()])
       .then(([tRes, pRes]) => {
         if (!active) return;
+        const nextTracks = tRes.archiveLocked ? [] : (Array.isArray(tRes.tracks) ? tRes.tracks : []);
+        const nextPlaylists = pRes.archiveLocked ? [] : (Array.isArray(pRes.playlists) ? pRes.playlists : []);
         React.startTransition(() => {
-          setTracks((prev) => (areCatalogListsEquivalent(prev, tRes.tracks) ? prev : tRes.tracks));
-          setPlaylists((prev) => (areCatalogListsEquivalent(prev, pRes.playlists) ? prev : pRes.playlists));
+          setTracks((prev) => (areCatalogListsEquivalent(prev, nextTracks) ? prev : nextTracks));
+          setPlaylists((prev) => (areCatalogListsEquivalent(prev, nextPlaylists) ? prev : nextPlaylists));
         });
       })
       .catch(() => {})
       .finally(() => {
         if (active) setLoading(false);
       });
+    const onServerChanged = () => {
+      Promise.all([api.getTracks(), api.getPlaylists()])
+        .then(([tRes, pRes]) => {
+          if (!active) return;
+          setTracks(tRes.archiveLocked ? [] : (Array.isArray(tRes.tracks) ? tRes.tracks : []));
+          setPlaylists(pRes.archiveLocked ? [] : (Array.isArray(pRes.playlists) ? pRes.playlists : []));
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("soundify-server-changed", onServerChanged);
     return () => {
       active = false;
+      window.removeEventListener("soundify-server-changed", onServerChanged);
     };
   }, [user?.id]);
 

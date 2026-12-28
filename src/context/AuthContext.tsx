@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api, onAuthTokensChanged, setApiTokens } from "@/lib/api";
+import { api, clearCatalogCache, onAuthTokensChanged, setApiTokens } from "@/lib/api";
 import { clearCachedUserSync, getCachedUserSync, syncUserData } from "@/lib/mobileSync";
 import {
   clearGlobalAccessCache,
@@ -121,10 +121,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const onOnline = () => {
       void syncUser();
     };
+    const onPermissionsUpdated = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { canAccessGlobalSearch?: boolean; canAccessArchive?: boolean } | undefined;
+      if (detail) {
+        setUser((prev) => {
+          if (!prev) return prev;
+          const next = {
+            ...prev,
+            ...(typeof detail.canAccessGlobalSearch === "boolean"
+              ? { canAccessGlobalSearch: detail.canAccessGlobalSearch }
+              : {}),
+            ...(typeof detail.canAccessArchive === "boolean"
+              ? { canAccessArchive: detail.canAccessArchive }
+              : {}),
+          };
+          if (typeof detail.canAccessGlobalSearch === "boolean") {
+            seedGlobalSearchAccess(hasGlobalSearchPrivilege(next), next.id);
+          }
+          return next;
+        });
+        window.dispatchEvent(new Event("soundify-server-changed"));
+      }
+    };
+    const onArchivePolicyUpdated = () => {
+      window.dispatchEvent(new Event("soundify-server-changed"));
+    };
     window.addEventListener("online", onOnline);
+    window.addEventListener("soundify:permissions_updated", onPermissionsUpdated);
+    window.addEventListener("soundify:archive_policy_updated", onArchivePolicyUpdated);
     return () => {
       unsubscribeTokens();
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("soundify:permissions_updated", onPermissionsUpdated);
+      window.removeEventListener("soundify:archive_policy_updated", onArchivePolicyUpdated);
     };
   }, [syncUser]);
 
@@ -180,6 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch {}
       }
       clearGlobalAccessCache();
+      clearCatalogCache();
       setApiTokens(null, null);
       setUser(null);
       setUserSyncData(null);

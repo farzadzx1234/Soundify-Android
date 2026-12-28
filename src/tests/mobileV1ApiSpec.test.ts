@@ -371,6 +371,7 @@ describe("Mobile REST API Specification v1 Conformity", () => {
         });
       });
 
+      setApiTokens("test_mobile_spec_token", null);
       const res = await api.getPlaylists();
       expect(requestedUrl).toContain("/api/mobile/v1/playlists?all=true");
       expect(res.playlists[0].id).toBe("pl-1");

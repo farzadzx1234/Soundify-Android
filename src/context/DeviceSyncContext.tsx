@@ -625,6 +625,30 @@ export function DeviceSyncProvider({ children }: { children: React.ReactNode }) 
         }
       });
 
+      es.addEventListener("permissions", (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("soundify:permissions_updated", { detail: data }));
+            window.dispatchEvent(new Event("soundify-server-changed"));
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener("archive_policy", (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("soundify:archive_policy_updated", { detail: data }));
+            window.dispatchEvent(new Event("soundify-server-changed"));
+          }
+        } catch {
+          // ignore
+        }
+      });
+
       es.onerror = () => {
         if (es.readyState === EventSource.CLOSED && !isDisposed) {
           if (typeof document !== "undefined" && document.hidden) {

@@ -7,7 +7,7 @@ import {
   clearAppUpdateRequired,
   getLatestAppUpdateInfo,
 } from "@/lib/appVersion";
-import { api, resolveMediaUrl, synthesizeExternalTrack } from "@/lib/api";
+import { api, resolveMediaUrl, setApiTokens, synthesizeExternalTrack } from "@/lib/api";
 
 describe("Client App Version Enforcement & HTTP 426 Gate", () => {
   const originalFetch = global.fetch;
@@ -90,6 +90,7 @@ describe("Client App Version Enforcement & HTTP 426 Gate", () => {
       } as unknown as Response;
     });
 
+    setApiTokens("test_version_gate_token", null);
     await api.getTracks();
 
     expect(capturedHeaders).toBeDefined();

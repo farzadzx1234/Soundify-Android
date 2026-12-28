@@ -54,28 +54,27 @@ describe("Bundled Offline Fallback Seed Catalog & Resilient Loading", () => {
     expect(res.lines[0].text.length).toBeGreaterThan(0);
   });
 
-  it("api.getTracks transparently serves bundled seeds when backend fetch fails", async () => {
+  it("api.getTracks fails closed without leaking bundled tracks when backend fetch fails", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockRejectedValue(new Error("Network connection refused"));
 
     try {
       const res = await api.getTracks();
-      expect(res.tracks).toBeDefined();
-      expect(res.tracks.length).toBe(FALLBACK_TRACKS.length);
-      expect(res.tracks[0].title).toBe(FALLBACK_TRACKS[0].title);
+      expect(res.tracks).toEqual([]);
+      expect(res.archiveLocked).toBe(true);
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it("api.getPlaylists transparently serves bundled playlists when backend fetch fails", async () => {
+  it("api.getPlaylists fails closed without leaking bundled playlists when backend fetch fails", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockRejectedValue(new Error("Server offline"));
 
     try {
       const res = await api.getPlaylists();
-      expect(res.playlists).toBeDefined();
-      expect(res.playlists.length).toBe(FALLBACK_PLAYLISTS.length);
+      expect(res.playlists).toEqual([]);
+      expect(res.archiveLocked).toBe(true);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -107,7 +106,7 @@ describe("Bundled Offline Fallback Seed Catalog & Resilient Loading", () => {
     }
   });
 
-  it("apiFetch triggers timeout abort and falls back when network request hangs", async () => {
+  it("apiFetch triggers timeout abort and fails closed when network request hangs", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockImplementation((_url, init) => {
       return new Promise((_, reject) => {
@@ -121,8 +120,8 @@ describe("Bundled Offline Fallback Seed Catalog & Resilient Loading", () => {
 
     try {
       const res = await api.getTracks();
-      expect(res.tracks).toBeDefined();
-      expect(res.tracks.length).toBe(FALLBACK_TRACKS.length);
+      expect(res.tracks).toEqual([]);
+      expect(res.archiveLocked).toBe(true);
     } finally {
       globalThis.fetch = originalFetch;
     }

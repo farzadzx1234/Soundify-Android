@@ -6,11 +6,14 @@ import {
   CaretLeftIcon,
   CaretRightIcon,
   FireIcon,
+  LockKeyIcon,
   PauseIcon,
   PlayIcon,
+  SignInIcon,
 } from "@phosphor-icons/react";
 import {
   api,
+  clearCatalogCache,
   getCachedCatalogPlaylists,
   getCachedCatalogTracks,
   getPlaylistDetailHref,
@@ -80,23 +83,29 @@ class HomeSectionErrorBoundary extends React.Component<
 const subscribeToHydration = () => () => {};
 
 export default function HomePage() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, openAuthDialog } = useAuth();
   const { t, pickText, formatNum, lang } = useI18n();
   const { currentTrack, isPlaying, playbackContextId, playTrack, togglePlay } = usePlayer();
   const { downloadedTracks } = useDownloadedTracks();
 
-  // Match the exported catalog during hydration, then use the device snapshot.
+  // Never expose bundled fallback archive tracks to guests or locked accounts.
   const historyReady = React.useSyncExternalStore(subscribeToHydration, () => true, () => false);
-  const [deviceTracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? FALLBACK_TRACKS);
-  const [devicePlaylists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? FALLBACK_PLAYLISTS);
-  const tracks = historyReady ? deviceTracks : FALLBACK_TRACKS;
-  const playlists = historyReady ? devicePlaylists : FALLBACK_PLAYLISTS;
+  const [deviceTracks, setTracks] = useState<Track[]>(() => getCachedCatalogTracks() ?? []);
+  const [devicePlaylists, setPlaylists] = useState<Playlist[]>(() => getCachedCatalogPlaylists() ?? []);
+  const [archiveLockState, setArchiveLockState] = useState<{
+    locked: boolean;
+    reason?: string;
+    errorFa?: string;
+    checked: boolean;
+  }>({ locked: false, checked: false });
+  const tracks = historyReady ? deviceTracks : [];
+  const playlists = historyReady ? devicePlaylists : [];
   const [hybridRecs, setHybridRecs] = useState<Track[]>([]);
   const [genre, setGenre] = useState("all");
   const [homePageTab, setHomePageTab] = useState(0);
   const HOME_TRACKS_PER_TAB = 16;
   const trendingSectionRef = useRef<HTMLElement | null>(null);
-  const hasCachedCatalogRef = useRef(deviceTracks !== FALLBACK_TRACKS && deviceTracks.length > 0);
+  const hasCachedCatalogRef = useRef(deviceTracks.length > 0);
   const hybridAnchorRef = useRef<HTMLDivElement | null>(null);
   const [hybridSectionNearViewport, setHybridSectionNearViewport] = useState(
     () => typeof window !== "undefined" && typeof IntersectionObserver === "undefined",
@@ -104,7 +113,7 @@ export default function HomePage() {
 
   const safeTracks = useMemo(
     () =>
-      (Array.isArray(tracks) ? tracks : FALLBACK_TRACKS).filter(
+      (Array.isArray(tracks) ? tracks : []).filter(
         (tr): tr is Track => isServerCatalogTrack(tr),
       ),
     [tracks],
@@ -112,11 +121,39 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
+    if (!authLoading && !user) {
+      queueMicrotask(() => {
+        if (!active) return;
+        clearCatalogCache();
+        setTracks([]);
+        setPlaylists([]);
+        setHybridRecs([]);
+        setArchiveLockState({ locked: true, reason: "auth_required", checked: true });
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const fetchCatalog = () => {
-      // Fetch each independently so one slow endpoint doesn't block or cancel the others
+      if (!user) return;
       api.getTracks()
         .then((tRes) => {
-          if (active && Array.isArray(tRes?.tracks) && tRes.tracks.length > 0) {
+          if (!active) return;
+          if (tRes?.archiveLocked) {
+            setTracks([]);
+            setPlaylists([]);
+            setHybridRecs([]);
+            setArchiveLockState({
+              locked: true,
+              reason: tRes.archiveReason,
+              errorFa: tRes.errorFa,
+              checked: true,
+            });
+            return;
+          }
+          setArchiveLockState({ locked: false, checked: true });
+          if (Array.isArray(tRes?.tracks)) {
             setTracks(tRes.tracks.filter((tr): tr is Track => isServerCatalogTrack(tr)));
           }
         })
@@ -124,7 +161,12 @@ export default function HomePage() {
 
       api.getPlaylists()
         .then((pRes) => {
-          if (active && Array.isArray(pRes?.playlists) && pRes.playlists.length > 0) {
+          if (!active) return;
+          if (pRes?.archiveLocked) {
+            setPlaylists([]);
+            return;
+          }
+          if (Array.isArray(pRes?.playlists)) {
             setPlaylists(pRes.playlists.filter((pl): pl is Playlist => Boolean(pl && typeof pl.id === "string" && pl.id)));
           }
         })
@@ -138,7 +180,7 @@ export default function HomePage() {
 
     let fetchTimer = 0;
     let rafId = 0;
-    if (!(hasCachedCatalogRef.current && authLoading)) {
+    if (user && !(hasCachedCatalogRef.current && authLoading)) {
       const delayMs = hasCachedCatalogRef.current ? 320 : 140;
       rafId = window.requestAnimationFrame(() => {
         fetchTimer = window.setTimeout(fetchCatalog, delayMs);
@@ -151,7 +193,7 @@ export default function HomePage() {
       if (fetchTimer) window.clearTimeout(fetchTimer);
       window.removeEventListener("soundify-server-changed", onServerChanged);
     };
-  }, [user?.id, authLoading]);
+  }, [user?.id, authLoading, user]);
 
   const genres = useMemo(
     () => [
@@ -396,6 +438,72 @@ export default function HomePage() {
       // ignore
     }
   };
+
+  if (historyReady && !authLoading && !user) {
+    return (
+      <div className="mx-auto max-w-md py-12 px-4">
+        <div className="sf-lg-surface rounded-[28px] p-7 text-center space-y-5 border border-black/[0.08] dark:border-white/[0.12] shadow-xl">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-emerald-500/15 text-emerald-500 ring-1 ring-emerald-500/25">
+            <LockKeyIcon size={34} weight="duotone" aria-hidden="true" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-black text-slate-950 dark:text-white">
+              {pickText("Sign in to unlock Soundify", "برای باز شدن لیست موزیک‌ها وارد شوید")}
+            </h1>
+            <p className="text-sm leading-relaxed text-[var(--sf-muted)] dark:text-zinc-300">
+              {pickText(
+                "The Soundify music list is hidden until you sign in or create an account.",
+                "لیست موزیک‌های ساندیفای برای کاربرانی که وارد نشده‌اند مخفی است. برای باز شدن آن وارد حساب کاربری خود شوید یا یک اکانت بسازید.",
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void triggerHapticFeedback("selection");
+              openAuthDialog();
+            }}
+            className="sf-press w-full inline-flex items-center justify-center gap-2 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-[0.97] transition-[transform,background-color] px-6 py-3.5 text-sm font-extrabold text-zinc-950 shadow-lg cursor-pointer"
+          >
+            <SignInIcon size={18} weight="bold" aria-hidden="true" />
+            <span>{pickText("Sign In / Create Account", "ورود / ثبت‌نام")}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (historyReady && user && archiveLockState.checked && archiveLockState.locked) {
+    const isGlobalClose = archiveLockState.reason === "globally_disabled";
+    return (
+      <div className="mx-auto max-w-md py-12 px-4">
+        <div className="sf-lg-surface rounded-[28px] p-7 text-center space-y-4 border border-amber-500/25 shadow-xl">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-amber-500/15 text-amber-500 ring-1 ring-amber-500/25">
+            <LockKeyIcon size={34} weight="duotone" aria-hidden="true" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-black text-slate-950 dark:text-white">
+              {isGlobalClose
+                ? pickText("Archive Temporarily Closed", "آرشیو ساندیفای موقتاً بسته است")
+                : pickText("Archive Access Restricted", "دسترسی به آرشیو محدود شده است")}
+            </h1>
+            <p className="text-sm leading-relaxed text-[var(--sf-muted)] dark:text-zinc-300">
+              {archiveLockState.errorFa ||
+                (isGlobalClose
+                  ? pickText(
+                      "The administrator has temporarily closed access to the Soundify archive for all users.",
+                      "دسترسی به آرشیو ساندیفای هم‌اکنون به‌صورت موقت توسط مدیر برای همه کاربران بسته است.",
+                    )
+                  : pickText(
+                      "Your account does not currently have permission to access the Soundify archive.",
+                      "دسترسی حساب کاربری شما به آرشیو ساندیفای توسط مدیر غیرفعال شده است.",
+                    ))}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <PullToRefresh onRefresh={handleRefresh}>

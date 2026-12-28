@@ -8,6 +8,7 @@ export interface User {
   avatarColor: string;
   isActive?: boolean;
   canAccessGlobalSearch?: boolean;
+  canAccessArchive?: boolean;
   isAdmin?: boolean;
 }
 
@@ -198,6 +199,7 @@ export interface AdminUser {
   createdAt: string;
   isActive: boolean;
   canAccessGlobalSearch?: boolean;
+  canAccessArchive?: boolean;
   isAdmin?: boolean;
   likedTracksCount: number;
   playlistsCount: number;

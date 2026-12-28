@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import { customRecordToPlaylist } from "@/lib/customPlaylists";
-import { api } from "@/lib/api";
+import { api, setApiTokens } from "@/lib/api";
 
 describe("Soundify Android v1.0.49 Core Fixes & Features", () => {
   beforeEach(() => {
@@ -144,6 +144,7 @@ describe("Soundify Android v1.0.49 Core Fixes & Features", () => {
 
     const origFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    setApiTokens("test_v1049_token", null);
     try {
       const res = await api.getTracks({ q: "blok3 kuskun" });
       expect(res.tracks).toHaveLength(1);

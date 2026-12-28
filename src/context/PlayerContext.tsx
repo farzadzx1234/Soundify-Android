@@ -7108,7 +7108,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
           const skipYtId = extractYouTubeIdClient(canonical || curr.pageUrl || curr.audioUrl || curr.id);
           const isExplicitUserLink =
-            (curr.source === "youtube" && Boolean(skipYtId)) ||
+            (isExternalTrack(curr) && curr.source === "youtube" && Boolean(skipYtId)) ||
             (curr.source === "soundcloud" && Boolean(canonical?.includes("soundcloud.com/")));
 
           if (isExplicitUserLink) {

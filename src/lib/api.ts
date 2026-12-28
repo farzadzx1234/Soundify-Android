@@ -202,10 +202,31 @@ export function extractYouTubeIdClient(input: string): string | null {
  * Checks whether a track object or ID string represents an external media resource
  * (YouTube, SoundCloud, Spotify, or proxy stream URL).
  */
+export function isServerHostedTrack(track: Track | null | undefined): boolean {
+  if (!track || typeof track !== "object") return false;
+  const id = typeof track.id === "string" ? track.id.trim() : "";
+  if (!id || id.startsWith("ext-")) return false;
+  const audioUrl = typeof track.audioUrl === "string" ? track.audioUrl.trim() : "";
+  if (!audioUrl) return false;
+  if (
+    audioUrl.includes("/api/stream/external") ||
+    audioUrl.includes("/api/external/stream") ||
+    audioUrl.includes("googlevideo.com") ||
+    audioUrl.includes("sndcdn.com") ||
+    audioUrl.includes("spotifycdn.com")
+  ) {
+    return false;
+  }
+  return /\/api\/(?:mobile\/v1\/)?tracks\/[^/]+\/stream(?:\?|$)/i.test(audioUrl);
+}
+
 export function isExternalTrack(trackOrId: Track | string | null | undefined): boolean {
   if (!trackOrId) return false;
   if (typeof trackOrId === "object") {
     const t = trackOrId;
+    if (isServerHostedTrack(t)) {
+      return false;
+    }
     if (
       t.source === "youtube" ||
       t.source === "soundcloud" ||
@@ -1153,11 +1174,20 @@ function readCatalogCache<T>(key: string, maxAgeMs = 15 * 60 * 1000): T | null {
 }
 
 function writeCatalogCache<T>(key: string, data: T): void {
-  const entry = { ts: Date.now(), data };
-  memoryCatalogCache.set(key, entry);
+  const ts = Date.now();
+  memoryCatalogCache.set(key, { ts, data });
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(`${CATALOG_CACHE_PREFIX}${key}`, JSON.stringify(entry));
+    const persistedData =
+      key === "tracks" && Array.isArray(data)
+        ? data.slice(0, 800).map((item) => {
+            if (item && typeof item === "object" && "waveform" in item) {
+              return { ...(item as Track), waveform: [] };
+            }
+            return item;
+          })
+        : data;
+    window.localStorage.setItem(`${CATALOG_CACHE_PREFIX}${key}`, JSON.stringify({ ts, data: persistedData }));
   } catch {
     // Ignore storage quota errors
   }
@@ -1430,7 +1460,7 @@ export const api = {
       if (params?.genre && params.genre !== "all") qs.set("genre", params.genre);
       if (params?.mood && params.mood !== "all") qs.set("mood", params.mood);
       if (params?.sort) qs.set("sort", params.sort);
-      qs.set("limit", String(params?.limit || 250));
+      qs.set("limit", String(params?.limit || 1500));
       if (params?.liked) qs.set("liked", "true");
       if (params?.reposted) qs.set("reposted", "true");
       const suffix = qs.toString() ? `?${qs.toString()}` : "";

@@ -172,6 +172,28 @@ export default function HomePage() {
     return safeTracks.filter((tr) => (typeof tr.genre === "string" ? tr.genre : "").toLowerCase() === genre.toLowerCase());
   }, [genre, safeTracks]);
 
+  const totalTabs = Math.max(1, Math.ceil(filteredTracks.length / HOME_TRACKS_PER_TAB));
+  const activeTab = Math.min(homePageTab, totalTabs - 1);
+  const paginationScrollRef = useRef<HTMLDivElement>(null);
+  const hasMountedPaginationRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasMountedPaginationRef.current) {
+      hasMountedPaginationRef.current = true;
+      return;
+    }
+    const container = paginationScrollRef.current;
+    if (!container || container.scrollWidth <= container.clientWidth + 2) return;
+    const activeBtn = container.querySelector<HTMLElement>(`[data-page-tab="${activeTab}"]`);
+    if (!activeBtn) return;
+    const containerRect = container.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    const delta = (btnRect.left + btnRect.width / 2) - (containerRect.left + containerRect.width / 2);
+    if (Math.abs(delta) > 4) {
+      container.scrollBy({ left: delta, behavior: "smooth" });
+    }
+  }, [activeTab, totalTabs]);
+
   const currentTrackId = currentTrack?.id ?? null;
 
   const userTasteProfile = useMemo(() => {
@@ -715,8 +737,6 @@ export default function HomePage() {
             </div>
 
             {(() => {
-              const totalTabs = Math.max(1, Math.ceil(filteredTracks.length / HOME_TRACKS_PER_TAB));
-              const activeTab = Math.min(homePageTab, totalTabs - 1);
               const pagedTracks = filteredTracks.slice(
                 activeTab * HOME_TRACKS_PER_TAB,
                 (activeTab + 1) * HOME_TRACKS_PER_TAB,
@@ -727,13 +747,7 @@ export default function HomePage() {
                 setHomePageTab(nextIdx);
                 trendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
               };
-              const maxButtons = 5;
-              let startPage = Math.max(0, activeTab - Math.floor(maxButtons / 2));
-              const endPage = Math.min(totalTabs, startPage + maxButtons);
-              if (endPage - startPage < maxButtons) {
-                startPage = Math.max(0, endPage - maxButtons);
-              }
-              const visiblePages = Array.from({ length: endPage - startPage }, (_, i) => startPage + i);
+              const allPages = Array.from({ length: totalTabs }, (_, i) => i);
 
               return (
                 <>
@@ -752,14 +766,14 @@ export default function HomePage() {
                       <div
                         role="tablist"
                         aria-label={pickText("Home track pages", "صفحات لیست آهنگ‌ها")}
-                        className="sf-lg-pagination-glass inline-flex items-center gap-1 rounded-full p-1"
+                        className="sf-lg-pagination-glass inline-flex items-center gap-1 rounded-full p-1 max-w-full"
                       >
                         <button
                           type="button"
                           disabled={activeTab === 0}
                           onClick={() => selectPageTab(Math.max(0, activeTab - 1))}
                           aria-label={pickText("Previous page", "صفحه قبلی")}
-                          className="sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                          className="sf-lg-control-btn shrink-0 h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default active:scale-95 transition-transform"
                         >
                           {lang === "fa" ? (
                             <CaretRightIcon size={15} weight="bold" aria-hidden="true" />
@@ -768,32 +782,49 @@ export default function HomePage() {
                           )}
                         </button>
 
-                        {visiblePages.map((idx) => {
-                          const isActive = idx === activeTab;
-                          return (
-                            <button
-                              key={idx}
-                              type="button"
-                              role="tab"
-                              aria-selected={isActive}
-                              onClick={() => selectPageTab(idx)}
-                              className={`sf-lg-control-btn h-8 min-w-[32px] px-2.5 rounded-full text-xs font-bold tabular-nums transition-all cursor-pointer select-none ${
-                                isActive
-                                  ? "sf-lg-tab-lens-pill text-slate-950 dark:text-white shadow-sm"
-                                  : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
-                              }`}
-                            >
-                              {formatNum(idx + 1)}
-                            </button>
-                          );
-                        })}
+                        <div
+                          ref={paginationScrollRef}
+                          data-testid="home-pagination-scroll"
+                          className="flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth touch-pan-x max-w-[min(228px,calc(100vw-136px))] sm:max-w-[360px] px-1"
+                          style={
+                            totalTabs > 5
+                              ? {
+                                  WebkitMaskImage:
+                                    "linear-gradient(to right, transparent 0%, black 12px, black calc(100% - 12px), transparent 100%)",
+                                  maskImage:
+                                    "linear-gradient(to right, transparent 0%, black 12px, black calc(100% - 12px), transparent 100%)",
+                                }
+                              : undefined
+                          }
+                        >
+                          {allPages.map((idx) => {
+                            const isActive = idx === activeTab;
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                role="tab"
+                                data-page-tab={idx}
+                                aria-selected={isActive}
+                                onClick={() => selectPageTab(idx)}
+                                className={`sf-lg-control-btn shrink-0 h-8 min-w-[32px] px-2.5 rounded-full text-xs font-bold tabular-nums transition-[transform,color,background-color] duration-150 active:scale-95 cursor-pointer select-none ${
+                                  isActive
+                                    ? "sf-lg-tab-lens-pill text-slate-950 dark:text-white shadow-sm"
+                                    : "text-slate-600 dark:text-zinc-400 hover:text-slate-950 dark:hover:text-white"
+                                }`}
+                              >
+                                {formatNum(idx + 1)}
+                              </button>
+                            );
+                          })}
+                        </div>
 
                         <button
                           type="button"
                           disabled={activeTab >= totalTabs - 1}
                           onClick={() => selectPageTab(Math.min(totalTabs - 1, activeTab + 1))}
                           aria-label={pickText("Next page", "صفحه بعدی")}
-                          className="sf-lg-control-btn h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+                          className="sf-lg-control-btn shrink-0 h-8 w-8 rounded-full flex items-center justify-center text-slate-700 dark:text-zinc-200 disabled:opacity-35 cursor-pointer disabled:cursor-default active:scale-95 transition-transform"
                         >
                           {lang === "fa" ? (
                             <CaretLeftIcon size={15} weight="bold" aria-hidden="true" />

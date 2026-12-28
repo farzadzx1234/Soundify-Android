@@ -77,8 +77,22 @@ describe("Module 3: Start Song Radio queue builder", () => {
     });
     mockSearchExternal.mockResolvedValue({
       results: [
-        makeTrack({ id: "t5", title: "Cruel Summer", artistName: "Taylor Swift", durationSec: 178, source: "youtube" }),
-        makeTrack({ id: "t3-dup", title: "Style", artistName: "Taylor Swift", durationSec: 230, source: "youtube" }),
+        makeTrack({
+          id: "t5",
+          title: "Cruel Summer",
+          artistName: "Taylor Swift",
+          durationSec: 178,
+          source: "youtube",
+          audioUrl: "/api/stream/external?id=t5",
+        }),
+        makeTrack({
+          id: "t3-dup",
+          title: "Style",
+          artistName: "Taylor Swift",
+          durationSec: 230,
+          source: "youtube",
+          audioUrl: "/api/stream/external?id=t3-dup",
+        }),
       ],
     });
 

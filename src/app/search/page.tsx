@@ -54,6 +54,17 @@ import type { Playlist, Track } from "@/lib/types";
 
 const MOODS = ["all", "Chill", "Energetic", "Deep", "Emotional", "Midnight", "Focus", "Soulful"];
 
+function extractCatalogGenres(tracks: Track[]): string[] {
+  const unique = new Set<string>();
+  for (const tr of tracks) {
+    if (typeof tr?.genre === "string") {
+      const trimmed = tr.genre.trim();
+      if (trimmed.length > 0) unique.add(trimmed);
+    }
+  }
+  return Array.from(unique);
+}
+
 const BROWSE_CATEGORIES = [
   {
     id: "pop",
@@ -182,6 +193,11 @@ function SearchPageInner() {
   const [inputValue, setInputValue] = useState(urlQ);
   const [debouncedQuery, setDebouncedQuery] = useState(urlQ);
   const [submitNonce, setSubmitNonce] = useState(0);
+  const [genre, setGenre] = useState("all");
+  const [catalogGenres, setCatalogGenres] = useState<string[]>(() =>
+    extractCatalogGenres(getCachedCatalogTracks() ?? []),
+  );
+  const genres = useMemo(() => ["all", ...catalogGenres], [catalogGenres]);
   const [mood, setMood] = useState("all");
 
   // Pure in-place URL synchronization without triggering Next.js route navigation
@@ -465,9 +481,26 @@ function SearchPageInner() {
       }
       setLocalLoading(true);
       api
-        .getTracks({ q: cleanQ || undefined, mood })
+        .getTracks({
+          q: cleanQ || undefined,
+          genre: genre !== "all" ? genre : undefined,
+          mood,
+        })
         .then((res) => {
-          if (active) setLocalTracks(filterSensitiveTracks(res.tracks));
+          if (!active) return;
+          if (res?.archiveLocked) {
+            setLocalTracks([]);
+            setCatalogGenres([]);
+            setGenre("all");
+            return;
+          }
+          const safe = filterSensitiveTracks(res.tracks);
+          setLocalTracks(safe);
+          if (!cleanQ && genre === "all" && mood === "all") {
+            setCatalogGenres(extractCatalogGenres(safe));
+          } else if (safe.length > 0) {
+            setCatalogGenres((prev) => (prev.length > 0 ? prev : extractCatalogGenres(safe)));
+          }
         })
         .catch(() => {
           if (active) setLocalTracks([]);
@@ -481,7 +514,7 @@ function SearchPageInner() {
       active = false;
       clearTimeout(timer);
     };
-  }, [debouncedQuery, mood, searchSource, submitNonce, user?.id]);
+  }, [debouncedQuery, genre, mood, searchSource, submitNonce, user?.id]);
 
   // External search effect (Tracks OR Playlists)
   useEffect(() => {
@@ -814,11 +847,26 @@ function SearchPageInner() {
           setExternalTracks(filterSensitiveTracks(res.results || []));
         }
       } else {
+        const cleanQ = debouncedQuery.trim();
         const [tRes, pRes] = await Promise.all([
-          api.getTracks({ q: debouncedQuery.trim() || undefined }),
+          api.getTracks({
+            q: cleanQ || undefined,
+            genre: genre !== "all" ? genre : undefined,
+            mood,
+          }),
           api.getPlaylists(),
         ]);
-        setLocalTracks(tRes.tracks);
+        if (tRes?.archiveLocked) {
+          setLocalTracks([]);
+          setCatalogGenres([]);
+          setGenre("all");
+        } else {
+          const safe = filterSensitiveTracks(tRes.tracks);
+          setLocalTracks(safe);
+          if (!cleanQ && genre === "all" && mood === "all") {
+            setCatalogGenres(extractCatalogGenres(safe));
+          }
+        }
         setPlaylists(pRes.playlists);
       }
     } catch {
@@ -957,9 +1005,27 @@ function SearchPageInner() {
           )}
         </div>
 
-        {/* Sub-Filters: Mood filter for Local, or Service filter for External */}
+        {/* Sub-Filters: Genre & Mood filters for Local Server, or Service filter for External */}
         {(!canAccessGlobal || searchSource === "local") ? (
-          <div className="pt-1 max-w-full">
+          <div className="pt-1 max-w-full space-y-2.5">
+            {genres.length > 1 && (
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <span className="text-[11px] font-bold text-[var(--sf-muted)] px-0.5">
+                  {pickText("Categories:", "دسته‌بندی‌ها:")}
+                </span>
+                <GlassSegmented
+                  aria-label="Filter by genre"
+                  size="sm"
+                  value={genre}
+                  onValueChange={setGenre}
+                  items={genres.map((g) => ({
+                    value: g,
+                    label: g === "all" ? t("allGenres") : g,
+                  }))}
+                />
+              </div>
+            )}
+
             <GlassSegmented
               aria-label="Filter by mood"
               size="sm"
@@ -1114,7 +1180,7 @@ function SearchPageInner() {
           )}
 
           {/* When NO query is entered: Show Browse Categories */}
-          {!inputValue.trim() && mood === "all" && (
+          {!inputValue.trim() && mood === "all" && genre === "all" && (
             <section aria-label="Browse Categories" className="space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
@@ -1175,17 +1241,32 @@ function SearchPageInner() {
                   "نام خواننده، آهنگ یا آلبوم را با عبارت دیگری جستجو کنید.",
                 )}
               </p>
-              {canAccessGlobal && (
-                <div className="pt-2 flex justify-center">
-                  <Button
-                    type="button"
-                    variant="glass"
-                    onClick={() => handleSourceChange("external")}
-                    icon={<GlobeHemisphereWestIcon size={16} className="text-emerald-500 shrink-0" aria-hidden="true" />}
-                    className="max-w-full !px-5 text-xs font-bold"
-                  >
-                    {pickText("Search Global Streams", "جستجو در پخش جهانی")}
-                  </Button>
+              {(genre !== "all" || mood !== "all" || canAccessGlobal) && (
+                <div className="pt-2 flex flex-wrap justify-center gap-2">
+                  {(genre !== "all" || mood !== "all") && (
+                    <Button
+                      type="button"
+                      variant="glass"
+                      onClick={() => {
+                        setGenre("all");
+                        setMood("all");
+                      }}
+                      className="max-w-full !px-5 text-xs font-bold"
+                    >
+                      {pickText("Show All", "نمایش همه")}
+                    </Button>
+                  )}
+                  {canAccessGlobal && (
+                    <Button
+                      type="button"
+                      variant="glass"
+                      onClick={() => handleSourceChange("external")}
+                      icon={<GlobeHemisphereWestIcon size={16} className="text-emerald-500 shrink-0" aria-hidden="true" />}
+                      className="max-w-full !px-5 text-xs font-bold"
+                    >
+                      {pickText("Search Global Streams", "جستجو در پخش جهانی")}
+                    </Button>
+                  )}
                 </div>
               )}
             </Glass>

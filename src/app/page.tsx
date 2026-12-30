@@ -26,7 +26,6 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
-import { GlassSegmented } from "@/components/GlassControls";
 import { OptimizedTrackImage } from "@/components/OptimizedTrackImage";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
 import { PullToRefresh } from "@/components/PullToRefresh";
@@ -101,7 +100,6 @@ export default function HomePage() {
   const tracks = historyReady ? deviceTracks : [];
   const playlists = historyReady ? devicePlaylists : [];
   const [hybridRecs, setHybridRecs] = useState<Track[]>([]);
-  const [genre, setGenre] = useState("all");
   const [homePageTab, setHomePageTab] = useState(0);
   const HOME_TRACKS_PER_TAB = 16;
   const trendingSectionRef = useRef<HTMLElement | null>(null);
@@ -195,26 +193,7 @@ export default function HomePage() {
     };
   }, [user?.id, authLoading, user]);
 
-  const genres = useMemo(
-    () => [
-      "all",
-      ...Array.from(
-        new Set(
-          safeTracks
-            .map((tr) => tr.genre)
-            .filter((g): g is string => typeof g === "string" && g.trim().length > 0),
-        ),
-      ),
-    ],
-    [safeTracks],
-  );
-
-  const filteredTracks = useMemo(() => {
-    if (genre === "all") return safeTracks;
-    return safeTracks.filter((tr) => (typeof tr.genre === "string" ? tr.genre : "").toLowerCase() === genre.toLowerCase());
-  }, [genre, safeTracks]);
-
-  const totalTabs = Math.max(1, Math.ceil(filteredTracks.length / HOME_TRACKS_PER_TAB));
+  const totalTabs = Math.max(1, Math.ceil(safeTracks.length / HOME_TRACKS_PER_TAB));
   const activeTab = Math.min(homePageTab, totalTabs - 1);
   const paginationScrollRef = useRef<HTMLDivElement>(null);
   const hasMountedPaginationRef = useRef(false);
@@ -821,53 +800,41 @@ export default function HomePage() {
           </HomeSectionErrorBoundary>
         )}
 
-        {/* Genre Filter + Trending Tracks */}
-        <HomeSectionErrorBoundary>
-          <section ref={trendingSectionRef} className="space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
-                <FireIcon size={22} weight="duotone" className="text-pink-600 dark:text-pink-400" aria-hidden="true" />
-                <span>{t("trendingNow")}</span>
-              </h2>
+        {/* Trending Tracks */}
+        {safeTracks.length > 0 && (
+          <HomeSectionErrorBoundary>
+            <section ref={trendingSectionRef} className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-lg sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
+                  <FireIcon size={22} weight="duotone" className="text-pink-600 dark:text-pink-400" aria-hidden="true" />
+                  <span>{t("trendingNow")}</span>
+                </h2>
+              </div>
 
-              <GlassSegmented
-                aria-label="Filter by genre"
-                value={genre}
-                onValueChange={(g) => {
-                  setGenre(g);
-                  setHomePageTab(0);
-                }}
-                items={genres.map((g) => ({
-                  value: g,
-                  label: g === "all" ? t("allGenres") : g,
-                }))}
-              />
-            </div>
+              {(() => {
+                const pagedTracks = safeTracks.slice(
+                  activeTab * HOME_TRACKS_PER_TAB,
+                  (activeTab + 1) * HOME_TRACKS_PER_TAB,
+                );
 
-            {(() => {
-              const pagedTracks = filteredTracks.slice(
-                activeTab * HOME_TRACKS_PER_TAB,
-                (activeTab + 1) * HOME_TRACKS_PER_TAB,
-              );
+                const selectPageTab = (nextIdx: number) => {
+                  void triggerHapticFeedback("selection");
+                  setHomePageTab(nextIdx);
+                  trendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                };
+                const allPages = Array.from({ length: totalTabs }, (_, i) => i);
 
-              const selectPageTab = (nextIdx: number) => {
-                void triggerHapticFeedback("selection");
-                setHomePageTab(nextIdx);
-                trendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-              };
-              const allPages = Array.from({ length: totalTabs }, (_, i) => i);
-
-              return (
-                <>
-                  <VirtualizedTrackGrid
-                    tracks={pagedTracks}
-                    queue={filteredTracks}
-                    playlists={playlists}
-                    threshold={24}
-                    onTrackUpdated={(updated) =>
-                      setTracks((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
-                    }
-                  />
+                return (
+                  <>
+                    <VirtualizedTrackGrid
+                      tracks={pagedTracks}
+                      queue={safeTracks}
+                      playlists={playlists}
+                      threshold={24}
+                      onTrackUpdated={(updated) =>
+                        setTracks((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
+                      }
+                    />
 
                   {totalTabs > 1 && (
                     <div className="flex justify-center pt-1">
@@ -947,7 +914,8 @@ export default function HomePage() {
               );
             })()}
           </section>
-        </HomeSectionErrorBoundary>
+          </HomeSectionErrorBoundary>
+        )}
       </div>
     </PullToRefresh>
   );

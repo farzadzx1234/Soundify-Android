@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import {
   AppleLogoIcon,
   ArrowsClockwiseIcon,
+  CaretDownIcon,
   CircleNotchIcon,
   ClockCounterClockwiseIcon,
   DiscIcon,
@@ -199,6 +200,7 @@ function SearchPageInner() {
   );
   const genres = useMemo(() => ["all", ...catalogGenres], [catalogGenres]);
   const [mood, setMood] = useState("all");
+  const [openFilterMenu, setOpenFilterMenu] = useState<"none" | "genre" | "mood">("none");
 
   // Pure in-place URL synchronization without triggering Next.js route navigation
   // Prevents mobile virtual keyboard dismiss, focus resets, and unneeded RSC payload fetches
@@ -1005,14 +1007,105 @@ function SearchPageInner() {
           )}
         </div>
 
-        {/* Sub-Filters: Genre & Mood filters for Local Server, or Service filter for External */}
+        {/* Sub-Filters: Collapsible Genre & Mood filter buttons for Local Server, or Service filter for External */}
         {(!canAccessGlobal || searchSource === "local") ? (
           <div className="pt-1 max-w-full space-y-2.5">
-            {genres.length > 1 && (
-              <div className="flex flex-col gap-1.5 min-w-0">
-                <span className="text-[11px] font-bold text-[var(--sf-muted)] px-0.5">
-                  {pickText("Categories:", "دسته‌بندی‌ها:")}
-                </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {genres.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="search-filter-genre-btn"
+                  aria-expanded={openFilterMenu === "genre"}
+                  aria-controls="search-genre-filter-panel"
+                  onClick={() =>
+                    setOpenFilterMenu((prev) => (prev === "genre" ? "none" : "genre"))
+                  }
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-bold cursor-pointer active:scale-[0.97] transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                    genre !== "all"
+                      ? "border-emerald-500/35 bg-emerald-500/[0.14] text-emerald-700 dark:text-emerald-300"
+                      : openFilterMenu === "genre"
+                        ? "border-black/15 dark:border-white/25 bg-black/[0.08] dark:bg-white/[0.14] text-slate-950 dark:text-white"
+                        : "border-black/[0.08] dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] text-slate-800 dark:text-white/90"
+                  }`}
+                >
+                  <MusicNotesSimpleIcon size={14} weight="duotone" aria-hidden="true" />
+                  <span>
+                    {genre !== "all"
+                      ? pickText("Categories:", "دسته‌بندی‌ها:")
+                      : pickText("Categories", "دسته‌بندی‌ها")}
+                  </span>
+                  {genre !== "all" && (
+                    <span className="max-w-[110px] truncate text-[11.5px] font-extrabold">
+                      {genre}
+                    </span>
+                  )}
+                  <CaretDownIcon
+                    size={13}
+                    weight="bold"
+                    aria-hidden="true"
+                    className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                      openFilterMenu === "genre" ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              )}
+
+              <button
+                type="button"
+                data-testid="search-filter-mood-btn"
+                aria-expanded={openFilterMenu === "mood"}
+                aria-controls="search-mood-filter-panel"
+                onClick={() =>
+                  setOpenFilterMenu((prev) => (prev === "mood" ? "none" : "mood"))
+                }
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-[12px] font-bold cursor-pointer active:scale-[0.97] transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                  mood !== "all"
+                    ? "border-indigo-500/35 bg-indigo-500/[0.14] text-indigo-700 dark:text-indigo-300"
+                    : openFilterMenu === "mood"
+                      ? "border-black/15 dark:border-white/25 bg-black/[0.08] dark:bg-white/[0.14] text-slate-950 dark:text-white"
+                      : "border-black/[0.08] dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] text-slate-800 dark:text-white/90"
+                }`}
+              >
+                <SparkleIcon size={14} weight="duotone" aria-hidden="true" />
+                <span>{pickText("Mood", "حال‌وهوا")}</span>
+                {mood !== "all" && (
+                  <span className="max-w-[100px] truncate text-[11.5px] font-extrabold">
+                    : {mood}
+                  </span>
+                )}
+                <CaretDownIcon
+                  size={13}
+                  weight="bold"
+                  aria-hidden="true"
+                  className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                    openFilterMenu === "mood" ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              {(genre !== "all" || mood !== "all") && (
+                <button
+                  type="button"
+                  data-testid="search-filter-reset-btn"
+                  onClick={() => {
+                    setGenre("all");
+                    setMood("all");
+                    setOpenFilterMenu("none");
+                  }}
+                  aria-label={pickText("Clear filters", "پاک کردن فیلترها")}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-rose-500/25 bg-rose-500/[0.08] px-3 text-[11.5px] font-bold text-rose-600 dark:text-rose-300 cursor-pointer active:scale-[0.97] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                >
+                  <XIcon size={12} weight="bold" aria-hidden="true" />
+                  <span>{pickText("Clear", "حذف فیلتر")}</span>
+                </button>
+              )}
+            </div>
+
+            {openFilterMenu === "genre" && genres.length > 1 && (
+              <div
+                id="search-genre-filter-panel"
+                className="min-w-0 origin-top animate-in fade-in zoom-in-95 duration-200"
+              >
                 <GlassSegmented
                   aria-label="Filter by genre"
                   size="sm"
@@ -1026,16 +1119,23 @@ function SearchPageInner() {
               </div>
             )}
 
-            <GlassSegmented
-              aria-label="Filter by mood"
-              size="sm"
-              value={mood}
-              onValueChange={setMood}
-              items={MOODS.map((m) => ({
-                value: m,
-                label: m === "all" ? t("allGenres") : m,
-              }))}
-            />
+            {openFilterMenu === "mood" && (
+              <div
+                id="search-mood-filter-panel"
+                className="min-w-0 origin-top animate-in fade-in zoom-in-95 duration-200"
+              >
+                <GlassSegmented
+                  aria-label="Filter by mood"
+                  size="sm"
+                  value={mood}
+                  onValueChange={setMood}
+                  items={MOODS.map((m) => ({
+                    value: m,
+                    label: m === "all" ? t("allGenres") : m,
+                  }))}
+                />
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-2.5 border-t border-[var(--sf-border)]/50 pt-3">

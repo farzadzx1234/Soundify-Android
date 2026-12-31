@@ -39,7 +39,7 @@ export interface PreservedPlaybackIntent {
 
 type ResilienceListener = (event: NetworkResilienceEvent) => void;
 
-const PROBE_TIMEOUT_MS = 2400;
+const PROBE_TIMEOUT_MS = 3500;
 const FAST_RECOVERY_INTERVAL_MS = 750;
 const STEADY_RECOVERY_INTERVAL_MS = 3000;
 const MAX_RECOVERY_BACKOFF_MS = 15000;
@@ -335,7 +335,9 @@ class NetworkResilienceManager {
         ? navigator.onLine
         : true;
 
-    if (this.consecutiveFailures >= 2 || !isBrowserOnline) {
+    // Require 2 consecutive active probe failures before declaring offline so brief
+    // VPN handshakes or spurious Android WebView navigator.onLine drops never flap the UI.
+    if (this.consecutiveFailures >= 2) {
       this.status = "offline";
       const nextBackendStatus = isBrowserOnline ? "vpn_or_server_down" : "offline";
       if (getServerConnectivityStatus() !== nextBackendStatus) {

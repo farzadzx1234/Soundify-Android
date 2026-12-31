@@ -117,8 +117,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.4.14";
-    private static final String APP_VERSION_HEADER = "1.4.14";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.4.15";
+    private static final String APP_VERSION_HEADER = "1.4.15";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -5484,9 +5484,10 @@ public class SoundifyMediaService extends Service {
                     nativePlayer.setPlayWhenReady(true);
                 }
                 nativePlayer.play();
-                isPlaying = nativePlayer.isPlaying() || st == Player.STATE_BUFFERING;
+                int postPlayState = nativePlayer.getPlaybackState();
+                isPlaying = nativePlayer.isPlaying() || postPlayState == Player.STATE_BUFFERING;
                 updatePlaybackState(isPlaying, currentPositionSec, currentDurationSec, currentPlaybackRate);
-                emitNativeState("state", null);
+                emitNativeState(postPlayState == Player.STATE_BUFFERING ? "buffering" : "state", null);
             }
         });
     }

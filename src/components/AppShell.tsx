@@ -106,6 +106,7 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    let consecutiveOfflineChecks = 0;
 
     const verifyConnectivity = async () => {
       if (!isAppInForeground() || (typeof document !== "undefined" && document.hidden)) {
@@ -114,14 +115,23 @@ function DefaultAppShell({ children }: { children: React.ReactNode }) {
       try {
         const res = await checkBackendHealth();
         if (active) {
-          setBackendOnline(res.ok);
-          setConnectivityStatus(res.ok ? "online" : "vpn_or_server_down");
-          if (res.ok) setBannerDismissed(false);
+          consecutiveOfflineChecks = res.ok ? 0 : consecutiveOfflineChecks + 1;
+          if (res.ok) {
+            setBackendOnline(true);
+            setConnectivityStatus("online");
+            setBannerDismissed(false);
+          } else if (consecutiveOfflineChecks >= 2) {
+            setBackendOnline(false);
+            setConnectivityStatus("vpn_or_server_down");
+          }
         }
       } catch {
         if (active) {
-          setBackendOnline(false);
-          setConnectivityStatus("vpn_or_server_down");
+          consecutiveOfflineChecks += 1;
+          if (consecutiveOfflineChecks >= 2) {
+            setBackendOnline(false);
+            setConnectivityStatus("vpn_or_server_down");
+          }
         }
       }
     };

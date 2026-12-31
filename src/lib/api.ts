@@ -1374,9 +1374,12 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
         String((err as Error)?.message || "").toLowerCase().includes("etimedout");
 
       if (isNetworkErr) {
-        const isDeviceOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-        setServerConnectivityStatus(isDeviceOnline ? "vpn_or_server_down" : "offline");
-        reportNetworkFailure();
+        const wasCallerAborted = Boolean(init.signal?.aborted);
+        if (!wasCallerAborted) {
+          // Delegate offline transitions to networkResilience (requires consecutive active probe
+          // failures) so a single slow request or VPN jitter never flaps the header pill offline.
+          reportNetworkFailure();
+        }
         const offlineErr = new Error("Network offline");
         Object.assign(offlineErr, { isOffline: true, originalError: err });
         throw offlineErr;

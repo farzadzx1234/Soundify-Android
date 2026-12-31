@@ -1547,6 +1547,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [downloadVersion, setDownloadVersion] = useState(0);
   const [isBuffering, setIsBuffering] = useState(false);
   const isBufferingRef = useRef(false);
+  const pendingExternalResumeRef = useRef<{ trackId: string; at: number; startPos: number } | null>(null);
   const [isCrossfading, setIsCrossfading] = useState(false);
   const [crossfadeFromTrack, setCrossfadeFromTrack] = useState<Track | null>(null);
   const [radioLoading, setRadioLoading] = useState(false);
@@ -3171,7 +3172,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const notifyServerConnectivityIssue = useCallback(() => {
     reportNetworkFailure();
     const browserOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-    setServerConnectivityStatus(browserOnline ? "vpn_or_server_down" : "offline");
     noticeTypeRef.current = "network";
     setOfflineNotice(
       browserOnline
@@ -5287,6 +5287,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         (!isDownloadedSync || Boolean(localDeviceUri))
       ) {
         userPausedIntentRef.current = false;
+        const shouldShowResumeBuffering = !isDownloadedSync && isExternalTrack(curr);
+        if (shouldShowResumeBuffering) {
+          pendingExternalResumeRef.current = {
+            trackId: curr.id,
+            at: Date.now(),
+            startPos: resumeOffset,
+          };
+          setIsBuffering(true);
+          isBufferingRef.current = true;
+        }
         setIsPlaying(true);
         isPlayingRef.current = true;
         await nativeAudioPlay(resumeOffset);
@@ -5298,10 +5308,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           (audio.src && audio.src.startsWith("blob:") ? audio.src : undefined);
         await attemptPlayWithRetry(audio, curr, true, offlineResumeSrc, currentTimeRef.current || audio.currentTime || 0);
       } else {
+        if (isExternalTrack(curr) && audio.readyState < 3) {
+          pendingExternalResumeRef.current = {
+            trackId: curr.id,
+            at: Date.now(),
+            startPos: resumeOffset,
+          };
+          setIsBuffering(true);
+          isBufferingRef.current = true;
+        }
         await attemptPlayWithRetry(audio, curr, false);
       }
     } else {
       userPausedIntentRef.current = true;
+      pendingExternalResumeRef.current = null;
       const pauseSec = Math.max(
         currentTimeRef.current || 0,
         lastValidProgressRef.current.trackId === curr.id ? lastValidProgressRef.current.sec : 0,
@@ -8900,8 +8920,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           isPlayingRef.current &&
           isBufferingRef.current
         ) {
+          pendingExternalResumeRef.current = null;
           setIsBuffering(false);
           isBufferingRef.current = false;
+        }
+        const pendingResumePos = pendingExternalResumeRef.current;
+        if (
+          pendingResumePos &&
+          curr?.id === pendingResumePos.trackId &&
+          state.isPlaying !== false &&
+          stablePos > pendingResumePos.startPos + 0.12
+        ) {
+          pendingExternalResumeRef.current = null;
+          if (isBufferingRef.current) {
+            setIsBuffering(false);
+            isBufferingRef.current = false;
+          }
         }
         if (stablePos > lastAdvancingPlaybackPosRef.current || stablePos < lastAdvancingPlaybackPosRef.current - 1) {
           lastAdvancingPlaybackPosRef.current = stablePos;
@@ -8974,9 +9008,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const pendingExtResume = pendingExternalResumeRef.current;
+      const isPendingExtResumeActive = Boolean(
+        pendingExtResume &&
+        curr?.id === pendingExtResume.trackId &&
+        !userPausedIntentRef.current &&
+        Date.now() - pendingExtResume.at < 5000,
+      );
+      if (pendingExtResume && (!curr || curr.id !== pendingExtResume.trackId || userPausedIntentRef.current || Date.now() - pendingExtResume.at >= 5000)) {
+        pendingExternalResumeRef.current = null;
+      }
+
       if (state.event !== "buffering" && state.isBuffering === false && isBufferingRef.current) {
-        setIsBuffering(false);
-        isBufferingRef.current = false;
+        if (!isPendingExtResumeActive || (state.isPlaying === true && Date.now() - (pendingExtResume?.at ?? 0) >= 250)) {
+          pendingExternalResumeRef.current = null;
+          setIsBuffering(false);
+          isBufferingRef.current = false;
+        }
       }
 
       if (state.event === "buffering") {
@@ -8987,6 +9035,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } else if (state.event === "ready") {
         if (userPausedIntentRef.current && Date.now() - lastUserPauseAtRef.current < 4_500) {
           void nativeAudioPause();
+          pendingExternalResumeRef.current = null;
           setIsBuffering(false);
           isBufferingRef.current = false;
           setIsPlaying(false);
@@ -8996,8 +9045,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (curr && networkInterruptedResumeRef.current?.trackId === curr.id) {
           networkInterruptedResumeRef.current = null;
         }
-        setIsBuffering(false);
-        isBufferingRef.current = false;
+        if (isPendingExtResumeActive && (!state.isPlaying || Date.now() - (pendingExtResume?.at ?? 0) < 220)) {
+          setIsBuffering(true);
+          isBufferingRef.current = true;
+        } else {
+          pendingExternalResumeRef.current = null;
+          setIsBuffering(false);
+          isBufferingRef.current = false;
+        }
         reportNetworkSuccess();
         setOfflineNotice(null);
         if (typeof state.isPlaying === "boolean") {
@@ -9010,10 +9065,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       } else if (state.event === "state") {
         if (typeof state.isBuffering === "boolean") {
+          const holdResumeSpinner =
+            isPendingExtResumeActive &&
+            (!state.isPlaying || Date.now() - (pendingExtResume?.at ?? 0) < 250);
           const nextBuffering = userPausedIntentRef.current ? false : state.isBuffering;
-          if (isBufferingRef.current !== nextBuffering) {
-            setIsBuffering(nextBuffering);
-            isBufferingRef.current = nextBuffering;
+          const effectiveBuffering = !userPausedIntentRef.current && holdResumeSpinner ? true : nextBuffering;
+          if (!effectiveBuffering && isPendingExtResumeActive && state.isPlaying === true) {
+            pendingExternalResumeRef.current = null;
+          }
+          if (isBufferingRef.current !== effectiveBuffering) {
+            setIsBuffering(effectiveBuffering);
+            isBufferingRef.current = effectiveBuffering;
           }
         }
         if (typeof state.isPlaying === "boolean") {

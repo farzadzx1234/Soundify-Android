@@ -717,22 +717,32 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
         const res = await checkBackendHealth();
         if (active) {
           consecutiveOfflineChecks = res.ok ? 0 : consecutiveOfflineChecks + 1;
-          backendOnlineRef.current = res.ok;
-          setBackendOnline(res.ok);
-          const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-          setConnectivityStatus(res.ok ? "online" : navOnline ? "vpn_or_server_down" : "offline");
-          if (res.ok) setBannerDismissed(false);
+          const shouldFlipOffline = !res.ok && (manual || consecutiveOfflineChecks >= 2 || !backendOnlineRef.current);
+          if (res.ok) {
+            backendOnlineRef.current = true;
+            setBackendOnline(true);
+            setConnectivityStatus("online");
+            setBannerDismissed(false);
+          } else if (shouldFlipOffline) {
+            backendOnlineRef.current = false;
+            setBackendOnline(false);
+            const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+            setConnectivityStatus(navOnline ? "vpn_or_server_down" : "offline");
+          }
           setIsReconnecting(false);
-          scheduleNextCheck(res.ok);
+          scheduleNextCheck(res.ok || !shouldFlipOffline ? res.ok : false);
         }
         return res.ok;
       } catch {
         if (active) {
           consecutiveOfflineChecks += 1;
-          backendOnlineRef.current = false;
-          setBackendOnline(false);
-          const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-          setConnectivityStatus(navOnline ? "vpn_or_server_down" : "offline");
+          const shouldFlipOffline = manual || consecutiveOfflineChecks >= 2 || !backendOnlineRef.current;
+          if (shouldFlipOffline) {
+            backendOnlineRef.current = false;
+            setBackendOnline(false);
+            const navOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+            setConnectivityStatus(navOnline ? "vpn_or_server_down" : "offline");
+          }
           setIsReconnecting(false);
           scheduleNextCheck(false);
         }

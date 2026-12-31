@@ -1745,44 +1745,60 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className={`rounded-2xl border p-3.5 flex items-center justify-between gap-3 ${
-              globalArchiveEnabled
-                ? "border-emerald-500/30 bg-emerald-500/[0.08]"
-                : "border-amber-500/30 bg-amber-500/[0.08]"
-            }`}>
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <p className="font-bold text-xs text-[var(--sf-text)]">
+            <div className="rounded-2xl border border-black/[0.07] dark:border-white/[0.09] bg-black/[0.025] dark:bg-white/[0.04] px-3.5 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                    globalArchiveEnabled
+                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                      : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  {globalArchiveEnabled ? (
+                    <ShieldCheckIcon size={18} weight="duotone" aria-hidden="true" />
+                  ) : (
+                    <WarningCircleIcon size={18} weight="duotone" aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-bold text-[12.5px] leading-snug text-[var(--sf-text)]">
                     {lang === "fa" ? "دسترسی همگانی آرشیو ساندیفای" : "Global Archive Access"}
                   </p>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
-                      globalArchiveEnabled
-                        ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                        : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                    }`}
-                  >
-                    {globalArchiveEnabled
-                      ? lang === "fa" ? "باز" : "Open"
-                      : lang === "fa" ? "قفل همگانی" : "Locked"}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-bold ${
+                        globalArchiveEnabled
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${globalArchiveEnabled ? "bg-emerald-500" : "bg-amber-500"}`}
+                      />
+                      {globalArchiveEnabled
+                        ? lang === "fa" ? "باز" : "Open"
+                        : lang === "fa" ? "قفل" : "Locked"}
+                    </span>
+                    <p className="text-[10.5px] text-[var(--sf-muted)] truncate">
+                      {archiveStats
+                        ? lang === "fa"
+                          ? globalArchiveEnabled
+                            ? `مجاز: ${archiveStats.archiveAllowedUsers} از ${archiveStats.totalUsers}`
+                            : `بسته برای ${archiveStats.totalUsers} کاربر عادی`
+                          : globalArchiveEnabled
+                            ? `${archiveStats.archiveAllowedUsers}/${archiveStats.totalUsers} allowed`
+                            : `Locked (${archiveStats.totalUsers} users)`
+                        : globalArchiveEnabled
+                          ? lang === "fa"
+                            ? "دسترسی کاربران مجاز باز است."
+                            : "Allowed users can stream."
+                          : lang === "fa"
+                            ? "فقط مدیر دسترسی دارد."
+                            : "Admins only."}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-[var(--sf-muted)] leading-snug">
-                  {globalArchiveEnabled
-                    ? lang === "fa"
-                      ? "کاربران دارای مجوز به آرشیو ساندیفای دسترسی دارند."
-                      : "Allowed users can view and stream the archive."
-                    : lang === "fa"
-                      ? "بسته برای همه کاربران عادی؛ فقط مدیر دسترسی دارد."
-                      : "Closed for all non-admin users; admins only."}
-                </p>
-                {archiveStats && (
-                  <p className="text-[10px] text-[var(--sf-muted)]">
-                    {lang === "fa"
-                      ? `مجاز: ${archiveStats.archiveAllowedUsers} از ${archiveStats.totalUsers}`
-                      : `Allowed: ${archiveStats.archiveAllowedUsers}/${archiveStats.totalUsers}`}
-                  </p>
-                )}
               </div>
               <Switch
                 checked={globalArchiveEnabled}
@@ -1792,13 +1808,20 @@ export default function SettingsPage() {
               />
             </div>
 
-            <input
-              type="text"
-              value={adminSearchQuery}
-              onChange={(e) => setAdminSearchQuery(e.target.value)}
-              placeholder={lang === "fa" ? "جستجوی کاربر..." : "Search user..."}
-              className="w-full rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10 text-[var(--sf-text)] px-3.5 py-2.5 text-xs focus:outline-none focus:border-indigo-500 transition-colors"
-            />
+            <div className="space-y-1.5">
+              <input
+                type="text"
+                value={adminSearchQuery}
+                onChange={(e) => setAdminSearchQuery(e.target.value)}
+                placeholder={lang === "fa" ? "جستجوی کاربر..." : "Search user..."}
+                className="w-full rounded-xl bg-black/[0.03] dark:bg-white/[0.06] border border-black/[0.08] dark:border-white/10 text-[var(--sf-text)] px-3.5 py-2.5 text-xs focus:outline-none focus:border-indigo-500 transition-colors"
+              />
+              <p className="px-1 text-[10.5px] text-[var(--sf-muted)]">
+                {lang === "fa"
+                  ? "سوییچ هر کاربر: سرچ جهانی • دکمه پایین: آرشیو ساندیفای"
+                  : "Row switch: global search • Chip below: Soundify archive"}
+              </p>
+            </div>
 
             {adminActionFeedback && (
               <div className="rounded-xl bg-indigo-500/12 border border-indigo-500/25 p-2.5 text-xs text-indigo-600 dark:text-indigo-300 font-medium">
@@ -1806,7 +1829,7 @@ export default function SettingsPage() {
               </div>
             )}
 
-            <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06] max-h-64 overflow-y-auto rounded-2xl border border-black/[0.06] dark:border-white/[0.06] bg-black/[0.02] dark:bg-white/[0.02]">
+            <div className="divide-y divide-black/[0.05] dark:divide-white/[0.06] max-h-72 overflow-y-auto rounded-2xl border border-black/[0.06] dark:border-white/[0.06] bg-black/[0.02] dark:bg-white/[0.02]">
               {filteredAdminUsers.length === 0 ? (
                 <div className="p-4 text-center text-xs text-[var(--sf-muted)]">
                   {adminUsersLoading
@@ -1817,74 +1840,80 @@ export default function SettingsPage() {
                 filteredAdminUsers.map((u) => {
                   const isEnabled = Boolean(u.canAccessGlobalSearch || u.role === "admin" || u.isAdmin);
                   const isArchiveEnabled = Boolean(u.role === "admin" || u.isAdmin || u.canAccessArchive !== false);
-                  const isSelf = user ? u.id === user.id : false;
+                  const isProtectedAdmin = Boolean((user && u.id === user.id) || u.role === "admin" || u.isAdmin);
 
                   return (
-                    <div key={u.id} className="p-3 space-y-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="h-8 w-8 rounded-full flex items-center justify-center font-bold text-xs text-white shrink-0"
-                          style={{ backgroundColor: u.avatarColor || "#6366F1" }}
-                        >
-                          {(u.displayName || u.username || "U").slice(0, 1).toUpperCase()}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-xs truncate text-[var(--sf-text)]">{u.displayName || u.username}</span>
-                            {u.role === "admin" && (
-                              <span className="rounded-full bg-indigo-500/15 px-1.5 text-[9px] font-bold text-indigo-500">
-                                Admin
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[11px] text-[var(--sf-muted)] truncate block" dir="ltr">
-                            @{u.username}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 ps-10">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10.5px] font-semibold text-[var(--sf-muted)]">
-                            {lang === "fa" ? "سرچ جهانی:" : "Global:"}
-                          </span>
+                    <div key={u.id} className="px-3 py-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                            className="h-9 w-9 rounded-full flex items-center justify-center font-bold text-xs text-white shrink-0 shadow-sm"
+                            style={{ backgroundColor: u.avatarColor || "#6366F1" }}
+                          >
+                            {(u.displayName || u.username || "U").slice(0, 1).toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1 text-start">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-bold text-[13px] truncate text-[var(--sf-text)]">{u.displayName || u.username}</span>
+                              {u.role === "admin" && (
+                                <span className="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold text-indigo-500 shrink-0">
+                                  Admin
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-[var(--sf-muted)] truncate block text-start">
+                              <bdi dir="ltr">@{u.username}</bdi>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                               isEnabled
                                 ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                                : "bg-black/[0.06] dark:bg-white/[0.08] text-[var(--sf-muted)]"
                             }`}
                           >
                             {isEnabled ? (lang === "fa" ? "فعال" : "On") : (lang === "fa" ? "قفل" : "Off")}
                           </span>
                           <Switch
                             checked={isEnabled}
-                            disabled={isSelf || u.role === "admin" || Boolean(u.isAdmin)}
+                            disabled={isProtectedAdmin}
                             onCheckedChange={(next) => void handleToggleUserGlobalSearch(u.id, next)}
                             aria-label={`Toggle global search access for ${u.username}`}
                           />
                         </div>
+                      </div>
 
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[10.5px] font-semibold text-[var(--sf-muted)]">
+                      <div className="flex items-center justify-start ps-[46px]">
+                        <button
+                          type="button"
+                          disabled={isProtectedAdmin}
+                          onClick={() => void handleToggleUserArchiveAccess(u.id, !isArchiveEnabled)}
+                          aria-pressed={isArchiveEnabled}
+                          aria-label={`Toggle Soundify archive access for ${u.username}`}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold transition-colors active:scale-[0.97] ${
+                            isProtectedAdmin ? "opacity-65 cursor-default" : "cursor-pointer"
+                          } ${
+                            isArchiveEnabled
+                              ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-700 dark:text-emerald-300"
+                              : "border-rose-500/25 bg-rose-500/[0.08] text-rose-700 dark:text-rose-300"
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${isArchiveEnabled ? "bg-emerald-500" : "bg-rose-500"}`}
+                          />
+                          <span className="text-[var(--sf-muted)] font-medium">
                             {lang === "fa" ? "آرشیو ساندیفای:" : "Archive:"}
                           </span>
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                              isArchiveEnabled
-                                ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
-                                : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                            }`}
-                          >
-                            {isArchiveEnabled ? (lang === "fa" ? "مجاز" : "On") : (lang === "fa" ? "مسدود" : "Off")}
+                          <span>
+                            {isArchiveEnabled
+                              ? lang === "fa" ? "مجاز" : "Allowed"
+                              : lang === "fa" ? "مسدود" : "Blocked"}
                           </span>
-                          <Switch
-                            checked={isArchiveEnabled}
-                            disabled={isSelf || u.role === "admin" || Boolean(u.isAdmin)}
-                            onCheckedChange={(next) => void handleToggleUserArchiveAccess(u.id, next)}
-                            aria-label={`Toggle Soundify archive access for ${u.username}`}
-                          />
-                        </div>
+                        </button>
                       </div>
                     </div>
                   );

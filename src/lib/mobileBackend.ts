@@ -358,6 +358,8 @@ export function getPlaylistDetailHref(playlistId: string): string {
   return `/playlist/default?id=${encodeURIComponent(safeId)}`;
 }
 
+let consecutiveHealthFailures = 0;
+
 /**
  * Verifies backend connectivity and measures latency in milliseconds.
  */
@@ -368,7 +370,7 @@ export async function checkBackendHealth(targetUrl?: string): Promise<BackendHea
   const start = performance.now();
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  const timer = setTimeout(() => controller.abort(), 5000);
 
   try {
     let res = await fetch(pingUrl, {
@@ -379,26 +381,35 @@ export async function checkBackendHealth(targetUrl?: string): Promise<BackendHea
         "X-App-Version": APP_VERSION,
       },
     });
+    clearTimeout(timer);
 
     if (!res.ok) {
-      // Fallback check against /api/mobile/status
+      // Fallback check against /api/mobile/status with a fresh timeout
       const fallbackUrl = base ? `${base}/api/mobile/status` : "/api/mobile/status";
-      res = await fetch(fallbackUrl, {
-        method: "GET",
-        signal: controller.signal,
-        cache: "no-store",
-        headers: {
-          "X-App-Version": APP_VERSION,
-        },
-      });
+      const fbController = new AbortController();
+      const fbTimer = setTimeout(() => fbController.abort(), 4000);
+      try {
+        res = await fetch(fallbackUrl, {
+          method: "GET",
+          signal: fbController.signal,
+          cache: "no-store",
+          headers: {
+            "X-App-Version": APP_VERSION,
+          },
+        });
+      } finally {
+        clearTimeout(fbTimer);
+      }
     }
 
-    clearTimeout(timer);
     const latencyMs = Math.round(performance.now() - start);
 
     if (!res.ok) {
-      const isDeviceOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-      setServerConnectivityStatus(isDeviceOnline ? "vpn_or_server_down" : "offline");
+      consecutiveHealthFailures += 1;
+      if (consecutiveHealthFailures >= 2) {
+        const isDeviceOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+        setServerConnectivityStatus(isDeviceOnline ? "vpn_or_server_down" : "offline");
+      }
       return {
         ok: false,
         latencyMs,
@@ -408,6 +419,7 @@ export async function checkBackendHealth(targetUrl?: string): Promise<BackendHea
     }
 
     const data = (await res.json()) as MobileStatus;
+    consecutiveHealthFailures = 0;
     setServerConnectivityStatus("online");
     return {
       ok: true,
@@ -418,8 +430,11 @@ export async function checkBackendHealth(targetUrl?: string): Promise<BackendHea
   } catch (err) {
     clearTimeout(timer);
     const latencyMs = Math.round(performance.now() - start);
-    const isDeviceOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-    setServerConnectivityStatus(isDeviceOnline ? "vpn_or_server_down" : "offline");
+    consecutiveHealthFailures += 1;
+    if (consecutiveHealthFailures >= 2) {
+      const isDeviceOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+      setServerConnectivityStatus(isDeviceOnline ? "vpn_or_server_down" : "offline");
+    }
     return {
       ok: false,
       latencyMs,

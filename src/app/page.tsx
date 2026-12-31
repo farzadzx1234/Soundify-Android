@@ -487,6 +487,74 @@ export default function HomePage() {
   return (
     <PullToRefresh onRefresh={handleRefresh}>
       <div className="mx-auto max-w-7xl space-y-6 sm:space-y-7">
+        {/* Initial Cold-Open Loading Skeleton (only while authenticated catalog fetch is in flight) */}
+        {historyReady &&
+          !archiveLockState.locked &&
+          safeTracks.length === 0 &&
+          (authLoading || (Boolean(user) && !archiveLockState.checked)) && (
+            <div
+              data-testid="home-loading-skeleton"
+              aria-busy="true"
+              aria-live="polite"
+              aria-label={pickText("Loading music catalog...", "در حال بارگذاری آهنگ‌ها...")}
+              className="space-y-6 sm:space-y-7"
+            >
+              <div className="relative overflow-hidden rounded-[26px] sm:rounded-[30px] aspect-[16/10] sm:aspect-[21/9] min-h-[214px] max-h-[268px] sm:max-h-[340px] border border-black/[0.08] dark:border-white/[0.11] bg-slate-200/75 dark:bg-white/[0.06] animate-pulse p-4 sm:p-6 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 rounded-full bg-white/75 dark:bg-white/[0.12] border border-black/[0.06] dark:border-white/[0.16] px-3.5 py-1.5 text-[11.5px] font-bold text-slate-700 dark:text-white/90">
+                    <span className="h-3 w-3 rounded-full border-2 border-emerald-500/35 border-t-emerald-500 animate-spin" aria-hidden="true" />
+                    <span>{pickText("Loading songs...", "در حال بارگذاری آهنگ‌ها...")}</span>
+                  </span>
+                </div>
+                <div className="flex items-end justify-between gap-3">
+                  <div className="space-y-2.5 flex-1 max-w-[68%]">
+                    <div className="h-7 sm:h-9 w-3/4 rounded-full bg-black/[0.08] dark:bg-white/[0.12]" />
+                    <div className="h-4 w-2/5 rounded-full bg-black/[0.06] dark:bg-white/[0.09]" />
+                  </div>
+                  <div className="h-11 w-24 shrink-0 rounded-full bg-black/[0.08] dark:bg-white/[0.14]" />
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="h-6 w-28 rounded-full bg-black/[0.07] dark:bg-white/[0.08] animate-pulse" />
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-2.5 h-[58px] px-2 rounded-[18px] bg-white/75 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] animate-pulse"
+                    >
+                      <div className="h-[42px] w-[42px] shrink-0 rounded-[12px] bg-black/[0.08] dark:bg-white/[0.10]" />
+                      <div className="min-w-0 flex-1 space-y-2 pe-1">
+                        <div className="h-3 w-4/5 rounded-full bg-black/[0.08] dark:bg-white/[0.10]" />
+                        <div className="h-2.5 w-1/2 rounded-full bg-black/[0.06] dark:bg-white/[0.07]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="h-6 w-36 rounded-full bg-black/[0.07] dark:bg-white/[0.08] animate-pulse" />
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`rounded-[22px] p-2.5 space-y-2.5 bg-white/75 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] animate-pulse ${
+                        idx >= 2 ? "hidden sm:block" : ""
+                      }`}
+                    >
+                      <div className="aspect-square w-full rounded-[15px] bg-black/[0.08] dark:bg-white/[0.09]" />
+                      <div className="space-y-1.5 px-1 pb-1">
+                        <div className="h-3.5 w-3/4 rounded-full bg-black/[0.08] dark:bg-white/[0.10]" />
+                        <div className="h-2.5 w-1/2 rounded-full bg-black/[0.06] dark:bg-white/[0.07]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
         {/* 1. Editorial Full-Bleed Hero Spotlight (Concept 1 — Apple Music Liquid Glass Editorial) */}
         {featured && (
           <HomeSectionErrorBoundary>

@@ -17,6 +17,7 @@ import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Size;
@@ -1537,6 +1538,7 @@ public class MediaStorePlugin extends Plugin {
     public void getLocalCoverDataUrl(PluginCall call) {
         final String trackId = call.getString("trackId", "");
         final String audioUri = call.getString("audioUri", "");
+        final String coverUri = call.getString("coverUri", "");
         final Context context = getContext();
 
         ioExecutor.execute(() -> {
@@ -1555,19 +1557,34 @@ public class MediaStorePlugin extends Plugin {
                 if (audioUri != null && !audioUri.trim().isEmpty()) {
                     MediaMetadataRetriever retriever = new MediaMetadataRetriever();
                     try {
+                        boolean sourceSet = false;
                         if (audioUri.startsWith("content://")) {
-                            retriever.setDataSource(context, Uri.parse(audioUri));
+                            try {
+                                retriever.setDataSource(context, Uri.parse(audioUri));
+                                sourceSet = true;
+                            } catch (Throwable ignored) {
+                                try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(Uri.parse(audioUri), "r")) {
+                                    if (pfd != null) {
+                                        retriever.setDataSource(pfd.getFileDescriptor());
+                                        sourceSet = true;
+                                    }
+                                } catch (Throwable ignoredInner) {}
+                            }
                         } else if (audioUri.startsWith("file://")) {
                             retriever.setDataSource(Uri.parse(audioUri).getPath());
+                            sourceSet = true;
                         } else {
                             retriever.setDataSource(audioUri);
+                            sourceSet = true;
                         }
-                        byte[] art = retriever.getEmbeddedPicture();
-                        if (art != null && art.length > 0 && art.length <= 2 * 1024 * 1024) {
-                            JSObject ret = new JSObject();
-                            ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(art, Base64.NO_WRAP));
-                            call.resolve(ret);
-                            return;
+                        if (sourceSet) {
+                            byte[] art = retriever.getEmbeddedPicture();
+                            if (art != null && art.length > 0 && art.length <= 2 * 1024 * 1024) {
+                                JSObject ret = new JSObject();
+                                ret.put("dataUrl", "data:image/jpeg;base64," + Base64.encodeToString(art, Base64.NO_WRAP));
+                                call.resolve(ret);
+                                return;
+                            }
                         }
                     } catch (Throwable ignored) {
                     } finally {
@@ -1600,6 +1617,38 @@ public class MediaStorePlugin extends Plugin {
                             }
                         } catch (Throwable ignored) {}
                     }
+                }
+
+                // Fallback: read directly from MediaStore albumArtUri (content://) when retriever/loadThumbnail miss
+                if (coverUri != null && coverUri.startsWith("content://")) {
+                    try (InputStream cis = context.getContentResolver().openInputStream(Uri.parse(coverUri))) {
+                        if (cis != null) {
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[8192];
+                            int read;
+                            int total = 0;
+                            boolean overflow = false;
+                            while ((read = cis.read(buf)) != -1) {
+                                total += read;
+                                if (total > 2 * 1024 * 1024) {
+                                    overflow = true;
+                                    break;
+                                }
+                                bos.write(buf, 0, read);
+                            }
+                            if (!overflow && total > 0) {
+                                byte[] bytes = bos.toByteArray();
+                                String mime = context.getContentResolver().getType(Uri.parse(coverUri));
+                                if (mime == null || !mime.startsWith("image/")) {
+                                    mime = "image/jpeg";
+                                }
+                                JSObject ret = new JSObject();
+                                ret.put("dataUrl", "data:" + mime + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP));
+                                call.resolve(ret);
+                                return;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
                 }
             } catch (Exception ignored) {}
 

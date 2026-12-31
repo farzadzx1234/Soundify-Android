@@ -1700,9 +1700,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             return;
           }
         }
+        const persistedTrack =
+          track.coverUrl && track.coverUrl.startsWith("data:image/")
+            ? { ...track, coverUrl: originalCoverUrlsRef.current[track.id] || "" }
+            : track;
         const payloadJson = JSON.stringify({
           updatedAt: Date.now(),
-          track,
+          track: persistedTrack,
           queue: queueRef.current,
           volume: volumeRef.current,
           muted: mutedRef.current,
@@ -4604,12 +4608,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (coverBlobUrl) {
             trackToPlay = { ...trackToPlay, coverUrl: coverBlobUrl };
           } else {
-            const localCoverUri = resolveLocalDeviceCoverUri(normalizedTrack);
+            const rawLocalCoverUri = resolveLocalDeviceCoverUri(normalizedTrack);
+            // Android WebView blocks file:// in <img>; prefer renderable URIs or native base64 dataUrl.
+            const safeLocalCoverUri =
+              rawLocalCoverUri && !rawLocalCoverUri.startsWith("file://") ? rawLocalCoverUri : null;
             const fallbackCover =
-              localCoverUri ||
+              safeLocalCoverUri ||
               (await getLocalDeviceCoverDataUrl({
                 trackId: offlineStorageId,
                 audioUri: nativeFileUri || undefined,
+                coverUri:
+                  normalizedTrack.coverUrl && normalizedTrack.coverUrl.startsWith("content://")
+                    ? normalizedTrack.coverUrl
+                    : undefined,
               }));
             if (isStalePlay()) return;
             if (fallbackCover) {
@@ -5273,11 +5284,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           cachedCover = await getDownloadedCoverBlobUrl(offlineId);
         }
         if (!cachedCover) {
+          const rawLocalCoverUri = resolveLocalDeviceCoverUri(curr);
+          const safeLocalCoverUri =
+            rawLocalCoverUri && !rawLocalCoverUri.startsWith("file://") ? rawLocalCoverUri : null;
           cachedCover =
-            resolveLocalDeviceCoverUri(curr) ||
+            safeLocalCoverUri ||
             (await getLocalDeviceCoverDataUrl({
               trackId: offlineId,
               audioUri: localDeviceUri || undefined,
+              coverUri: curr.coverUrl && curr.coverUrl.startsWith("content://") ? curr.coverUrl : undefined,
             }));
         }
         if (cachedCover && curr.coverUrl !== cachedCover) {

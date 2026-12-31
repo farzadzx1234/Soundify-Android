@@ -137,7 +137,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
   const isDeviceLocalTrack = Boolean(
     (trackId && isDeviceLocalOnlyTrack({ id: trackId, audioUrl: audioUri })) ||
       (audioUri && (audioUri.startsWith("content://") || audioUri.startsWith("file://"))) ||
-      (src && src.startsWith("content://")),
+      (src && (src.startsWith("content://") || src.startsWith("file://"))),
   );
   const lookupTrack = trackId || trackTitle || artistName
     ? { id: trackId, title: trackTitle || alt, artistName, pageUrl }
@@ -162,10 +162,10 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       : FALLBACK_PLACEHOLDER;
   const cachedOfflineSync = resolvedOfflineTrackId
     ? getCachedCoverBlobUrl(resolvedOfflineTrackId) ||
-      getCachedLocalDeviceCoverDataUrl(resolvedOfflineTrackId) ||
-      (trackId && trackId !== resolvedOfflineTrackId ? getCachedLocalDeviceCoverDataUrl(trackId) : null)
-    : isDeviceLocalTrack && trackId
-      ? getCachedLocalDeviceCoverDataUrl(trackId)
+      getCachedLocalDeviceCoverDataUrl(resolvedOfflineTrackId, audioUri) ||
+      (trackId && trackId !== resolvedOfflineTrackId ? getCachedLocalDeviceCoverDataUrl(trackId, audioUri) : null)
+    : isDeviceLocalTrack && (trackId || audioUri)
+      ? getCachedLocalDeviceCoverDataUrl(trackId, audioUri)
       : null;
   const cachedMemSync =
     !cachedOfflineSync && !resolvedOfflineTrackId && !isDeviceLocalTrack
@@ -199,10 +199,10 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       : "";
     const offlineSync = offlineId
       ? getCachedCoverBlobUrl(offlineId) ||
-        getCachedLocalDeviceCoverDataUrl(offlineId) ||
-        (trackId && trackId !== offlineId ? getCachedLocalDeviceCoverDataUrl(trackId) : null)
-      : isDeviceLocalTrack && trackId
-        ? getCachedLocalDeviceCoverDataUrl(trackId)
+        getCachedLocalDeviceCoverDataUrl(offlineId, audioUri) ||
+        (trackId && trackId !== offlineId ? getCachedLocalDeviceCoverDataUrl(trackId, audioUri) : null)
+      : isDeviceLocalTrack && (trackId || audioUri)
+        ? getCachedLocalDeviceCoverDataUrl(trackId, audioUri)
         : null;
     const rawHttpTarget = resolveMediaUrl(sanitizedSrc) || FALLBACK_PLACEHOLDER;
     const { directUrl: unwrappedHttp } = unwrapProxiedExternalCoverUrl(rawHttpTarget);
@@ -250,9 +250,11 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         }
 
         const localAudioUri = audioUri || (trackMeta ? resolveLocalDeviceAudioUri(trackMeta) : null);
+        const contentCoverUri = sanitizedSrc && sanitizedSrc.startsWith("content://") ? sanitizedSrc : undefined;
         const dataUrl = await getLocalDeviceCoverDataUrl({
           trackId: offlineId || trackId,
           audioUri: localAudioUri || undefined,
+          coverUri: contentCoverUri,
         }).catch(() => null);
         if (!active) return;
         if (dataUrl) {
@@ -262,7 +264,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
           return;
         }
 
-        if (isDeviceLocalTrack && (!httpTarget || httpTarget.startsWith("content://"))) {
+        if (isDeviceLocalTrack && (!httpTarget || httpTarget.startsWith("content://") || httpTarget.startsWith("file://"))) {
           setCurrentSrc(FALLBACK_PLACEHOLDER);
           return;
         }

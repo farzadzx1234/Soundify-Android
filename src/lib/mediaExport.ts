@@ -54,7 +54,7 @@ function getMediaStorePluginNative(): {
     privateUri?: string;
   }>;
   listDeviceSoundifyAudio?: () => Promise<{ files?: DeviceSoundifyAudioFile[] }>;
-  getLocalCoverDataUrl?: (options: { trackId?: string; audioUri?: string }) => Promise<{ dataUrl?: string | null }>;
+  getLocalCoverDataUrl?: (options: { trackId?: string; audioUri?: string; coverUri?: string }) => Promise<{ dataUrl?: string | null }>;
   saveLocalCover?: (options: { trackId: string; coverBase64: string }) => Promise<{ success?: boolean; coverUri?: string }>;
   saveLocalLyrics?: (options: { trackId: string; lyricsJson: string }) => Promise<{ success?: boolean }>;
   getLocalLyrics?: (options: { trackId: string }) => Promise<{ lyricsJson?: string | null }>;
@@ -195,11 +195,40 @@ function getMediaStorePluginNative(): {
 }
 
 const localCoverDataUrlCache = new Map<string, string>();
-const MAX_LOCAL_COVER_DATA_URLS = 180;
+const localCoverInFlight = new Map<string, Promise<string | null>>();
+const MAX_LOCAL_COVER_DATA_URLS = 400;
 
-export function getCachedLocalDeviceCoverDataUrl(trackId?: string): string | null {
-  if (!trackId) return null;
-  return localCoverDataUrlCache.get(trackId) || null;
+function setLocalCoverCacheEntry(key: string, dataUrl: string): void {
+  if (!key || !dataUrl) return;
+  if (localCoverDataUrlCache.has(key)) {
+    localCoverDataUrlCache.delete(key);
+  } else if (localCoverDataUrlCache.size >= MAX_LOCAL_COVER_DATA_URLS) {
+    const oldest = localCoverDataUrlCache.keys().next().value;
+    if (oldest) localCoverDataUrlCache.delete(oldest);
+  }
+  localCoverDataUrlCache.set(key, dataUrl);
+}
+
+function getLocalCoverCacheEntry(key?: string): string | null {
+  if (!key) return null;
+  const hit = localCoverDataUrlCache.get(key);
+  if (!hit) return null;
+  // Refresh LRU recency on hit so actively playing tracks are never evicted
+  localCoverDataUrlCache.delete(key);
+  localCoverDataUrlCache.set(key, hit);
+  return hit;
+}
+
+export function getCachedLocalDeviceCoverDataUrl(trackId?: string, audioUri?: string): string | null {
+  if (trackId) {
+    const byId = getLocalCoverCacheEntry(trackId);
+    if (byId) return byId;
+  }
+  if (audioUri) {
+    const byUri = getLocalCoverCacheEntry(`uri:${audioUri}`);
+    if (byUri) return byUri;
+  }
+  return null;
 }
 
 export async function cancelTrackAudioDownloadNative(trackId: string): Promise<void> {
@@ -344,28 +373,37 @@ export async function listAllDeviceMusicTracks(): Promise<{ permissionDenied: bo
 export async function getLocalDeviceCoverDataUrl(opts: {
   trackId?: string;
   audioUri?: string;
+  coverUri?: string;
 }): Promise<string | null> {
-  if (!opts.trackId && !opts.audioUri) return null;
-  if (opts.trackId && localCoverDataUrlCache.has(opts.trackId)) {
-    return localCoverDataUrlCache.get(opts.trackId) || null;
-  }
-  try {
-    const plugin = getMediaStorePluginNative();
-    if (!plugin?.getLocalCoverDataUrl) return null;
-    const res = await plugin.getLocalCoverDataUrl(opts);
-    const dataUrl =
-      typeof res?.dataUrl === "string" && res.dataUrl.startsWith("data:image/") ? res.dataUrl : null;
-    if (dataUrl && opts.trackId) {
-      if (localCoverDataUrlCache.size >= MAX_LOCAL_COVER_DATA_URLS) {
-        const oldest = localCoverDataUrlCache.keys().next().value;
-        if (oldest) localCoverDataUrlCache.delete(oldest);
+  if (!opts.trackId && !opts.audioUri && !opts.coverUri) return null;
+  const cached = getCachedLocalDeviceCoverDataUrl(opts.trackId, opts.audioUri);
+  if (cached) return cached;
+
+  const inflightKey = `${opts.trackId || ""}|${opts.audioUri || ""}|${opts.coverUri || ""}`;
+  const existing = localCoverInFlight.get(inflightKey);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const plugin = getMediaStorePluginNative();
+      if (!plugin?.getLocalCoverDataUrl) return null;
+      const res = await plugin.getLocalCoverDataUrl(opts);
+      const dataUrl =
+        typeof res?.dataUrl === "string" && res.dataUrl.startsWith("data:image/") ? res.dataUrl : null;
+      if (dataUrl) {
+        if (opts.trackId) setLocalCoverCacheEntry(opts.trackId, dataUrl);
+        if (opts.audioUri) setLocalCoverCacheEntry(`uri:${opts.audioUri}`, dataUrl);
       }
-      localCoverDataUrlCache.set(opts.trackId, dataUrl);
+      return dataUrl;
+    } catch {
+      return null;
+    } finally {
+      localCoverInFlight.delete(inflightKey);
     }
-    return dataUrl;
-  } catch {
-    return null;
-  }
+  })();
+
+  localCoverInFlight.set(inflightKey, promise);
+  return promise;
 }
 
 export async function saveLocalDeviceCover(

@@ -171,11 +171,14 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
     !cachedOfflineSync && !resolvedOfflineTrackId && !isDeviceLocalTrack
       ? getCachedCoverUrlSync(resolvedTarget)
       : null;
+  const isDataImageSrc = Boolean(sanitizedSrc && sanitizedSrc.startsWith("data:image/"));
   const initialSrc =
-    cachedOfflineSync || cachedMemSync || (resolvedOfflineTrackId || isDeviceLocalTrack ? "" : resolvedTarget);
+    isDataImageSrc
+      ? sanitizedSrc || ""
+      : cachedOfflineSync || cachedMemSync || (resolvedOfflineTrackId || isDeviceLocalTrack ? "" : resolvedTarget);
   const [currentSrc, setCurrentSrc] = useState<string>(initialSrc);
   const [isLoaded, setIsLoaded] = useState<boolean>(() =>
-    Boolean(cachedOfflineSync || cachedMemSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(resolvedTarget))),
+    Boolean(isDataImageSrc || cachedOfflineSync || cachedMemSync || (!resolvedOfflineTrackId && decodedCoverUrls.has(resolvedTarget))),
   );
   const [hasError, setHasError] = useState(false);
   const [coverShapeMode, setCoverShapeMode] = useState<"normal" | "small" | "wide" | "letterboxed">("normal");
@@ -207,6 +210,16 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
       unwrappedHttp !== FALLBACK_PLACEHOLDER
         ? optimizeCoverUrlForDisplay(unwrappedHttp, effectiveSize)
         : FALLBACK_PLACEHOLDER;
+
+    if (sanitizedSrc && sanitizedSrc.startsWith("data:image/")) {
+      rememberDecodedTrackCover(trackId, sanitizedSrc);
+      setCurrentSrc(sanitizedSrc);
+      setHasError(false);
+      setIsLoaded(true);
+      return () => {
+        active = false;
+      };
+    }
 
     if (offlineSync) {
       rememberDecodedTrackCover(trackId, offlineSync);
@@ -243,6 +256,7 @@ export const OptimizedTrackImage = memo(function OptimizedTrackImage({
         }).catch(() => null);
         if (!active) return;
         if (dataUrl) {
+          rememberDecodedTrackCover(trackId, dataUrl);
           setCurrentSrc(dataUrl);
           setIsLoaded(true);
           return;

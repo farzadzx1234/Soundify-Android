@@ -1799,6 +1799,7 @@ export function LiquidGlassNowPlaying() {
             trackTitle={currentTrack.title}
             artistName={currentTrack.artistName}
             pageUrl={currentTrack.pageUrl}
+            audioUri={currentTrack.audioUrl}
             accentColor={currentTrack.accentColor}
             alt=""
             className="sf-lg-ambient-cover h-full w-full object-cover scale-125 blur-3xl opacity-62 brightness-[0.78] saturate-[1.65] transition-opacity duration-500"
@@ -2038,6 +2039,7 @@ export function LiquidGlassNowPlaying() {
                           trackTitle={currentTrack.title}
                           artistName={currentTrack.artistName}
                           pageUrl={currentTrack.pageUrl}
+                          audioUri={currentTrack.audioUrl}
                           alt={title}
                           priority
                           className="h-full w-full object-cover"
@@ -2414,6 +2416,7 @@ export function LiquidGlassNowPlaying() {
                           trackTitle={currentTrack.title}
                           artistName={currentTrack.artistName}
                           pageUrl={currentTrack.pageUrl}
+                          audioUri={currentTrack.audioUrl}
                           alt={title}
                           priority
                           className={`relative z-[1] h-full w-full object-cover object-center ${
@@ -2653,6 +2656,7 @@ export function LiquidGlassNowPlaying() {
                         trackTitle={currentTrack.title}
                         artistName={currentTrack.artistName}
                         pageUrl={currentTrack.pageUrl}
+                        audioUri={currentTrack.audioUrl}
                         alt={title}
                         className="h-full w-full object-cover"
                       />

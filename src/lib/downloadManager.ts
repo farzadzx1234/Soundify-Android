@@ -36,6 +36,7 @@ import {
   deleteAllNativeOfflineFiles,
   deleteNativeOfflineFiles,
   downloadTrackAudioDirectNative,
+  embedTagsIntoLocalAudioNative,
   exportTrackToDeviceStorage,
   getExportFileName,
   listDeviceSoundifyAudioFiles,
@@ -1558,6 +1559,38 @@ async function runDownloadPipeline(track: Track, abortController: AbortControlle
           durationSec: finalDuration,
           audioUrl: localUri || trackToSave.audioUrl,
         };
+        const embeddedLyricsText =
+          lyricsData && lyricsData.lines.length > 0
+            ? lyricsData.lines
+                .map((line) => {
+                  const text = (line?.text || "").trim();
+                  if (!text) return "";
+                  if (typeof line.timeMs === "number" && Number.isFinite(line.timeMs) && line.timeMs >= 0) {
+                    const totalCs = Math.floor((line.timeMs + 5) / 10);
+                    const cs = totalCs % 100;
+                    const totalSec = Math.floor(totalCs / 100);
+                    const s = totalSec % 60;
+                    const m = Math.floor(totalSec / 60);
+                    return `[${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}]${text}`;
+                  }
+                  return text;
+                })
+                .filter(Boolean)
+                .join("\n")
+            : "";
+        if (embeddedLyricsText || coverBlob) {
+          void embedTagsIntoLocalAudioNative({
+            trackId,
+            publicUri: nativeRes.uri || "",
+            privateUri: nativeRes.privateUri || "",
+            fileName: getExportFileName(finalizedTrack),
+            title: finalizedTrack.title || "",
+            artist: finalizedTrack.artistName || "",
+            album: finalizedTrack.album || "Soundify",
+            coverBlob,
+            lyricsText: embeddedLyricsText,
+          }).catch(() => false);
+        }
         if (lyricsData && lyricsData.lines.length > 0) {
           void savePersistedOfflineLyrics(
             { trackId, fingerprint: computeTrackDownloadFingerprint(finalizedTrack) },

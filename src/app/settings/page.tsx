@@ -381,20 +381,6 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const isSub = activeSheet !== null;
-    window.dispatchEvent(new CustomEvent("sf-settings-subpage-change", { detail: { open: isSub } }));
-  }, [activeSheet]);
-
-  useEffect(() => {
-    return () => {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("sf-settings-subpage-change", { detail: { open: false } }));
-      }
-    };
-  }, []);
-
-  useEffect(() => {
     if (!activeSheet) return;
     return registerBackButtonHandler(() => {
       navigateBackToRoot();
@@ -804,19 +790,6 @@ export default function SettingsPage() {
             data-testid="settings-subpage-header"
             className="flex items-center gap-3 px-1 pt-1 pb-1"
           >
-            <button
-              type="button"
-              data-testid="settings-subpage-back-btn"
-              onClick={navigateBackToRoot}
-              aria-label={lang === "fa" ? "بازگشت به تنظیمات" : "Back to Settings"}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.06] dark:border-white/[0.1] text-[var(--sf-text)] cursor-pointer active:scale-[0.94] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
-            >
-              {lang === "fa" ? (
-                <CaretRightIcon size={18} weight="bold" aria-hidden="true" />
-              ) : (
-                <CaretLeftIcon size={18} weight="bold" aria-hidden="true" />
-              )}
-            </button>
             {icon}
             <div className="min-w-0 flex-1">
               <h1 className="text-[22px] sm:text-2xl font-black tracking-tight text-[var(--sf-text)] truncate leading-tight">

@@ -78,7 +78,11 @@ import {
   resolveLocalDeviceCoverUri,
   subscribeToDownloads,
 } from "@/lib/downloadManager";
-import { exportTrackToDeviceStorage, getLocalDeviceCoverDataUrl } from "@/lib/mediaExport";
+import {
+  exportTrackToDeviceStorage,
+  getEmbeddedLyricsFromAudio,
+  getLocalDeviceCoverDataUrl,
+} from "@/lib/mediaExport";
 import { prebufferTrack, recordPlaybackSessionStep } from "@/lib/audioBufferManager";
 import { prefetchCover } from "@/lib/coverCacheManager";
 import { getDataSaverEnabled } from "@/lib/dataSaver";
@@ -2099,6 +2103,44 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               setLyricsOffsetMs(persistedLyrics.lyricsOffsetMs ?? 0);
               broadcastLeaderState();
               return { found: true, source: src };
+            }
+          } catch {}
+
+          // Read ID3v2 USLT/ULT lyrics embedded directly inside local MP3 files ("My Music" / Telegram / Soundify downloads)
+          try {
+            const currForEmbedded = currentTrackRef.current;
+            const rawLocalUri =
+              currForEmbedded?.audioUrl &&
+              (currForEmbedded.audioUrl.startsWith("content://") || currForEmbedded.audioUrl.startsWith("file://"))
+                ? currForEmbedded.audioUrl
+                : resolveLocalDeviceAudioUri(currForEmbedded);
+            if (rawLocalUri) {
+              const embeddedText = await getEmbeddedLyricsFromAudio(rawLocalUri).catch(() => null);
+              if (isStaleRequest()) return { found: false, source: "none" };
+              if (embeddedText && embeddedText.trim().length > 0) {
+                const syncedLines = parseLrc(embeddedText);
+                if (syncedLines.length > 0) {
+                  lyricsTrackIdRef.current = trackId;
+                  setLyrics(syncedLines);
+                  lyricsRef.current = syncedLines;
+                  setLyricsSource("embedded");
+                  lyricsSourceRef.current = "embedded";
+                  setLyricsOffsetMs(0);
+                  broadcastLeaderState();
+                  return { found: true, source: "embedded" };
+                }
+                const plain = convertPlainLyricsToLines(embeddedText, currForEmbedded?.durationSec || 0);
+                if (plain.lines.length > 0) {
+                  lyricsTrackIdRef.current = trackId;
+                  setLyrics(plain.lines);
+                  lyricsRef.current = plain.lines;
+                  setLyricsSource("embedded");
+                  lyricsSourceRef.current = "embedded";
+                  setLyricsOffsetMs(0);
+                  broadcastLeaderState();
+                  return { found: true, source: "embedded" };
+                }
+              }
             }
           } catch {}
 

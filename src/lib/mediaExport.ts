@@ -58,6 +58,20 @@ function getMediaStorePluginNative(): {
   saveLocalCover?: (options: { trackId: string; coverBase64: string }) => Promise<{ success?: boolean; coverUri?: string }>;
   saveLocalLyrics?: (options: { trackId: string; lyricsJson: string }) => Promise<{ success?: boolean }>;
   getLocalLyrics?: (options: { trackId: string }) => Promise<{ lyricsJson?: string | null }>;
+  embedTagsIntoAudioFile?: (options: {
+    trackId?: string;
+    publicUri?: string;
+    privateUri?: string;
+    fileName?: string;
+    title?: string;
+    artist?: string;
+    album?: string;
+    coverBase64?: string;
+    lyricsText?: string;
+  }) => Promise<{ success?: boolean }>;
+  getEmbeddedLyricsFromAudio?: (options: {
+    audioUri: string;
+  }) => Promise<{ lyricsText?: string | null }>;
   deleteOfflineFiles?: (options: {
     trackId: string;
     extraTrackIds?: string[];
@@ -409,6 +423,53 @@ export async function getLocalDeviceLyrics<T>(trackId: string): Promise<T | null
       return JSON.parse(res.lyricsJson) as T;
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function embedTagsIntoLocalAudioNative(opts: {
+  trackId?: string;
+  publicUri?: string;
+  privateUri?: string;
+  fileName?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  coverBlob?: Blob;
+  lyricsText?: string;
+}): Promise<boolean> {
+  try {
+    const plugin = getMediaStorePluginNative();
+    if (!plugin?.embedTagsIntoAudioFile) return false;
+    let coverBase64 = "";
+    if (opts.coverBlob instanceof Blob && opts.coverBlob.size > 0 && opts.coverBlob.size <= 2 * 1024 * 1024) {
+      coverBase64 = (await blobToBase64(opts.coverBlob).catch(() => "")) || "";
+    }
+    const res = await plugin.embedTagsIntoAudioFile({
+      trackId: opts.trackId || "",
+      publicUri: opts.publicUri || "",
+      privateUri: opts.privateUri || "",
+      fileName: opts.fileName || "",
+      title: opts.title || "",
+      artist: opts.artist || "",
+      album: opts.album || "Soundify",
+      coverBase64,
+      lyricsText: opts.lyricsText || "",
+    });
+    return Boolean(res?.success);
+  } catch {
+    return false;
+  }
+}
+
+export async function getEmbeddedLyricsFromAudio(audioUri: string): Promise<string | null> {
+  if (!audioUri || (!audioUri.startsWith("content://") && !audioUri.startsWith("file://"))) return null;
+  try {
+    const plugin = getMediaStorePluginNative();
+    if (!plugin?.getEmbeddedLyricsFromAudio) return null;
+    const res = await plugin.getEmbeddedLyricsFromAudio({ audioUri });
+    return typeof res?.lyricsText === "string" && res.lyricsText.trim() ? res.lyricsText.trim() : null;
   } catch {
     return null;
   }

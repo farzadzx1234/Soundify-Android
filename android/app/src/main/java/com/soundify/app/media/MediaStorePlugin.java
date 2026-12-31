@@ -1695,6 +1695,352 @@ public class MediaStorePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /**
+     * Re-writes ID3v2.3 metadata (TIT2, TPE1, TALB, APIC cover, USLT lyrics) directly into
+     * both the app-private offline MP3 and the public Music/Soundify MediaStore MP3 file so
+     * cover artwork and synced/plain lyrics stay permanently inside the audio file itself.
+     */
+    @PluginMethod
+    public void embedTagsIntoAudioFile(PluginCall call) {
+        final String trackId = call.getString("trackId", "");
+        final String publicUriStr = call.getString("publicUri", "");
+        final String privateUriStr = call.getString("privateUri", "");
+        final String fileName = call.getString("fileName", "");
+        final String title = call.getString("title", "");
+        final String artist = call.getString("artist", "");
+        final String album = call.getString("album", "Soundify");
+        final String coverBase64 = call.getString("coverBase64", "");
+        final String lyricsText = call.getString("lyricsText", "");
+        final Context context = getContext();
+
+        ioExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            try {
+                byte[] coverBytes = null;
+                if (coverBase64 != null && !coverBase64.trim().isEmpty() && coverBase64.length() <= 3_000_000) {
+                    String cleanB64 = coverBase64.contains(",")
+                        ? coverBase64.substring(coverBase64.indexOf(",") + 1)
+                        : coverBase64;
+                    try {
+                        coverBytes = Base64.decode(cleanB64, Base64.DEFAULT);
+                    } catch (Throwable ignored) {
+                        coverBytes = null;
+                    }
+                }
+                if ((coverBytes == null || coverBytes.length == 0) && trackId != null && !trackId.trim().isEmpty()) {
+                    File privateCover = new File(getPrivateOfflineDir(context), sanitizeIdForFile(trackId) + ".jpg");
+                    coverBytes = readAllBytesLimited(privateCover, 2 * 1024 * 1024);
+                }
+
+                String safeLyrics = lyricsText != null ? lyricsText.trim() : "";
+                if ((coverBytes == null || coverBytes.length <= 16) && safeLyrics.isEmpty()) {
+                    ret.put("success", false);
+                    call.resolve(ret);
+                    return;
+                }
+
+                File cacheDir = new File(context.getCacheDir(), "soundify_chunks");
+                if (!cacheDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cacheDir.mkdirs();
+                }
+
+                boolean updatedAny = false;
+                List<String> scanPaths = new ArrayList<>();
+
+                // 1. Update private offline MP3 copy if present
+                File privateTarget = null;
+                if (privateUriStr != null && privateUriStr.startsWith("file://")) {
+                    String p = Uri.parse(privateUriStr).getPath();
+                    if (p != null) {
+                        File f = new File(p);
+                        if (f.exists() && f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".mp3")) {
+                            privateTarget = f;
+                        }
+                    }
+                }
+                if (privateTarget == null && trackId != null && !trackId.trim().isEmpty()) {
+                    File candidate = new File(getPrivateOfflineDir(context), sanitizeIdForFile(trackId) + ".mp3");
+                    if (candidate.exists() && candidate.isFile()) privateTarget = candidate;
+                }
+                if (privateTarget != null && Mp3Id3Tagger.isLikelyMp3OrTaggable(privateTarget)) {
+                    File tmpOut = File.createTempFile("retag_priv_", ".mp3", cacheDir);
+                    try {
+                        if (Mp3Id3Tagger.writeId3v23ToFile(privateTarget, tmpOut, title, artist, album, coverBytes, safeLyrics)
+                            && tmpOut.exists() && tmpOut.length() > 16L) {
+                            if (tmpOut.renameTo(privateTarget) || Mp3Id3Tagger.copyFileStreaming(tmpOut, privateTarget)) {
+                                updatedAny = true;
+                            }
+                        }
+                    } finally {
+                        //noinspection ResultOfMethodCallIgnored
+                        tmpOut.delete();
+                    }
+                }
+
+                // 2. Update public Music/Soundify MP3 (via MediaStore content:// or direct file)
+                Uri publicUri = null;
+                if (publicUriStr != null && publicUriStr.startsWith("content://")) {
+                    publicUri = Uri.parse(publicUriStr);
+                }
+                if (publicUri == null && fileName != null && !fileName.trim().isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        String safeName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
+                        Uri collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                        try (Cursor cursor = context.getContentResolver().query(
+                            collection,
+                            new String[]{MediaStore.Audio.Media._ID},
+                            MediaStore.Audio.Media.DISPLAY_NAME + " = ? AND " + MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?",
+                            new String[]{safeName, "%Soundify%"},
+                            null
+                        )) {
+                            if (cursor != null && cursor.moveToFirst()) {
+                                publicUri = ContentUris.withAppendedId(collection, cursor.getLong(0));
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                if (publicUri != null) {
+                    File tmpSrc = File.createTempFile("retag_pub_in_", ".mp3", cacheDir);
+                    File tmpOut = File.createTempFile("retag_pub_out_", ".mp3", cacheDir);
+                    try {
+                        boolean copiedIn = false;
+                        try (InputStream is = context.getContentResolver().openInputStream(publicUri);
+                             OutputStream os = new BufferedOutputStream(new FileOutputStream(tmpSrc), 32 * 1024)) {
+                            if (is != null) {
+                                byte[] buf = new byte[32 * 1024];
+                                int n;
+                                while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                                os.flush();
+                                copiedIn = tmpSrc.length() > 16L;
+                            }
+                        }
+                        if (copiedIn && Mp3Id3Tagger.isLikelyMp3OrTaggable(tmpSrc)) {
+                            if (Mp3Id3Tagger.writeId3v23ToFile(tmpSrc, tmpOut, title, artist, album, coverBytes, safeLyrics)
+                                && tmpOut.exists() && tmpOut.length() > 16L) {
+                                try (InputStream is = new BufferedInputStream(new FileInputStream(tmpOut), 32 * 1024);
+                                     OutputStream os = context.getContentResolver().openOutputStream(publicUri, "wt")) {
+                                    if (os != null) {
+                                        byte[] buf = new byte[32 * 1024];
+                                        int n;
+                                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                                        os.flush();
+                                        updatedAny = true;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        //noinspection ResultOfMethodCallIgnored
+                        tmpSrc.delete();
+                        //noinspection ResultOfMethodCallIgnored
+                        tmpOut.delete();
+                    }
+                    if (fileName != null && !fileName.trim().isEmpty()) {
+                        File pubFile = new File(
+                            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                            "Soundify" + File.separator + fileName.replaceAll("[\\\\/:*?\"<>|]", "_")
+                        );
+                        scanPaths.add(pubFile.getAbsolutePath());
+                    }
+                } else if (fileName != null && !fileName.trim().isEmpty()) {
+                    File pubFile = new File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                        "Soundify" + File.separator + fileName.replaceAll("[\\\\/:*?\"<>|]", "_")
+                    );
+                    if (pubFile.exists() && pubFile.isFile() && Mp3Id3Tagger.isLikelyMp3OrTaggable(pubFile)) {
+                        File tmpOut = File.createTempFile("retag_dir_", ".mp3", cacheDir);
+                        try {
+                            if (Mp3Id3Tagger.writeId3v23ToFile(pubFile, tmpOut, title, artist, album, coverBytes, safeLyrics)
+                                && tmpOut.exists() && tmpOut.length() > 16L) {
+                                if (tmpOut.renameTo(pubFile) || Mp3Id3Tagger.copyFileStreaming(tmpOut, pubFile)) {
+                                    updatedAny = true;
+                                    scanPaths.add(pubFile.getAbsolutePath());
+                                }
+                            }
+                        } finally {
+                            //noinspection ResultOfMethodCallIgnored
+                            tmpOut.delete();
+                        }
+                    }
+                }
+
+                if (!scanPaths.isEmpty()) {
+                    try {
+                        MediaScannerConnection.scanFile(
+                            context,
+                            scanPaths.toArray(new String[0]),
+                            new String[]{"audio/mpeg"},
+                            null
+                        );
+                    } catch (Throwable ignored) {}
+                }
+
+                ret.put("success", updatedAny);
+                call.resolve(ret);
+            } catch (Throwable e) {
+                ret.put("success", false);
+                call.resolve(ret);
+            }
+        });
+    }
+
+    /**
+     * Reads embedded ID3v2 USLT/ULT lyrics directly from a local content:// or file:// MP3 stream
+     * without loading the audio payload into memory.
+     */
+    @PluginMethod
+    public void getEmbeddedLyricsFromAudio(PluginCall call) {
+        final String audioUri = call.getString("audioUri", "");
+        final Context context = getContext();
+        ioExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            String found = null;
+            if (audioUri != null && !audioUri.trim().isEmpty()) {
+                InputStream is = null;
+                try {
+                    if (audioUri.startsWith("content://")) {
+                        is = context.getContentResolver().openInputStream(Uri.parse(audioUri));
+                    } else if (audioUri.startsWith("file://")) {
+                        String p = Uri.parse(audioUri).getPath();
+                        if (p != null) is = new FileInputStream(p);
+                    } else {
+                        File f = new File(audioUri);
+                        if (f.exists() && f.isFile()) is = new FileInputStream(f);
+                    }
+                    if (is != null) {
+                        found = parseEmbeddedId3Lyrics(new BufferedInputStream(is, 32 * 1024));
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (is != null) {
+                        try { is.close(); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            if (found != null && !found.trim().isEmpty()) {
+                ret.put("lyricsText", found.trim());
+            } else {
+                ret.put("lyricsText", JSONObject.NULL);
+            }
+            call.resolve(ret);
+        });
+    }
+
+    private static byte[] readExactBytes(InputStream is, int count) throws IOException {
+        byte[] buf = new byte[count];
+        int off = 0;
+        while (off < count) {
+            int n = is.read(buf, off, count - off);
+            if (n <= 0) return null;
+            off += n;
+        }
+        return buf;
+    }
+
+    private static String decodeId3Text(byte encoding, byte[] data, int start, int end) {
+        if (start >= end) return "";
+        int len = end - start;
+        try {
+            if (encoding == 0x00) {
+                return new String(data, start, len, StandardCharsets.ISO_8859_1);
+            } else if (encoding == 0x01) {
+                if (len >= 2) {
+                    int b0 = data[start] & 0xFF;
+                    int b1 = data[start + 1] & 0xFF;
+                    if (b0 == 0xFF && b1 == 0xFE) {
+                        return new String(data, start + 2, len - 2, StandardCharsets.UTF_16LE);
+                    }
+                    if (b0 == 0xFE && b1 == 0xFF) {
+                        return new String(data, start + 2, len - 2, StandardCharsets.UTF_16BE);
+                    }
+                }
+                return new String(data, start, len, StandardCharsets.UTF_16LE);
+            } else if (encoding == 0x02) {
+                return new String(data, start, len, StandardCharsets.UTF_16BE);
+            } else {
+                return new String(data, start, len, StandardCharsets.UTF_8);
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static String parseEmbeddedId3Lyrics(InputStream is) throws IOException {
+        byte[] hdr = readExactBytes(is, 10);
+        if (hdr == null || hdr[0] != 'I' || hdr[1] != 'D' || hdr[2] != '3') return null;
+        int versionMajor = hdr[3] & 0xFF;
+        int tagSize = ((hdr[6] & 0x7F) << 21) | ((hdr[7] & 0x7F) << 14) | ((hdr[8] & 0x7F) << 7) | (hdr[9] & 0x7F);
+        if (tagSize <= 0 || tagSize > 16 * 1024 * 1024) return null;
+
+        byte[] tag = readExactBytes(is, tagSize);
+        if (tag == null) return null;
+
+        int pos = 0;
+        if ((hdr[5] & 0x40) != 0 && tag.length >= 4) {
+            int extSize = versionMajor == 4
+                ? ((tag[0] & 0x7F) << 21) | ((tag[1] & 0x7F) << 14) | ((tag[2] & 0x7F) << 7) | (tag[3] & 0x7F)
+                : ((tag[0] & 0xFF) << 24) | ((tag[1] & 0xFF) << 16) | ((tag[2] & 0xFF) << 8) | (tag[3] & 0xFF);
+            if (extSize > 0 && extSize < tag.length) {
+                pos = extSize + (versionMajor == 4 ? 0 : 4);
+            }
+        }
+
+        int frameHeaderLen = versionMajor == 2 ? 6 : 10;
+        while (pos + frameHeaderLen <= tag.length) {
+            if (tag[pos] == 0) break;
+            String frameId;
+            int frameSize;
+            if (versionMajor == 2) {
+                frameId = new String(tag, pos, 3, StandardCharsets.US_ASCII);
+                frameSize = ((tag[pos + 3] & 0xFF) << 16) | ((tag[pos + 4] & 0xFF) << 8) | (tag[pos + 5] & 0xFF);
+            } else {
+                frameId = new String(tag, pos, 4, StandardCharsets.US_ASCII);
+                if (versionMajor == 4) {
+                    frameSize = ((tag[pos + 4] & 0x7F) << 21) | ((tag[pos + 5] & 0x7F) << 14) | ((tag[pos + 6] & 0x7F) << 7) | (tag[pos + 7] & 0x7F);
+                } else {
+                    frameSize = ((tag[pos + 4] & 0xFF) << 24) | ((tag[pos + 5] & 0xFF) << 16) | ((tag[pos + 6] & 0xFF) << 8) | (tag[pos + 7] & 0xFF);
+                }
+            }
+            pos += frameHeaderLen;
+            if (frameSize <= 0 || pos + frameSize > tag.length) break;
+
+            if ("USLT".equals(frameId) || "ULT".equals(frameId)) {
+                if (frameSize > 4) {
+                    byte encoding = tag[pos];
+                    int descStart = pos + 4; // skip encoding(1) + language(3)
+                    int frameEnd = pos + frameSize;
+                    int textStart = descStart;
+                    if (encoding == 0x01 || encoding == 0x02) {
+                        while (textStart + 1 < frameEnd) {
+                            if (tag[textStart] == 0 && tag[textStart + 1] == 0) {
+                                textStart += 2;
+                                break;
+                            }
+                            textStart += 2;
+                        }
+                    } else {
+                        while (textStart < frameEnd) {
+                            if (tag[textStart] == 0) {
+                                textStart += 1;
+                                break;
+                            }
+                            textStart++;
+                        }
+                    }
+                    if (textStart < frameEnd) {
+                        String decoded = decodeId3Text(encoding, tag, textStart, frameEnd).replace("\u0000", "").trim();
+                        if (!decoded.isEmpty()) return decoded;
+                    }
+                }
+            }
+            pos += frameSize;
+        }
+        return null;
+    }
+
     private static String normalizeMatchToken(String input) {
         if (input == null) return "";
         return input.toLowerCase(Locale.US)

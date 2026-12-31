@@ -6,15 +6,14 @@ const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 describe("v1.4.20 Settings single Back button & seek/duration jump fix", () => {
-  it("1. hides the top header Back button while inside a Settings sub-page", () => {
+  it("1. keeps the top header Back button and removes the lower duplicate button inside Settings sub-pages", () => {
     const shell = read("src/liquidglass/LiquidGlassShell.tsx");
-    expect(shell).toContain('sf-settings-subpage-change');
-    expect(shell).toContain("hideMobileBrandOnSettingsSubPage ? null : isSubPage ?");
-    expect(shell).toContain("(isSettingsPath && !settingsSubPageOpen)");
+    expect(shell).toContain('pathname.startsWith("/settings")');
+    expect(shell).not.toContain("hideMobileBrandOnSettingsSubPage");
 
     const settings = read("src/app/settings/page.tsx");
-    expect(settings).toContain('window.dispatchEvent(new CustomEvent("sf-settings-subpage-change"');
-    expect(settings).toContain('data-testid="settings-subpage-back-btn"');
+    expect(settings).not.toContain("sf-settings-subpage-change");
+    expect(settings).not.toContain('data-testid="settings-subpage-back-btn"');
   });
 
   it("2. commits LiquidGlass scrubber seek once on pointer release with hold guard (no drag spam)", () => {

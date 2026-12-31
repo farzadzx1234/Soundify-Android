@@ -504,6 +504,7 @@ export function LiquidGlassMiniPlayer() {
                     trackTitle={currentTrack.title}
                     artistName={currentTrack.artistName}
                     pageUrl={currentTrack.pageUrl}
+                    audioUri={currentTrack.audioUrl}
                     alt={title}
                     className="h-full w-full object-cover"
                   />
@@ -591,6 +592,7 @@ export function LiquidGlassMiniPlayer() {
                   trackTitle={currentTrack.title}
                   artistName={currentTrack.artistName}
                   pageUrl={currentTrack.pageUrl}
+                  audioUri={currentTrack.audioUrl}
                   alt={title}
                   className="h-full w-full object-cover"
                 />

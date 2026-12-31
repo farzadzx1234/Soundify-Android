@@ -6,6 +6,7 @@ import {
   ArrowClockwiseIcon,
   ArrowSquareOutIcon,
   BroomIcon,
+  CaretDownIcon,
   CaretLeftIcon,
   CheckCircleIcon,
   CloudArrowUpIcon,
@@ -46,7 +47,6 @@ import { useI18n, type Lang } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { useTheme, type ThemeChoice } from "@/context/ThemeContext";
 import { Button, GlassSegmented, Switch } from "@/components/GlassControls";
-import { SettingsCategorySheet } from "@/components/SettingsCategorySheet";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import {
@@ -334,7 +334,7 @@ export default function SettingsPage() {
     id: "account" | "appearance" | "playback" | "connections" | "storage" | "admin" | "about",
   ) => {
     void triggerHapticFeedback("selection");
-    setActiveSheet(id);
+    setActiveSheet((prev) => (prev === id ? null : id));
   };
 
   const formatSize = (bytes: number) => {
@@ -712,33 +712,62 @@ export default function SettingsPage() {
   const showAdminSection = isSearchingSettings ? showAdmin : activeSheet === "admin";
   const showAboutSection = isSearchingSettings ? showAbout : activeSheet === "about";
 
-  const wrapInSheet = (
+  const renderAccordionCard = (
     id: "account" | "appearance" | "playback" | "connections" | "storage" | "admin" | "about",
     title: string,
     icon: React.ReactNode,
+    trailing: React.ReactNode,
     content: React.ReactNode,
-    subtitle?: string,
-  ) =>
-    isSearchingSettings ? (
-      content
-    ) : (
-      <SettingsCategorySheet
-        open={activeSheet === id}
-        onClose={() => setActiveSheet(null)}
-        title={title}
-        subtitle={subtitle}
-        icon={icon}
-        testId={`settings-sheet-${id}`}
+    forceExpanded = false,
+  ) => {
+    if (isSearchingSettings) return content;
+    const isExpanded = forceExpanded || activeSheet === id;
+    const panelId = `settings-accordion-panel-${id}`;
+    return (
+      <div
+        data-testid={`settings-accordion-${id}`}
+        className="rounded-[24px] bg-white/92 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.3)] overflow-hidden"
       >
-        {content}
-      </SettingsCategorySheet>
+        <button
+          type="button"
+          data-testid={`settings-hub-${id}`}
+          aria-expanded={isExpanded}
+          aria-controls={panelId}
+          onClick={() => openSettingsSheet(id)}
+          className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[58px] text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:scale-[0.99] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            {icon}
+            <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
+              {title}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {trailing}
+            <CaretDownIcon
+              size={15}
+              weight="bold"
+              aria-hidden="true"
+              className={`text-[var(--sf-muted)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                isExpanded ? "rotate-180" : ""
+              }`}
+            />
+          </div>
+        </button>
+        {isExpanded && (
+          <div
+            id={panelId}
+            className="border-t border-black/[0.06] dark:border-white/[0.08] bg-black/[0.015] dark:bg-white/[0.02] p-3.5 space-y-3 origin-top animate-in fade-in slide-in-from-top-1 duration-200"
+          >
+            {content}
+          </div>
+        )}
+      </div>
     );
-
-  const hubRowClass =
-    "w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[58px] text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:scale-[0.99] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer";
+  };
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-4 sm:pb-6">
+    <div className="mx-auto max-w-2xl space-y-3.5 pb-4 sm:pb-6">
       {/* Apple HIG Large Display Title + Pill Search Field (SettingsSheet.kt) */}
       <header className="px-1 pt-1 space-y-3.5">
         <div className="space-y-1">
@@ -780,287 +809,57 @@ export default function SettingsPage() {
         </div>
       </header>
 
-      {/* Clean Apple HIG Settings Hub (shown when not actively searching) */}
-      {!isSearchingSettings && (
-        <div data-testid="settings-hub" className="space-y-4">
-          {/* Compact Account Entry Row */}
+      {/* Group 0: Account Card (inline accordion or expanded during search) */}
+      {(!isSearchingSettings || showAccount) && (
+        !isSearchingSettings && !user ? (
           <div className={cardGroupClass}>
-            {user ? (
-              <button
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500 shrink-0">
+                  <UserCircleIcon size={24} weight="duotone" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-bold text-sm text-[var(--sf-text)] truncate">
+                    {lang === "fa" ? "حساب کاربری ساندیفای" : "Soundify Account"}
+                  </p>
+                  <p className="text-xs text-[var(--sf-muted)] truncate">
+                    {lang === "fa" ? "ورود برای همگام‌سازی و آرشیو" : "Sign in to sync & unlock"}
+                  </p>
+                </div>
+              </div>
+              <Button
                 type="button"
-                data-testid="settings-hub-account"
-                onClick={() => openSettingsSheet("account")}
-                className={hubRowClass}
+                variant="filled"
+                onClick={openAuthDialog}
+                className="!min-h-[38px] !px-4 text-xs font-bold shrink-0"
               >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <span
-                    className="h-12 w-12 rounded-full flex items-center justify-center font-black text-base text-white shadow-sm ring-1 ring-black/10 dark:ring-white/15 shrink-0"
-                    style={{ backgroundColor: editAvatarColor || user.avatarColor || "#6366f1" }}
-                  >
-                    {user.displayName.slice(0, 1).toUpperCase()}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <bdi className="font-extrabold text-[15px] text-[var(--sf-text)] truncate">
-                        {lang === "fa" && user.displayNameFa ? user.displayNameFa : user.displayName}
-                      </bdi>
-                      {user.role === "admin" && (
-                        <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 shrink-0">
-                          Admin
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-[var(--sf-muted)] truncate mt-0.5 text-start">
-                      <bdi dir="ltr">@{user.username}</bdi>
-                    </p>
-                  </div>
-                </div>
-                <CaretLeftIcon
-                  size={16}
-                  weight="bold"
-                  aria-hidden="true"
-                  className={`text-[var(--sf-muted)] shrink-0 ${lang === "fa" ? "" : "rotate-180"}`}
-                />
-              </button>
-            ) : (
-              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500 shrink-0">
-                    <UserCircleIcon size={24} weight="duotone" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="font-bold text-sm text-[var(--sf-text)] truncate">
-                      {lang === "fa" ? "حساب کاربری ساندیفای" : "Soundify Account"}
-                    </p>
-                    <p className="text-xs text-[var(--sf-muted)] truncate">
-                      {lang === "fa" ? "ورود برای همگام‌سازی و آرشیو" : "Sign in to sync & unlock"}
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  type="button"
-                  variant="filled"
-                  onClick={openAuthDialog}
-                  className="!min-h-[38px] !px-4 text-xs font-bold shrink-0"
-                >
-                  {t("signIn")}
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {/* Core Categories Card */}
-          <div className={cardGroupClass}>
-            <button
-              type="button"
-              data-testid="settings-hub-appearance"
-              onClick={() => openSettingsSheet("appearance")}
-              className={hubRowClass}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-violet-500 text-white shadow-sm shrink-0">
-                  <PaintBrushIcon size={17} weight="bold" aria-hidden="true" />
-                </span>
-                <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
-                  {lang === "fa" ? "ظاهر و نمایش" : "Appearance & Display"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-medium text-[var(--sf-muted)]">
-                  {lang === "fa" ? `فارسی • ${themeSummary}` : `EN • ${themeSummary}`}
-                </span>
-                <CaretLeftIcon
-                  size={15}
-                  weight="bold"
-                  aria-hidden="true"
-                  className={`text-[var(--sf-muted)] ${lang === "fa" ? "" : "rotate-180"}`}
-                />
-              </div>
-            </button>
-
-            <button
-              type="button"
-              data-testid="settings-hub-playback"
-              onClick={() => openSettingsSheet("playback")}
-              className={hubRowClass}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-500 text-white shadow-sm shrink-0">
-                  <WaveformIcon size={17} weight="bold" aria-hidden="true" />
-                </span>
-                <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
-                  {lang === "fa" ? "صدا و پخش" : "Audio & Playback"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-medium text-[var(--sf-muted)]">
-                  {autoMixEnabled
-                    ? lang === "fa" ? "میکس هوشمند" : "AutoMix"
-                    : highQuality
-                      ? lang === "fa" ? "کیفیت بالا" : "HQ"
-                      : lang === "fa" ? "عادی" : "Standard"}
-                </span>
-                <CaretLeftIcon
-                  size={15}
-                  weight="bold"
-                  aria-hidden="true"
-                  className={`text-[var(--sf-muted)] ${lang === "fa" ? "" : "rotate-180"}`}
-                />
-              </div>
-            </button>
-
-            <button
-              type="button"
-              data-testid="settings-hub-connections"
-              onClick={() => openSettingsSheet("connections")}
-              className={hubRowClass}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-rose-500 text-white shadow-sm shrink-0">
-                  <GlobeHemisphereWestIcon size={17} weight="bold" aria-hidden="true" />
-                </span>
-                <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
-                  {lang === "fa" ? "حساب‌های متصل" : "Connected Accounts"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-medium text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? `${formatNum(connectedAccountsActive)} از ${formatNum(connectedAccountsTotal)}`
-                    : `${connectedAccountsActive}/${connectedAccountsTotal}`}
-                </span>
-                <CaretLeftIcon
-                  size={15}
-                  weight="bold"
-                  aria-hidden="true"
-                  className={`text-[var(--sf-muted)] ${lang === "fa" ? "" : "rotate-180"}`}
-                />
-              </div>
-            </button>
-
-            <button
-              type="button"
-              data-testid="settings-hub-storage"
-              onClick={() => openSettingsSheet("storage")}
-              className={hubRowClass}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-500 text-white shadow-sm shrink-0">
-                  <HardDriveIcon size={17} weight="bold" aria-hidden="true" />
-                </span>
-                <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
-                  {lang === "fa" ? "حافظه و پشتیبان‌گیری" : "Storage & Backup"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-xs font-medium text-[var(--sf-muted)]">
-                  {lang === "fa"
-                    ? `${formatNum(downloadedTracks.length)} آهنگ`
-                    : `${downloadedTracks.length} songs`}
-                </span>
-                <CaretLeftIcon
-                  size={15}
-                  weight="bold"
-                  aria-hidden="true"
-                  className={`text-[var(--sf-muted)] ${lang === "fa" ? "" : "rotate-180"}`}
-                />
-              </div>
-            </button>
-          </div>
-
-          {/* Admin Permissions Entry Row (Admins only) */}
-          {isAdminUser && (
-            <div className={cardGroupClass}>
-              <button
-                type="button"
-                data-testid="settings-hub-admin"
-                onClick={() => openSettingsSheet("admin")}
-                className={hubRowClass}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
-                    <ShieldCheckIcon size={17} weight="bold" aria-hidden="true" />
-                  </span>
-                  <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
-                    {lang === "fa" ? "مدیریت دسترسی‌ها" : "Permissions"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
-                      globalArchiveEnabled
-                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full ${globalArchiveEnabled ? "bg-emerald-500" : "bg-amber-500"}`}
-                    />
-                    {globalArchiveEnabled
-                      ? lang === "fa" ? "آرشیو باز" : "Open"
-                      : lang === "fa" ? "آرشیو قفل" : "Locked"}
-                  </span>
-                  <CaretLeftIcon
-                    size={15}
-                    weight="bold"
-                    aria-hidden="true"
-                    className={`text-[var(--sf-muted)] ${lang === "fa" ? "" : "rotate-180"}`}
-                  />
-                </div>
-              </button>
+                {t("signIn")}
+              </Button>
             </div>
-          )}
-
-          {/* Compact Update & About Entry Row (when no active/available update) */}
-          {!hasProminentUpdate && (
-            <div className={cardGroupClass}>
-              <button
-                type="button"
-                data-testid="settings-hub-about"
-                onClick={() => openSettingsSheet("about")}
-                className={hubRowClass}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-600 text-white shadow-sm shrink-0">
-                    <InfoIcon size={17} weight="bold" aria-hidden="true" />
-                  </span>
-                  <span className="font-semibold text-[14.5px] text-[var(--sf-text)] truncate">
-                    {lang === "fa" ? "به‌روزرسانی و درباره برنامه" : "Update & About"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span dir="ltr" className="text-xs font-semibold text-[var(--sf-muted)] tabular-nums">
-                    v{APP_VERSION}
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-300">
-                    {lang === "fa" ? "به‌روز" : "Current"}
-                  </span>
-                  <CaretLeftIcon
-                    size={15}
-                    weight="bold"
-                    aria-hidden="true"
-                    className={`text-[var(--sf-muted)] ${lang === "fa" ? "" : "rotate-180"}`}
-                  />
-                </div>
-              </button>
-            </div>
-          )}
-
-          <p dir="ltr" className="text-center text-[11px] font-medium text-[var(--sf-muted)]/70 pt-1 tabular-nums">
-            Soundify • v{APP_VERSION} (Build {APP_BUILD_NUMBER})
-          </p>
-        </div>
-      )}
-
-      {/* Group 0: Account Card (inside Account sheet or inline when searching) */}
-      {showAccountSection && wrapInSheet(
-        "account",
-        t("settingsAccountGroup"),
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm">
-          <UserCircleIcon size={18} weight="bold" aria-hidden="true" />
-        </span>,
-        <section aria-label={t("settingsAccountGroup")} className="space-y-2">
+          </div>
+        ) : renderAccordionCard(
+          "account",
+          user
+            ? lang === "fa" && user.displayNameFa ? user.displayNameFa : user.displayName
+            : t("settingsAccountGroup"),
+          user ? (
+            <span
+              className="h-9 w-9 rounded-full flex items-center justify-center font-black text-sm text-white shadow-sm ring-1 ring-black/10 dark:ring-white/15 shrink-0"
+              style={{ backgroundColor: editAvatarColor || user.avatarColor || "#6366f1" }}
+            >
+              {user.displayName.slice(0, 1).toUpperCase()}
+            </span>
+          ) : (
+            <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
+              <UserCircleIcon size={18} weight="bold" aria-hidden="true" />
+            </span>
+          ),
+          user ? (
+            <span className="text-xs font-medium text-[var(--sf-muted)]" dir="ltr">
+              @{user.username}
+            </span>
+          ) : null,
+          <section aria-label={t("settingsAccountGroup")} className="space-y-2">
         <div className={cardGroupClass}>
           {user ? (
             <>
@@ -1301,17 +1100,22 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
-      </section>)}
+      </section>,
+        )
+      )}
 
-      {/* Group 1 & 1.5: Appearance, Language & Liquid Glass (inside Appearance sheet or inline when searching) */}
-      {(showAppearanceSection || showLiquidSection) && wrapInSheet(
+      {/* Group 1 & 1.5: Appearance, Language & Liquid Glass (inline accordion) */}
+      {(!isSearchingSettings || showAppearanceSection || showLiquidSection) && renderAccordionCard(
         "appearance",
         lang === "fa" ? "ظاهر و نمایش" : "Appearance & Display",
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-violet-500 text-white shadow-sm">
+        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-violet-500 text-white shadow-sm shrink-0">
           <PaintBrushIcon size={17} weight="bold" aria-hidden="true" />
         </span>,
+        <span className="text-xs font-medium text-[var(--sf-muted)]">
+          {lang === "fa" ? `فارسی • ${themeSummary}` : `EN • ${themeSummary}`}
+        </span>,
         <div className="space-y-4">
-      {showAppearanceSection && <section aria-label={t("settingsGeneralGroup")} className="space-y-2">
+      {(isSearchingSettings ? showGeneral : true) && <section aria-label={t("settingsGeneralGroup")} className="space-y-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
           {t("settingsGeneralGroup")}
         </h2>
@@ -1465,16 +1269,23 @@ export default function SettingsPage() {
       </section>}
 
       {/* Group 1.5: New Interface Experience (Liquid Glass Skin Toggle) */}
-      {showLiquidSection && <LiquidGlassSettingsCard />}
+      {(isSearchingSettings ? showLiquidCard : true) && <LiquidGlassSettingsCard />}
         </div>,
       )}
 
-      {/* Group 2: Audio & Playback (inside Playback sheet or inline when searching) */}
-      {showPlaybackSection && wrapInSheet(
+      {/* Group 2: Audio & Playback (inline accordion) */}
+      {(!isSearchingSettings || showPlayback) && renderAccordionCard(
         "playback",
         lang === "fa" ? "صدا و پخش" : "Audio & Playback",
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-500 text-white shadow-sm">
+        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-emerald-500 text-white shadow-sm shrink-0">
           <WaveformIcon size={17} weight="bold" aria-hidden="true" />
+        </span>,
+        <span className="text-xs font-medium text-[var(--sf-muted)]">
+          {autoMixEnabled
+            ? lang === "fa" ? "میکس هوشمند" : "AutoMix"
+            : highQuality
+              ? lang === "fa" ? "کیفیت بالا" : "HQ"
+              : lang === "fa" ? "عادی" : "Standard"}
         </span>,
         <section aria-label={t("settingsPlaybackGroup")} className="space-y-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--sf-muted)] px-3.5">
@@ -1785,12 +1596,17 @@ export default function SettingsPage() {
         </p>
       </section>)}
 
-      {/* Connected Accounts Sheet (dedicated clean sheet when browsing hub) */}
-      {!isSearchingSettings && showConnectionsSection && wrapInSheet(
+      {/* Connected Accounts (inline accordion) */}
+      {!isSearchingSettings && renderAccordionCard(
         "connections",
         lang === "fa" ? "حساب‌های متصل" : "Connected Accounts",
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-rose-500 text-white shadow-sm">
+        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-rose-500 text-white shadow-sm shrink-0">
           <GlobeHemisphereWestIcon size={17} weight="bold" aria-hidden="true" />
+        </span>,
+        <span className="text-xs font-medium text-[var(--sf-muted)]">
+          {lang === "fa"
+            ? `${formatNum(connectedAccountsActive)} از ${formatNum(connectedAccountsTotal)}`
+            : `${connectedAccountsActive}/${connectedAccountsTotal}`}
         </span>,
         <div className={cardGroupClass}>
           {isAndroidMounted && (
@@ -1883,15 +1699,19 @@ export default function SettingsPage() {
             </p>
           )}
         </div>,
-        lang === "fa" ? "اتصال یوتیوب، ساندکلود و اسپاتیفای" : "YouTube, SoundCloud, and Spotify",
       )}
 
-      {/* Group 2.75 & 3: Backup & Storage (inside Storage sheet or inline when searching) */}
-      {showStorageSection && wrapInSheet(
+      {/* Group 2.75 & 3: Backup & Storage (inline accordion) */}
+      {(!isSearchingSettings || showStorage) && renderAccordionCard(
         "storage",
         lang === "fa" ? "حافظه و پشتیبان‌گیری" : "Storage & Backup",
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-500 text-white shadow-sm">
+        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-sky-500 text-white shadow-sm shrink-0">
           <HardDriveIcon size={17} weight="bold" aria-hidden="true" />
+        </span>,
+        <span className="text-xs font-medium text-[var(--sf-muted)]">
+          {lang === "fa"
+            ? `${formatNum(downloadedTracks.length)} آهنگ`
+            : `${downloadedTracks.length} songs`}
         </span>,
         <div className="space-y-4">
       <section id="backup-sync" aria-label={lang === "fa" ? "پشتیبان‌گیری و همگام‌سازی" : "Backup & Sync"} className="space-y-2 scroll-mt-24">
@@ -2186,12 +2006,27 @@ export default function SettingsPage() {
         </div>,
       )}
 
-      {/* Group 4: Admin Permissions Management (inside Admin sheet or inline when searching) */}
-      {showAdminSection && isAdminUser && wrapInSheet(
+      {/* Group 4: Admin Permissions Management (inline accordion) */}
+      {isAdminUser && (!isSearchingSettings || showAdmin) && renderAccordionCard(
         "admin",
         lang === "fa" ? "مدیریت دسترسی‌ها" : "Permissions",
-        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm">
+        <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-indigo-500 text-white shadow-sm shrink-0">
           <ShieldCheckIcon size={17} weight="bold" aria-hidden="true" />
+        </span>,
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold ${
+            globalArchiveEnabled
+              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+              : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${globalArchiveEnabled ? "bg-emerald-500" : "bg-amber-500"}`}
+          />
+          {globalArchiveEnabled
+            ? lang === "fa" ? "آرشیو باز" : "Open"
+            : lang === "fa" ? "آرشیو قفل" : "Locked"}
         </span>,
         <section aria-label="Global Search Permissions" className="space-y-2">
           <div className="flex items-center justify-between px-3.5">
@@ -2404,11 +2239,10 @@ export default function SettingsPage() {
             </div>
           </div>
         </section>,
-        lang === "fa" ? "جستجوی جهانی و آرشیو ساندیفای" : "Global search & Soundify archive",
       )}
 
-      {/* Group 5: Software Update & About (inline when searching or update active; otherwise in About sheet) */}
-      {(showAboutSection || (!isSearchingSettings && hasProminentUpdate)) && (() => {
+      {/* Group 5: Software Update & About (inline accordion; auto-expanded when update available/downloading) */}
+      {(!isSearchingSettings || showAbout) && (() => {
         const aboutContent = (
           <section aria-label={lang === "fa" ? "به‌روزرسانی و درباره برنامه" : "Software Update & About"} className="space-y-4">
           {/* Dedicated iOS-style Software Update Hero Card */}
@@ -2826,17 +2660,38 @@ export default function SettingsPage() {
           </p>
         </section>
         );
-        return !isSearchingSettings && hasProminentUpdate
-          ? aboutContent
-          : wrapInSheet(
-              "about",
-              lang === "fa" ? "به‌روزرسانی و درباره برنامه" : "Update & About",
-              <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-600 text-white shadow-sm">
-                <InfoIcon size={17} weight="bold" aria-hidden="true" />
-              </span>,
-              aboutContent,
-            );
+        return renderAccordionCard(
+          "about",
+          lang === "fa" ? "به‌روزرسانی و درباره برنامه" : "Update & About",
+          <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-slate-600 text-white shadow-sm shrink-0">
+            <InfoIcon size={17} weight="bold" aria-hidden="true" />
+          </span>,
+          <div className="flex items-center gap-1.5">
+            <span dir="ltr" className="text-xs font-semibold text-[var(--sf-muted)] tabular-nums">
+              v{APP_VERSION}
+            </span>
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                hasProminentUpdate
+                  ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
+                  : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+              }`}
+            >
+              {hasProminentUpdate
+                ? lang === "fa" ? "نسخه جدید" : "Update"
+                : lang === "fa" ? "به‌روز" : "Current"}
+            </span>
+          </div>,
+          aboutContent,
+          hasProminentUpdate,
+        );
       })()}
+
+      {!isSearchingSettings && (
+        <p dir="ltr" className="text-center text-[11px] font-medium text-[var(--sf-muted)]/70 pt-1 tabular-nums">
+          Soundify • v{APP_VERSION} (Build {APP_BUILD_NUMBER})
+        </p>
+      )}
 
       {isSearchingSettings && !showAccount && !showGeneral && !showLiquidCard && !showPlayback && !showStorage && !showAdmin && !showAbout && (
         <div className="rounded-[24px] bg-white/80 dark:bg-white/[0.04] border border-black/[0.06] dark:border-white/[0.08] p-8 text-center space-y-2">

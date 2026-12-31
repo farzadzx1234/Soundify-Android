@@ -5,28 +5,16 @@ import { describe, expect, it } from "vitest";
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
-describe("v1.4.17 Apple HIG Settings Hub & Frosted Category Sheets", () => {
-  it("renders a reusable frosted SettingsCategorySheet with drag-to-dismiss, Back button, and Escape support", () => {
-    const sheet = read("src/components/SettingsCategorySheet.tsx");
-    expect(sheet).toContain("useSmoothSheetMotion");
-    expect(sheet).toContain("registerBackButtonHandler");
-    expect(sheet).toContain("sf-lg-sheet-surface relative overflow-hidden");
-    expect(sheet).toContain('data-sheet-backdrop="true"');
-    expect(sheet).toContain('data-sheet-drag-handle="true"');
-    expect(sheet).toContain("z-[115]");
-    expect(sheet).toContain('e.key === "Escape"');
-  });
-
-  it("replaces the long scrolling Settings wall with a compact hub + sheets while preserving live search", () => {
+describe("v1.4.18 native inline Settings Accordions", () => {
+  it("renders native inline expandable Accordion cards with aria-expanded and rotating chevrons (no category popup sheets)", () => {
     const settings = read("src/app/settings/page.tsx");
-    expect(settings).toContain('data-testid="settings-hub"');
-    expect(settings).toContain('data-testid="settings-hub-account"');
-    expect(settings).toContain('data-testid="settings-hub-appearance"');
-    expect(settings).toContain('data-testid="settings-hub-playback"');
-    expect(settings).toContain('data-testid="settings-hub-connections"');
-    expect(settings).toContain('data-testid="settings-hub-storage"');
-    expect(settings).toContain('data-testid="settings-hub-admin"');
-    expect(settings).toContain('data-testid="settings-hub-about"');
+    expect(settings).not.toContain("SettingsCategorySheet");
+    expect(settings).toContain("renderAccordionCard");
+    expect(settings).toContain('aria-expanded={isExpanded}');
+    expect(settings).toContain("settings-accordion-panel-");
+    expect(settings).toContain("setActiveSheet((prev) => (prev === id ? null : id))");
+    expect(settings).toContain('data-testid={`settings-accordion-${id}`}');
+    expect(settings).toContain('data-testid={`settings-hub-${id}`}');
     expect(settings).toContain("hasProminentUpdate");
     expect(settings).toContain("isSearchingSettings");
     expect(settings.match(/sf-lg-sheet-surface relative overflow-hidden/g)?.length).toBe(2);

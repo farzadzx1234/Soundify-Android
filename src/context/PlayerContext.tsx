@@ -1622,6 +1622,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const lastSavedStateTimeRef = useRef<number>(0);
   const lastValidProgressRef = useRef<{ trackId: string; sec: number }>({ trackId: "", sec: 0 });
+  const manualSeekGuardRef = useRef<{ trackId: string; targetSec: number; untilMs: number }>({
+    trackId: "",
+    targetSec: 0,
+    untilMs: 0,
+  });
   const pauseBufferingResumeRef = useRef<{ trackId: string; sec: number } | null>(null);
   const networkInterruptedResumeRef = useRef<{ trackId: string; sec: number; track: Track } | null>(null);
   const networkResumeInFlightUntilRef = useRef<number>(0);
@@ -5389,6 +5394,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       currentTimeRef.current = clamped;
       if (curr) {
+        manualSeekGuardRef.current = { trackId: curr.id, targetSec: clamped, untilMs: Date.now() + 2500 };
         lastValidProgressRef.current = { trackId: curr.id, sec: clamped };
         if (networkInterruptedResumeRef.current?.trackId === curr.id) {
           networkInterruptedResumeRef.current.sec = clamped;
@@ -8918,6 +8924,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           Date.now() < crossfadePositionGuardUntilRef.current &&
           Math.abs(state.position - crossfadePositionFloorRef.current) > 2.5;
         let stablePos = inCrossfadeGuard ? crossfadePositionFloorRef.current : state.position;
+        const seekGuard = manualSeekGuardRef.current;
+        if (
+          curr &&
+          seekGuard.trackId === curr.id &&
+          Date.now() < seekGuard.untilMs
+        ) {
+          if (Math.abs(state.position - seekGuard.targetSec) <= 2.5) {
+            seekGuard.untilMs = 0;
+          } else {
+            stablePos = seekGuard.targetSec;
+          }
+        }
         if (
           curr &&
           stablePos < 0.8 &&

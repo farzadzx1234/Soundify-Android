@@ -214,13 +214,40 @@ function LiquidGlassPillScrubber({
   const hasValidDuration = rawDuration > 0;
   const safeDuration = hasValidDuration ? rawDuration : 1;
   const [scrubVal, setScrubVal] = useState<number | null>(null);
+  const [isDraggingUI, setIsDraggingUI] = useState(false);
   const [showTotalDuration, setShowTotalDuration] = useState(false);
+  const isPointerDraggingRef = useRef(false);
+  const scrubValRef = useRef<number | null>(null);
+  const commitHoldRef = useRef<{ targetSec: number; untilMs: number } | null>(null);
+
+  useEffect(() => {
+    const hold = commitHoldRef.current;
+    if (!hold) return;
+    if (Date.now() >= hold.untilMs || Math.abs(currentTime - hold.targetSec) <= 2.0) {
+      commitHoldRef.current = null;
+      if (!isPointerDraggingRef.current) {
+        setScrubVal(null);
+        setIsDraggingUI(false);
+      }
+    }
+  }, [currentTime]);
 
   useEffect(() => {
     if (scrubVal === null) return;
     const endScrub = () => {
-      setScrubVal(null);
-      onScrubbingChange?.(false);
+      if (isPointerDraggingRef.current) {
+        isPointerDraggingRef.current = false;
+        setIsDraggingUI(false);
+        const committed = scrubValRef.current;
+        scrubValRef.current = null;
+        if (committed !== null && Number.isFinite(committed) && hasValidDuration) {
+          commitHoldRef.current = { targetSec: committed, untilMs: Date.now() + 2500 };
+          seek(committed);
+        } else {
+          setScrubVal(null);
+        }
+        onScrubbingChange?.(false);
+      }
     };
     window.addEventListener("pointerup", endScrub);
     window.addEventListener("pointercancel", endScrub);
@@ -228,14 +255,14 @@ function LiquidGlassPillScrubber({
       window.removeEventListener("pointerup", endScrub);
       window.removeEventListener("pointercancel", endScrub);
     };
-  }, [scrubVal, onScrubbingChange]);
+  }, [scrubVal, hasValidDuration, onScrubbingChange, seek]);
 
   const activeTime = hasValidDuration
     ? Math.min(safeDuration, Math.max(0, scrubVal !== null ? scrubVal : currentTime))
     : Math.max(0, currentTime);
   const remaining = hasValidDuration ? Math.max(0, safeDuration - activeTime) : 0;
   const ratio = hasValidDuration ? Math.max(0, Math.min(1, activeTime / safeDuration)) : 0;
-  const isScrubbing = scrubVal !== null;
+  const isScrubbing = scrubVal !== null && isDraggingUI;
 
   return (
     <div dir="ltr" className="w-full space-y-1.5 select-none" data-prevent-sheet-drag="true">
@@ -272,22 +299,55 @@ function LiquidGlassPillScrubber({
           onPointerDown={(e) => {
             e.stopPropagation();
             if (!hasValidDuration) return;
+            isPointerDraggingRef.current = true;
+            scrubValRef.current = activeTime;
+            setIsDraggingUI(true);
             setScrubVal(activeTime);
             onScrubbingChange?.(true);
           }}
           onInput={(e) => {
             if (!hasValidDuration) return;
             const next = parseFloat((e.target as HTMLInputElement).value);
+            if (!Number.isFinite(next)) return;
+            scrubValRef.current = next;
             setScrubVal(next);
-            seek(next);
+            if (!isPointerDraggingRef.current) {
+              commitHoldRef.current = { targetSec: next, untilMs: Date.now() + 2500 };
+              seek(next);
+            }
           }}
           onChange={(e) => {
             if (!hasValidDuration) return;
             const next = parseFloat(e.target.value);
+            if (!Number.isFinite(next)) return;
+            scrubValRef.current = next;
             setScrubVal(next);
-            seek(next);
+            if (!isPointerDraggingRef.current) {
+              commitHoldRef.current = { targetSec: next, untilMs: Date.now() + 2500 };
+              seek(next);
+            }
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
+            if (!isPointerDraggingRef.current) return;
+            isPointerDraggingRef.current = false;
+            setIsDraggingUI(false);
+            const finalVal = parseFloat(e.currentTarget.value);
+            const committed = Number.isFinite(finalVal) ? finalVal : scrubValRef.current;
+            scrubValRef.current = null;
+            if (committed !== null && Number.isFinite(committed) && hasValidDuration) {
+              setScrubVal(committed);
+              commitHoldRef.current = { targetSec: committed, untilMs: Date.now() + 2500 };
+              seek(committed);
+            } else {
+              setScrubVal(null);
+            }
+            onScrubbingChange?.(false);
+          }}
+          onPointerCancel={() => {
+            isPointerDraggingRef.current = false;
+            setIsDraggingUI(false);
+            scrubValRef.current = null;
+            commitHoldRef.current = null;
             setScrubVal(null);
             onScrubbingChange?.(false);
           }}

@@ -918,6 +918,35 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
   );
 
   const isPlaylistDetail = pathname.startsWith("/playlist/");
+  const isSettingsPath = pathname.startsWith("/settings");
+  const [settingsSubPageOpen, setSettingsSubPageOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncFromLocation = () => {
+      if (!window.location.pathname.startsWith("/settings")) {
+        setSettingsSubPageOpen(false);
+        return;
+      }
+      try {
+        setSettingsSubPageOpen(Boolean(new URLSearchParams(window.location.search).get("section")));
+      } catch {
+        setSettingsSubPageOpen(false);
+      }
+    };
+    const onSubPageEvent = (e: Event) => {
+      const open = Boolean((e as CustomEvent<{ open?: boolean }>).detail?.open);
+      setSettingsSubPageOpen(open);
+    };
+    syncFromLocation();
+    window.addEventListener("popstate", syncFromLocation);
+    window.addEventListener("sf-settings-subpage-change", onSubPageEvent);
+    return () => {
+      window.removeEventListener("popstate", syncFromLocation);
+      window.removeEventListener("sf-settings-subpage-change", onSubPageEvent);
+    };
+  }, [pathname]);
+
   const isSubPage =
     isPlaylistDetail ||
     pathname.startsWith("/track/") ||
@@ -925,7 +954,8 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/history") ||
     pathname.startsWith("/studio") ||
     pathname.startsWith("/admin") ||
-    pathname.startsWith("/settings");
+    (isSettingsPath && !settingsSubPageOpen);
+  const hideMobileBrandOnSettingsSubPage = isSettingsPath && settingsSubPageOpen;
 
   const handleQuickSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1208,7 +1238,7 @@ export function LiquidGlassShell({ children }: { children: React.ReactNode }) {
             </>
           )}
           <div className="pointer-events-auto flex items-center gap-2 min-w-0">
-            {isSubPage ? (
+            {hideMobileBrandOnSettingsSubPage ? null : isSubPage ? (
               <button
                 type="button"
                 onClick={() => {

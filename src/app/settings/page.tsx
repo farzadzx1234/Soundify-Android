@@ -381,6 +381,20 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const isSub = activeSheet !== null;
+    window.dispatchEvent(new CustomEvent("sf-settings-subpage-change", { detail: { open: isSub } }));
+  }, [activeSheet]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("sf-settings-subpage-change", { detail: { open: false } }));
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!activeSheet) return;
     return registerBackButtonHandler(() => {
       navigateBackToRoot();

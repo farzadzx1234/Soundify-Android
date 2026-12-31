@@ -117,8 +117,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.4.19";
-    private static final String APP_VERSION_HEADER = "1.4.19";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.4.20";
+    private static final String APP_VERSION_HEADER = "1.4.20";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -455,6 +455,9 @@ public class SoundifyMediaService extends Service {
     private volatile String lastErrorTrackId = "";
     private volatile long lastKnownGoodPositionMs = 0L;
     private volatile String lastKnownGoodTrackId = "";
+    private volatile long lastManualSeekTargetMs = 0L;
+    private volatile long lastManualSeekUntilElapsedMs = 0L;
+    private volatile String lastManualSeekTrackId = "";
     private String lastNativeStreamUrl = "";
     private String lastNativeAuthToken = "";
     private volatile String nativeRepeatMode = "off";
@@ -709,6 +712,18 @@ public class SoundifyMediaService extends Service {
 
     private long resolveSafePositionMs(long candidatePosMs) {
         long safeMs = Math.max(0L, candidatePosMs);
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (
+            nowElapsed < lastManualSeekUntilElapsedMs &&
+            currentTrackId != null &&
+            currentTrackId.equals(lastManualSeekTrackId)
+        ) {
+            if (Math.abs(safeMs - lastManualSeekTargetMs) <= 2500L) {
+                lastManualSeekUntilElapsedMs = 0L;
+            } else {
+                return lastManualSeekTargetMs;
+            }
+        }
         if (pendingInitialSeekMs > 500L && safeMs < 500L) {
             safeMs = pendingInitialSeekMs;
         }
@@ -755,7 +770,7 @@ public class SoundifyMediaService extends Service {
                     mainHandler.postDelayed(this, 250L);
                     return;
                 }
-                long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                long posMs = resolveSafePositionMs(Math.max(0L, nativePlayer.getCurrentPosition()));
                 long nowMs = SystemClock.elapsedRealtime();
                 if (nowMs < crossfadePositionGuardUntilMs && Math.abs(posMs - crossfadePositionFloorMs) > 2500L) {
                     posMs = crossfadePositionFloorMs;
@@ -4256,6 +4271,9 @@ public class SoundifyMediaService extends Service {
                     }
 
                     long firstLen = FAST_START_FIRST_CHUNK_BYTES;
+                    if (dataSpec.position > 0L) {
+                        firstLen = NEXT_CHUNK_BYTES;
+                    }
                     if (dataSpec.length != C.LENGTH_UNSET) {
                         firstLen = Math.min(firstLen, dataSpec.length);
                     }
@@ -4572,7 +4590,11 @@ public class SoundifyMediaService extends Service {
                             contentLength = Long.parseLong(clHeader.trim());
                         } catch (NumberFormatException ignored) {}
                     }
-                    this.bytesToRead = contentLength >= 0L ? contentLength : C.LENGTH_UNSET;
+                    this.bytesToRead = contentLength >= 0L
+                        ? (code == 200 && dataSpec.position > 0L
+                            ? Math.max(0L, contentLength - dataSpec.position)
+                            : contentLength)
+                        : C.LENGTH_UNSET;
                 }
 
                 this.bytesRead = 0L;
@@ -4754,7 +4776,7 @@ public class SoundifyMediaService extends Service {
         if (nativePlayer != null && nativeAudioActive && Looper.myLooper() == Looper.getMainLooper()) {
             try {
                 int state = nativePlayer.getPlaybackState();
-                long posMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                long posMs = resolveSafePositionMs(Math.max(0L, nativePlayer.getCurrentPosition()));
                 long nowMs = SystemClock.elapsedRealtime();
                 if (nowMs < crossfadePositionGuardUntilMs && Math.abs(posMs - crossfadePositionFloorMs) > 2500L) {
                     posMs = crossfadePositionFloorMs;
@@ -5457,29 +5479,33 @@ public class SoundifyMediaService extends Service {
                     nativePlayer.setPlayWhenReady(true);
                     nativePlayer.prepare();
                 } else if (st == Player.STATE_BUFFERING && lastNativeStreamUrl != null && !lastNativeStreamUrl.isEmpty()) {
-                    long resumeMs = Math.max(
-                        Math.max(Math.max(0L, nativePlayer.getCurrentPosition()), pendingInitialSeekMs),
-                        Math.max(
-                            hintResumeMs,
+                    long curPlayerPosMs = Math.max(0L, nativePlayer.getCurrentPosition());
+                    // Only tear down & re-prepare when stalled at 0:00 on an initial load;
+                    // never destroy an active in-flight seek buffer with a Math.max(old positions) snap!
+                    if (curPlayerPosMs <= 500L && currentPositionSec > 1.0 && SystemClock.elapsedRealtime() >= lastManualSeekUntilElapsedMs) {
+                        long resumeMs = Math.max(
+                            Math.max(pendingInitialSeekMs, hintResumeMs),
                             Math.max((long) (currentPositionSec * 1000.0), Math.max(knownTrackGoodMs, errResumeTrackMs))
-                        )
-                    );
-                    try {
-                        nativePlayer.stop();
-                        nativePlayer.clearMediaItems();
-                    } catch (Throwable ignored) {}
-                    ensureNativePlayerOnMainThread(lastNativeAuthToken, lastNativeStreamUrl);
-                    nativePlayer.setVolume(currentNativeVolume);
-                    nativePlayer.setMediaItem(buildMediaItemForStream(lastNativeStreamUrl));
-                    pendingInitialSeekMs = resumeMs;
-                    if (resumeMs > 0L) {
-                        lastKnownGoodTrackId = currentTrackId != null ? currentTrackId : "";
-                        lastKnownGoodPositionMs = resumeMs;
-                        currentPositionSec = resumeMs / 1000.0;
-                        nativePlayer.seekTo(resumeMs);
+                        );
+                        try {
+                            nativePlayer.stop();
+                            nativePlayer.clearMediaItems();
+                        } catch (Throwable ignored) {}
+                        ensureNativePlayerOnMainThread(lastNativeAuthToken, lastNativeStreamUrl);
+                        nativePlayer.setVolume(currentNativeVolume);
+                        nativePlayer.setMediaItem(buildMediaItemForStream(lastNativeStreamUrl));
+                        pendingInitialSeekMs = resumeMs;
+                        if (resumeMs > 0L) {
+                            lastKnownGoodTrackId = currentTrackId != null ? currentTrackId : "";
+                            lastKnownGoodPositionMs = resumeMs;
+                            currentPositionSec = resumeMs / 1000.0;
+                            nativePlayer.seekTo(resumeMs);
+                        }
+                        nativePlayer.setPlayWhenReady(true);
+                        nativePlayer.prepare();
+                    } else {
+                        nativePlayer.setPlayWhenReady(true);
                     }
-                    nativePlayer.setPlayWhenReady(true);
-                    nativePlayer.prepare();
                 } else {
                     nativePlayer.setPlayWhenReady(true);
                 }
@@ -6381,13 +6407,17 @@ public class SoundifyMediaService extends Service {
             crossfadePositionGuardUntilMs = 0L;
             resetOutroCounters();
             double safePos = Math.max(0.0, positionSec);
+            long explicitTargetMs = (long) (safePos * 1000.0);
+            // Any explicit user seek MUST supersede stale pending initial / error resume seeks
+            // so STATE_READY after buffering can never snap the track back to an earlier timestamp.
+            pendingInitialSeekMs = 0L;
+            lastErrorResumeMs = 0L;
             if (currentTrackId != null && !currentTrackId.isEmpty()) {
                 lastKnownGoodTrackId = currentTrackId;
-                lastKnownGoodPositionMs = (long) (safePos * 1000.0);
-                if (safePos <= 0.5) {
-                    pendingInitialSeekMs = 0L;
-                    lastErrorResumeMs = 0L;
-                }
+                lastKnownGoodPositionMs = explicitTargetMs;
+                lastManualSeekTrackId = currentTrackId;
+                lastManualSeekTargetMs = explicitTargetMs;
+                lastManualSeekUntilElapsedMs = SystemClock.elapsedRealtime() + 2500L;
             }
             if (nativeAudioActive && nativePlayer != null) {
                 long targetMs = (long) (safePos * 1000.0);

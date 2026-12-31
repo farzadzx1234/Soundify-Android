@@ -5901,7 +5901,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         : [];
       setRadioLoading(true);
       try {
-        const radioQueue = await buildSongRadioQueue(
+        let radioQueue = await buildSongRadioQueue(
           normalizedSeed,
           [],
           DEFAULT_RADIO_QUEUE_SIZE,
@@ -5909,8 +5909,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           excludeCurrent,
           options,
         );
-        if (request !== radioRequestRef.current || originalTrack !== currentTrackRef.current?.id ||
-            originalContext !== playbackContextIdRef.current) return;
+        // If first pass returned too few tracks (e.g. cold VPN timeout or exhausted 7-day history),
+        // retry once automatically while keeping strict genre/language filtering intact.
+        if (request === radioRequestRef.current && radioQueue.length < 2) {
+          radioQueue = await buildSongRadioQueue(
+            normalizedSeed,
+            [],
+            DEFAULT_RADIO_QUEUE_SIZE,
+            account,
+            [],
+            { forceRebuild: true },
+          );
+        }
+        // Only abort if a newer radio request superseded this one or user actively switched to a different track.
+        if (
+          request !== radioRequestRef.current ||
+          (originalTrack && currentTrackRef.current?.id && originalTrack !== currentTrackRef.current.id)
+        ) {
+          return;
+        }
         if (radioQueue.length < 2) {
           setOfflineNotice(lang === "fa" ? "آهنگ تازه و هم‌سبک پیدا نشد. صف قبلی حفظ شد." : "No fresh matches. Your queue is unchanged.");
           return;

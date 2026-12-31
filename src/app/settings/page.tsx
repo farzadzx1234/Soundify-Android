@@ -6,8 +6,8 @@ import {
   ArrowClockwiseIcon,
   ArrowSquareOutIcon,
   BroomIcon,
-  CaretDownIcon,
   CaretLeftIcon,
+  CaretRightIcon,
   CheckCircleIcon,
   CloudArrowUpIcon,
   CloudCheckIcon,
@@ -69,7 +69,7 @@ import {
 } from "@/lib/appVersion";
 import { openAppUpdateSheet, parseReleaseNotesLines } from "@/components/AppUpdateDialog";
 import { getBackendUrl } from "@/lib/mobileBackend";
-import { isAndroidNative } from "@/lib/androidBridge";
+import { isAndroidNative, registerBackButtonHandler } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
 import { setNativeSmartTrackBuffering } from "@/lib/androidMediaSession";
@@ -324,18 +324,71 @@ export default function SettingsPage() {
     onDismissComplete: () => setConfirmDeleteAllDownloads(false),
   });
 
-  // Collapsible disclosure panels (smooth GPU accordion)
+  type SettingsSectionId = "account" | "appearance" | "playback" | "connections" | "storage" | "admin" | "about";
+  const VALID_SECTIONS: SettingsSectionId[] = ["account", "appearance", "playback", "connections", "storage", "admin", "about"];
+
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
-  const [activeSheet, setActiveSheet] = useState<
-    "account" | "appearance" | "playback" | "connections" | "storage" | "admin" | "about" | null
-  >(null);
-  const openSettingsSheet = (
-    id: "account" | "appearance" | "playback" | "connections" | "storage" | "admin" | "about",
-  ) => {
+  const [activeSheet, setActiveSheet] = useState<SettingsSectionId | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const sec = new URLSearchParams(window.location.search).get("section") as SettingsSectionId | null;
+      return sec && VALID_SECTIONS.includes(sec) ? sec : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const navigateToSection = useCallback((id: SettingsSectionId) => {
     void triggerHapticFeedback("selection");
-    setActiveSheet((prev) => (prev === id ? null : id));
-  };
+    setActiveSheet(id);
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("section", id);
+        window.history.pushState({ settingsSection: id }, "", url.toString());
+        window.scrollTo({ top: 0, behavior: "auto" });
+      } catch {}
+    }
+  }, []);
+
+  const navigateBackToRoot = useCallback(() => {
+    void triggerHapticFeedback("selection");
+    setActiveSheet(null);
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("section");
+        window.history.replaceState({}, "", url.toString());
+        window.scrollTo({ top: 0, behavior: "auto" });
+      } catch {}
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      try {
+        const sec = new URLSearchParams(window.location.search).get("section") as SettingsSectionId | null;
+        setActiveSheet(sec && VALID_SECTIONS.includes(sec) ? sec : null);
+      } catch {
+        setActiveSheet(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!activeSheet) return;
+    return registerBackButtonHandler(() => {
+      navigateBackToRoot();
+      return true;
+    });
+  }, [activeSheet, navigateBackToRoot]);
+
+  const openSettingsSheet = navigateToSection;
 
   const formatSize = (bytes: number) => {
     if (!bytes || bytes <= 0) return `0 MB`;
@@ -712,29 +765,74 @@ export default function SettingsPage() {
   const showAdminSection = isSearchingSettings ? showAdmin : activeSheet === "admin";
   const showAboutSection = isSearchingSettings ? showAbout : activeSheet === "about";
 
+  // BitChord-style drill-down navigation: root list rows push into dedicated sub-pages
   const renderAccordionCard = (
-    id: "account" | "appearance" | "playback" | "connections" | "storage" | "admin" | "about",
+    id: SettingsSectionId,
     title: string,
     icon: React.ReactNode,
     trailing: React.ReactNode,
     content: React.ReactNode,
-    forceExpanded = false,
+    _forceExpanded = false,
   ) => {
     if (isSearchingSettings) return content;
-    const isExpanded = forceExpanded || activeSheet === id;
-    const panelId = `settings-accordion-panel-${id}`;
+    const isSubPageActive = activeSheet === id;
+
+    if (isSubPageActive) {
+      return (
+        <div
+          key={`subpage-${id}`}
+          data-testid={`settings-subpage-${id}`}
+          className={`space-y-4 animate-in fade-in duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+            lang === "fa" ? "slide-in-from-left-3" : "slide-in-from-right-3"
+          }`}
+        >
+          <div
+            data-testid="settings-subpage-header"
+            className="flex items-center gap-3 px-1 pt-1 pb-1"
+          >
+            <button
+              type="button"
+              data-testid="settings-subpage-back-btn"
+              onClick={navigateBackToRoot}
+              aria-label={lang === "fa" ? "بازگشت به تنظیمات" : "Back to Settings"}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-black/[0.05] hover:bg-black/[0.09] dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-black/[0.06] dark:border-white/[0.1] text-[var(--sf-text)] cursor-pointer active:scale-[0.94] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
+            >
+              {lang === "fa" ? (
+                <CaretRightIcon size={18} weight="bold" aria-hidden="true" />
+              ) : (
+                <CaretLeftIcon size={18} weight="bold" aria-hidden="true" />
+              )}
+            </button>
+            {icon}
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[22px] sm:text-2xl font-black tracking-tight text-[var(--sf-text)] truncate leading-tight">
+                {title}
+              </h1>
+              <p className="text-[11px] font-medium text-[var(--sf-muted)]">
+                {lang === "fa" ? "تنظیمات" : "Settings"}
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">{content}</div>
+        </div>
+      );
+    }
+
+    if (activeSheet !== null) {
+      return null;
+    }
+
     return (
       <div
-        data-testid={`settings-accordion-${id}`}
+        data-testid={`settings-nav-row-${id}`}
         className="rounded-[24px] bg-white/92 dark:bg-white/[0.045] border border-black/[0.06] dark:border-white/[0.08] shadow-[0_4px_20px_rgba(15,23,42,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.3)] overflow-hidden"
       >
         <button
           type="button"
           data-testid={`settings-hub-${id}`}
-          aria-expanded={isExpanded}
-          aria-controls={panelId}
           onClick={() => openSettingsSheet(id)}
-          className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[58px] text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:scale-[0.99] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer"
+          className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px] text-start hover:bg-black/[0.03] dark:hover:bg-white/[0.04] active:scale-[0.985] transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer"
         >
           <div className="flex items-center gap-3 min-w-0">
             {icon}
@@ -744,99 +842,92 @@ export default function SettingsPage() {
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {trailing}
-            <CaretDownIcon
-              size={15}
-              weight="bold"
-              aria-hidden="true"
-              className={`text-[var(--sf-muted)] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                isExpanded ? "rotate-180" : ""
-              }`}
-            />
+            {lang === "fa" ? (
+              <CaretLeftIcon size={15} weight="bold" aria-hidden="true" className="text-[var(--sf-muted)]" />
+            ) : (
+              <CaretRightIcon size={15} weight="bold" aria-hidden="true" className="text-[var(--sf-muted)]" />
+            )}
           </div>
         </button>
-        {isExpanded && (
-          <div
-            id={panelId}
-            className="border-t border-black/[0.06] dark:border-white/[0.08] bg-black/[0.015] dark:bg-white/[0.02] p-3.5 space-y-3 origin-top animate-in fade-in slide-in-from-top-1 duration-200"
-          >
-            {content}
-          </div>
-        )}
       </div>
     );
   };
 
   return (
     <div className="mx-auto max-w-2xl space-y-3.5 pb-4 sm:pb-6">
-      {/* Apple HIG Large Display Title + Pill Search Field (SettingsSheet.kt) */}
-      <header className="px-1 pt-1 space-y-3.5">
-        <div className="space-y-1">
-          <h1 className="text-[30px] sm:text-4xl font-black tracking-tight text-[var(--sf-text)] leading-tight">
-            {t("settingsTitle")}
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--sf-muted)]">
-            {lang === "fa"
-              ? "ظاهر برنامه، کیفیت صدا، حافظه آفلاین و حساب کاربری"
-              : "Appearance, audio playback, offline files, and your account"}
-          </p>
-        </div>
+      {/* Apple HIG / BitChord Large Display Title + Pill Search Field (hidden inside sub-pages) */}
+      {(isSearchingSettings || activeSheet === null) && (
+        <header className="px-1 pt-1 space-y-3.5">
+          <div className="space-y-1">
+            <h1 className="text-[30px] sm:text-4xl font-black tracking-tight text-[var(--sf-text)] leading-tight">
+              {t("settingsTitle")}
+            </h1>
+            <p className="text-xs sm:text-sm text-[var(--sf-muted)]">
+              {lang === "fa"
+                ? "ظاهر برنامه، کیفیت صدا، حافظه آفلاین و حساب کاربری"
+                : "Appearance, audio playback, offline files, and your account"}
+            </p>
+          </div>
 
-        <div className="relative flex items-center">
-          <MagnifyingGlassIcon
-            size={17}
-            weight="bold"
-            className="pointer-events-none absolute start-4 text-[var(--sf-muted)]"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={settingsSearchQuery}
-            onChange={(e) => setSettingsSearchQuery(e.target.value)}
-            placeholder={lang === "fa" ? "جستجو در تنظیمات..." : "Search settings..."}
-            aria-label={lang === "fa" ? "جستجو در تنظیمات" : "Search settings"}
-            className="w-full rounded-full bg-black/[0.045] dark:bg-white/[0.065] border border-black/[0.06] dark:border-white/[0.09] ps-11 pe-10 py-2.5 text-sm text-[var(--sf-text)] placeholder:text-[var(--sf-muted)]/75 focus:outline-none focus:border-indigo-500/60 transition-colors"
-          />
-          {settingsSearchQuery && (
-            <button
-              type="button"
-              onClick={() => setSettingsSearchQuery("")}
-              aria-label={lang === "fa" ? "پاک کردن جستجو" : "Clear search"}
-              className="absolute end-3 h-6 w-6 rounded-full bg-black/10 dark:bg-white/15 flex items-center justify-center text-[var(--sf-muted)] hover:text-[var(--sf-text)] cursor-pointer"
-            >
-              <XIcon size={12} weight="bold" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </header>
+          <div className="relative flex items-center">
+            <MagnifyingGlassIcon
+              size={17}
+              weight="bold"
+              className="pointer-events-none absolute start-4 text-[var(--sf-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={settingsSearchQuery}
+              onChange={(e) => setSettingsSearchQuery(e.target.value)}
+              placeholder={lang === "fa" ? "جستجو در تنظیمات..." : "Search settings..."}
+              aria-label={lang === "fa" ? "جستجو در تنظیمات" : "Search settings"}
+              className="w-full rounded-full bg-black/[0.045] dark:bg-white/[0.065] border border-black/[0.06] dark:border-white/[0.09] ps-11 pe-10 py-2.5 text-sm text-[var(--sf-text)] placeholder:text-[var(--sf-muted)]/75 focus:outline-none focus:border-indigo-500/60 transition-colors"
+            />
+            {settingsSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setSettingsSearchQuery("")}
+                aria-label={lang === "fa" ? "پاک کردن جستجو" : "Clear search"}
+                className="absolute end-3 h-6 w-6 rounded-full bg-black/10 dark:bg-white/15 flex items-center justify-center text-[var(--sf-muted)] hover:text-[var(--sf-text)] cursor-pointer"
+              >
+                <XIcon size={12} weight="bold" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </header>
+      )}
 
-      {/* Group 0: Account Card (inline accordion or expanded during search) */}
+      {/* Group 0: Account Card (only visible on root page, inside account sub-page, or during search) */}
       {(!isSearchingSettings || showAccount) && (
         !isSearchingSettings && !user ? (
-          <div className={cardGroupClass}>
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-              <div className="flex items-center gap-3 min-w-0">
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500 shrink-0">
-                  <UserCircleIcon size={24} weight="duotone" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <p className="font-bold text-sm text-[var(--sf-text)] truncate">
-                    {lang === "fa" ? "حساب کاربری ساندیفای" : "Soundify Account"}
-                  </p>
-                  <p className="text-xs text-[var(--sf-muted)] truncate">
-                    {lang === "fa" ? "ورود برای همگام‌سازی و آرشیو" : "Sign in to sync & unlock"}
-                  </p>
+          activeSheet === null ? (
+            <div className={cardGroupClass}>
+              <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-500 shrink-0">
+                    <UserCircleIcon size={24} weight="duotone" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm text-[var(--sf-text)] truncate">
+                      {lang === "fa" ? "حساب کاربری ساندیفای" : "Soundify Account"}
+                    </p>
+                    <p className="text-xs text-[var(--sf-muted)] truncate">
+                      {lang === "fa" ? "ورود برای همگام‌سازی و آرشیو" : "Sign in to sync & unlock"}
+                    </p>
+                  </div>
                 </div>
+                <Button
+                  type="button"
+                  variant="filled"
+                  onClick={openAuthDialog}
+                  className="!min-h-[38px] !px-4 text-xs font-bold shrink-0"
+                >
+                  {t("signIn")}
+                </Button>
               </div>
-              <Button
-                type="button"
-                variant="filled"
-                onClick={openAuthDialog}
-                className="!min-h-[38px] !px-4 text-xs font-bold shrink-0"
-              >
-                {t("signIn")}
-              </Button>
             </div>
-          </div>
+          ) : null
         ) : renderAccordionCard(
           "account",
           user
@@ -2687,7 +2778,7 @@ export default function SettingsPage() {
         );
       })()}
 
-      {!isSearchingSettings && (
+      {!isSearchingSettings && activeSheet === null && (
         <p dir="ltr" className="text-center text-[11px] font-medium text-[var(--sf-muted)]/70 pt-1 tabular-nums">
           Soundify • v{APP_VERSION} (Build {APP_BUILD_NUMBER})
         </p>

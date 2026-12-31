@@ -24,7 +24,7 @@ import { LyricShareStudioModal } from "@/components/LyricShareStudioModal";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import { formatDuration, isInstrumentalLyricText } from "@/lib/lrc";
+import { findActiveLyricIndex, formatDuration, isInstrumentalLyricText } from "@/lib/lrc";
 import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { api } from "@/lib/api";
 import type { LyricsSourceCandidate } from "@/lib/types";
@@ -237,6 +237,9 @@ export function LyricsPanel({
   const { t, pickText, lang } = useI18n();
   const {
     currentTrack,
+    isPlaying,
+    isBuffering,
+    playbackRate,
     lyrics,
     lyricsSource,
     lyricsLoading,
@@ -247,7 +250,58 @@ export function LyricsPanel({
     seek,
     refreshLyrics,
   } = usePlayer();
-  const { activeLyricIndex, currentTime } = usePlayerProgress();
+  const { activeLyricIndex: rawActiveLyricIndex, currentTime: rawCurrentTime } = usePlayerProgress();
+
+  // Lightweight foreground clock interpolation between native 450ms ticks so lyrics
+  // highlight within <=60ms of the real audio clock with zero extra native wakeups/battery drain.
+  const tickAnchorRef = useRef<{ timeSec: number; perfMs: number; trackId: string }>({
+    timeSec: 0,
+    perfMs: 0,
+    trackId: "",
+  });
+  const [interpolatedClock, setInterpolatedClock] = useState<{
+    trackId: string;
+    anchorTimeSec: number;
+    timeSec: number;
+  }>({ trackId: "", anchorTimeSec: 0, timeSec: 0 });
+
+  useEffect(() => {
+    const nowPerf = typeof performance !== "undefined" ? performance.now() : 0;
+    tickAnchorRef.current = {
+      timeSec: rawCurrentTime,
+      perfMs: nowPerf,
+      trackId: currentTrack?.id ?? "",
+    };
+  }, [rawCurrentTime, currentTrack?.id]);
+
+  useEffect(() => {
+    if (!isPlaying || isBuffering || lyrics.length === 0) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    const rate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const anchor = tickAnchorRef.current;
+      if (!anchor || anchor.perfMs <= 0 || anchor.trackId !== (currentTrack?.id ?? "")) return;
+      const elapsedSec = Math.max(0, Math.min(1.5, ((performance.now() - anchor.perfMs) / 1000) * rate));
+      setInterpolatedClock({
+        trackId: anchor.trackId,
+        anchorTimeSec: anchor.timeSec,
+        timeSec: anchor.timeSec + elapsedSec,
+      });
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [isPlaying, isBuffering, lyrics.length, playbackRate, currentTrack?.id]);
+
+  const currentTrackId = currentTrack?.id ?? "";
+  const interpolatedTimeSec =
+    interpolatedClock.trackId === currentTrackId && interpolatedClock.anchorTimeSec === rawCurrentTime
+      ? interpolatedClock.timeSec
+      : rawCurrentTime;
+  const currentTime = isPlaying && !isBuffering ? Math.max(rawCurrentTime, interpolatedTimeSec) : rawCurrentTime;
+  const activeLyricIndex = React.useMemo(() => {
+    if (lyrics.length === 0) return rawActiveLyricIndex;
+    return findActiveLyricIndex(lyrics, currentTime * 1000 - lyricsOffsetMs);
+  }, [lyrics, currentTime, lyricsOffsetMs, rawActiveLyricIndex]);
 
   const activeLineRef = useRef<HTMLElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);

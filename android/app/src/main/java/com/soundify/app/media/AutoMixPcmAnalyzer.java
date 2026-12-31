@@ -850,7 +850,9 @@ public final class AutoMixPcmAnalyzer {
 
                 double beatBonus = Math.max(0.0, 1.0 - nearestBeatDist(segA.beatsSec, tA) * 4.0) * 0.5
                     + Math.max(0.0, 1.0 - nearestBeatDist(segB.beatsSec, tB) * 4.0) * 0.5;
-                double vocalCutPenalty = (vocA > 0.48 ? 0.65 : 0.0) + (vocA > 0.48 && vocB > 0.48 ? 0.35 : 0.0);
+                double vocalCutPenalty = (vocA > 0.44 ? 0.85 : 0.0)
+                    + (vocB > 0.44 ? 0.55 : 0.0)
+                    + (vocA > 0.44 && vocB > 0.44 ? 0.65 : 0.0);
                 double delayPen = ((tB - minInB) / 5.5) * 0.06;
 
                 double sc = cosSim * 0.42 + eSim * 0.22 + slopeAlign * 0.10 + dropBonus * 0.14 + beatBonus * 0.12 - vocalCutPenalty - delayPen;
@@ -878,7 +880,15 @@ public final class AutoMixPcmAnalyzer {
         SegmentStats segB,
         int sr
     ) {
-        double bpmDiff = Math.abs(segA.bpm - segB.bpm) / Math.max(1.0, segA.bpm);
+        // Half-time / double-time BPM equivalence (e.g. 75 BPM trap <-> 150 BPM drill/DnB)
+        double matchedBpmB = segB.bpm;
+        double d1 = Math.abs(segA.bpm - segB.bpm);
+        double d2 = Math.abs(segA.bpm - segB.bpm * 2.0);
+        double d3 = Math.abs(segA.bpm - segB.bpm * 0.5);
+        if (d2 < d1 && d2 <= d3) matchedBpmB = segB.bpm * 2.0;
+        else if (d3 < d1 && d3 < d2) matchedBpmB = segB.bpm * 0.5;
+
+        double bpmDiff = Math.abs(segA.bpm - matchedBpmB) / Math.max(1.0, segA.bpm);
         int rawStep = Math.abs(segA.camelotNum - segB.camelotNum) % 12;
         int step = Math.min(rawStep, 12 - rawStep);
         int camDist = segA.camelotLetter == segB.camelotLetter ? step : (step == 0 ? 1 : step + 1);
@@ -888,12 +898,18 @@ public final class AutoMixPcmAnalyzer {
         double freqInB = freqPair[1];
         double minCueOutA = Math.max(segA.segmentStartSec, Math.min(segA.effectiveEndSec - 0.55, Math.max(freqOutA, segA.tVocalEndSec + 0.60)));
         double roomAfterVocal = Math.max(0.45, segA.effectiveEndSec - minCueOutA - 0.10);
-        double defaultRoom = roomAfterVocal < 1.6 ? roomAfterVocal : Math.min(5.2, roomAfterVocal);
+        boolean vocalOutroLate = segA.tVocalEndSec >= segA.effectiveEndSec - 2.6;
+        boolean vocalIntroImmediate = segB.tVocalStartSec <= segB.firstAudibleSec + 1.5;
+        double startBDefault = Math.max(0.0, Math.max(segB.firstAudibleSec, Math.min(freqInB, Math.min(segB.firstAudibleSec + 5.0, 6.0))));
+        double introHeadroomB = Math.max(0.35, segB.tVocalStartSec - startBDefault);
+        double defaultRoom = (vocalOutroLate || vocalIntroImmediate)
+            ? Math.max(0.35, Math.min(1.6, Math.min(roomAfterVocal, introHeadroomB)))
+            : (roomAfterVocal < 1.6 ? roomAfterVocal : Math.min(5.2, roomAfterVocal));
 
-        if (bpmDiff > 0.08 || (bpmDiff > 0.04 && camDist > 2)) {
+        if (vocalOutroLate || vocalIntroImmediate || bpmDiff > 0.08 || (bpmDiff > 0.04 && camDist > 2)) {
             double fadeSec = defaultRoom;
-            double startA = Math.max(minCueOutA, Math.min(Math.max(minCueOutA, segA.effectiveEndSec - 2.5), Math.min(freqOutA, segA.effectiveEndSec - fadeSec)));
-            double startB = Math.max(0.0, Math.max(segB.firstAudibleSec, Math.min(freqInB, Math.min(segB.firstAudibleSec + 5.0, 6.0))));
+            double startA = Math.max(minCueOutA, Math.min(Math.max(minCueOutA, segA.effectiveEndSec - Math.min(2.5, fadeSec)), Math.min(freqOutA, segA.effectiveEndSec - fadeSec)));
+            double startB = startBDefault;
             return new AutoMixPlanNative(
                 "SILENCE_TRIMMED_FADE",
                 trackAId,
@@ -961,7 +977,7 @@ public final class AutoMixPcmAnalyzer {
             if (cueOutA == null) cueOutA = freqOutA;
             cueOutA = Math.max(minCueOutA, Math.min(Math.max(minCueOutA, maxCueOutA), cueOutA));
 
-            float ratio = bpmDiff <= 0.06 ? (float) Math.max(0.94, Math.min(1.06, segB.bpm / segA.bpm)) : 1.0f;
+            float ratio = bpmDiff <= 0.06 ? (float) Math.max(0.94, Math.min(1.06, matchedBpmB / segA.bpm)) : 1.0f;
             return new AutoMixPlanNative(
                 "BEAT_SYNC_PHRASE",
                 trackAId,

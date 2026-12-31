@@ -588,76 +588,39 @@ function computeVadMaskAndSignalBoundaries(
   const winSamples = Math.max(128, Math.round(sampleRate * VAD_HOP_SEC));
   const vocalPresence = new Float32Array(numWins);
   const goertzelStep = Math.max(1, Math.floor(sampleRate / 11025));
-  const a180 = 1 - Math.exp((-2 * Math.PI * 180) / sampleRate);
-  let lp180 = 0;
 
   for (let w = 0; w < numWins; w++) {
     const rms = fullRms[w];
-    const start = w * winSamples;
-    const len = Math.min(winSamples, buf.length - start);
-    let sqLow = 0;
-    let zc = 0;
-    let prevX = len > 0 ? buf[start] : 0;
-    for (let i = start; i < start + len; i++) {
-      const x = buf[i];
-      lp180 += a180 * (x - lp180);
-      sqLow += lp180 * lp180;
-      if ((x >= 0 && prevX < 0) || (x < 0 && prevX >= 0)) zc++;
-      prevX = x;
-    }
-    const lowRms = Math.sqrt(sqLow / Math.max(1, len));
-    const zcr = zc / Math.max(1, len);
-    const vocRms = vocalBandRms[w];
-
-    // Detect soft/whispered/spoken intros & outros down to -55 dBFS
-    if (rms < 0.0018) {
+    if (rms < 0.01) {
       vocalPresence[w] = 0;
       continue;
     }
 
-    const formantRatio = vocRms / Math.max(1e-6, rms);
-    const vocOverBass = vocRms / Math.max(1e-5, lowRms);
+    const formantRatio = vocalBandRms[w] / Math.max(1e-6, rms);
+    const start = w * winSamples;
+    const len = Math.min(winSamples, buf.length - start);
 
-    // Spectral flatness + upper vocal formant core (670-2650Hz) across 8 log-spaced bins:
-    // separates real sung/spoken/whispered vocals (F1/F2 formants) from warm low-mid synth/piano pads (<500Hz).
+    // Spectral flatness across 8 log-spaced vocal bins (tonal vocal harmonics -> low flatness)
     let logSum = 0;
     let arithSum = 0;
-    let upperFormantSum = 0;
     for (let k = 0; k < VOCAL_FORMANT_FREQS_HZ.length; k++) {
-      const rawP = goertzelPower(buf, start, len, sampleRate, VOCAL_FORMANT_FREQS_HZ[k], goertzelStep);
-      const p = rawP + 1e-12;
+      const p = goertzelPower(buf, start, len, sampleRate, VOCAL_FORMANT_FREQS_HZ[k], goertzelStep) + 1e-12;
       logSum += Math.log(p);
       arithSum += p;
-      if (k >= 2 && k <= 6) upperFormantSum += rawP;
     }
     const geoMean = Math.exp(logSum / VOCAL_FORMANT_FREQS_HZ.length);
     const ariMean = arithSum / VOCAL_FORMANT_FREQS_HZ.length;
     const flatness = clamp(geoMean / Math.max(1e-12, ariMean), 0, 1);
     const tonalityScore = clamp(1 - flatness * 1.45, 0, 1);
-    const upperFormantShare = upperFormantSum / Math.max(1e-12, arithSum);
-    const f2Gate = upperFormantShare >= 0.16 || zcr >= 0.042 ? 1.0 : 0.25;
 
     // Harmonic-to-Percussive Ratio proxy (vocal sustains vs transient drum spikes)
     const transient = onsetEnv[w] || 0;
     const hprScore = clamp(rms / (rms + transient * 0.08 + 1e-4), 0, 1);
 
-    // Combine tonal vocal formants + whispered/spoken-word sibilance cue (ZCR 0.04..0.30 over sub-bass)
-    // Keep formant threshold calibrated so low drum/bass pads (<500Hz) and reverb fade tails never false-trigger.
+    // Combined calibrated vocal probability: formant presence must gate out pure sub-bass/hi-hat intros
     const formantScore = clamp((formantRatio - 0.32) / 0.42, 0, 1);
-    const voicedProb = formantScore * f2Gate * (0.55 + 0.25 * tonalityScore + 0.2 * hprScore);
-    const speechZcrBoost =
-      rms >= 0.01 && zcr >= 0.04 && zcr <= 0.28 && formantRatio >= 0.38 && vocOverBass >= 1.35
-        ? 0.14
-        : 0;
-    const whisperScore =
-      vocRms >= 0.008 &&
-      zcr >= 0.042 &&
-      zcr <= 0.3 &&
-      formantRatio >= 0.42 &&
-      vocOverBass >= 1.45
-        ? clamp(((formantRatio - 0.38) / 0.32) * Math.min(1, (vocOverBass - 1.2) / 1.4), 0, 1)
-        : 0;
-    vocalPresence[w] = Number(clamp(Math.max(voicedProb + speechZcrBoost, whisperScore * 0.88), 0, 1).toFixed(3));
+    const rawProb = formantScore * (0.55 + 0.25 * tonalityScore + 0.2 * hprScore);
+    vocalPresence[w] = Number(clamp(rawProb, 0, 1).toFixed(3));
   }
 
   // First non-silent frame above -50 dBFS (RMS >= 0.003162)
@@ -692,8 +655,7 @@ function computeVadMaskAndSignalBoundaries(
     Math.max(Math.min(rawSilentEndSec, segmentStartSec + 4.0), perceptualEndSec),
   );
 
-  // Sustained vocal/speech streak detection (>= 150ms) so intro singers & outro ad-libs are protected
-  // without false-firing on percussive hits or soft instrumental fade slopes.
+  // Sustained vocal streak detection (>= 3 consecutive 50ms windows = 150ms)
   const VAD_THRESH = 0.5;
   let tVocalStartSec = effectiveEndSec;
   let tVocalEndSec = segmentStartSec;
@@ -715,10 +677,10 @@ function computeVadMaskAndSignalBoundaries(
     let streak = 0;
     let foundVocal = false;
     for (let w = numWins - 1; w >= 0; w--) {
-      if (vocalPresence[w] >= 0.45) {
+      if (vocalPresence[w] >= VAD_THRESH) {
         streak++;
-        if (streak >= 3 || vocalPresence[w] >= 0.72) {
-          tVocalEndSec = segmentStartSec + Math.min(numWins, w + 3) * VAD_HOP_SEC + 0.35;
+        if (streak >= 3) {
+          tVocalEndSec = segmentStartSec + (w + 3) * VAD_HOP_SEC;
           foundVocal = true;
           break;
         }
@@ -1031,10 +993,7 @@ export function findBestFrequencyMatchPair(
       const beatAlignBonus =
         Math.max(0, 1 - nearestBeatDist(beatsA, tA) * 4) * 0.5 +
         Math.max(0, 1 - nearestBeatDist(beatsB, tB) * 4) * 0.5;
-      const vocalCutPenalty =
-        (vocalA > 0.44 ? 0.85 : 0) +
-        (vocalB > 0.44 ? 0.55 : 0) +
-        (vocalA > 0.44 && vocalB > 0.44 ? 0.65 : 0);
+      const vocalCutPenalty = (vocalA > 0.48 ? 0.65 : 0) + (vocalA > 0.48 && vocalB > 0.48 ? 0.35 : 0);
       const introDelayPenalty = ((tB - minInB) / 5.5) * 0.06;
 
       const totalScore =
@@ -1055,27 +1014,13 @@ export function findBestFrequencyMatchPair(
     }
   }
 
-  // Strict outro vocal protection: even if the singer sings all the way to the last second,
-  // NEVER drop back to -7.0s and clip the final verse — leave a clean 0.60s breath margin instead.
-  if (segA.tVocalEndSec > minOutA) {
-    const protectedOut = Math.min(segA.effectiveEndSec - 0.55, segA.tVocalEndSec + 0.6);
-    bestOutA = Math.max(bestOutA, protectedOut);
+  if (segA.tVocalEndSec > minOutA && segA.tVocalEndSec <= segA.effectiveEndSec - 2.6) {
+    bestOutA = Math.max(bestOutA, segA.tVocalEndSec);
   }
-  const upperOutA = Math.max(maxOutA, Math.min(segA.effectiveEndSec - 0.55, segA.tVocalEndSec + 0.6));
-  bestOutA = clamp(bestOutA, minOutA, upperOutA);
+  bestOutA = clamp(bestOutA, minOutA, maxOutA);
 
-  const availRoomA = Math.max(0.45, segA.effectiveEndSec - bestOutA - 0.1);
-  // Strict intro vocal protection: if Track B begins immediately with singing/speech,
-  // tighten overlap so Track A's tail never clashes over Track B's first sung words.
-  const introVocalHeadroomB = Math.max(0.35, segB.tVocalStartSec - bestInB);
-  const vocalOutroRunsLate = segA.tVocalEndSec >= segA.effectiveEndSec - 2.6;
-  const vocalIntroImmediate = segB.tVocalStartSec <= segB.firstAudibleSec + 1.5;
-  const mixDurationSec = Number(
-    (vocalOutroRunsLate || vocalIntroImmediate
-      ? clamp(Math.min(availRoomA, introVocalHeadroomB), 0.35, 1.8)
-      : clamp(availRoomA, 2.6, 6.8)
-    ).toFixed(2),
-  );
+  const availRoomA = Math.max(2.5, segA.effectiveEndSec - bestOutA - 0.15);
+  const mixDurationSec = Number(clamp(availRoomA, 2.6, 6.8).toFixed(2));
   return {
     cueOutASec: Number(bestOutA.toFixed(2)),
     cueInBSec: Number(bestInB.toFixed(2)),
@@ -1097,12 +1042,7 @@ export function solveAutoMixPlan(
 ): AutoMixPlan {
   const safeRate = Number.isFinite(sampleRate) && sampleRate >= 8000 ? sampleRate : 44100;
   const bpmA = Math.max(60, segA.bpm || 120);
-  const rawBpmB = Math.max(60, segB.bpm || 120);
-  // Half-time / double-time BPM equivalence (e.g. 75 BPM trap <-> 150 BPM drill/DnB)
-  const bpmCandidatesB = [rawBpmB, rawBpmB * 2, rawBpmB * 0.5].filter((v) => v >= 55 && v <= 220);
-  const bpmB = bpmCandidatesB.reduce((best, cand) =>
-    Math.abs(cand - bpmA) < Math.abs(best - bpmA) ? cand : best,
-  rawBpmB);
+  const bpmB = Math.max(60, segB.bpm || 120);
   const bpmDiff = Math.abs(bpmA - bpmB) / bpmA;
   const keyDist = camelotDistance(segA.key, segB.key);
 
@@ -1112,32 +1052,23 @@ export function solveAutoMixPlan(
   // Primary frequency-matched Soundify Mix cue pair (strictly <=7.0s from end & Track B opening)
   const freqMatch = findBestFrequencyMatchPair(segA, segB);
 
-  const vocalOutroLate = segA.tVocalEndSec >= segA.effectiveEndSec - 2.6;
-  const vocalIntroImmediate = segB.tVocalStartSec <= segB.firstAudibleSec + 1.5;
-
-  // Fallback helper: clean vocal-safe equal-power fade (0.45s–1.6s when either side is vocal-heavy, 2.8s–5.2s otherwise)
+  // Fallback helper: clean 2.8s-5.2s equal-power fade aligned inside Track A's tail / fade-out & Track B's opening
   const buildFallbackPlan = (): AutoMixPlan => {
-    const startOffsetSecB = Math.max(
-      0,
-      segB.firstAudibleSec,
-      Math.min(freqMatch.cueInBSec, segB.firstAudibleSec + 5.0, 6.0),
-    );
-    const introHeadroomB = Math.max(0.35, segB.tVocalStartSec - startOffsetSecB);
-    const fadeSec = Number(
-      (vocalOutroLate || vocalIntroImmediate
-        ? clamp(Math.min(freqMatch.mixDurationSec, introHeadroomB), 0.35, 1.6)
-        : clamp(freqMatch.mixDurationSec, 2.8, 5.2)
-      ).toFixed(2),
-    );
+    const fadeSec = Number(clamp(freqMatch.mixDurationSec, 2.8, 5.2).toFixed(2));
     const minStartA = Math.max(
       segA.segmentStartSample / safeRate,
       segA.effectiveEndSec * 0.75,
-      Math.min(segA.effectiveEndSec - 0.55, Math.max(segA.effectiveEndSec - 7.0, freqMatch.cueOutASec)),
+      Math.min(segA.effectiveEndSec - 7.0, freqMatch.cueOutASec),
     );
     const rawStartSecA = clamp(
       Math.min(freqMatch.cueOutASec, segA.effectiveEndSec - fadeSec),
       minStartA,
-      Math.max(minStartA, segA.effectiveEndSec - Math.min(2.5, fadeSec)),
+      Math.max(minStartA, segA.effectiveEndSec - 2.5),
+    );
+    const startOffsetSecB = Math.max(
+      0,
+      segB.firstAudibleSec,
+      Math.min(freqMatch.cueInBSec, segB.firstAudibleSec + 5.0, 6.0),
     );
     return {
       mode: "SILENCE_TRIMMED_FADE",
@@ -1154,8 +1085,8 @@ export function solveAutoMixPlan(
     };
   };
 
-  // Compatibility Gate: protect vocal-to-end / immediate-vocal-intro, BPM diff > 8%, or harmonic clash > 2
-  if (vocalOutroLate || vocalIntroImmediate || bpmDiff > 0.08 || (bpmDiff > 0.04 && keyDist > 2)) {
+  // Compatibility Gate: BPM diff > 8% OR (BPM diff > 4% AND harmonic clash > 2)
+  if (bpmDiff > 0.08 || (bpmDiff > 0.04 && keyDist > 2)) {
     return buildFallbackPlan();
   }
 

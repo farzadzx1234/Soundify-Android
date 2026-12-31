@@ -5527,42 +5527,16 @@ public class YouTubeDirectPlugin extends Plugin {
                     } else if (!title.isEmpty()) {
                         String q = (artist + " " + title).trim();
                         String rawSearch = getText(
-                            "https://api.deezer.com/search/track?q=" + URLEncoder.encode(q, "UTF-8") + "&limit=8",
+                            "https://api.deezer.com/search/track?q=" + URLEncoder.encode(q, "UTF-8") + "&limit=3",
                             WEB_USER_AGENT, null, 1800, 2200
                         );
                         JSONArray data = new JSONObject(rawSearch).optJSONArray("data");
                         if (data != null && data.length() > 0) {
-                            String normSeedTitle = title.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\s]", " ").replaceAll("\\s+", " ").trim();
-                            String normSeedArtist = artist.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\s]", " ").replaceAll("\\s+", " ").trim();
-                            String[] artistToks = normSeedArtist.isEmpty() ? new String[0] : normSeedArtist.split(" ");
-                            JSONObject bestVerified = null;
-                            int bestMatchScore = -1;
-                            for (int di = 0; di < data.length(); di++) {
-                                JSONObject cand = data.optJSONObject(di);
-                                if (cand == null) continue;
-                                String cTitle = cand.optString("title", "").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\s]", " ").replaceAll("\\s+", " ").trim();
-                                String cArtist = cand.optJSONObject("artist") != null
-                                    ? cand.optJSONObject("artist").optString("name", "").toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\s]", " ").replaceAll("\\s+", " ").trim()
-                                    : "";
-                                if (cTitle.isEmpty()) continue;
-                                boolean titleHit = !normSeedTitle.isEmpty() && (cTitle.equals(normSeedTitle) || cTitle.contains(normSeedTitle) || normSeedTitle.contains(cTitle));
-                                int artistTokenHits = 0;
-                                for (String tok : artistToks) {
-                                    if (tok.length() >= 2 && cArtist.contains(tok)) artistTokenHits++;
-                                }
-                                boolean artistHit = normSeedArtist.isEmpty() || artistTokenHits > 0 || cArtist.contains(normSeedArtist) || normSeedArtist.contains(cArtist);
-                                // Require artist verification whenever a seed artist is known so wrong-artist homonyms never poison Radio
-                                if (!normSeedArtist.isEmpty() && !artistHit) continue;
-                                int sc = (cTitle.equals(normSeedTitle) ? 5 : (titleHit ? 3 : 0)) + artistTokenHits * 4 + (cArtist.equals(normSeedArtist) ? 6 : 0);
-                                if (sc >= 4 && sc > bestMatchScore) {
-                                    bestMatchScore = sc;
-                                    bestVerified = cand;
-                                }
-                            }
-                            if (bestVerified != null) {
-                                dzTrackId = bestVerified.optLong("id", 0L);
-                                if (bestVerified.optJSONObject("artist") != null) dzArtistId = bestVerified.optJSONObject("artist").optLong("id", 0L);
-                                if (bestVerified.optJSONObject("album") != null) dzAlbumId = bestVerified.optJSONObject("album").optLong("id", 0L);
+                            JSONObject first = data.optJSONObject(0);
+                            if (first != null) {
+                                dzTrackId = first.optLong("id", 0L);
+                                if (first.optJSONObject("artist") != null) dzArtistId = first.optJSONObject("artist").optLong("id", 0L);
+                                if (first.optJSONObject("album") != null) dzAlbumId = first.optJSONObject("album").optLong("id", 0L);
                             }
                         }
                     }

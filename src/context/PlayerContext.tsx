@@ -5907,7 +5907,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         : [];
       setRadioLoading(true);
       try {
-        let radioQueue = await buildSongRadioQueue(
+        const radioQueue = await buildSongRadioQueue(
           normalizedSeed,
           [],
           DEFAULT_RADIO_QUEUE_SIZE,
@@ -5915,25 +5915,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           excludeCurrent,
           options,
         );
-        // If first pass returned too few tracks (e.g. cold VPN timeout or exhausted 7-day history),
-        // retry once automatically while keeping strict genre/language filtering intact.
-        if (request === radioRequestRef.current && radioQueue.length < 2) {
-          radioQueue = await buildSongRadioQueue(
-            normalizedSeed,
-            [],
-            DEFAULT_RADIO_QUEUE_SIZE,
-            account,
-            [],
-            { forceRebuild: true },
-          );
-        }
-        // Only abort if a newer radio request superseded this one or user actively switched to a different track.
-        if (
-          request !== radioRequestRef.current ||
-          (originalTrack && currentTrackRef.current?.id && originalTrack !== currentTrackRef.current.id)
-        ) {
-          return;
-        }
+        if (request !== radioRequestRef.current || originalTrack !== currentTrackRef.current?.id ||
+            originalContext !== playbackContextIdRef.current) return;
         if (radioQueue.length < 2) {
           setOfflineNotice(lang === "fa" ? "آهنگ تازه و هم‌سبک پیدا نشد. صف قبلی حفظ شد." : "No fresh matches. Your queue is unchanged.");
           return;
@@ -8886,26 +8869,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (typeof state.duration === "number" && Number.isFinite(state.duration) && state.duration > 0) {
         const roundedDur = Math.round(state.duration);
+        const hasAuthoritativeDur = Boolean(curr && curr.durationSec >= 60 && curr.durationSec !== 210);
+        const isImplausibleShrink = Boolean(
+          hasAuthoritativeDur &&
+            curr &&
+            roundedDur < curr.durationSec * 0.72 &&
+            currentTimeRef.current < roundedDur - 2,
+        );
         const isImplausibleFragmentDur =
-          roundedDur <= 20 &&
-          Boolean(
-            (curr && curr.durationSec > 30) ||
-              currentTimeRef.current > 15 ||
-              curr?.audioUrl?.includes(".m4a"),
-          );
+          isImplausibleShrink ||
+          (roundedDur <= 20 &&
+            Boolean(
+              (curr && curr.durationSec > 30) ||
+                currentTimeRef.current > 15 ||
+                curr?.audioUrl?.includes(".m4a"),
+            ));
         if (!isImplausibleFragmentDur && Math.abs(durationRef.current - state.duration) > 0.2) {
           durationRef.current = state.duration;
           setDuration(state.duration);
         }
         const isCatalogTrackWithAuthDur = Boolean(
           curr &&
+            curr.durationSec >= 45 &&
+            curr.durationSec !== 210 &&
             (curr.id.startsWith("ext-deezer-") ||
               curr.id.startsWith("ext-spotify-") ||
-              curr.id.startsWith("ext-apple-")) &&
-            curr.durationSec > 30 &&
-            curr.durationSec !== 210,
+              curr.id.startsWith("ext-apple-") ||
+              curr.id.startsWith("ext-youtube-") ||
+              curr.id.startsWith("ext-soundcloud-") ||
+              !curr.id.startsWith("ext-")),
         );
-        const allowDurationSync = !(isCatalogTrackWithAuthDur && curr && Math.abs(curr.durationSec - roundedDur) > 15);
+        const allowDurationSync = !(isCatalogTrackWithAuthDur && curr && Math.abs(curr.durationSec - roundedDur) > 25);
         if (
           curr &&
           !isImplausibleFragmentDur &&

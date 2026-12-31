@@ -9,12 +9,6 @@ import {
 import { getDiscoveryMix } from "./discoveryMixes";
 import { hasMismatchedVersionQualifier } from "./externalFallbackMatcher";
 import { extractCleanTitleAndArtist } from "./lyricsCleaner";
-import {
-  areLanguagesCompatible,
-  classifyTrackStyleSmart,
-  inferStyleFamilyFromNeighbors,
-  isNonMusicNoiseTrack,
-} from "./smartGenreClassifier";
 import { areTracksSameIdentity } from "./trackIdentity";
 import type { Track } from "./types";
 import {
@@ -200,7 +194,68 @@ function isSameRadioSong(a: Track, b: Track): boolean {
 }
 
 export function classifyTrackStyleFamily(track: Partial<Track>): RadioStyleFamily {
-  return classifyTrackStyleSmart(track).family;
+  const g = (track.genre || "").toLowerCase().trim();
+  const m = (track.mood || "").toLowerCase().trim();
+  const meta = `${g} ${m} ${(track.album || "").toLowerCase()} ${(track.title || "").toLowerCase()}`;
+  const isPersian =
+    PERSIAN_SCRIPT_RE.test(`${track.title || ""} ${track.titleFa || ""} ${track.artistName || ""} ${track.artistNameFa || ""}`) ||
+    /persian|iran|farsi|فارسی|ایرانی/.test(meta);
+
+  // Known artist taxonomy takes priority over noisy Deezer/YouTube genre tags
+  // unless the track carries an explicit non-overlapping hard genre tag (e.g. Heavy Metal live cover).
+  const inferred = inferArtistStyleFamily(track.artistName || "", track.title);
+  if (inferred !== "unknown") {
+    if (!GENERIC_GENRE_RE.test(g)) {
+      if (/(?:heavy\s*metal|metal|punk|grunge|alternative|indie rock|راک|متال)/i.test(g) && inferred !== "rock") {
+        return "rock";
+      }
+      if (/(?:traditional|sonati|classical|dastgah|سنتی|کلاسیک|دستگاه|موسیقی اصیل)/i.test(g) && inferred !== "persian-traditional" && inferred !== "classical") {
+        return isPersian ? "persian-traditional" : "classical";
+      }
+      if (/(?:edm|electronic|house|techno|trance|dubstep|synth|الکترونیک|هاوس|تکنو)/i.test(g) && inferred !== "electronic") {
+        return "electronic";
+      }
+      if (/(?:jazz|blues|جز)/i.test(g) && inferred !== "rnb") {
+        return "rnb";
+      }
+    }
+    return inferred;
+  }
+
+  if (!GENERIC_GENRE_RE.test(g)) {
+    if (/(?:rap|hip[\s/-]?hop|trap|drill|grime|رپ|هیپ\s*هاپ|ترپ)/i.test(g) || /(?:persian rap|french rap|رپ فارسی)/i.test(meta)) {
+      return isPersian ? "persian-rap" : "hiphop";
+    }
+    if (/(?:traditional|sonati|classical|dastgah|سنتی|کلاسیک|دستگاه|موسیقی اصیل)/i.test(g)) {
+      return isPersian ? "persian-traditional" : "classical";
+    }
+    if (/(?:rock|metal|punk|grunge|alternative|indie rock|راک|متال)/i.test(g)) {
+      return "rock";
+    }
+    if (/(?:edm|electronic|house|techno|trance|dubstep|synth|الکترونیک|هاوس|تکنو)/i.test(g)) {
+      return "electronic";
+    }
+    if (/(?:r&b|rnb|soul|funk|jazz|blues|سول|جز)/i.test(g)) {
+      return "rnb";
+    }
+    if (/(?:acoustic|folk|country|ballad|آکوستیک|فولک)/i.test(g)) {
+      return "acoustic";
+    }
+    if (/(?:turkish|türkçe|ترکی)/i.test(g)) {
+      return "turkish-pop";
+    }
+    if (/(?:persian pop|pop|dance|پاپ)/i.test(g)) {
+      return isPersian ? "persian-pop" : "pop";
+    }
+  }
+
+  if (/(?:persian rap|رپ فارسی)/i.test(meta)) {
+    return "persian-rap";
+  }
+  if (isPersian && /(?:pop|sad|romantic|love|عاشقانه|شاد|غمگین)/i.test(meta)) {
+    return "persian-pop";
+  }
+  return "unknown";
 }
 
 function areRadioArtistsRelated(seed: Track, cand: Track): boolean {
@@ -235,67 +290,29 @@ function isGenreCompatible(
   cand: Track,
   fromNativeRadioGraph = false,
 ): boolean {
-  if (isNonMusicNoiseTrack(cand)) return false;
-
-  const seedCls = classifyTrackStyleSmart(seed);
-  const candCls = classifyTrackStyleSmart(cand);
-  const effectiveSeedFam = seedFamily;
-  const candFam = candCls.family;
-  const effectiveSeedLang =
-    seedCls.language === "persian" ||
-    effectiveSeedFam === "persian-rap" ||
-    effectiveSeedFam === "persian-pop" ||
-    effectiveSeedFam === "persian-traditional"
-      ? "persian"
-      : effectiveSeedFam === "turkish-pop"
-        ? "turkish"
-        : seedCls.language;
-
-  if (!areLanguagesCompatible(effectiveSeedLang, candCls.language, effectiveSeedFam, candFam, fromNativeRadioGraph)) {
-    return false;
-  }
-
-  if (effectiveSeedFam === "unknown") {
+  const family = classifyTrackStyleFamily(cand);
+  if (seedFamily === "unknown") {
     if (fromNativeRadioGraph) {
-      if (candFam !== "unknown") {
-        return isTurkishTrack(seed, effectiveSeedFam) === isTurkishTrack(cand, candFam);
+      if (family !== "unknown") {
+        return isTurkishTrack(seed, seedFamily) === isTurkishTrack(cand, family);
       }
-      return effectiveSeedLang === candCls.language || effectiveSeedLang === "unknown";
+      return true;
     }
     const genre = seed.genre?.trim().toLowerCase();
     return areRadioArtistsRelated(seed, cand) || Boolean(genre && !GENERIC_GENRE_RE.test(genre) &&
       genre === cand.genre?.trim().toLowerCase());
   }
-
-  if (candFam === "unknown") {
-    // Never blindly accept unclassified YouTube autoplay noise into a known-genre station:
-    // require same artist/collab, explicit matching genre tag, or tight language match from native graph.
-    if (areRadioArtistsRelated(seed, cand)) return true;
-    const seedGenre = seed.genre?.trim().toLowerCase();
-    if (seedGenre && !GENERIC_GENRE_RE.test(seedGenre) && seedGenre === cand.genre?.trim().toLowerCase()) {
+  if (family === "unknown") {
+    if (fromNativeRadioGraph && isTurkishTrack(seed, seedFamily) === isTurkishTrack(cand, family)) {
       return true;
     }
-    if (
-      fromNativeRadioGraph &&
-      !isTurkishTrack(cand, candFam) &&
-      isTurkishTrack(seed, effectiveSeedFam) === isTurkishTrack(cand, candFam) &&
-      (candCls.language === effectiveSeedLang ||
-        (effectiveSeedLang === "persian" && candCls.language === "english_latin"))
-    ) {
-      return true;
-    }
-    return false;
+    const genre = seed.genre?.trim().toLowerCase();
+    return areRadioArtistsRelated(seed, cand) || Boolean(genre && !GENERIC_GENRE_RE.test(genre) &&
+      genre === cand.genre?.trim().toLowerCase());
   }
-
-  if (candFam !== effectiveSeedFam) return false;
-  if (candFam === "rock" && rockStyle(seed) !== rockStyle(cand)) return false;
-  if (effectiveSeedFam === "electronic") {
-    const seedSub = seedCls.subGenre;
-    const candSub = candCls.subGenre;
-    if (seedSub === "phonk" && (candSub === "lofi" || candSub === "deep_house")) return false;
-    if (seedSub === "lofi" && candSub === "phonk") return false;
-  }
-  return isTurkishTrack(seed, effectiveSeedFam) === isTurkishTrack(cand, candFam);
+  if (family !== seedFamily) return false;
+  if (family === "rock" && rockStyle(seed) !== rockStyle(cand)) return false;
+  return isTurkishTrack(seed, seedFamily) === isTurkishTrack(cand, family);
 }
 
 const RADIO_WINDOW_MS = 7 * 86400000;
@@ -503,12 +520,28 @@ export async function buildSongRadioQueue(
   const effectiveSeed = effectiveGenre && effectiveGenre !== seed.genre ? { ...seed, genre: effectiveGenre } : seed;
   let seedFamily = classifyTrackStyleFamily(effectiveSeed);
   if (seedFamily === "unknown" && multiArtistBucket.length > 0) {
-    const consensusFam = inferStyleFamilyFromNeighbors(
-      multiArtistBucket.map((raw) => normalizeTrack(raw)),
-      (neighbor) => areRadioArtistsRelated(effectiveSeed, neighbor),
-    );
-    if (consensusFam !== "unknown") {
-      seedFamily = consensusFam;
+    const votes = new Map<RadioStyleFamily, number>();
+    let totalClassified = 0;
+    for (const neighborRaw of multiArtistBucket) {
+      if (!neighborRaw) continue;
+      const neighbor = normalizeTrack(neighborRaw);
+      if (areRadioArtistsRelated(effectiveSeed, neighbor)) continue;
+      const fam = classifyTrackStyleFamily(neighbor);
+      if (fam !== "unknown") {
+        votes.set(fam, (votes.get(fam) || 0) + 1);
+        totalClassified++;
+      }
+    }
+    let bestFam: RadioStyleFamily = "unknown";
+    let bestCount = 0;
+    for (const [fam, cnt] of votes.entries()) {
+      if (cnt > bestCount) {
+        bestFam = fam;
+        bestCount = cnt;
+      }
+    }
+    if (bestFam !== "unknown" && (bestCount >= 2 || (totalClassified <= 3 && bestCount >= 1))) {
+      seedFamily = bestFam;
     }
   }
   const holiday = /\b(?:christmas|xmas|yuletide|navidad|noël|کریسمس)\b/i.test(effectiveTitle);

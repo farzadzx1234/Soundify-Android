@@ -117,8 +117,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.4.20";
-    private static final String APP_VERSION_HEADER = "1.4.20";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.4.21";
+    private static final String APP_VERSION_HEADER = "1.4.21";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -458,6 +458,7 @@ public class SoundifyMediaService extends Service {
     private volatile long lastManualSeekTargetMs = 0L;
     private volatile long lastManualSeekUntilElapsedMs = 0L;
     private volatile String lastManualSeekTrackId = "";
+    private volatile double authoritativeDurationSec = 0.0;
     private String lastNativeStreamUrl = "";
     private String lastNativeAuthToken = "";
     private volatile String nativeRepeatMode = "off";
@@ -710,6 +711,24 @@ public class SoundifyMediaService extends Service {
         }
     };
 
+    private double resolveSafeDurationSec(double nativeDurSec) {
+        if (!Double.isFinite(nativeDurSec) || nativeDurSec <= 0.0) {
+            return authoritativeDurationSec > 0.0 ? authoritativeDurationSec : currentDurationSec;
+        }
+        if (nativeDurSec <= 20.0 && (authoritativeDurationSec > 30.0 || currentDurationSec > 30.0 || currentPositionSec > 10.0)) {
+            return authoritativeDurationSec > 0.0 ? authoritativeDurationSec : currentDurationSec;
+        }
+        if (authoritativeDurationSec >= 60.0) {
+            if (nativeDurSec < authoritativeDurationSec * 0.72 && currentPositionSec < nativeDurSec - 2.0) {
+                return authoritativeDurationSec;
+            }
+            if (nativeDurSec > authoritativeDurationSec * 1.45 && currentPositionSec < authoritativeDurationSec - 2.0) {
+                return authoritativeDurationSec;
+            }
+        }
+        return nativeDurSec;
+    }
+
     private long resolveSafePositionMs(long candidatePosMs) {
         long safeMs = Math.max(0L, candidatePosMs);
         long nowElapsed = SystemClock.elapsedRealtime();
@@ -791,7 +810,7 @@ public class SoundifyMediaService extends Service {
                 long durMs = nativePlayer.getDuration();
                 currentPositionSec = posMs / 1000.0;
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
-                    double durSecCand = durMs / 1000.0;
+                    double durSecCand = resolveSafeDurationSec(durMs / 1000.0);
                     if (durSecCand > 20.0 || (currentDurationSec <= 0.0 && currentPositionSec <= 10.0)) {
                         currentDurationSec = durSecCand;
                     }
@@ -1112,7 +1131,7 @@ public class SoundifyMediaService extends Service {
                 currentPositionSec = posMs / 1000.0;
                 long durMs = nativePlayer.getDuration();
                 if (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET) {
-                    double durSecCand = durMs / 1000.0;
+                    double durSecCand = resolveSafeDurationSec(durMs / 1000.0);
                     if (durSecCand > 20.0 || (currentDurationSec <= 0.0 && posMs <= 10000L)) {
                         currentDurationSec = durSecCand;
                     }
@@ -4789,9 +4808,9 @@ public class SoundifyMediaService extends Service {
                 }
                 long durMs = nativePlayer.getDuration();
                 double durSec = (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET)
-                    ? durMs / 1000.0
-                    : currentDurationSec;
-                if (durSec > 0 && currentDurationSec <= 0) {
+                    ? resolveSafeDurationSec(durMs / 1000.0)
+                    : (authoritativeDurationSec > 0.0 ? authoritativeDurationSec : currentDurationSec);
+                if (durSec > 0 && (currentDurationSec <= 0 || durSec > currentDurationSec)) {
                     currentDurationSec = durSec;
                 }
                 boolean isBufferingState = (state == Player.STATE_BUFFERING);
@@ -4921,6 +4940,7 @@ public class SoundifyMediaService extends Service {
                 lastKnownGoodPositionMs = startSec > 0.5 ? (long) (startSec * 1000.0) : 0L;
             }
             currentPlaybackRate = playbackRate > 0 ? playbackRate : 1.0f;
+            authoritativeDurationSec = (durationSec > 30.0 && Math.abs(durationSec - 210.0) > 1.0) ? durationSec : 0.0;
             currentDurationSec = durationSec > 0 ? durationSec : 0.0;
             lastNativeStreamStartElapsedMs = SystemClock.elapsedRealtime();
             isPlaying = true;
@@ -5304,8 +5324,11 @@ public class SoundifyMediaService extends Service {
         crossfadePositionGuardUntilMs = SystemClock.elapsedRealtime() + 750L;
         long durMs = nativePlayer.getDuration();
         currentPositionSec = initialPosMs / 1000.0;
+        authoritativeDurationSec = (crossfadeNextDurationSec > 30.0 && Math.abs(crossfadeNextDurationSec - 210.0) > 1.0)
+            ? crossfadeNextDurationSec
+            : 0.0;
         currentDurationSec = (durMs > 0 && durMs != androidx.media3.common.C.TIME_UNSET)
-            ? durMs / 1000.0
+            ? resolveSafeDurationSec(durMs / 1000.0)
             : (crossfadeNextDurationSec > 0 ? crossfadeNextDurationSec : currentDurationSec);
         isPlaying = true;
 
@@ -6250,6 +6273,9 @@ public class SoundifyMediaService extends Service {
         lastKnownGoodTrackId = entry.id != null ? entry.id : "";
         lastKnownGoodPositionMs = 0L;
         currentPositionSec = 0.0;
+        authoritativeDurationSec = (entry.durationSec > 30.0 && Math.abs(entry.durationSec - 210.0) > 1.0)
+            ? entry.durationSec
+            : 0.0;
         if (entry.durationSec > 0) {
             currentDurationSec = entry.durationSec;
         }

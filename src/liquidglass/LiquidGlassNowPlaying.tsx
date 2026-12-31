@@ -205,9 +205,13 @@ function LiquidGlassPillScrubber({
 }) {
   const { seek } = usePlayer();
   const { currentTime, duration } = usePlayerProgress();
+  const hasDefaultRealDur =
+    Number.isFinite(defaultDuration) && defaultDuration >= 60 && Math.abs(defaultDuration - 210) > 1;
   const rawDuration =
     Number.isFinite(duration) && duration > 0
-      ? duration
+      ? hasDefaultRealDur && duration < defaultDuration * 0.72
+        ? defaultDuration
+        : duration
       : Number.isFinite(defaultDuration) && defaultDuration > 0
         ? defaultDuration
         : 0;

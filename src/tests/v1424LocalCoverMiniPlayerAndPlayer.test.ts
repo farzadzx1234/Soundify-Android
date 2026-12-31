@@ -17,16 +17,25 @@ describe("v1.4.24 local cover parity across Library, MiniPlayer, and NowPlaying"
     const exp = read("src/lib/mediaExport.ts");
     expect(exp).toContain("const MAX_LOCAL_COVER_DATA_URLS = 400;");
     expect(exp).toContain("const localCoverInFlight = new Map<string, Promise<string | null>>();");
-    expect(exp).toContain("export function getCachedLocalDeviceCoverDataUrl(trackId?: string, audioUri?: string)");
+    expect(exp).toContain("export function getCachedLocalDeviceCoverDataUrl(trackId?: string, audioUri?: string, coverUri?: string)");
     expect(exp).toContain("setLocalCoverCacheEntry(`uri:${opts.audioUri}`, dataUrl);");
+    expect(exp).toContain("setLocalCoverCacheEntry(`cover:${opts.coverUri}`, dataUrl);");
   });
 
   it("passes audioUri/coverUri in OptimizedTrackImage and rejects raw file:// img srcs", () => {
     const img = read("src/components/OptimizedTrackImage.tsx");
     expect(img).toContain('src.startsWith("content://") || src.startsWith("file://")');
-    expect(img).toContain("getCachedLocalDeviceCoverDataUrl(trackId, audioUri)");
+    expect(img).toContain("getCachedLocalDeviceCoverDataUrl(trackId, audioUri,");
     expect(img).toContain("coverUri: contentCoverUri,");
+    expect(img).toContain("const decodedFallback = trackId ? lastDecodedCoverByTrackId.get(trackId) : undefined;");
     expect(img).toContain('httpTarget.startsWith("content://") || httpTarget.startsWith("file://")');
+  });
+
+  it("guards cold-start hydration against spurious unplayable stream errors", () => {
+    const ctx = read("src/context/PlayerContext.tsx");
+    expect(ctx).toContain("!localSessionStartedRef.current ||");
+    expect(ctx).toContain("nativeMountHydratingRef.current");
+    expect(ctx).toContain("!isPlayingRef.current ||");
   });
 
   it("adds ParcelFileDescriptor and albumArtUri ContentResolver fallbacks in MediaStorePlugin", () => {

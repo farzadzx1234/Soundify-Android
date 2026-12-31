@@ -6406,7 +6406,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           .then(([st, snap]) => {
             nativeMountHydratingRef.current = false;
             if (playRequestIdRef.current !== mountSyncSeq) return;
-            if (st && st.active && (st.isPlaying || st.isBuffering)) {
+            if (
+              !localSessionStartedRef.current &&
+              st &&
+              st.active &&
+              (st.isPlaying || st.isBuffering)
+            ) {
               hydrateFromNativeAudioState(st);
               return;
             }
@@ -6418,6 +6423,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               isBufferingRef.current = false;
               clearPreservedPlaybackIntent();
               networkInterruptedResumeRef.current = null;
+              setOfflineNotice(null);
             }
             if (!snap || localSessionStartedRef.current) return;
 
@@ -9214,6 +9220,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } else if (state.event === "error") {
         if (
           userPausedIntentRef.current ||
+          !localSessionStartedRef.current ||
+          nativeMountHydratingRef.current ||
           (typeof state.trackId === "string" && state.trackId && curr && state.trackId !== curr.id)
         ) {
           return;
@@ -9467,7 +9475,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       !isBuffering ||
       !currentTrack ||
       !isExternalTrack(currentTrack) ||
-      userPausedIntentRef.current
+      userPausedIntentRef.current ||
+      !isPlayingRef.current ||
+      nativeMountHydratingRef.current
     ) {
       return;
     }
@@ -9485,6 +9495,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (
             !recovered &&
             !userPausedIntentRef.current &&
+            isPlayingRef.current &&
+            localSessionStartedRef.current &&
             currentTrackRef.current?.id === targetTrack.id
           ) {
             void nativeAudioPause().catch(() => {});

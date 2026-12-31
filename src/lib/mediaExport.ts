@@ -219,7 +219,7 @@ function getLocalCoverCacheEntry(key?: string): string | null {
   return hit;
 }
 
-export function getCachedLocalDeviceCoverDataUrl(trackId?: string, audioUri?: string): string | null {
+export function getCachedLocalDeviceCoverDataUrl(trackId?: string, audioUri?: string, coverUri?: string): string | null {
   if (trackId) {
     const byId = getLocalCoverCacheEntry(trackId);
     if (byId) return byId;
@@ -227,6 +227,10 @@ export function getCachedLocalDeviceCoverDataUrl(trackId?: string, audioUri?: st
   if (audioUri) {
     const byUri = getLocalCoverCacheEntry(`uri:${audioUri}`);
     if (byUri) return byUri;
+  }
+  if (coverUri) {
+    const byCover = getLocalCoverCacheEntry(`cover:${coverUri}`);
+    if (byCover) return byCover;
   }
   return null;
 }
@@ -376,7 +380,7 @@ export async function getLocalDeviceCoverDataUrl(opts: {
   coverUri?: string;
 }): Promise<string | null> {
   if (!opts.trackId && !opts.audioUri && !opts.coverUri) return null;
-  const cached = getCachedLocalDeviceCoverDataUrl(opts.trackId, opts.audioUri);
+  const cached = getCachedLocalDeviceCoverDataUrl(opts.trackId, opts.audioUri, opts.coverUri);
   if (cached) return cached;
 
   const inflightKey = `${opts.trackId || ""}|${opts.audioUri || ""}|${opts.coverUri || ""}`;
@@ -393,6 +397,7 @@ export async function getLocalDeviceCoverDataUrl(opts: {
       if (dataUrl) {
         if (opts.trackId) setLocalCoverCacheEntry(opts.trackId, dataUrl);
         if (opts.audioUri) setLocalCoverCacheEntry(`uri:${opts.audioUri}`, dataUrl);
+        if (opts.coverUri) setLocalCoverCacheEntry(`cover:${opts.coverUri}`, dataUrl);
       }
       return dataUrl;
     } catch {

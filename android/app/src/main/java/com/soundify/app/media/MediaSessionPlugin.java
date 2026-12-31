@@ -336,4 +336,23 @@ public class MediaSessionPlugin extends Plugin {
             call.resolve();
         }
     }
+
+    @PluginMethod
+    public void setSmartTrackBuffering(PluginCall call) {
+        try {
+            boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+            getContext().getApplicationContext()
+                .getSharedPreferences("soundify_audio_fx", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("smart_track_buffering", enabled)
+                .apply();
+            SoundifyMediaService service = SoundifyMediaService.getInstance();
+            if (service != null) {
+                service.setSmartTrackBufferingEnabled(enabled);
+            }
+            call.resolve();
+        } catch (Throwable ignored) {
+            call.resolve();
+        }
+    }
 }

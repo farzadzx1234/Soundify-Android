@@ -12,6 +12,18 @@ function normalizeLyricRowText(raw: string): string {
   return withoutWordTs.replace(LEADING_DUET_TAG_REGEX, "").replace(/\s{2,}/g, " ").trim();
 }
 
+const MUSIC_SYMBOL_ONLY_REGEX = /^(?:[\s\[\]()（）{}•·.,\-–—]*[♪♫♩♬🎵🎶][\s\[\]()（）{}•·.,\-–—♪♫♩♬🎵🎶]*)$/;
+
+/**
+ * Returns true for empty lyric cues and music-symbol-only cues (such as YouTube Music's "♪")
+ * so they render as instrumental breaks instead of sung lyric text.
+ */
+export function isInstrumentalLyricText(text?: string | null): boolean {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed) return true;
+  return MUSIC_SYMBOL_ONLY_REGEX.test(trimmed);
+}
+
 export function parseLrc(lrcContent: string): LyricLine[] {
   if (!lrcContent || !lrcContent.trim()) return [];
   const lines: LyricLine[] = [];

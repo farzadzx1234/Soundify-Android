@@ -24,7 +24,7 @@ import { LyricShareStudioModal } from "@/components/LyricShareStudioModal";
 import { useI18n } from "@/context/I18nContext";
 import { usePlayer, usePlayerProgress } from "@/context/PlayerContext";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
-import { formatDuration } from "@/lib/lrc";
+import { formatDuration, isInstrumentalLyricText } from "@/lib/lrc";
 import { useSmoothSheetMotion } from "@/lib/useSmoothSheetMotion";
 import { api } from "@/lib/api";
 import type { LyricsSourceCandidate } from "@/lib/types";
@@ -1296,8 +1296,8 @@ export function LyricsPanel({
           }`}
         >
           {lyrics.map((line, index) => {
-            const isInstrumental = !line.text || !line.text.trim();
-            const firstNonEmptyIdx = lyrics.findIndex((l) => Boolean(l.text && l.text.trim()));
+            const isInstrumental = isInstrumentalLyricText(line.text);
+            const firstNonEmptyIdx = lyrics.findIndex((l) => !isInstrumentalLyricText(l.text));
             const isExplicitActive = index === activeLyricIndex;
             const isLeadCue = activeLyricIndex < 0 && borderless && index === (firstNonEmptyIdx >= 0 ? firstNonEmptyIdx : 0);
             const isActive = isExplicitActive;

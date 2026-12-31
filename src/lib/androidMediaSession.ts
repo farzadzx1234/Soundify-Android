@@ -61,6 +61,7 @@ export interface NativeMediaSessionPluginInterface {
   }) => Promise<void>;
   syncAutoCatalog?: (options: { catalogJson: string }) => Promise<void>;
   updateLikeState?: (options: { trackId: string; liked: boolean }) => Promise<void>;
+  setSmartTrackBuffering?: (options: { enabled: boolean }) => Promise<void>;
   updatePlaybackState?: (state: AndroidPlaybackState) => Promise<void>;
   requestAudioFocus?: () => Promise<{ granted: boolean }>;
   abandonAudioFocus?: () => Promise<void>;
@@ -585,6 +586,17 @@ export async function releaseBackgroundWakeLock(): Promise<void> {
       await nativePlugin.releaseWakeLock();
     } catch {
       // Safe fallback
+    }
+  }
+}
+
+export async function setNativeSmartTrackBuffering(enabled: boolean): Promise<void> {
+  const nativePlugin = getNativePlugin();
+  if (nativePlugin?.setSmartTrackBuffering) {
+    try {
+      await nativePlugin.setSmartTrackBuffering({ enabled: Boolean(enabled) });
+    } catch {
+      // Safe fallback on web/older builds
     }
   }
 }

@@ -138,8 +138,8 @@ export function analyzePcmAutoMixPoints(
   }
   const effectiveEndSec = Math.min(durationSec, Math.max(durationSec * 0.55, (lastAudibleWin + 1) * winSec + 0.15));
 
-  // 3. Sustained outro drop strictly inside the last <=7.0s before `effectiveEndSec`
-  const earliestOutSec = Math.max(durationSec * 0.72, effectiveEndSec - 7.0);
+  // 3. Sustained outro drop strictly inside the final quarter (>=75%) and last <=7.0s before `effectiveEndSec`
+  const earliestOutSec = Math.max(durationSec * 0.75, effectiveEndSec - 7.0);
   const latestOutSec = Math.max(earliestOutSec, effectiveEndSec - 2.8);
   const outStartWin = Math.max(0, Math.floor(earliestOutSec / winSec));
   const outEndWin = Math.min(winCount - 1, Math.ceil(latestOutSec / winSec));
@@ -376,9 +376,12 @@ export function computeAutoMixPlan(
   }
 
   if (dur < 24) {
-    const shortFade = Number(Math.max(1.5, Math.min(3.5, dur * 0.2)).toFixed(2));
+    const minShortOut = dur * 0.75;
+    const rawShortFade = Number(Math.max(1.5, Math.min(3.5, dur * 0.2)).toFixed(2));
+    const mixOutShort = Number(Math.max(minShortOut, dur - rawShortFade).toFixed(2));
+    const shortFade = Number(Math.max(0.5, Math.min(rawShortFade, dur - mixOutShort)).toFixed(2));
     return {
-      mixOutSec: Number(Math.max(1, dur - shortFade).toFixed(2)),
+      mixOutSec: mixOutShort,
       mixInSec: 0,
       crossfadeSec: shortFade,
       outgoingTailEnergy: 0.5,
@@ -424,7 +427,8 @@ export function computeAutoMixPlan(
   const incomingHeadEnergy =
     inBars.length > 0 ? meanRange(inBars, headStartIdx, headEndIdx, 0.5) : 0.5;
 
-  const minOutSec = Math.max(dur * 0.72, dur - 7.0);
+  // Enforce final-quarter floor (>=75%) and hard <=7.0s ceiling from track end
+  const minOutSec = Math.max(dur * 0.75, dur - 7.0);
   let crossfadeSec = 5.5;
   let mixOutSec = Math.max(minOutSec, dur - crossfadeSec - 0.35);
 

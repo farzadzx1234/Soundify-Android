@@ -71,6 +71,7 @@ import { getBackendUrl } from "@/lib/mobileBackend";
 import { isAndroidNative } from "@/lib/androidBridge";
 import { triggerHapticFeedback } from "@/lib/hapticFeedback";
 import { isNativeAudioAvailable } from "@/lib/nativeAudioBridge";
+import { setNativeSmartTrackBuffering } from "@/lib/androidMediaSession";
 import { setAutoMixEnabled, useAutoMixEnabled } from "@/lib/smartAutoMix";
 import { clearYouTubeSignIn, getYouTubeAuthStatus, openYouTubeSignIn } from "@/lib/youtubeDirect";
 import { clearConnectedAccountCache, notifyConnectedAccountsChanged, useConnectedAccounts } from "@/lib/connectedAccounts";
@@ -151,7 +152,12 @@ export default function SettingsPage() {
 
   const [highQuality, handleToggleHighQuality] = useLocalStorageBool("soundify_hq", true);
   const [offlineCache, handleToggleOfflineCache] = useLocalStorageBool("soundify_offline_cache", true);
+  const [smartTrackBuffering, setSmartTrackBufferingStorage] = useLocalStorageBool("soundify_smart_track_buffering", false);
   const [carLiveLyrics, setCarLiveLyricsStorage] = useLocalStorageBool("soundify_car_live_lyrics", true);
+  const handleToggleSmartTrackBuffering = (nextVal: boolean) => {
+    setSmartTrackBufferingStorage(nextVal);
+    void setNativeSmartTrackBuffering(nextVal);
+  };
   const isAndroidMounted = useSyncExternalStore(
     () => () => {},
     () => isAndroidNative(),
@@ -1179,6 +1185,34 @@ export default function SettingsPage() {
               onCheckedChange={handleToggleOfflineCache}
             />
           </div>
+
+          {isAndroidMounted && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="flex h-8 w-8 items-center justify-center rounded-[10px] bg-teal-600 text-white shadow-sm shrink-0">
+                  <CloudCheckIcon size={17} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <span className="block font-semibold text-sm text-[var(--sf-text)]">
+                    {lang === "fa" ? "بافر هوشمند کل ترک" : "Smart Track Buffering"}
+                  </span>
+                  <span className="block text-xs text-[var(--sf-muted)] truncate">
+                    {lang === "fa"
+                      ? "ذخیره موقت کل آهنگ حین پخش برای جلوگیری از قطع در افت نت (مصرف بیشتر حافظه)"
+                      : "Keeps the full track buffered while playing to survive short drops (uses extra storage)"}
+                  </span>
+                </div>
+              </div>
+              <Switch
+                aria-label={lang === "fa" ? "بافر هوشمند کل ترک" : "Smart Track Buffering"}
+                checked={smartTrackBuffering}
+                onCheckedChange={(checked) => {
+                  void triggerHapticFeedback("selection");
+                  handleToggleSmartTrackBuffering(checked);
+                }}
+              />
+            </div>
+          )}
 
           {isAndroidMounted && (
             <div className="flex items-center justify-between gap-3 px-4 py-3 min-h-[54px]">

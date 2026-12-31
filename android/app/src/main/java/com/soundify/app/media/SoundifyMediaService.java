@@ -38,6 +38,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
@@ -45,6 +46,10 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.TransferListener;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.CacheKeyFactory;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -112,8 +117,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.4.13";
-    private static final String APP_VERSION_HEADER = "1.4.13";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.4.14";
+    private static final String APP_VERSION_HEADER = "1.4.14";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -167,6 +172,16 @@ public class SoundifyMediaService extends Service {
     private String nativeSyncedLyricsTrackId = "";
     private long nativeLyricsOffsetMs = 0L;
     private volatile boolean carLiveLyricsEnabled = true;
+    private volatile boolean smartTrackBufferingEnabled = false;
+    private static final String PREF_KEY_SMART_TRACK_BUFFERING = "smart_track_buffering";
+    private static final long SMART_TRACK_CACHE_MAX_BYTES = 512L * 1024L * 1024L;
+    private static final Object SMART_CACHE_LOCK = new Object();
+    private static SimpleCache smartTrackCache = null;
+    private static StandaloneDatabaseProvider smartTrackCacheDb = null;
+    private static final Set<String> VOLATILE_CACHE_QUERY_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
+        "token", "sig", "signature", "lsig", "expire", "pot", "n", "ip", "ipbits",
+        "mn", "ms", "mv", "mt", "mh", "sparams", "key", "txp", "ei", "lsparams", "appversion"
+    ));
     private volatile String nativeLyricsFetchingTrackId = "";
     private long lastCarLyricPushElapsedMs = 0L;
     private long lastBluetoothCheckElapsedMs = 0L;
@@ -1821,6 +1836,7 @@ public class SoundifyMediaService extends Service {
 
         createNotificationChannel();
         loadSavedAudioEffects();
+        loadSavedSmartTrackBuffering();
         initMediaSession();
         initAudioManager();
         initWakeLock();
@@ -1939,6 +1955,14 @@ public class SoundifyMediaService extends Service {
         try {
             autoMixAnalyzerExecutor.shutdownNow();
         } catch (Exception ignored) {}
+        synchronized (SMART_CACHE_LOCK) {
+            if (smartTrackCache != null) {
+                try {
+                    smartTrackCache.release();
+                } catch (Throwable ignored) {}
+                smartTrackCache = null;
+            }
+        }
         super.onDestroy();
     }
 
@@ -3886,6 +3910,10 @@ public class SoundifyMediaService extends Service {
                     if (code == 401 || code == 403 || code == 404 || code == 410) {
                         return C.TIME_UNSET;
                     }
+                    // Rate-limited source (HTTP 429): bail out immediately so playback fails over to the next source.
+                    if (code == 429) {
+                        return C.TIME_UNSET;
+                    }
                 }
                 if (loadErrorInfo.errorCount <= 6) {
                     return Math.min(loadErrorInfo.errorCount * 450L, 2500L);
@@ -3929,8 +3957,134 @@ public class SoundifyMediaService extends Service {
         return -1L;
     }
 
+    private static String buildStableSmartCacheKey(DataSpec dataSpec) {
+        if (dataSpec.key != null && !dataSpec.key.isEmpty()) {
+            return dataSpec.key;
+        }
+        android.net.Uri uri = dataSpec.uri;
+        if (uri == null) return "";
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.ROOT) : "";
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            return uri.toString();
+        }
+        String host = uri.getHost() != null ? uri.getHost().toLowerCase(java.util.Locale.ROOT) : "";
+        String path = uri.getPath() != null ? uri.getPath() : "";
+        List<String> stableParams = new ArrayList<>();
+        try {
+            for (String paramName : uri.getQueryParameterNames()) {
+                if (paramName == null) continue;
+                String lowerParam = paramName.toLowerCase(java.util.Locale.ROOT);
+                if (VOLATILE_CACHE_QUERY_KEYS.contains(lowerParam)) continue;
+                String val = uri.getQueryParameter(paramName);
+                if (val != null && !val.isEmpty()) {
+                    stableParams.add(lowerParam + "=" + val);
+                }
+            }
+            Collections.sort(stableParams);
+        } catch (Throwable ignored) {}
+        StringBuilder sb = new StringBuilder(scheme).append("://").append(host).append(path);
+        if (!stableParams.isEmpty()) {
+            sb.append("?");
+            for (int i = 0; i < stableParams.size(); i++) {
+                if (i > 0) sb.append("&");
+                sb.append(stableParams.get(i));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean shouldUseSmartCacheForUri(android.net.Uri uri) {
+        if (uri == null) return false;
+        String raw = uri.toString();
+        String lower = raw.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        if (lower.contains(".m3u8") || lower.contains("format=hls") || lower.contains("/manifest/hls_")) return false;
+        if (lower.contains("127.0.0.1") || lower.contains("localhost")) return false;
+        return true;
+    }
+
+    private SimpleCache getOrCreateSmartTrackCache() {
+        synchronized (SMART_CACHE_LOCK) {
+            if (smartTrackCache != null) return smartTrackCache;
+            try {
+                File cacheDir = new File(getCacheDir(), "soundify_smart_track_cache");
+                if (!cacheDir.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    cacheDir.mkdirs();
+                }
+                if (smartTrackCacheDb == null) {
+                    smartTrackCacheDb = new StandaloneDatabaseProvider(getApplicationContext());
+                }
+                smartTrackCache = new SimpleCache(
+                    cacheDir,
+                    new LeastRecentlyUsedCacheEvictor(SMART_TRACK_CACHE_MAX_BYTES),
+                    smartTrackCacheDb
+                );
+                return smartTrackCache;
+            } catch (Throwable err) {
+                android.util.Log.w("SoundifyMediaService", "SmartTrackCache init failed", err);
+                return null;
+            }
+        }
+    }
+
+    private void loadSavedSmartTrackBuffering() {
+        try {
+            android.content.SharedPreferences prefs = getSharedPreferences("soundify_audio_fx", MODE_PRIVATE);
+            this.smartTrackBufferingEnabled = prefs.getBoolean(PREF_KEY_SMART_TRACK_BUFFERING, false);
+        } catch (Throwable ignored) {}
+    }
+
+    public boolean isSmartTrackBufferingEnabled() {
+        return smartTrackBufferingEnabled;
+    }
+
+    public void setSmartTrackBufferingEnabled(final boolean enabled) {
+        this.smartTrackBufferingEnabled = enabled;
+        try {
+            getSharedPreferences("soundify_audio_fx", MODE_PRIVATE)
+                .edit()
+                .putBoolean(PREF_KEY_SMART_TRACK_BUFFERING, enabled)
+                .apply();
+        } catch (Throwable ignored) {}
+        if (!enabled) {
+            clearSmartTrackCacheAsync();
+        }
+    }
+
+    public void clearSmartTrackCacheAsync() {
+        new Thread(() -> {
+            synchronized (SMART_CACHE_LOCK) {
+                if (smartTrackCache != null) {
+                    try {
+                        smartTrackCache.release();
+                    } catch (Throwable ignored) {}
+                    smartTrackCache = null;
+                }
+                try {
+                    File cacheDir = new File(getCacheDir(), "soundify_smart_track_cache");
+                    deleteDirRecursively(cacheDir);
+                } catch (Throwable ignored) {}
+            }
+        }, "SoundifySmartCacheClear").start();
+    }
+
+    private static void deleteDirRecursively(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteDirRecursively(child);
+                }
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+    }
+
     private DataSource.Factory buildUrlAwareDataSourceFactory() {
-        return () -> new DataSource() {
+        DataSource.Factory upstreamFactory = () -> new DataSource() {
             private static final long FIRST_CHUNK_BYTES = 256L * 1024L;
             private static final long FAST_START_FIRST_CHUNK_BYTES = 96L * 1024L;
             private static final long NEXT_CHUNK_BYTES = 2048L * 1024L;
@@ -4181,6 +4335,69 @@ public class SoundifyMediaService extends Service {
                 chunkedHttpFactory = null;
                 chunkedUri = null;
                 closeDelegateQuietly();
+            }
+        };
+
+        final CacheKeyFactory stableKeyFactory = SoundifyMediaService::buildStableSmartCacheKey;
+        return () -> new DataSource() {
+            private final List<TransferListener> wrapperListeners = new ArrayList<>();
+            private DataSource activeDs = null;
+
+            @Override
+            public void addTransferListener(TransferListener transferListener) {
+                if (transferListener != null && !wrapperListeners.contains(transferListener)) {
+                    wrapperListeners.add(transferListener);
+                }
+            }
+
+            @Override
+            public long open(DataSpec dataSpec) throws java.io.IOException {
+                if (activeDs != null) {
+                    try { activeDs.close(); } catch (Throwable ignored) {}
+                    activeDs = null;
+                }
+                DataSource chosen = null;
+                if (smartTrackBufferingEnabled && shouldUseSmartCacheForUri(dataSpec.uri)) {
+                    SimpleCache cache = getOrCreateSmartTrackCache();
+                    if (cache != null) {
+                        chosen = new CacheDataSource.Factory()
+                            .setCache(cache)
+                            .setUpstreamDataSourceFactory(upstreamFactory)
+                            .setCacheKeyFactory(stableKeyFactory)
+                            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                            .createDataSource();
+                    }
+                }
+                if (chosen == null) {
+                    chosen = upstreamFactory.createDataSource();
+                }
+                for (TransferListener tl : wrapperListeners) {
+                    chosen.addTransferListener(tl);
+                }
+                activeDs = chosen;
+                return activeDs.open(dataSpec);
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws java.io.IOException {
+                return activeDs != null ? activeDs.read(buffer, offset, length) : C.RESULT_END_OF_INPUT;
+            }
+
+            @Override
+            public android.net.Uri getUri() {
+                return activeDs != null ? activeDs.getUri() : null;
+            }
+
+            @Override
+            public Map<String, List<String>> getResponseHeaders() {
+                return activeDs != null ? activeDs.getResponseHeaders() : Collections.emptyMap();
+            }
+
+            @Override
+            public void close() throws java.io.IOException {
+                if (activeDs != null) {
+                    try { activeDs.close(); } finally { activeDs = null; }
+                }
             }
         };
     }

@@ -889,7 +889,9 @@ export function findBestFrequencyMatchPair(
   segB: SegmentAnalysis,
 ): FrequencyMatchResult {
   const segStartSecA = segA.segmentStartSample / Math.max(8000, segA.sampleRate);
-  let minOutA = Math.max(segStartSecA, segA.effectiveEndSec - 7.0);
+  // Never start an AutoMix transition before the final quarter (>= 75%) of Track A
+  const finalQuarterFloorA = segA.effectiveEndSec * 0.75;
+  let minOutA = Math.max(segStartSecA, finalQuarterFloorA, segA.effectiveEndSec - 7.0);
   const maxOutA = Math.max(minOutA, segA.effectiveEndSec - 2.6);
 
   const minInB = Math.max(0, segB.firstAudibleSec);
@@ -908,8 +910,8 @@ export function findBestFrequencyMatchPair(
   nonSilentRmsA.sort((a, b) => a - b);
   const bodyRmsA = nonSilentRmsA.length > 0 ? nonSilentRmsA[Math.floor(nonSilentRmsA.length / 2)] : 0.12;
 
-  // Only if Track A has a true continuous non-vocal fade-out tail reaching effectiveEndSec, allow up to 12s lookback
-  const maxExtendedStartA = Math.max(segStartSecA, segA.effectiveEndSec - 12.0);
+  // Only if Track A has a true continuous non-vocal fade-out tail reaching effectiveEndSec, allow up to 12s lookback (still >= 75%)
+  const maxExtendedStartA = Math.max(segStartSecA, finalQuarterFloorA, segA.effectiveEndSec - 12.0);
   const anchorEndA = Math.max(maxExtendedStartA, segA.effectiveEndSec - 2.5);
   let tailFramesQuiet = 0;
   for (let t = anchorEndA; t >= segA.effectiveEndSec - 7.0; t -= hopA) {
@@ -1055,6 +1057,7 @@ export function solveAutoMixPlan(
     const fadeSec = Number(clamp(freqMatch.mixDurationSec, 2.8, 5.2).toFixed(2));
     const minStartA = Math.max(
       segA.segmentStartSample / safeRate,
+      segA.effectiveEndSec * 0.75,
       Math.min(segA.effectiveEndSec - 7.0, freqMatch.cueOutASec),
     );
     const rawStartSecA = clamp(
@@ -1100,6 +1103,7 @@ export function solveAutoMixPlan(
   const candidateBoundariesA = segA.phraseBoundariesSec.length > 0 ? segA.phraseBoundariesSec : segA.downbeatsSec;
   const minCueOutA = Math.max(
     segA.segmentStartSample / safeRate,
+    segA.effectiveEndSec * 0.75,
     Math.min(segA.effectiveEndSec - 7.0, freqMatch.cueOutASec),
   );
 

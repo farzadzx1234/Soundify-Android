@@ -108,6 +108,14 @@ public class LyricsDirectPlugin extends Plugin {
         "<p[^>]*\\bt=\"([0-9]+)\"[^>]*>(.*?)</p>",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
+    private static final Pattern YT_SRV3_S_PATTERN = Pattern.compile(
+        "<s\\b([^>]*)>(.*?)</s>",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern YT_SRV3_S_OFFSET_PATTERN = Pattern.compile(
+        "\\bt=\"([0-9]+)\"",
+        Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern YT_NON_VOCAL_CUE_PATTERN = Pattern.compile(
         "(?:\\[|\\()\\s*(?:(?:صدای\\s+|افکت\\s+)?(?:موسیقی|موزیک|آواز|اواز|آهنگ|اهنگ|هم[\\u200c\\s]?خوانی|بی[\\u200c\\s]?کلام|اینترو|اوترو|سکوت|تشویق|دست\\s*زدن|خنده|گریه|سرفه|نفس|هق[\\u200c\\s]?هق|فریاد|جیغ|آه|پس[\\u200c\\s]?زمینه|متن|صوت[یی])(?:\\s*(?:و|یا|پس[\\u200c\\s]?زمینه|متن|بی[\\u200c\\s]?کلام|بیکلام|ملایم|شاد|غمگین|آرام|بلند|کوتاه|صوتی|موسیقی|موزیک|آواز|اواز|هم[\\u200c\\s]?خوانی|تشویق|خنده|گریه|نفس|آه))*|(?:music|singing|applause|cheering|laughter|laughing|laughs?|chuckle[sd]?|sigh[sd]?|gasp[sd]?|cough[sd]?|groan[sd]?|grunt[sd]?|scream[sd]?|screaming|whisper[sd]?|whispering|crying|sobbing|panting|snort[sd]?|snicker[sd]?|clearing\\s+throat|instrumental|intro|outro|silence|beat(?:\\s+drops?)?|background\\s+music|upbeat\\s+music|dramatic\\s+music|sad\\s+music|slow\\s+music|soft\\s+music|loud\\s+music|guitar|piano|drums|bass|synth|vocals?|vocalizing|humming|rapping|sound\\s+effects?|sfx|crowd|clapping|snapping|whistling|no\\s+music|foreign|inaudible|unintelligible|speaking|talking)(?:\\s*(?:and|&|or|/|,)\\s*(?:music|singing|applause|cheering|laughter|laughing|vocals?|vocalizing|humming|instrumental|guitar|piano|drums|bass|beat|crowd|clapping|sfx|sound\\s+effects?|whistling|sighs?|screaming|whispering))*)\\s*(?:\\]|\\))",
         Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
@@ -600,9 +608,9 @@ public class LyricsDirectPlugin extends Plugin {
         return buildSortedLrcFromTimedLines(timed, durationSec);
     }
 
-    private static String decodeHtmlEntities(String s) {
+    private static String decodeHtmlEntitiesPreserveWhitespace(String s) {
         if (s == null || s.isEmpty()) return "";
-        String decoded = s.replaceAll("<[^>]+>", " ")
+        String decoded = s.replaceAll("<[^>]+>", "")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
@@ -610,8 +618,8 @@ public class LyricsDirectPlugin extends Plugin {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&nbsp;", " ")
-            .replace("&#10;", " ")
-            .replace("&#13;", " ");
+            .replace("&#10;", "\n")
+            .replace("&#13;", "");
         Matcher nm = HTML_NUMERIC_ENTITY_PATTERN.matcher(decoded);
         StringBuffer sb = new StringBuffer(decoded.length());
         while (nm.find()) {
@@ -630,7 +638,14 @@ public class LyricsDirectPlugin extends Plugin {
             }
         }
         nm.appendTail(sb);
-        return sb.toString().replaceAll("\\s+", " ").trim();
+        return sb.toString();
+    }
+
+    private static String decodeHtmlEntities(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return decodeHtmlEntitiesPreserveWhitespace(s.replaceAll("<[^>]+>", " "))
+            .replaceAll("\\s+", " ")
+            .trim();
     }
 
     private static String cleanYouTubeCaptionLine(String raw) {
@@ -652,6 +667,107 @@ public class LyricsDirectPlugin extends Plugin {
         return hasLetterOrDigit ? s : "";
     }
 
+    private static final class CaptionSegment {
+        final long offsetMs;
+        final String text;
+        CaptionSegment(long offsetMs, String text) {
+            this.offsetMs = Math.max(0L, offsetMs);
+            this.text = text != null ? text : "";
+        }
+    }
+
+    private static void maskMatchesWithSpaces(char[] chars, Pattern pattern, String source) {
+        Matcher m = pattern.matcher(source);
+        while (m.find()) {
+            for (int idx = m.start(); idx < m.end(); idx++) {
+                chars[idx] = ' ';
+            }
+        }
+    }
+
+    /**
+     * Resolves the exact timestamp of a logical YouTube caption line using segment-level
+     * `tOffsetMs` / `<s t="...">` offsets so stripped leading non-vocal cues (`[موسیقی]`,
+     * `[Music]`, `♪`, whitespace, or embedded `\n` splits) never pull the line seconds early.
+     */
+    private static TimedLine buildTimedLineFromCaptionSegments(long baseStartMs, List<CaptionSegment> segs) {
+        if (segs == null || segs.isEmpty()) return null;
+        StringBuilder raw = new StringBuilder();
+        int[] segStartIdx = new int[segs.size()];
+        int[] segEndIdx = new int[segs.size()];
+        for (int i = 0; i < segs.size(); i++) {
+            segStartIdx[i] = raw.length();
+            raw.append(segs.get(i).text);
+            segEndIdx[i] = raw.length();
+        }
+        String joined = raw.toString();
+        String cleaned = cleanYouTubeCaptionLine(joined);
+        if (cleaned.isEmpty()) return null;
+
+        char[] masked = joined.toCharArray();
+        maskMatchesWithSpaces(masked, YT_MUSIC_NOTE_SYMBOL_PATTERN, joined);
+        maskMatchesWithSpaces(masked, YT_NON_VOCAL_CUE_PATTERN, joined);
+
+        int firstCharIdx = -1;
+        for (int i = 0; i < masked.length; i++) {
+            if (Character.isLetterOrDigit(masked[i])) {
+                firstCharIdx = i;
+                break;
+            }
+        }
+        long offsetMs = 0L;
+        if (firstCharIdx >= 0) {
+            for (int i = 0; i < segs.size(); i++) {
+                if (firstCharIdx >= segStartIdx[i] && firstCharIdx < segEndIdx[i]) {
+                    offsetMs = segs.get(i).offsetMs;
+                    break;
+                }
+            }
+        }
+        return new TimedLine(Math.max(0L, baseStartMs + offsetMs), cleaned);
+    }
+
+    private static void appendCaptionSegmentsAsLines(
+        long baseStartMs,
+        List<CaptionSegment> rawSegs,
+        List<TimedLine> out,
+        String[] lastTextHolder,
+        long[] lastMsHolder
+    ) {
+        if (rawSegs == null || rawSegs.isEmpty()) return;
+        List<CaptionSegment> currentLine = new ArrayList<>();
+        for (CaptionSegment seg : rawSegs) {
+            if (seg == null || seg.text.isEmpty()) continue;
+            String normalized = seg.text.replace("\r\n", "\n").replace('\r', '\n');
+            int start = 0;
+            int nl;
+            while ((nl = normalized.indexOf('\n', start)) >= 0) {
+                if (nl > start) {
+                    currentLine.add(new CaptionSegment(seg.offsetMs, normalized.substring(start, nl)));
+                }
+                TimedLine built = buildTimedLineFromCaptionSegments(baseStartMs, currentLine);
+                if (built != null && !(built.text.equals(lastTextHolder[0]) && Math.abs(built.timeMs - lastMsHolder[0]) < 1500L)) {
+                    out.add(built);
+                    lastTextHolder[0] = built.text;
+                    lastMsHolder[0] = built.timeMs;
+                }
+                currentLine.clear();
+                start = nl + 1;
+            }
+            if (start < normalized.length()) {
+                currentLine.add(new CaptionSegment(seg.offsetMs, normalized.substring(start)));
+            }
+        }
+        if (!currentLine.isEmpty()) {
+            TimedLine built = buildTimedLineFromCaptionSegments(baseStartMs, currentLine);
+            if (built != null && !(built.text.equals(lastTextHolder[0]) && Math.abs(built.timeMs - lastMsHolder[0]) < 1500L)) {
+                out.add(built);
+                lastTextHolder[0] = built.text;
+                lastMsHolder[0] = built.timeMs;
+            }
+        }
+    }
+
     private static List<TimedLine> parseYouTubeJson3ToTimedLines(String jsonRaw) {
         List<TimedLine> out = new ArrayList<>();
         if (jsonRaw == null || jsonRaw.trim().isEmpty()) return out;
@@ -659,8 +775,8 @@ public class LyricsDirectPlugin extends Plugin {
             JSONObject root = new JSONObject(jsonRaw);
             JSONArray events = root.optJSONArray("events");
             if (events == null || events.length() == 0) return out;
-            String lastText = "";
-            long lastMs = -10_000L;
+            String[] lastText = new String[] { "" };
+            long[] lastMs = new long[] { -10_000L };
             for (int i = 0; i < events.length(); i++) {
                 JSONObject ev = events.optJSONObject(i);
                 if (ev == null) continue;
@@ -668,19 +784,16 @@ public class LyricsDirectPlugin extends Plugin {
                 if (tStartMs < 0L) continue;
                 JSONArray segs = ev.optJSONArray("segs");
                 if (segs == null || segs.length() == 0) continue;
-                StringBuilder rawLine = new StringBuilder();
+                List<CaptionSegment> parsedSegs = new ArrayList<>(segs.length());
                 for (int j = 0; j < segs.length(); j++) {
                     JSONObject seg = segs.optJSONObject(j);
                     if (seg == null) continue;
                     String utf8 = seg.optString("utf8", "");
-                    if (!utf8.isEmpty()) rawLine.append(utf8);
+                    if (utf8.isEmpty()) continue;
+                    long tOffsetMs = Math.max(0L, seg.optLong("tOffsetMs", 0L));
+                    parsedSegs.add(new CaptionSegment(tOffsetMs, utf8));
                 }
-                String cleaned = cleanYouTubeCaptionLine(rawLine.toString());
-                if (cleaned.isEmpty()) continue;
-                if (cleaned.equals(lastText) && Math.abs(tStartMs - lastMs) < 1500L) continue;
-                out.add(new TimedLine(tStartMs, cleaned));
-                lastText = cleaned;
-                lastMs = tStartMs;
+                appendCaptionSegmentsAsLines(tStartMs, parsedSegs, out, lastText, lastMs);
             }
         } catch (Throwable ignored) {}
         return out;
@@ -689,73 +802,121 @@ public class LyricsDirectPlugin extends Plugin {
     private static List<TimedLine> parseYouTubeCaptionXmlToTimedLines(String xmlRaw) {
         List<TimedLine> out = new ArrayList<>();
         if (xmlRaw == null || xmlRaw.trim().isEmpty()) return out;
-        String lastText = "";
-        long lastMs = -10_000L;
+        String[] lastText = new String[] { "" };
+        long[] lastMs = new long[] { -10_000L };
         Matcher pm = YT_SRV3_P_PATTERN.matcher(xmlRaw);
         while (pm.find()) {
             try {
                 long ms = Long.parseLong(pm.group(1));
-                String cleaned = cleanYouTubeCaptionLine(pm.group(2));
-                if (cleaned.isEmpty()) continue;
-                if (cleaned.equals(lastText) && Math.abs(ms - lastMs) < 1500L) continue;
-                out.add(new TimedLine(ms, cleaned));
-                lastText = cleaned;
-                lastMs = ms;
+                String inner = pm.group(2);
+                Matcher sm = YT_SRV3_S_PATTERN.matcher(inner);
+                List<CaptionSegment> parsedSegs = new ArrayList<>();
+                while (sm.find()) {
+                    long sOffsetMs = 0L;
+                    Matcher tm = YT_SRV3_S_OFFSET_PATTERN.matcher(sm.group(1));
+                    if (tm.find()) {
+                        sOffsetMs = Math.max(0L, Long.parseLong(tm.group(1)));
+                    }
+                    String segText = decodeHtmlEntitiesPreserveWhitespace(sm.group(2));
+                    if (!segText.isEmpty()) {
+                        parsedSegs.add(new CaptionSegment(sOffsetMs, segText));
+                    }
+                }
+                if (!parsedSegs.isEmpty()) {
+                    appendCaptionSegmentsAsLines(ms, parsedSegs, out, lastText, lastMs);
+                } else {
+                    String normalizedInner = decodeHtmlEntitiesPreserveWhitespace(inner);
+                    parsedSegs.add(new CaptionSegment(0L, normalizedInner));
+                    appendCaptionSegmentsAsLines(ms, parsedSegs, out, lastText, lastMs);
+                }
             } catch (Throwable ignored) {}
         }
         if (out.size() >= 4) return out;
         out.clear();
-        lastText = "";
-        lastMs = -10_000L;
+        lastText[0] = "";
+        lastMs[0] = -10_000L;
         Matcher xm = YT_XML_TEXT_PATTERN.matcher(xmlRaw);
         while (xm.find()) {
             try {
                 long ms = Math.round(Double.parseDouble(xm.group(1)) * 1000.0);
                 String cleaned = cleanYouTubeCaptionLine(xm.group(2));
                 if (cleaned.isEmpty()) continue;
-                if (cleaned.equals(lastText) && Math.abs(ms - lastMs) < 1500L) continue;
+                if (cleaned.equals(lastText[0]) && Math.abs(ms - lastMs[0]) < 1500L) continue;
                 out.add(new TimedLine(ms, cleaned));
-                lastText = cleaned;
-                lastMs = ms;
+                lastText[0] = cleaned;
+                lastMs[0] = ms;
             } catch (Throwable ignored) {}
         }
         return out;
     }
 
     private static String[] selectBestYouTubeCaptionTrack(JSONArray tracks) {
+        return selectBestYouTubeCaptionTrack(tracks, "", "");
+    }
+
+    private static String[] selectBestYouTubeCaptionTrack(JSONArray tracks, String title, String artist) {
         if (tracks == null || tracks.length() == 0) return null;
-        String manualPrefUrl = null;
+        String meta = (title != null ? title : "") + " " + (artist != null ? artist : "");
+        boolean preferPersian = PERSIAN_ARABIC_SCRIPT_PATTERN.matcher(meta).find();
+        String primaryLang = preferPersian ? "fa" : "en";
+        String secondaryLang = preferPersian ? "en" : "fa";
+
+        String manualPrimaryUrl = null;
+        String manualSecondaryUrl = null;
         String manualAnyUrl = null;
-        String asrPrefUrl = null;
+        String asrPrimaryUrl = null;
+        String asrSecondaryUrl = null;
+        String asrAnyUrl = null;
         String firstAnyUrl = null;
         String firstAnyKind = "";
+
         for (int i = 0; i < tracks.length(); i++) {
             JSONObject tr = tracks.optJSONObject(i);
             if (tr == null) continue;
             String baseUrl = tr.optString("baseUrl", "").trim();
             if (baseUrl.isEmpty()) continue;
+            // Skip machine-translated tracks (`tlang=`) whenever an original track exists
+            boolean isTranslated = baseUrl.contains("tlang=");
             String kind = tr.optString("kind", "").trim().toLowerCase(Locale.ROOT);
             String lang = tr.optString("languageCode", "").trim().toLowerCase(Locale.ROOT);
             boolean isAsr = "asr".equals(kind);
-            boolean isPrefLang = lang.startsWith("fa") || lang.startsWith("en");
+            boolean isPrimary = lang.startsWith(primaryLang);
+            boolean isSecondary = lang.startsWith(secondaryLang);
+
             if (firstAnyUrl == null) {
                 firstAnyUrl = baseUrl;
                 firstAnyKind = kind;
             }
-            if (!isAsr && isPrefLang && manualPrefUrl == null) {
-                manualPrefUrl = baseUrl;
-                break;
-            }
-            if (!isAsr && manualAnyUrl == null) {
-                manualAnyUrl = baseUrl;
-            }
-            if (isAsr && isPrefLang && asrPrefUrl == null) {
-                asrPrefUrl = baseUrl;
+            if (isTranslated) continue;
+
+            if (!isAsr) {
+                if (isPrimary && manualPrimaryUrl == null) {
+                    manualPrimaryUrl = baseUrl;
+                    break;
+                }
+                if (isSecondary && manualSecondaryUrl == null) {
+                    manualSecondaryUrl = baseUrl;
+                }
+                if (manualAnyUrl == null) {
+                    manualAnyUrl = baseUrl;
+                }
+            } else {
+                if (isPrimary && asrPrimaryUrl == null) {
+                    asrPrimaryUrl = baseUrl;
+                } else if (isSecondary && asrSecondaryUrl == null) {
+                    asrSecondaryUrl = baseUrl;
+                }
+                if (asrAnyUrl == null) {
+                    asrAnyUrl = baseUrl;
+                }
             }
         }
-        if (manualPrefUrl != null) return new String[] { manualPrefUrl, "0" };
+        if (manualPrimaryUrl != null) return new String[] { manualPrimaryUrl, "0" };
+        if (manualSecondaryUrl != null) return new String[] { manualSecondaryUrl, "0" };
         if (manualAnyUrl != null) return new String[] { manualAnyUrl, "0" };
-        if (asrPrefUrl != null) return new String[] { asrPrefUrl, "1" };
+        if (asrPrimaryUrl != null) return new String[] { asrPrimaryUrl, "1" };
+        if (asrSecondaryUrl != null) return new String[] { asrSecondaryUrl, "1" };
+        if (asrAnyUrl != null) return new String[] { asrAnyUrl, "1" };
         if (firstAnyUrl != null) return new String[] { firstAnyUrl, "asr".equals(firstAnyKind) ? "1" : "0" };
         return null;
     }
@@ -1528,12 +1689,14 @@ public class LyricsDirectPlugin extends Plugin {
                     responded[0] = true;
 
                     JSONObject json = new JSONObject(raw);
+                    JSONObject videoDetails = json.optJSONObject("videoDetails");
+                    double videoDurationSec = videoDetails != null ? videoDetails.optDouble("lengthSeconds", 0.0) : 0.0;
                     JSONObject captions = json.optJSONObject("captions");
                     JSONObject renderer = captions != null ? captions.optJSONObject("playerCaptionsTracklistRenderer") : null;
                     JSONArray tracks = renderer != null ? renderer.optJSONArray("captionTracks") : null;
                     if (tracks == null || tracks.length() == 0) continue;
 
-                    String[] selected = selectBestYouTubeCaptionTrack(tracks);
+                    String[] selected = selectBestYouTubeCaptionTrack(tracks, title, artist);
                     if (selected == null || selected[0].isEmpty()) continue;
 
                     String baseUrl = selected[0];
@@ -1571,6 +1734,9 @@ public class LyricsDirectPlugin extends Plugin {
                     if (timedLines == null || timedLines.size() < 4) continue;
 
                     int effDurSec = durationSec;
+                    if (effDurSec <= 0 && videoDurationSec > 10.0) {
+                        effDurSec = (int) Math.round(videoDurationSec);
+                    }
                     if (effDurSec <= 0) {
                         long lastMs = timedLines.get(timedLines.size() - 1).timeMs;
                         if (lastMs > 10_000L) {
@@ -1580,7 +1746,7 @@ public class LyricsDirectPlugin extends Plugin {
                     String lrc = buildSortedLrcFromTimedLines(timedLines, effDurSec);
                     int syncedCount = countSyncedLines(lrc);
                     if (lrc != null && syncedCount >= 4) {
-                        return new LyricsCandidate("youtube-captions", true, lrc, "", title, artist, syncedCount, isAsr ? 8 : 6);
+                        return new LyricsCandidate("youtube-captions", true, lrc, "", title, artist, syncedCount, isAsr ? 8 : 6, videoDurationSec);
                     }
                 } catch (Throwable ignored) {}
             }
@@ -1595,8 +1761,10 @@ public class LyricsDirectPlugin extends Plugin {
             if (direct != null) return direct;
         }
 
-        String metaKey = normalizeTokens(artist) + "|" + normalizeTokens(title);
-        if (!metaKey.equals("|") && !metaKey.endsWith("|") && !metaKey.startsWith("|")) {
+        int durBucket = durationSec > 0 ? (durationSec / 5) : 0;
+        String baseMetaKey = normalizeTokens(artist) + "|" + normalizeTokens(title);
+        String metaKey = baseMetaKey + "|d" + durBucket;
+        if (!baseMetaKey.equals("|") && !baseMetaKey.endsWith("|") && !baseMetaKey.startsWith("|")) {
             String fallbackVid = null;
             synchronized (YT_LYRICS_VID_CACHE) {
                 String cachedVid = YT_LYRICS_VID_CACHE.get(metaKey);
@@ -1757,9 +1925,14 @@ public class LyricsDirectPlugin extends Plugin {
 
             if (bestSynced == null && videoId.isEmpty() && !artist.isEmpty()) {
                 LyricsCandidate ytFallback = fetchFromYouTubeCaptions("", title, artist, durationSec, anyResponded);
+                boolean fallbackDurationOk = durationSec <= 20
+                    || ytFallback == null
+                    || ytFallback.durationSec <= 20.0
+                    || Math.abs(durationSec - ytFallback.durationSec) <= 18.0;
                 if (ytFallback != null && ytFallback.isSynced && !ytFallback.lrcContent.isEmpty()
+                    && fallbackDurationOk
                     && isScriptCompatible(title, artist, ytFallback.lrcContent)
-                    && scoreLyricsCandidate(ytFallback, title, artist) >= 10.0) {
+                    && scoreLyricsCandidate(ytFallback, title, artist, durationSec) >= 10.0) {
                     bestSynced = ytFallback;
                 }
             }

@@ -7734,7 +7734,7 @@ public class YouTubeDirectPlugin extends Plugin {
             String candArtist = item.optString("artistName", "");
             int candDur = item.optInt("durationSec", 0);
             if (candDur > 0 && (candDur < 45 || candDur > 540)) continue;
-            if (hintDurationSec > 20 && candDur > 20 && Math.abs(candDur - hintDurationSec) > 45) continue;
+            if (hintDurationSec > 20 && candDur > 20 && Math.abs(candDur - hintDurationSec) > 18) continue;
             if (!hintHasReject && YT_LYRICS_REJECT_TITLE_PATTERN.matcher(candTitle).find()) continue;
 
             String normCandTitle = normalizeYtCanvasToken(candTitle);
@@ -7758,19 +7758,22 @@ public class YouTubeDirectPlugin extends Plugin {
 
             int score = 0;
             if (hintDurationSec > 0 && candDur > 0) {
-                score += Math.abs(candDur - hintDurationSec);
+                score += Math.abs(candDur - hintDurationSec) * 4;
             }
             score += Math.abs(candTitle.length() - (artist.length() + title.length())) / 4;
             String lowerTitle = candTitle.toLowerCase(Locale.ROOT);
-            if (lowerTitle.contains("official")
-                || lowerTitle.contains("visualizer")
-                || lowerTitle.contains("audio")
-                || lowerTitle.contains("music video")
-                || lowerTitle.contains("lyrics")) {
-                score -= 25;
-            }
             if (candArtist.toLowerCase(Locale.ROOT).endsWith("- topic")) {
-                score -= 10;
+                score -= 28;
+            }
+            if (lowerTitle.contains("official audio")) {
+                score -= 26;
+            } else if (lowerTitle.contains("audio")
+                || lowerTitle.contains("lyrics")
+                || lowerTitle.contains("lyric video")
+                || lowerTitle.contains("visualizer")) {
+                score -= 18;
+            } else if (lowerTitle.contains("music video") || lowerTitle.contains("official")) {
+                score -= 6;
             }
             if (score < bestScore) {
                 bestScore = score;

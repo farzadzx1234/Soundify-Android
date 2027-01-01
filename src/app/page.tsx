@@ -117,9 +117,13 @@ export default function HomePage() {
     [tracks],
   );
 
+  const userId = user?.id ?? null;
+  const canAccessArchive = user?.canAccessArchive;
+  const hasUser = Boolean(user);
+
   useEffect(() => {
     let active = true;
-    if (!authLoading && !user) {
+    if (!authLoading && !hasUser) {
       queueMicrotask(() => {
         if (!active) return;
         clearCatalogCache();
@@ -134,26 +138,30 @@ export default function HomePage() {
     }
 
     const fetchCatalog = () => {
-      if (!user) return;
+      if (!hasUser) return;
       api.getTracks()
         .then((tRes) => {
           if (!active) return;
           if (tRes?.archiveLocked) {
-            setTracks([]);
-            setPlaylists([]);
-            setHybridRecs([]);
-            setArchiveLockState({
-              locked: true,
-              reason: tRes.archiveReason,
-              errorFa: tRes.errorFa,
-              checked: true,
+            React.startTransition(() => {
+              setTracks([]);
+              setPlaylists([]);
+              setHybridRecs([]);
+              setArchiveLockState({
+                locked: true,
+                reason: tRes.archiveReason,
+                errorFa: tRes.errorFa,
+                checked: true,
+              });
             });
             return;
           }
-          setArchiveLockState({ locked: false, checked: true });
-          if (Array.isArray(tRes?.tracks)) {
-            setTracks(tRes.tracks.filter((tr): tr is Track => isServerCatalogTrack(tr)));
-          }
+          React.startTransition(() => {
+            setArchiveLockState({ locked: false, checked: true });
+            if (Array.isArray(tRes?.tracks)) {
+              setTracks(tRes.tracks.filter((tr): tr is Track => isServerCatalogTrack(tr)));
+            }
+          });
         })
         .catch(() => {});
 
@@ -161,11 +169,15 @@ export default function HomePage() {
         .then((pRes) => {
           if (!active) return;
           if (pRes?.archiveLocked) {
-            setPlaylists([]);
+            React.startTransition(() => {
+              setPlaylists([]);
+            });
             return;
           }
           if (Array.isArray(pRes?.playlists)) {
-            setPlaylists(pRes.playlists.filter((pl): pl is Playlist => Boolean(pl && typeof pl.id === "string" && pl.id)));
+            React.startTransition(() => {
+              setPlaylists(pRes.playlists.filter((pl): pl is Playlist => Boolean(pl && typeof pl.id === "string" && pl.id)));
+            });
           }
         })
         .catch(() => {});
@@ -178,7 +190,7 @@ export default function HomePage() {
 
     let fetchTimer = 0;
     let rafId = 0;
-    if (user && !(hasCachedCatalogRef.current && authLoading)) {
+    if (hasUser && !(hasCachedCatalogRef.current && authLoading)) {
       const delayMs = hasCachedCatalogRef.current ? 320 : 140;
       rafId = window.requestAnimationFrame(() => {
         fetchTimer = window.setTimeout(fetchCatalog, delayMs);
@@ -191,7 +203,7 @@ export default function HomePage() {
       if (fetchTimer) window.clearTimeout(fetchTimer);
       window.removeEventListener("soundify-server-changed", onServerChanged);
     };
-  }, [user?.id, authLoading, user]);
+  }, [userId, canAccessArchive, authLoading]);
 
   const totalTabs = Math.max(1, Math.ceil(safeTracks.length / HOME_TRACKS_PER_TAB));
   const activeTab = Math.min(homePageTab, totalTabs - 1);

@@ -66,7 +66,31 @@ function extractCatalogGenres(tracks: Track[]): string[] {
   return Array.from(unique);
 }
 
+function mergeCatalogGenres(serverGenres: string[], trackGenres: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...serverGenres, ...trackGenres]) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (key === "all" || seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
+}
+
 const BROWSE_CATEGORIES = [
+  {
+    id: "persian-cover",
+    title: "Persian Cover",
+    titleFa: "پرشین کاور",
+    query: "Persian Cover",
+    gradient: "from-emerald-500 to-teal-600",
+    accent: "#10B981",
+    icon: "🎙️",
+  },
   {
     id: "pop",
     title: "Persian Pop",
@@ -482,15 +506,18 @@ function SearchPageInner() {
         return;
       }
       setLocalLoading(true);
-      api
-        .getTracks({
+      const genresPromise = api.getGenres().catch(() => ({ genres: [] as Array<{ genre: string; count: number }>, archiveLocked: false }));
+      Promise.all([
+        api.getTracks({
           q: cleanQ || undefined,
           genre: genre !== "all" ? genre : undefined,
           mood,
-        })
-        .then((res) => {
+        }),
+        genresPromise,
+      ])
+        .then(([res, gRes]) => {
           if (!active) return;
-          if (res?.archiveLocked) {
+          if (res?.archiveLocked || gRes?.archiveLocked) {
             setLocalTracks([]);
             setCatalogGenres([]);
             setGenre("all");
@@ -498,10 +525,14 @@ function SearchPageInner() {
           }
           const safe = filterSensitiveTracks(res.tracks);
           setLocalTracks(safe);
+          const serverGenreNames = Array.isArray(gRes?.genres)
+            ? gRes.genres.map((g) => g.genre).filter(Boolean)
+            : [];
+          const trackGenreNames = extractCatalogGenres(safe);
           if (!cleanQ && genre === "all" && mood === "all") {
-            setCatalogGenres(extractCatalogGenres(safe));
-          } else if (safe.length > 0) {
-            setCatalogGenres((prev) => (prev.length > 0 ? prev : extractCatalogGenres(safe)));
+            setCatalogGenres(mergeCatalogGenres(serverGenreNames, trackGenreNames));
+          } else {
+            setCatalogGenres((prev) => mergeCatalogGenres(serverGenreNames, prev.length > 0 ? prev : trackGenreNames));
           }
         })
         .catch(() => {
@@ -819,6 +850,18 @@ function SearchPageInner() {
   };
 
   const handleCategoryClick = (catQuery: string) => {
+    const matchedGenre =
+      searchSource === "local"
+        ? catalogGenres.find((g) => g.toLowerCase() === catQuery.trim().toLowerCase())
+        : undefined;
+    if (matchedGenre) {
+      setInputValue("");
+      setDebouncedQuery("");
+      setGenre(matchedGenre);
+      setOpenFilterMenu("genre");
+      saveRecentSearch(matchedGenre);
+      return;
+    }
     setInputValue(catQuery);
     setDebouncedQuery(catQuery);
     syncUrl(catQuery, searchSource, extSubSource);
@@ -1104,18 +1147,29 @@ function SearchPageInner() {
             {openFilterMenu === "genre" && genres.length > 1 && (
               <div
                 id="search-genre-filter-panel"
-                className="min-w-0 origin-top animate-in fade-in zoom-in-95 duration-200"
+                role="tablist"
+                aria-label="Filter by genre"
+                className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-black/[0.08] dark:border-white/[0.1] bg-white/65 dark:bg-white/[0.04] p-2 backdrop-blur-xl origin-top animate-in fade-in zoom-in-95 duration-200"
               >
-                <GlassSegmented
-                  aria-label="Filter by genre"
-                  size="sm"
-                  value={genre}
-                  onValueChange={setGenre}
-                  items={genres.map((g) => ({
-                    value: g,
-                    label: g === "all" ? t("allGenres") : g,
-                  }))}
-                />
+                {genres.map((g) => {
+                  const active = genre === g;
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setGenre(g)}
+                      className={`inline-flex min-h-[34px] items-center justify-center rounded-full px-3 text-[11.5px] font-bold whitespace-nowrap cursor-pointer active:scale-[0.97] transition-[transform,background-color,color,border-color] duration-150 border ${
+                        active
+                          ? "border-emerald-500/40 bg-emerald-500 text-slate-950 shadow-sm"
+                          : "border-black/[0.06] dark:border-white/[0.08] bg-black/[0.04] dark:bg-white/[0.06] text-slate-700 dark:text-white/85 hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                      }`}
+                    >
+                      {g === "all" ? t("allGenres") : g}
+                    </button>
+                  );
+                })}
               </div>
             )}
 

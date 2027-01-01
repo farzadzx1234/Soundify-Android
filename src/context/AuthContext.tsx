@@ -3,12 +3,31 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, clearCatalogCache, onAuthTokensChanged, setApiTokens } from "@/lib/api";
 import { clearCachedUserSync, getCachedUserSync, syncUserData } from "@/lib/mobileSync";
+import { runAfterInitialPaint } from "@/lib/startupScheduler";
 import {
   clearGlobalAccessCache,
   hasGlobalSearchPrivilege,
   seedGlobalSearchAccess,
 } from "@/lib/youtubeDirect";
 import type { ChangePasswordPayload, User, UserProfileUpdatePayload, UserSyncData } from "@/lib/types";
+
+function isSameUserSnapshot(a: User | null, b: User | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.username === b.username &&
+    a.email === b.email &&
+    a.displayName === b.displayName &&
+    a.displayNameFa === b.displayNameFa &&
+    a.role === b.role &&
+    a.avatarColor === b.avatarColor &&
+    a.isActive === b.isActive &&
+    a.canAccessGlobalSearch === b.canAccessGlobalSearch &&
+    a.canAccessArchive === b.canAccessArchive &&
+    a.isAdmin === b.isAdmin
+  );
+}
 
 interface AuthContextValue {
   user: User | null;
@@ -86,13 +105,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    const cancelDeferredSync: Array<() => void> = [];
     api
       .me()
       .then((res) => {
-        setUser(res.user);
+        setUser((prev) => (isSameUserSnapshot(prev, res.user) ? prev : res.user));
         if (res.user) {
           seedGlobalSearchAccess(hasGlobalSearchPrivilege(res.user), res.user.id);
-          void syncUser();
+          cancelDeferredSync.push(
+            runAfterInitialPaint(() => {
+              void syncUser();
+            }, 1200),
+          );
         } else {
           clearGlobalAccessCache();
           setUserSyncData(null);
@@ -150,6 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("soundify:permissions_updated", onPermissionsUpdated);
     window.addEventListener("soundify:archive_policy_updated", onArchivePolicyUpdated);
     return () => {
+      for (const cancel of cancelDeferredSync) cancel();
       unsubscribeTokens();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("soundify:permissions_updated", onPermissionsUpdated);

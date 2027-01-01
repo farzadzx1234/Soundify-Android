@@ -74,7 +74,28 @@ export function AndroidInitializer() {
     };
     const events = ["contextmenu", "selectstart", "dragstart"];
     events.forEach(name => document.addEventListener(name, preventWebActions));
-    return () => events.forEach(name => document.removeEventListener(name, preventWebActions));
+    const preventPinchZoom = (event: TouchEvent) => {
+      if (event.touches.length > 1) {
+        event.preventDefault();
+      }
+    };
+    const preventGestureZoom = (event: Event) => {
+      event.preventDefault();
+    };
+    const preventCtrlWheelZoom = (event: WheelEvent) => {
+      if (event.ctrlKey) {
+        event.preventDefault();
+      }
+    };
+    document.addEventListener("touchmove", preventPinchZoom, { passive: false });
+    document.addEventListener("gesturestart", preventGestureZoom, { passive: false });
+    document.addEventListener("wheel", preventCtrlWheelZoom, { passive: false });
+    return () => {
+      events.forEach(name => document.removeEventListener(name, preventWebActions));
+      document.removeEventListener("touchmove", preventPinchZoom);
+      document.removeEventListener("gesturestart", preventGestureZoom);
+      document.removeEventListener("wheel", preventCtrlWheelZoom);
+    };
   }, []);
 
   // Install log sanitizer and safe area insets immediately, but defer heavy crypto/vault init until after initial paint

@@ -1154,7 +1154,11 @@ async function attemptTokenRefresh(): Promise<string | null> {
 
 const CATALOG_CACHE_PREFIX = "soundify_catalog_swr_v1:";
 const memoryCatalogCache = new Map<string, { ts: number; data: unknown }>();
+let memoryNormalizedTracks: { ts: number; tracks: Track[] } | null = null;
+let memoryGenresCache: { ts: number; genres: Array<{ genre: string; count: number }> } | null = null;
+const pendingCatalogPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const inFlightGetRequests = new Map<string, Promise<unknown>>();
+const MAX_PERSISTED_CATALOG_TRACKS = 800;
 
 function readCatalogCache<T>(key: string, maxAgeMs = 15 * 60 * 1000): T | null {
   const mem = memoryCatalogCache.get(key);
@@ -1177,26 +1181,54 @@ function readCatalogCache<T>(key: string, maxAgeMs = 15 * 60 * 1000): T | null {
 function writeCatalogCache<T>(key: string, data: T): void {
   const ts = Date.now();
   memoryCatalogCache.set(key, { ts, data });
-  if (typeof window === "undefined") return;
-  try {
-    const persistedData =
-      key === "tracks" && Array.isArray(data)
-        ? data.slice(0, 800).map((item) => {
-            if (item && typeof item === "object" && "waveform" in item) {
-              return { ...(item as Track), waveform: [] };
-            }
-            return item;
-          })
-        : data;
-    window.localStorage.setItem(`${CATALOG_CACHE_PREFIX}${key}`, JSON.stringify({ ts, data: persistedData }));
-  } catch {
-    // Ignore storage quota errors
+  if (key === "tracks") {
+    memoryNormalizedTracks = null;
   }
+  if (typeof window === "undefined") return;
+  const existingTimer = pendingCatalogPersistTimers.get(key);
+  if (existingTimer) {
+    clearTimeout(existingTimer);
+    pendingCatalogPersistTimers.delete(key);
+  }
+  const flush = () => {
+    pendingCatalogPersistTimers.delete(key);
+    try {
+      const persistedData =
+        key === "tracks" && Array.isArray(data)
+          ? data.slice(0, 800).map((item) => {
+              if (item && typeof item === "object" && "waveform" in item) {
+                return { ...(item as Track), waveform: [] };
+              }
+              return item;
+            })
+          : data;
+      window.localStorage.setItem(`${CATALOG_CACHE_PREFIX}${key}`, JSON.stringify({ ts, data: persistedData }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+  const timer = setTimeout(() => {
+    if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+      (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(
+        flush,
+        { timeout: 1500 },
+      );
+    } else {
+      flush();
+    }
+  }, 1200);
+  pendingCatalogPersistTimers.set(key, timer);
 }
 
 export function clearCatalogCache(): void {
   memoryCatalogCache.delete("tracks");
   memoryCatalogCache.delete("playlists");
+  memoryNormalizedTracks = null;
+  memoryGenresCache = null;
+  for (const timer of pendingCatalogPersistTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingCatalogPersistTimers.clear();
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(`${CATALOG_CACHE_PREFIX}tracks`);
@@ -1208,13 +1240,20 @@ export function clearCatalogCache(): void {
 
 export function getCachedCatalogTracks(): Track[] | null {
   if (!getApiToken()) return null;
+  if (memoryNormalizedTracks && Date.now() - memoryNormalizedTracks.ts <= 15 * 60 * 1000) {
+    return memoryNormalizedTracks.tracks;
+  }
   try {
     const cached = readCatalogCache<Track[]>("tracks");
     if (!Array.isArray(cached) || cached.length === 0) return null;
     const sanitized = cached
       .filter((tr): tr is Track => Boolean(tr && typeof tr === "object" && typeof tr.id === "string" && tr.id))
       .map(normalizeTrack);
-    return sanitized.length > 0 ? sanitized : null;
+    if (sanitized.length > 0) {
+      memoryNormalizedTracks = { ts: Date.now(), tracks: sanitized };
+      return sanitized;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1468,6 +1507,37 @@ export function normalizePlaylist(playlist: Playlist): Playlist {
 }
 
 export const api = {
+  async getGenres(): Promise<{
+    genres: Array<{ genre: string; count: number }>;
+    archiveLocked?: boolean;
+  }> {
+    if (!getApiToken()) {
+      return { genres: [], archiveLocked: true };
+    }
+    if (memoryGenresCache && Date.now() - memoryGenresCache.ts <= 60 * 1000) {
+      return { genres: memoryGenresCache.genres, archiveLocked: false };
+    }
+    try {
+      const res = await apiFetch<{
+        genres?: Array<{ genre: string; count: number }>;
+        archiveLocked?: boolean;
+      }>("/api/genres");
+      if (res?.archiveLocked) {
+        memoryGenresCache = null;
+        return { genres: [], archiveLocked: true };
+      }
+      const list = Array.isArray(res?.genres)
+        ? res.genres.filter((g) => g && typeof g.genre === "string" && g.genre.trim().length > 0)
+        : [];
+      if (list.length > 0) {
+        memoryGenresCache = { ts: Date.now(), genres: list };
+      }
+      return { genres: list, archiveLocked: false };
+    } catch {
+      return { genres: memoryGenresCache?.genres ?? [], archiveLocked: false };
+    }
+  },
+
   async getTracks(params?: { q?: string; genre?: string; mood?: string; sort?: string; liked?: boolean; reposted?: boolean; limit?: number }): Promise<{
     tracks: Track[];
     archiveLocked?: boolean;
@@ -1481,6 +1551,20 @@ export const api = {
     if (!getApiToken()) {
       clearCatalogCache();
       return { tracks: [], archiveLocked: true, archiveReason: "auth_required" };
+    }
+    const isDefaultCatalogQueryEarly =
+      !params?.q &&
+      (!params?.genre || params.genre === "all") &&
+      (!params?.mood || params.mood === "all") &&
+      !params?.liked &&
+      !params?.reposted &&
+      !params?.sort &&
+      (!params?.limit || params.limit >= 250);
+    if (isDefaultCatalogQueryEarly) {
+      const freshMem = memoryCatalogCache.get("tracks");
+      if (freshMem && Date.now() - freshMem.ts <= 3000 && Array.isArray(freshMem.data) && freshMem.data.length > 0) {
+        return { tracks: freshMem.data as Track[], archiveLocked: false };
+      }
     }
     try {
       const qs = new URLSearchParams();

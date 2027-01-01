@@ -564,6 +564,10 @@ public class MainActivity extends BridgeActivity {
                     // Best-effort poster suppression
                 }
                 WebSettings settings = webView.getSettings();
+                // Disable WebView pinch-to-zoom and built-in zoom controls so the app feels native
+                settings.setSupportZoom(false);
+                settings.setBuiltInZoomControls(false);
+                settings.setDisplayZoomControls(false);
                 // Pre-rasterize offscreen Chromium tiles in foreground so 120Hz/144Hz flick-scrolling never stutters; disabled in onPause()
                 settings.setOffscreenPreRaster(true);
                 // Allow background autoplay between queue transitions without user gesture

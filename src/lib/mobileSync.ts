@@ -164,38 +164,54 @@ export function getOrCreateDeviceId(userId?: string): string {
   }
 }
 
+let memoryUserSyncCache: UserSyncData | null = null;
+let saveSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
 /**
  * Retrieves the locally cached user snapshot for instant offline startup.
  */
 export function getCachedUserSync(): UserSyncData | null {
+  if (memoryUserSyncCache) return memoryUserSyncCache;
   if (typeof window === "undefined") return null;
 
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SYNC_CACHE);
     if (!raw) return null;
-    return JSON.parse(raw) as UserSyncData;
+    const parsed = JSON.parse(raw) as UserSyncData;
+    memoryUserSyncCache = parsed;
+    return parsed;
   } catch {
     return null;
   }
 }
 
 /**
- * Persists the user snapshot to local storage for offline use.
+ * Persists the user snapshot to local storage for offline use (deferred off critical frame path).
  */
 export function saveCachedUserSync(data: UserSyncData): void {
+  memoryUserSyncCache = data;
   if (typeof window === "undefined") return;
 
-  try {
-    localStorage.setItem(STORAGE_KEY_SYNC_CACHE, JSON.stringify(data));
-  } catch {
-    // Quota exceeded or private browsing
-  }
+  if (saveSyncTimer) clearTimeout(saveSyncTimer);
+  saveSyncTimer = setTimeout(() => {
+    saveSyncTimer = null;
+    try {
+      localStorage.setItem(STORAGE_KEY_SYNC_CACHE, JSON.stringify(data));
+    } catch {
+      // Quota exceeded or private browsing
+    }
+  }, 600);
 }
 
 /**
  * Clears cached user data on logout.
  */
 export function clearCachedUserSync(): void {
+  memoryUserSyncCache = null;
+  if (saveSyncTimer) {
+    clearTimeout(saveSyncTimer);
+    saveSyncTimer = null;
+  }
   if (typeof window === "undefined") return;
 
   try {

@@ -106,8 +106,13 @@ const SENSITIVE_KEYWORDS: readonly string[] = [
   "ps752",
 ];
 
-// Pre-normalized set for fast lookup
-const NORMALIZED_SENSITIVE_KEYWORDS = SENSITIVE_KEYWORDS.map(normalizeForFilter);
+// Pre-normalized set & compiled single-pass regex for fast O(1) pass filtering
+const NORMALIZED_SENSITIVE_KEYWORDS = SENSITIVE_KEYWORDS.map(normalizeForFilter).filter(Boolean);
+const SENSITIVE_REGEX = new RegExp(
+  NORMALIZED_SENSITIVE_KEYWORDS
+    .map((kw) => kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|"),
+);
 
 /**
  * Checks whether a given string contains sensitive political or protest terms.
@@ -117,13 +122,7 @@ export function isPoliticallySensitive(text: string | null | undefined): boolean
   const norm = normalizeForFilter(text);
   if (!norm) return false;
 
-  for (const keyword of NORMALIZED_SENSITIVE_KEYWORDS) {
-    if (norm.includes(keyword)) {
-      return true;
-    }
-  }
-
-  return false;
+  return SENSITIVE_REGEX.test(norm);
 }
 
 /**
@@ -143,12 +142,7 @@ export function filterSensitiveTracks<T extends Partial<Track>>(tracks: T[] | nu
 
   return tracks.filter((track) => {
     if (!track) return false;
-    if (isPoliticallySensitive(track.title)) return false;
-    if (isPoliticallySensitive(track.titleFa)) return false;
-    if (isPoliticallySensitive(track.artistName)) return false;
-    if (isPoliticallySensitive(track.artistNameFa)) return false;
-    if (isPoliticallySensitive(track.album)) return false;
-    if (isPoliticallySensitive(track.albumFa)) return false;
-    return true;
+    const combined = `${track.title || ""} ${track.titleFa || ""} ${track.artistName || ""} ${track.artistNameFa || ""} ${track.album || ""} ${track.albumFa || ""}`;
+    return !isPoliticallySensitive(combined);
   });
 }

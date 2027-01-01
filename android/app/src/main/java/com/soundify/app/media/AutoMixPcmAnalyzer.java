@@ -46,6 +46,13 @@ public final class AutoMixPcmAnalyzer {
         public final double tempoLockCompleteProgress;
         public final double bassSwapProgress;
         public final double gainCompensationDbB;
+        public final boolean isCustomPlaylistMix;
+        public final String volumeCurve;
+        public final float eqLowSwap;
+        public final float eqMidDip;
+        public final float eqHighBlend;
+        public final String effectType;
+        public final float effectIntensity;
 
         public AutoMixPlanNative(
             String mode,
@@ -61,6 +68,50 @@ public final class AutoMixPcmAnalyzer {
             double bassSwapProgress,
             double gainCompensationDbB
         ) {
+            this(
+                mode,
+                trackAId,
+                trackBId,
+                sampleRate,
+                startSampleOnTrackA,
+                startOffsetSampleOnTrackB,
+                durationSamples,
+                initialTempoRatioB,
+                targetTempoRatioA,
+                tempoLockCompleteProgress,
+                bassSwapProgress,
+                gainCompensationDbB,
+                false,
+                "equal-power",
+                0.55f,
+                0.35f,
+                0.15f,
+                "none",
+                0.0f
+            );
+        }
+
+        public AutoMixPlanNative(
+            String mode,
+            String trackAId,
+            String trackBId,
+            int sampleRate,
+            long startSampleOnTrackA,
+            long startOffsetSampleOnTrackB,
+            long durationSamples,
+            float initialTempoRatioB,
+            float targetTempoRatioA,
+            double tempoLockCompleteProgress,
+            double bassSwapProgress,
+            double gainCompensationDbB,
+            boolean isCustomPlaylistMix,
+            String volumeCurve,
+            float eqLowSwap,
+            float eqMidDip,
+            float eqHighBlend,
+            String effectType,
+            float effectIntensity
+        ) {
             this.mode = mode;
             this.trackAId = trackAId;
             this.trackBId = trackBId;
@@ -73,6 +124,52 @@ public final class AutoMixPcmAnalyzer {
             this.tempoLockCompleteProgress = tempoLockCompleteProgress;
             this.bassSwapProgress = bassSwapProgress;
             this.gainCompensationDbB = gainCompensationDbB;
+            this.isCustomPlaylistMix = isCustomPlaylistMix;
+            this.volumeCurve = (volumeCurve != null && !volumeCurve.isEmpty()) ? volumeCurve : "equal-power";
+            this.eqLowSwap = Math.max(0.0f, Math.min(1.0f, eqLowSwap));
+            this.eqMidDip = Math.max(0.0f, Math.min(1.0f, eqMidDip));
+            this.eqHighBlend = Math.max(-0.5f, Math.min(1.0f, eqHighBlend));
+            this.effectType = (effectType != null && !effectType.isEmpty()) ? effectType : "none";
+            this.effectIntensity = Math.max(0.0f, Math.min(1.0f, effectIntensity));
+        }
+    }
+
+    public static final class TrackMixProfileNative {
+        public final double bpm;
+        public final String camelotCode;
+        public final int camelotNum;
+        public final char camelotLetter;
+        public final double lufs;
+        public final double durationSec;
+        public final double outroStartSec;
+        public final double[] outroBars;
+        public final double[] introBars;
+        public final double[] outroBeatsSec;
+        public final double[] introBeatsSec;
+
+        public TrackMixProfileNative(
+            double bpm,
+            int camelotNum,
+            char camelotLetter,
+            double lufs,
+            double durationSec,
+            double outroStartSec,
+            double[] outroBars,
+            double[] introBars,
+            double[] outroBeatsSec,
+            double[] introBeatsSec
+        ) {
+            this.bpm = bpm;
+            this.camelotNum = camelotNum;
+            this.camelotLetter = camelotLetter;
+            this.camelotCode = String.valueOf(camelotNum) + camelotLetter;
+            this.lufs = lufs;
+            this.durationSec = durationSec;
+            this.outroStartSec = outroStartSec;
+            this.outroBars = outroBars;
+            this.introBars = introBars;
+            this.outroBeatsSec = outroBeatsSec;
+            this.introBeatsSec = introBeatsSec;
         }
     }
 
@@ -1025,5 +1122,122 @@ public final class AutoMixPcmAnalyzer {
         }
         double denom = Math.sqrt(dx2 * dy2);
         return denom > 1e-12 ? num / denom : 0.0;
+    }
+
+    private static double[] buildWaveformBars(float[] pcm, int barCount) {
+        int n = Math.max(1, barCount);
+        double[] out = new double[n];
+        if (pcm == null || pcm.length == 0) {
+            for (int i = 0; i < n; i++) out[i] = 0.4;
+            return out;
+        }
+        int block = Math.max(1, pcm.length / n);
+        double maxVal = 0.001;
+        for (int b = 0; b < n; b++) {
+            int start = b * block;
+            int end = (b == n - 1) ? pcm.length : Math.min(pcm.length, start + block);
+            int stride = Math.max(1, (end - start) / 180);
+            double sumSq = 0.0;
+            int cnt = 0;
+            for (int i = start; i < end; i += stride) {
+                double s = pcm[i];
+                if (Double.isFinite(s)) {
+                    sumSq += s * s;
+                    cnt++;
+                }
+            }
+            double rms = cnt > 0 ? Math.sqrt(sumSq / cnt) : 0.0;
+            out[b] = rms;
+            if (rms > maxVal) maxVal = rms;
+        }
+        for (int b = 0; b < n; b++) {
+            out[b] = Math.round(Math.max(0.08, Math.min(1.0, out[b] / maxVal)) * 1000.0) / 1000.0;
+        }
+        return out;
+    }
+
+    private static double[] toLimitedArray(List<Double> list, int maxCount) {
+        int len = Math.min(list.size(), maxCount);
+        double[] arr = new double[len];
+        for (int i = 0; i < len; i++) {
+            arr[i] = Math.round(list.get(i) * 1000.0) / 1000.0;
+        }
+        return arr;
+    }
+
+    /**
+     * Decodes a single track's outro and intro windows to extract real BPM, Camelot Key, LUFS,
+     * beat grids, and 64-bar outro/intro waveform envelopes for the Playlist Mix Editor.
+     */
+    public static TrackMixProfileNative analyzeSingleTrackProfile(
+        Context context,
+        String url,
+        double knownDurationSec,
+        Map<String, String> headers
+    ) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        try {
+            DecodedSegment outroSeg = decodeWindow(context, url, headers, true, knownDurationSec);
+            double[] outroBars = null;
+            double[] outroBeats = new double[0];
+            double outroStartSec = Math.max(0.0, knownDurationSec - SEGMENT_WINDOW_SEC);
+            double bpm = 0.0;
+            int camelotNum = 8;
+            char camelotLetter = 'A';
+            double lufs = -12.0;
+            double durationSec = knownDurationSec;
+
+            if (outroSeg != null && outroSeg.pcm.length >= outroSeg.sampleRate * 4) {
+                SegmentStats stOut = analyzeSegment(outroSeg, true);
+                outroBars = buildWaveformBars(outroSeg.pcm, 64);
+                outroBeats = toLimitedArray(stOut.beatsSec, 64);
+                outroStartSec = outroSeg.segmentStartSec;
+                durationSec = Math.max(knownDurationSec, stOut.effectiveEndSec);
+                bpm = stOut.bpm;
+                camelotNum = stOut.camelotNum;
+                camelotLetter = stOut.camelotLetter;
+                lufs = stOut.lufs;
+                outroSeg = null;
+            }
+
+            DecodedSegment introSeg = decodeWindow(context, url, headers, false, 0.0);
+            double[] introBars = null;
+            double[] introBeats = new double[0];
+            if (introSeg != null && introSeg.pcm.length >= introSeg.sampleRate * 3) {
+                SegmentStats stIn = analyzeSegment(introSeg, false);
+                introBars = buildWaveformBars(introSeg.pcm, 64);
+                introBeats = toLimitedArray(stIn.beatsSec, 64);
+                if (bpm <= 0.0) {
+                    bpm = stIn.bpm;
+                    camelotNum = stIn.camelotNum;
+                    camelotLetter = stIn.camelotLetter;
+                    lufs = stIn.lufs;
+                }
+                introSeg = null;
+            }
+
+            if (bpm <= 0.0) {
+                return null;
+            }
+            if (outroBars == null) outroBars = introBars != null ? introBars : new double[64];
+            if (introBars == null) introBars = outroBars;
+
+            return new TrackMixProfileNative(
+                Math.round(bpm * 10.0) / 10.0,
+                camelotNum,
+                camelotLetter,
+                Math.round(lufs * 100.0) / 100.0,
+                Math.round(durationSec * 100.0) / 100.0,
+                Math.round(outroStartSec * 100.0) / 100.0,
+                outroBars,
+                introBars,
+                outroBeats,
+                introBeats
+            );
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 }

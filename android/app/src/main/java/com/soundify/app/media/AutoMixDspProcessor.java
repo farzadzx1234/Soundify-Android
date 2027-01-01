@@ -82,6 +82,10 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
     private final double[] z1 = new double[MAX_CHANNELS];
     private final double[] z2 = new double[MAX_CHANNELS];
 
+    // Custom Playlist Mix Low-Pass Filter biquad state
+    private final double[] lpFx_z1 = new double[MAX_CHANNELS];
+    private final double[] lpFx_z2 = new double[MAX_CHANNELS];
+
     // LR4 3-band crossover biquad states per channel (cascaded 2-pole Butterworth LP/HP stages)
     private final double[] lp140A_z1 = new double[MAX_CHANNELS];
     private final double[] lp140A_z2 = new double[MAX_CHANNELS];
@@ -106,6 +110,11 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
     private double midHighLp = 0.0;
 
     private volatile float targetHighPassHz = 0.0f;
+    private volatile float targetLowPassHz = 0.0f;
+    private volatile float customLowGain = 1.0f;
+    private volatile float customMidGain = 1.0f;
+    private volatile float customHighGain = 1.0f;
+    private volatile boolean customBandEqActive = false;
     private volatile float liveRms = 0.0f;
     private volatile float bodyRms = 0.0f;
     private volatile float bassRms = 0.0f;
@@ -129,6 +138,11 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
     private double lastCoeffHz = -1.0;
     private double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
 
+    private float smoothedLowPassHz = 18000.0f;
+    private float lpWet = 0.0f;
+    private double lastLpCoeffHz = -1.0;
+    private double lpFx_b0 = 1.0, lpFx_b1 = 0.0, lpFx_b2 = 0.0, lpFx_a1 = 0.0, lpFx_a2 = 0.0;
+
     // Cached LR4 biquad coefficients for current sampleRate
     private double lrSampleRate = -1.0;
     private double lp140_b0, lp140_b1, lp140_b2, lp140_a1, lp140_a2;
@@ -144,7 +158,40 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
         if (!Float.isFinite(hz) || hz <= 25.0f) {
             this.targetHighPassHz = 0.0f;
         } else {
-            this.targetHighPassHz = Math.min(900.0f, hz);
+            this.targetHighPassHz = Math.min(2600.0f, hz);
+        }
+    }
+
+    public void setLowPassHz(float hz) {
+        if (!Float.isFinite(hz) || hz <= 0.0f || hz >= 17500.0f) {
+            this.targetLowPassHz = 0.0f;
+        } else {
+            this.targetLowPassHz = Math.max(260.0f, Math.min(17000.0f, hz));
+        }
+    }
+
+    public void setCustomBandGains(float lowGain, float midGain, float highGain) {
+        float l = Float.isFinite(lowGain) ? Math.max(0.05f, Math.min(1.6f, lowGain)) : 1.0f;
+        float m = Float.isFinite(midGain) ? Math.max(0.05f, Math.min(1.6f, midGain)) : 1.0f;
+        float h = Float.isFinite(highGain) ? Math.max(0.05f, Math.min(1.6f, highGain)) : 1.0f;
+        this.customLowGain = l;
+        this.customMidGain = m;
+        this.customHighGain = h;
+        this.customBandEqActive = (Math.abs(l - 1.0f) > 0.02f || Math.abs(m - 1.0f) > 0.02f || Math.abs(h - 1.0f) > 0.02f);
+    }
+
+    public void clearCustomMixDsp() {
+        this.targetLowPassHz = 0.0f;
+        this.smoothedLowPassHz = 18000.0f;
+        this.lpWet = 0.0f;
+        this.customLowGain = 1.0f;
+        this.customMidGain = 1.0f;
+        this.customHighGain = 1.0f;
+        this.customBandEqActive = false;
+        this.lastLpCoeffHz = -1.0;
+        for (int i = 0; i < MAX_CHANNELS; i++) {
+            lpFx_z1[i] = 0.0;
+            lpFx_z2[i] = 0.0;
         }
     }
 
@@ -182,6 +229,7 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
         this.targetHighPassHz = 0.0f;
         this.smoothedHighPassHz = 0.0f;
         this.hpWet = 0.0f;
+        clearCustomMixDsp();
         this.smoothedNormGain = 1.0;
         this.autoMixActive = false;
         this.autoMixFrameIndex = 0L;
@@ -320,6 +368,26 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
         lastCoeffHz = clampedHz;
     }
 
+    private void updateLowPassCoefficients(double cutoffHz, double sampleRate) {
+        double safeRate = Math.max(8000.0, sampleRate);
+        double clampedHz = Math.max(220.0, Math.min(safeRate * 0.44, cutoffHz));
+        if (Math.abs(clampedHz - lastLpCoeffHz) < 1.5) {
+            return;
+        }
+        double omega = 2.0 * Math.PI * clampedHz / safeRate;
+        double cosW = Math.cos(omega);
+        double sinW = Math.sin(omega);
+        double alpha = sinW / (2.0 * BUTTERWORTH_Q);
+        double a0 = 1.0 + alpha;
+
+        lpFx_b0 = ((1.0 - cosW) * 0.5) / a0;
+        lpFx_b1 = (1.0 - cosW) / a0;
+        lpFx_b2 = lpFx_b0;
+        lpFx_a1 = (-2.0 * cosW) / a0;
+        lpFx_a2 = (1.0 - alpha) / a0;
+        lastLpCoeffHz = clampedHz;
+    }
+
     private static double smoothstep(double x) {
         double t = Math.max(0.0, Math.min(1.0, x));
         return t * t * (3.0 - 2.0 * t);
@@ -438,14 +506,16 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
 
         // Audiophile zero-coloration & low-power fast-path when RMS analysis, AutoMix, HPF, EQ, and Norm are all disengaged
         if (!needRms && !autoMixActive && targetHighPassHz <= 25.0f && hpWet <= 0.001f && !normActive) {
-            if (userEqActive) {
-                updateUserEqCoefficients(sampleRate);
-            }
-            if (!userEqActive || !anyEqBandActive) {
-                ByteBuffer out = replaceOutputBuffer(remaining);
-                out.put(inputBuffer);
-                out.flip();
-                return;
+            if (!customBandEqActive && targetLowPassHz <= 0.0f && lpWet <= 0.001f) {
+                if (userEqActive) {
+                    updateUserEqCoefficients(sampleRate);
+                }
+                if (!userEqActive || !anyEqBandActive) {
+                    ByteBuffer out = replaceOutputBuffer(remaining);
+                    out.put(inputBuffer);
+                    out.flip();
+                    return;
+                }
             }
         }
 
@@ -660,8 +730,29 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
 
         boolean hpActive = hpWet > 0.001f || targetHz > 25.0f;
 
-        // Audiophile zero-coloration pass-through when HPF, EQ, and Loudness Norm are all disengaged
-        if (!hpActive && !effectiveEqActive && !normActive) {
+        float targetLpHz = this.targetLowPassHz;
+        if (targetLpHz > 0.0f) {
+            if (lpWet <= 0.001f) {
+                smoothedLowPassHz = targetLpHz;
+                for (int i = 0; i < MAX_CHANNELS; i++) {
+                    lpFx_z1[i] = 0.0;
+                    lpFx_z2[i] = 0.0;
+                }
+            } else {
+                smoothedLowPassHz = smoothedLowPassHz * 0.72f + targetLpHz * 0.28f;
+            }
+            lpWet = Math.min(1.0f, lpWet + wetStep);
+        } else {
+            lpWet = Math.max(0.0f, lpWet - wetStep);
+            if (lpWet <= 0.001f) {
+                smoothedLowPassHz = 18000.0f;
+            }
+        }
+        boolean lpActive = lpWet > 0.001f || targetLpHz > 0.0f;
+        boolean bandEqOn = customBandEqActive;
+
+        // Audiophile zero-coloration pass-through when HPF, LPF, custom EQ, user EQ, and Loudness Norm are all disengaged
+        if (!hpActive && !lpActive && !bandEqOn && !effectiveEqActive && !normActive) {
             ByteBuffer out = replaceOutputBuffer(remaining);
             out.put(inputBuffer);
             out.flip();
@@ -671,10 +762,20 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
         if (hpActive) {
             updateCoefficients(Math.max(25.0f, smoothedHighPassHz), sampleRate);
         }
+        if (lpActive) {
+            updateLowPassCoefficients(Math.max(260.0f, smoothedLowPassHz), sampleRate);
+        }
+        if (bandEqOn) {
+            updateLr4Coefficients(sampleRate);
+        }
         double normGain = resolveBufferNormGain(normActive);
+        float cLow = this.customLowGain;
+        float cMid = this.customMidGain;
+        float cHigh = this.customHighGain;
 
         ByteBuffer out = replaceOutputBuffer(remaining);
         float wet = hpWet;
+        float wetLp = lpWet;
         int limit = startPos + remaining;
         if (isFloat) {
             for (int f = 0; f < frameCount; f++) {
@@ -682,11 +783,48 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
                     double x = inputBuffer.getFloat();
                     if (!Double.isFinite(x)) x = 0.0;
                     double sample = x;
+                    if (bandEqOn) {
+                        double l1 = lp140_b0 * sample + lp140A_z1[c];
+                        lp140A_z1[c] = lp140_b1 * sample - lp140_a1 * l1 + lp140A_z2[c];
+                        lp140A_z2[c] = lp140_b2 * sample - lp140_a2 * l1;
+                        double low = lp140_b0 * l1 + lp140B_z1[c];
+                        lp140B_z1[c] = lp140_b1 * l1 - lp140_a1 * low + lp140B_z2[c];
+                        lp140B_z2[c] = lp140_b2 * l1 - lp140_a2 * low;
+
+                        double h1 = hp140_b0 * sample + hp140A_z1[c];
+                        hp140A_z1[c] = hp140_b1 * sample - hp140_a1 * h1 + hp140A_z2[c];
+                        hp140A_z2[c] = hp140_b2 * sample - hp140_a2 * h1;
+                        double midHigh = hp140_b0 * h1 + hp140B_z1[c];
+                        hp140B_z1[c] = hp140_b1 * h1 - hp140_a1 * midHigh + hp140B_z2[c];
+                        hp140B_z2[c] = hp140_b2 * h1 - hp140_a2 * midHigh;
+
+                        double m1 = lp2800_b0 * midHigh + lp2800A_z1[c];
+                        lp2800A_z1[c] = lp2800_b1 * midHigh - lp2800_a1 * m1 + lp2800A_z2[c];
+                        lp2800A_z2[c] = lp2800_b2 * midHigh - lp2800_a2 * m1;
+                        double mid = lp2800_b0 * m1 + lp2800B_z1[c];
+                        lp2800B_z1[c] = lp2800_b1 * m1 - lp2800_a1 * mid + lp2800B_z2[c];
+                        lp2800B_z2[c] = lp2800_b2 * m1 - lp2800_a2 * mid;
+
+                        double hi1 = hp2800_b0 * midHigh + hp2800A_z1[c];
+                        hp2800A_z1[c] = hp2800_b1 * midHigh - hp2800_a1 * hi1 + hp2800A_z2[c];
+                        hp2800A_z2[c] = hp2800_b2 * midHigh - hp2800_a2 * hi1;
+                        double high = hp2800_b0 * hi1 + hp2800B_z1[c];
+                        hp2800B_z1[c] = hp2800_b1 * hi1 - hp2800_a1 * high + hp2800B_z2[c];
+                        hp2800B_z2[c] = hp2800_b2 * hi1 - hp2800_a2 * high;
+
+                        sample = low * cLow + mid * cMid + high * cHigh;
+                    }
                     if (hpActive) {
-                        double y = b0 * x + z1[c];
-                        z1[c] = b1 * x - a1 * y + z2[c];
-                        z2[c] = b2 * x - a2 * y;
-                        sample = x + wet * (y - x);
+                        double y = b0 * sample + z1[c];
+                        z1[c] = b1 * sample - a1 * y + z2[c];
+                        z2[c] = b2 * sample - a2 * y;
+                        sample = sample + wet * (y - sample);
+                    }
+                    if (lpActive) {
+                        double yLp = lpFx_b0 * sample + lpFx_z1[c];
+                        lpFx_z1[c] = lpFx_b1 * sample - lpFx_a1 * yLp + lpFx_z2[c];
+                        lpFx_z2[c] = lpFx_b2 * sample - lpFx_a2 * yLp;
+                        sample = sample + wetLp * (yLp - sample);
                     }
                     if (effectiveEqActive) {
                         sample = processUserEqSample(c, sample);
@@ -694,7 +832,7 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
                     if (normActive) {
                         sample *= normGain;
                     }
-                    if (effectiveEqActive || normActive) {
+                    if (bandEqOn || effectiveEqActive || normActive) {
                         sample = softLimit(sample);
                     }
                     if (sample > 1.0) sample = 1.0;
@@ -707,11 +845,48 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
                 for (int c = 0; c < channels; c++) {
                     double xNorm = inputBuffer.getShort() / 32768.0;
                     double sample = xNorm;
+                    if (bandEqOn) {
+                        double l1 = lp140_b0 * sample + lp140A_z1[c];
+                        lp140A_z1[c] = lp140_b1 * sample - lp140_a1 * l1 + lp140A_z2[c];
+                        lp140A_z2[c] = lp140_b2 * sample - lp140_a2 * l1;
+                        double low = lp140_b0 * l1 + lp140B_z1[c];
+                        lp140B_z1[c] = lp140_b1 * l1 - lp140_a1 * low + lp140B_z2[c];
+                        lp140B_z2[c] = lp140_b2 * l1 - lp140_a2 * low;
+
+                        double h1 = hp140_b0 * sample + hp140A_z1[c];
+                        hp140A_z1[c] = hp140_b1 * sample - hp140_a1 * h1 + hp140A_z2[c];
+                        hp140A_z2[c] = hp140_b2 * sample - hp140_a2 * h1;
+                        double midHigh = hp140_b0 * h1 + hp140B_z1[c];
+                        hp140B_z1[c] = hp140_b1 * h1 - hp140_a1 * midHigh + hp140B_z2[c];
+                        hp140B_z2[c] = hp140_b2 * h1 - hp140_a2 * midHigh;
+
+                        double m1 = lp2800_b0 * midHigh + lp2800A_z1[c];
+                        lp2800A_z1[c] = lp2800_b1 * midHigh - lp2800_a1 * m1 + lp2800A_z2[c];
+                        lp2800A_z2[c] = lp2800_b2 * midHigh - lp2800_a2 * m1;
+                        double mid = lp2800_b0 * m1 + lp2800B_z1[c];
+                        lp2800B_z1[c] = lp2800_b1 * m1 - lp2800_a1 * mid + lp2800B_z2[c];
+                        lp2800B_z2[c] = lp2800_b2 * m1 - lp2800_a2 * mid;
+
+                        double hi1 = hp2800_b0 * midHigh + hp2800A_z1[c];
+                        hp2800A_z1[c] = hp2800_b1 * midHigh - hp2800_a1 * hi1 + hp2800A_z2[c];
+                        hp2800A_z2[c] = hp2800_b2 * midHigh - hp2800_a2 * hi1;
+                        double high = hp2800_b0 * hi1 + hp2800B_z1[c];
+                        hp2800B_z1[c] = hp2800_b1 * hi1 - hp2800_a1 * high + hp2800B_z2[c];
+                        hp2800B_z2[c] = hp2800_b2 * hi1 - hp2800_a2 * high;
+
+                        sample = low * cLow + mid * cMid + high * cHigh;
+                    }
                     if (hpActive) {
-                        double y = b0 * xNorm + z1[c];
-                        z1[c] = b1 * xNorm - a1 * y + z2[c];
-                        z2[c] = b2 * xNorm - a2 * y;
-                        sample = xNorm + wet * (y - xNorm);
+                        double y = b0 * sample + z1[c];
+                        z1[c] = b1 * sample - a1 * y + z2[c];
+                        z2[c] = b2 * sample - a2 * y;
+                        sample = sample + wet * (y - sample);
+                    }
+                    if (lpActive) {
+                        double yLp = lpFx_b0 * sample + lpFx_z1[c];
+                        lpFx_z1[c] = lpFx_b1 * sample - lpFx_a1 * yLp + lpFx_z2[c];
+                        lpFx_z2[c] = lpFx_b2 * sample - lpFx_a2 * yLp;
+                        sample = sample + wetLp * (yLp - sample);
                     }
                     if (effectiveEqActive) {
                         sample = processUserEqSample(c, sample);
@@ -719,7 +894,7 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
                     if (normActive) {
                         sample *= normGain;
                     }
-                    if (effectiveEqActive || normActive) {
+                    if (bandEqOn || effectiveEqActive || normActive) {
                         sample = softLimit(sample);
                     }
                     long sOut = Math.round(sample * 32767.0);
@@ -747,6 +922,7 @@ public final class AutoMixDspProcessor extends BaseAudioProcessor {
         clearBiquadState();
         clearLr4State();
         clearUserEqState();
+        clearCustomMixDsp();
         smoothedNormGain = 1.0;
         autoMixActive = false;
         autoMixFrameIndex = 0L;

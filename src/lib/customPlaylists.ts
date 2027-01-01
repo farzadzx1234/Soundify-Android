@@ -494,6 +494,26 @@ export function deleteCustomPlaylist(id: string): boolean {
   return true;
 }
 
+export function reorderCustomPlaylistTracks(
+  playlistId: string,
+  orderedTracks: Track[],
+): CustomPlaylistRecord | null {
+  if (!playlistId || !Array.isArray(orderedTracks)) return null;
+  const current = readCustomPlaylists();
+  const idx = current.findIndex((p) => p.id === playlistId);
+  if (idx === -1) return null;
+  const existing = current[idx];
+  const updated: CustomPlaylistRecord = {
+    ...existing,
+    updatedAt: new Date().toISOString(),
+    tracks: orderedTracks.map(sanitizeTrackForStorage),
+  };
+  const nextList = [...current];
+  nextList[idx] = updated;
+  writeCustomPlaylists(nextList);
+  return updated;
+}
+
 export function isTrackInCustomPlaylist(
   playlist: Pick<CustomPlaylistRecord, "tracks"> | null | undefined,
   track: TrackIdentityLike | null | undefined,

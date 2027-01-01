@@ -88,6 +88,28 @@ export interface NativeScheduleAutoMixPlanOptions extends Stage5AutoMixPlan {
   album?: string;
   coverUrl?: string;
   duration?: number;
+  isCustomPlaylistMix?: boolean;
+  volumeCurve?: string;
+  eqLowSwap?: number;
+  eqMidDip?: number;
+  eqHighBlend?: number;
+  effectType?: string;
+  effectIntensity?: number;
+}
+
+export interface NativeTrackMixProfileResponse {
+  ok: boolean;
+  bpm: number;
+  camelotCode: string;
+  camelotNum: number;
+  camelotLetter: string;
+  lufs: number;
+  durationSec: number;
+  outroStartSec: number;
+  outroBars: number[];
+  introBars: number[];
+  outroBeatsSec: number[];
+  introBeatsSec: number[];
 }
 
 export interface AudioOutputDeviceInfo {
@@ -143,6 +165,11 @@ interface NativeAudioPluginInterface {
   getAudioEffects?: () => Promise<NativeAudioEffectsConfig>;
   saveLastPlaybackSnapshot?: (opts: { stateJson: string }) => Promise<void>;
   getLastPlaybackSnapshot?: () => Promise<NativeLastPlaybackSnapshot>;
+  analyzeTrackMixProfile?: (opts: {
+    url: string;
+    durationSec?: number;
+    userAgent?: string;
+  }) => Promise<NativeTrackMixProfileResponse>;
   addListener?: {
     (
       eventName: "nativeAudioState",
@@ -197,6 +224,20 @@ export async function nativeAudioScheduleAutoMixPlan(opts: NativeScheduleAutoMix
   const plugin = getNativeAudioPlugin();
   if (plugin?.scheduleAutoMixPlan) {
     await plugin.scheduleAutoMixPlan(opts).catch(() => {});
+  }
+}
+
+export async function nativeAudioAnalyzeTrackMixProfile(opts: {
+  url: string;
+  durationSec?: number;
+  userAgent?: string;
+}): Promise<NativeTrackMixProfileResponse | null> {
+  const plugin = getNativeAudioPlugin();
+  if (!plugin?.analyzeTrackMixProfile || !opts.url) return null;
+  try {
+    return await plugin.analyzeTrackMixProfile(opts);
+  } catch {
+    return null;
   }
 }
 

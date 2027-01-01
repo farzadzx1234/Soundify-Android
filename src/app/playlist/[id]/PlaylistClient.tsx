@@ -12,7 +12,9 @@ import {
   PlayIcon,
   PlaylistIcon,
   ShuffleIcon,
+  SparkleIcon,
   TrashIcon,
+  WaveformIcon,
 } from "@phosphor-icons/react";
 import { api, getCachedCatalogTracks, getPlaylistDetailHref, resolveMediaUrl } from "@/lib/api";
 import { prefetchCoverBatch } from "@/lib/coverCacheManager";
@@ -23,17 +25,27 @@ import { useI18n } from "@/context/I18nContext";
 import { usePlayer } from "@/context/PlayerContext";
 import { Button, Glass } from "@/components/GlassControls";
 import { PlaylistMosaic } from "@/components/PlaylistMosaic";
+import { PlaylistMixEditorSheet } from "@/components/PlaylistMixEditorSheet";
+import { PlaylistMixTrackList } from "@/components/PlaylistMixTrackList";
 import { VirtualizedTrackTable } from "@/components/VirtualizedTrackTable";
 import {
   customRecordToPlaylist,
   deleteCustomPlaylist,
   isCorruptedOrBlobCover,
   removeTrackFromCustomPlaylist,
+  reorderCustomPlaylistTracks,
   savePersonalizedMixAsCustomPlaylist,
   updateCustomPlaylist,
   updateTrackCoverInCustomPlaylist,
   useCustomPlaylists,
 } from "@/lib/customPlaylists";
+import {
+  getFallbackTrackMixProfile,
+  setPlaylistMixEnabled,
+  sortTracksForHarmonicMix,
+  usePlaylistMixState,
+  useTrackMixProfiles,
+} from "@/lib/playlistMixTransitions";
 import { useDownloadedTracks } from "@/lib/downloadManager";
 import { formatPlaylistTotalDuration } from "@/lib/lrc";
 import { extractCleanTitleAndArtist } from "@/lib/lyricsCleaner";
@@ -89,6 +101,9 @@ export default function PlaylistClient() {
   const [coverBadgeDraft, setCoverBadgeDraft] = useState("");
   const [accentDraft, setAccentDraft] = useState("#6366f1");
   const [savedNotice, setSavedNotice] = useState(false);
+  const [editorPair, setEditorPair] = useState<{ trackA: Track; trackB: Track } | null>(null);
+  const mixState = usePlaylistMixState(id);
+  const mixProfiles = useTrackMixProfiles();
 
   useEffect(() => {
     if (!id || isCustomPlaylist || isMixPlaylist) return;
@@ -465,19 +480,19 @@ export default function PlaylistClient() {
               </p>
             )}
 
-            {/* Signature Stark Action Row (Play + Shuffle + Inline Delete on one unified row) */}
-            <div className="pt-2 flex flex-nowrap items-center justify-center sm:justify-start gap-2.5 w-full max-w-[360px] sm:max-w-none mx-auto sm:mx-0">
+            {/* Signature Stark Action Row (Play + Shuffle + Mix + Inline Delete on one balanced row) */}
+            <div className="pt-2 flex flex-nowrap items-center justify-center sm:justify-start gap-2.5 w-full max-w-[380px] sm:max-w-none mx-auto sm:mx-0">
               {tracks.length > 0 && (
                 <>
                   <button
                     type="button"
                     onClick={handlePlayAll}
-                    className="sf-press flex-1 sm:flex-none min-w-0 sm:min-w-[156px] h-12 sm:h-[50px] px-4 sm:px-7 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-extrabold text-[13.5px] sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-[0_12px_30px_rgba(0,0,0,0.22)] dark:shadow-[0_12px_30px_rgba(255,255,255,0.16)] cursor-pointer"
+                    className="sf-press flex-1 sm:flex-none min-w-[110px] sm:min-w-[152px] h-11 sm:h-[50px] px-4 sm:px-7 rounded-full bg-slate-950 text-white dark:bg-white dark:text-slate-950 font-extrabold text-[13px] sm:text-sm inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shadow-[0_12px_30px_rgba(0,0,0,0.22)] dark:shadow-[0_12px_30px_rgba(255,255,255,0.16)] cursor-pointer"
                   >
                     {isPlaylistPlaying ? (
-                      <PauseIcon size={18} weight="fill" aria-hidden="true" />
+                      <PauseIcon size={17} weight="fill" aria-hidden="true" />
                     ) : (
-                      <PlayIcon size={18} weight="fill" aria-hidden="true" />
+                      <PlayIcon size={17} weight="fill" aria-hidden="true" />
                     )}
                     <span>{isPlaylistPlaying ? t("pause") : t("playNow")}</span>
                   </button>
@@ -485,11 +500,28 @@ export default function PlaylistClient() {
                   <button
                     type="button"
                     onClick={handleShuffle}
-                    className="sf-lg-pill-glass sf-press flex-1 sm:flex-none min-w-0 h-12 sm:h-[50px] px-3.5 sm:px-5 rounded-full font-bold text-[13.5px] sm:text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                    className="sf-lg-pill-glass sf-press flex-1 sm:flex-none min-w-[96px] h-11 sm:h-[50px] px-4 sm:px-5 rounded-full font-bold text-[13px] sm:text-sm text-slate-900 dark:text-white inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer"
                   >
-                    <ShuffleIcon size={17} weight="bold" aria-hidden="true" />
-                    <span>{t("shuffle")}</span>
+                    <ShuffleIcon size={16} weight="bold" aria-hidden="true" />
+                    <span className="sm:hidden">{pickText("Shuffle", "تصادفی")}</span>
+                    <span className="hidden sm:inline">{t("shuffle")}</span>
                   </button>
+
+                  {tracks.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setPlaylistMixEnabled(playlist.id, !mixState.enabled)}
+                      aria-pressed={mixState.enabled}
+                      className={`sf-press h-11 sm:h-[50px] px-4 sm:px-5 rounded-full font-bold text-[13px] sm:text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer shrink-0 transition-colors border ${
+                        mixState.enabled
+                          ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-[0_8px_24px_rgba(16,185,129,0.28)]"
+                          : "sf-lg-pill-glass text-slate-900 dark:text-white border-transparent"
+                      }`}
+                    >
+                      <WaveformIcon size={16} weight="bold" aria-hidden="true" />
+                      <span>{pickText("Mix", "میکس")}</span>
+                    </button>
+                  )}
                 </>
               )}
 
@@ -567,20 +599,75 @@ export default function PlaylistClient() {
               </div>
             </div>
 
-            <VirtualizedTrackTable
-              tracks={tracks}
-              currentTrack={currentTrack}
-              currentTrackId={currentTrack?.id}
-              isPlaying={isPlaying}
-              isOwner={isOwner}
-              onPlayTrack={(tr, allTracks) =>
-                playTrack(tr, allTracks, undefined, undefined, `playlist:${playlist.id}`)
-              }
-              onRemoveTrack={handleRemove}
-            />
+            {mixState.enabled && tracks.length >= 2 && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-200">
+                  <WaveformIcon size={15} weight="bold" aria-hidden="true" />
+                  <span>
+                    {pickText(
+                      `Mix Mode active • ${Object.keys(mixState.transitions).length} custom transitions`,
+                      `حالت میکس فعال است • ${formatNum(Object.keys(mixState.transitions).length)} اتصال سفارشی`,
+                    )}
+                  </span>
+                </div>
+                {isCustomPlaylist && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const profileMap: Record<string, ReturnType<typeof getFallbackTrackMixProfile>> = {};
+                      for (const tr of tracks) {
+                        profileMap[tr.id] = mixProfiles[tr.id] ?? getFallbackTrackMixProfile(tr);
+                      }
+                      const sorted = sortTracksForHarmonicMix(tracks, profileMap);
+                      reorderCustomPlaylistTracks(playlist.id, sorted);
+                    }}
+                    className="sf-press inline-flex items-center gap-1.5 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/15 border border-emerald-500/30 px-3 py-1.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                  >
+                    <SparkleIcon size={13} weight="bold" aria-hidden="true" />
+                    <span>{pickText("Smart BPM & Key Order", "چیدمان هوشمند BPM و گام")}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {mixState.enabled && tracks.length >= 2 ? (
+              <PlaylistMixTrackList
+                playlistId={playlist.id}
+                tracks={tracks}
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                isOwner={isOwner}
+                onPlayTrack={(tr, allTracks) =>
+                  playTrack(tr, allTracks, undefined, undefined, `playlist:${playlist.id}`)
+                }
+                onRemoveTrack={handleRemove}
+                onOpenTransitionEditor={(trackA, trackB) => setEditorPair({ trackA, trackB })}
+              />
+            ) : (
+              <VirtualizedTrackTable
+                tracks={tracks}
+                currentTrack={currentTrack}
+                currentTrackId={currentTrack?.id}
+                isPlaying={isPlaying}
+                isOwner={isOwner}
+                onPlayTrack={(tr, allTracks) =>
+                  playTrack(tr, allTracks, undefined, undefined, `playlist:${playlist.id}`)
+                }
+                onRemoveTrack={handleRemove}
+              />
+            )}
           </div>
         )}
       </section>
+
+      <PlaylistMixEditorSheet
+        key={editorPair ? `${playlist.id}::${editorPair.trackA.id}::${editorPair.trackB.id}` : "closed"}
+        isOpen={Boolean(editorPair)}
+        playlistId={playlist.id}
+        trackA={editorPair?.trackA ?? null}
+        trackB={editorPair?.trackB ?? null}
+        onClose={() => setEditorPair(null)}
+      />
     </div>
   );
 }

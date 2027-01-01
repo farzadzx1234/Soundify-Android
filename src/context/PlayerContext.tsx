@@ -124,6 +124,7 @@ import {
   nativeAudioPrepareNextStream,
   nativeAudioReplay,
   nativeAudioSaveSnapshot,
+  nativeAudioScheduleAutoMixPlan,
   nativeAudioSeek,
   nativeAudioSetAutoMixEnabled,
   nativeAudioSetPlaybackRate,
@@ -166,6 +167,13 @@ import {
   type AutoMixPlan,
   type StudioAutoMixPlan,
 } from "@/lib/smartAutoMix";
+import {
+  evaluateTransitionCurveGains,
+  getActivePlaylistMixTransition,
+  isPlaylistMixEnabled,
+  parsePlaylistIdFromContext,
+  type PlaylistTransitionConfig,
+} from "@/lib/playlistMixTransitions";
 import { assertNever, isRecord, parseRemoteCommand } from "@/lib/typeGuards";
 import { WarningCircleIcon, XIcon } from "@phosphor-icons/react";
 import type { DeviceInfo, LyricLine, Track } from "@/lib/types";
@@ -1570,6 +1578,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const autoMixTargetTrackRef = useRef<Track | null>(null);
   const autoMixPlanRef = useRef<AutoMixPlan | null>(null);
   const studioAutoMixPlanRef = useRef<StudioAutoMixPlan | null>(null);
+  const activeCustomMixTransitionRef = useRef<PlaylistTransitionConfig | null>(null);
   const autoMixPlanDurRef = useRef<number>(0);
   const autoMixModeRef = useRef<"native" | "web" | "native-to-web" | "web-to-native" | null>(null);
   const autoMixStartedRef = useRef<boolean>(false);
@@ -2286,6 +2295,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     autoMixTargetTrackRef.current = null;
     autoMixPlanRef.current = null;
     studioAutoMixPlanRef.current = null;
+    activeCustomMixTransitionRef.current = null;
     autoMixPlanDurRef.current = 0;
     autoMixModeRef.current = null;
     autoMixStartedRef.current = false;
@@ -2330,7 +2340,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!isLeaderRef.current || !isPlayingRef.current || repeatRef.current === "one") {
         return;
       }
-      if (!getAutoMixEnabled()) {
+      const activeMixPlaylistId = parsePlaylistIdFromContext(playbackContextIdRef.current);
+      const playlistMixActive = Boolean(activeMixPlaylistId && isPlaylistMixEnabled(activeMixPlaylistId));
+      if (!getAutoMixEnabled() && !playlistMixActive) {
         if (autoMixPreparedKeyRef.current && !autoMixStartedRef.current) {
           cancelAutoMix();
         }
@@ -2384,10 +2396,45 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!nextTrack || nextTrack.id === curr.id) return;
         autoMixTargetTrackRef.current = nextTrack;
         plan = computeAutoMixPlan(curr, nextTrack, effectiveDur);
+        const customCfg = playlistMixActive
+          ? getActivePlaylistMixTransition(playbackContextIdRef.current, curr.id, nextTrack.id)
+          : null;
+        activeCustomMixTransitionRef.current = customCfg;
+        if (customCfg) {
+          const customOverlap = Math.max(1.5, Math.min(16.0, customCfg.overlapSec));
+          const customOut =
+            customCfg.outPointSec >= 0
+              ? Math.max(8, Math.min(Math.max(10, effectiveDur - 1.5), customCfg.outPointSec))
+              : Math.max(8, effectiveDur - customOverlap);
+          const safeFade = Math.max(1.5, Math.min(customOverlap, Math.max(1.5, effectiveDur - customOut)));
+          const customIn = Math.max(0, Math.min(Math.max(0, (nextTrack.durationSec || 180) - 10), customCfg.inPointSec));
+          plan = {
+            ...plan,
+            mixOutSec: customOut,
+            mixInSec: customIn,
+            crossfadeSec: safeFade,
+          };
+        }
         autoMixPlanRef.current = plan;
         autoMixPlanDurRef.current = hasKnownDur ? durSec : 0;
       } else if (hasKnownDur && Math.abs(durSec - autoMixPlanDurRef.current) > 1.5) {
         plan = computeAutoMixPlan(curr, nextTrack, durSec);
+        const customCfg = activeCustomMixTransitionRef.current;
+        if (customCfg) {
+          const customOverlap = Math.max(1.5, Math.min(16.0, customCfg.overlapSec));
+          const customOut =
+            customCfg.outPointSec >= 0
+              ? Math.max(8, Math.min(Math.max(10, durSec - 1.5), customCfg.outPointSec))
+              : Math.max(8, durSec - customOverlap);
+          const safeFade = Math.max(1.5, Math.min(customOverlap, Math.max(1.5, durSec - customOut)));
+          const customIn = Math.max(0, Math.min(Math.max(0, (nextTrack.durationSec || 180) - 10), customCfg.inPointSec));
+          plan = {
+            ...plan,
+            mixOutSec: customOut,
+            mixInSec: customIn,
+            crossfadeSec: safeFade,
+          };
+        }
         autoMixPlanRef.current = plan;
         autoMixPlanDurRef.current = durSec;
       }
@@ -2564,6 +2611,38 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 coverUrl: artworkUrl,
                 duration: resolvedNext.durationSec || 0,
               });
+              const activeCustomCfg = activeCustomMixTransitionRef.current;
+              if (activeCustomCfg && activeCustomCfg.fromTrackId === curr.id && activeCustomCfg.toTrackId === targetNext.id) {
+                await nativeAudioSetAutoMixEnabled(true);
+                const approxSr = 44100;
+                await nativeAudioScheduleAutoMixPlan({
+                  mode: activeCustomCfg.tempoSync ? "BEAT_SYNC_PHRASE" : "SILENCE_TRIMMED_FADE",
+                  trackAId: curr.id,
+                  trackBId: resolvedNext.id,
+                  sampleRate: approxSr,
+                  startSampleOnTrackA: Math.round(targetPlan.mixOutSec * approxSr),
+                  startOffsetSampleOnTrackB: Math.round(targetPlan.mixInSec * approxSr),
+                  durationSamples: Math.round(targetPlan.crossfadeSec * approxSr),
+                  initialTempoRatioB: 1.0,
+                  targetTempoRatioA: 1.0,
+                  tempoLockCompleteProgress: 0.75,
+                  bassSwapProgress: activeCustomCfg.eq.bassSwapPoint,
+                  gainCompensationDbB: 0,
+                  isCustomPlaylistMix: true,
+                  volumeCurve: activeCustomCfg.volumeCurve,
+                  eqLowSwap: activeCustomCfg.eq.lowSwap,
+                  eqMidDip: activeCustomCfg.eq.midDip,
+                  eqHighBlend: activeCustomCfg.eq.highBlend,
+                  effectType: activeCustomCfg.effect,
+                  effectIntensity: activeCustomCfg.effectIntensity,
+                  volume: mutedRef.current ? 0 : volumeRef.current,
+                  title: resolvedNext.title,
+                  artist: resolvedNext.artistName,
+                  album: resolvedNext.album,
+                  coverUrl: artworkUrl,
+                  duration: resolvedNext.durationSec || 0,
+                });
+              }
               return true;
             };
 
@@ -3152,7 +3231,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
             const p = Math.max(0, Math.min(1, (performance.now() - startMs) / fadeMs));
             const baseVol = mutedRef.current ? 0 : volumeRef.current;
-            const { outGain, inGain } = djCrossfadeGains(p);
+            const customCfg = activeCustomMixTransitionRef.current;
+            const { outGain, inGain } = customCfg
+              ? evaluateTransitionCurveGains(customCfg, p)
+              : djCrossfadeGains(p);
             try {
               if (!webAudioDspScheduled) {
                 deckA.volume = Math.max(0, outGain * baseVol);

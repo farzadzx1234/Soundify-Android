@@ -117,8 +117,8 @@ public class SoundifyMediaService extends Service {
     public static final String ACTION_PLAY_CAR_MEDIA_ID = "com.soundify.app.action.PLAY_CAR_MEDIA_ID";
     public static final String ACTION_MEDIA_BUTTON = "android.intent.action.MEDIA_BUTTON";
 
-    private static final String APP_USER_AGENT = "Soundify-Android/1.4.25";
-    private static final String APP_VERSION_HEADER = "1.4.25";
+    private static final String APP_USER_AGENT = "Soundify-Android/1.4.26";
+    private static final String APP_VERSION_HEADER = "1.4.26";
 
     private static final String CHANNEL_ID = "soundify_media_playback";
     private static final String PREFS_PLAYBACK_SNAPSHOT = "soundify_playback_snapshot";
@@ -539,6 +539,14 @@ public class SoundifyMediaService extends Service {
     private float crossfadeTargetTempoRatioA = 1.0f;
     private double crossfadeTempoLockCompleteProgress = 0.75;
     private float crossfadeGainCompLinear = 1.0f;
+    private volatile boolean crossfadeIsCustomMix = false;
+    private String crossfadeVolumeCurve = "equal-power";
+    private float crossfadeEqLowSwap = 0.55f;
+    private double crossfadeBassSwapPoint = 0.50;
+    private float crossfadeEqMidDip = 0.35f;
+    private float crossfadeEqHighBlend = 0.15f;
+    private String crossfadeEffectType = "none";
+    private float crossfadeEffectIntensity = 0.0f;
     private volatile boolean pendingCrossfade = false;
     private long pendingCrossfadeMs = 7500L;
     private float pendingCrossfadeTargetVolume = 1.0f;
@@ -898,6 +906,38 @@ public class SoundifyMediaService extends Service {
                     currentTrackId.equals(activePlan.trackAId) &&
                     !nextDeckTrackId.isEmpty() &&
                     nextDeckTrackId.equals(activePlan.trackBId);
+
+                if (
+                    autoMixWindowOpen &&
+                    nativeAutoMixEnabled &&
+                    !isCrossfading &&
+                    !pendingCrossfade &&
+                    !"one".equals(nativeRepeatMode) &&
+                    hasValidPlanForPair &&
+                    activePlan.isCustomPlaylistMix &&
+                    nextDeckPlayer != null &&
+                    nextDeckPlayer.getPlaybackState() == Player.STATE_READY
+                ) {
+                    long customStartMsA = (activePlan.startSampleOnTrackA * 1000L) / Math.max(8000, activePlan.sampleRate);
+                    if (posMs >= customStartMsA) {
+                        long customPlanDurMs = Math.min(16000L, Math.max(1500L, (activePlan.durationSamples * 1000L) / Math.max(8000, activePlan.sampleRate)));
+                        long remCapMs = Math.max(1200L, (long) ((quickRemSec - 0.15) * 1000.0));
+                        long effectiveCustomDurMs = Math.min(customPlanDurMs, Math.max(1200L, remCapMs));
+                        resetOutroCounters();
+                        executeReadyNativeCrossfade(
+                            effectiveCustomDurMs,
+                            currentNativeVolume,
+                            nextDeckTitle,
+                            nextDeckArtist,
+                            nextDeckAlbum,
+                            nextDeckCoverUrl,
+                            nextDeckDurationSec,
+                            nextDeckTrackId,
+                            false
+                        );
+                        return;
+                    }
+                }
 
                 if (
                     autoMixWindowOpen &&
@@ -1553,7 +1593,104 @@ public class SoundifyMediaService extends Service {
             long elapsedMs = SystemClock.elapsedRealtime() - crossfadeStartMs;
             double p = Math.max(0.0, Math.min(1.0, (double) elapsedMs / Math.max(500L, crossfadeDurationMs)));
 
-            if (sampleAccurateDspCrossfade && !crossfadeFadeInOnly) {
+            if (sampleAccurateDspCrossfade && !crossfadeFadeInOnly && crossfadeIsCustomMix) {
+                double pOut = Math.pow(p, 1.15);
+                double pIn = Math.pow(p, 0.95);
+                double rawOut;
+                double rawIn;
+                if ("linear".equals(crossfadeVolumeCurve)) {
+                    rawOut = 1.0 - pOut;
+                    rawIn = pIn;
+                } else if ("smooth-s".equals(crossfadeVolumeCurve)) {
+                    double sOut = pOut * pOut * (3.0 - 2.0 * pOut);
+                    double sIn = pIn * pIn * (3.0 - 2.0 * pIn);
+                    rawOut = Math.cos(sOut * Math.PI * 0.5);
+                    rawIn = Math.sin(sIn * Math.PI * 0.5);
+                } else if ("cut".equals(crossfadeVolumeCurve)) {
+                    double tCut = Math.max(0.0, Math.min(1.0, (p - 0.42) / 0.16));
+                    double sCut = tCut * tCut * (3.0 - 2.0 * tCut);
+                    rawOut = 1.0 - sCut;
+                    rawIn = sCut;
+                } else {
+                    rawOut = Math.cos(pOut * Math.PI * 0.5);
+                    rawIn = Math.sin(pIn * Math.PI * 0.5);
+                }
+                if ("echo-tail".equals(crossfadeEffectType) && crossfadeEffectIntensity > 0.01f) {
+                    rawOut = Math.min(1.0, rawOut + crossfadeEffectIntensity * 0.18 * (1.0 - p) * Math.sin(p * Math.PI));
+                }
+
+                float outGain = outgoingEnded ? 0.0f : (float) (rawOut * crossfadeTargetVolume);
+                float inGain = (float) Math.min(1.0, rawIn * crossfadeTargetVolume * crossfadeGainCompLinear);
+                try {
+                    if (nextDeckPlayer != null) {
+                        nextDeckPlayer.setVolume(Math.max(0.0f, outGain));
+                    }
+                    nativePlayer.setVolume(Math.max(0.0f, inGain));
+                } catch (Exception ignored) {}
+
+                double swapHalf = 0.06;
+                double sT = Math.max(0.0, Math.min(1.0, (p - (crossfadeBassSwapPoint - swapHalf)) / (swapHalf * 2.0)));
+                double swapSmooth = sT * sT * (3.0 - 2.0 * sT);
+                double maxLowCutDb = -24.0 * crossfadeEqLowSwap;
+                double outLowGain = Math.pow(10.0, (maxLowCutDb * swapSmooth) / 20.0);
+                double inLowGain = Math.pow(10.0, (maxLowCutDb * (1.0 - swapSmooth)) / 20.0);
+                double midDipT = Math.max(0.0, Math.min(1.0, (p - 0.35) / 0.55));
+                double midSmooth = midDipT * midDipT * (3.0 - 2.0 * midDipT);
+                double outMidGain = Math.pow(10.0, (-9.0 * crossfadeEqMidDip * midSmooth) / 20.0);
+                double outHighDb = crossfadeEqHighBlend * 4.0 * (1.0 - p) - Math.max(0.0, crossfadeEqHighBlend) * 6.0 * p;
+                double inHighDb = crossfadeEqHighBlend * 4.0 * p;
+                double outHighGain = Math.pow(10.0, outHighDb / 20.0);
+                double inHighGain = Math.pow(10.0, inHighDb / 20.0);
+
+                if (nextDeckDsp != null) {
+                    nextDeckDsp.setCustomBandGains((float) outLowGain, (float) outMidGain, (float) outHighGain);
+                }
+                if (nativeDeckDsp != null) {
+                    nativeDeckDsp.setCustomBandGains((float) inLowGain, 1.0f, (float) inHighGain);
+                }
+
+                double fxSmooth = p * p * (3.0 - 2.0 * p);
+                float fxInt = crossfadeEffectIntensity;
+                if ("lowpass-out".equals(crossfadeEffectType) && fxInt > 0.01f) {
+                    double minLp = 360.0 + (1.0 - fxInt) * 4200.0;
+                    float lpHz = (float) (18000.0 * Math.pow(minLp / 18000.0, fxSmooth));
+                    if (nextDeckDsp != null) nextDeckDsp.setLowPassHz(lpHz);
+                    if (nativeDeckDsp != null) nativeDeckDsp.setHighPassHz(0.0f);
+                } else if ("highpass-in".equals(crossfadeEffectType) && fxInt > 0.01f) {
+                    double maxHp = 180.0 + fxInt * 2400.0;
+                    float hpHz = (float) (maxHp * Math.pow(20.0 / maxHp, fxSmooth));
+                    if (nativeDeckDsp != null) nativeDeckDsp.setHighPassHz(hpHz < 26.0f ? 0.0f : hpHz);
+                    if (nextDeckDsp != null) nextDeckDsp.setLowPassHz(0.0f);
+                } else if ("filter-sweep".equals(crossfadeEffectType) && fxInt > 0.01f) {
+                    double minLp = 420.0 + (1.0 - fxInt) * 3800.0;
+                    double maxHp = 220.0 + fxInt * 2200.0;
+                    float lpHz = (float) (18000.0 * Math.pow(minLp / 18000.0, fxSmooth));
+                    float hpHz = (float) (maxHp * Math.pow(20.0 / maxHp, fxSmooth));
+                    if (nextDeckDsp != null) nextDeckDsp.setLowPassHz(lpHz);
+                    if (nativeDeckDsp != null) nativeDeckDsp.setHighPassHz(hpHz < 26.0f ? 0.0f : hpHz);
+                } else if ("echo-tail".equals(crossfadeEffectType) && fxInt > 0.01f) {
+                    double minLp = 900.0 + (1.0 - fxInt) * 4500.0;
+                    float lpHz = (float) (16000.0 * Math.pow(minLp / 16000.0, fxSmooth));
+                    if (nextDeckDsp != null) nextDeckDsp.setLowPassHz(lpHz);
+                } else {
+                    if (nextDeckDsp != null) nextDeckDsp.setLowPassHz(0.0f);
+                    if (nativeDeckDsp != null) nativeDeckDsp.setHighPassHz(0.0f);
+                }
+
+                if (crossfadeTempoSync) {
+                    double lockEnd = Math.max(0.25, Math.min(0.95, crossfadeTempoLockCompleteProgress));
+                    double x = Math.max(0.0, Math.min(1.0, p / lockEnd));
+                    double s = x * x * (3.0 - 2.0 * x);
+                    float speedA = (float) Math.max(0.92, Math.min(1.08, 1.0 + (crossfadeTargetTempoRatioA - 1.0) * s));
+                    float speedB = (float) Math.max(0.92, Math.min(1.08, crossfadeInitialTempoRatioB + (1.0 - crossfadeInitialTempoRatioB) * s));
+                    try {
+                        nativePlayer.setPlaybackParameters(new PlaybackParameters(speedB, 1.0f));
+                        if (!outgoingEnded && nextDeckPlayer != null) {
+                            nextDeckPlayer.setPlaybackParameters(new PlaybackParameters(speedA, 1.0f));
+                        }
+                    } catch (Exception ignored) {}
+                }
+            } else if (sampleAccurateDspCrossfade && !crossfadeFadeInOnly) {
                 // Smooth hardware-synced equal-power S-curve right on ExoPlayer AudioTrack (0ms lag, zero abrupt cutoff)
                 double smoothP = p * p * (3.0 - 2.0 * p);
                 float outGain = outgoingEnded ? 0.0f : (float) (Math.cos(smoothP * Math.PI * 0.5) * crossfadeTargetVolume);
@@ -1629,14 +1766,19 @@ public class SoundifyMediaService extends Service {
             crossfadeFadeInOnly = false;
             sampleAccurateDspCrossfade = false;
             crossfadeTempoSync = false;
+            crossfadeIsCustomMix = false;
+            crossfadeEffectType = "none";
+            crossfadeEffectIntensity = 0.0f;
             scheduledAutoMixPlan = null;
             if (nativeDeckDsp != null) {
                 nativeDeckDsp.stopSampleAccurateAutoMix();
                 nativeDeckDsp.setHighPassHz(0.0f);
+                nativeDeckDsp.clearCustomMixDsp();
             }
             if (nextDeckDsp != null) {
                 nextDeckDsp.stopSampleAccurateAutoMix();
                 nextDeckDsp.setHighPassHz(0.0f);
+                nextDeckDsp.clearCustomMixDsp();
             }
             try {
                 nativePlayer.setVolume(crossfadeTargetVolume);
@@ -5198,7 +5340,8 @@ public class SoundifyMediaService extends Service {
 
         long clampedFadeMs = Math.min(7000L, Math.max(fadeInOnly ? 400L : 1200L, crossfadeMs));
         if (matchedPlan != null) {
-            clampedFadeMs = Math.min(7000L, Math.max(1200L, (matchedPlan.durationSamples * 1000L) / Math.max(8000, matchedPlan.sampleRate)));
+            long maxPlanMs = matchedPlan.isCustomPlaylistMix ? 16000L : 7000L;
+            clampedFadeMs = Math.min(maxPlanMs, Math.max(1200L, (matchedPlan.durationSamples * 1000L) / Math.max(8000, matchedPlan.sampleRate)));
         }
         if (!fadeInOnly && nativePlayer != null) {
             long nativeDurMs = nativePlayer.getDuration();
@@ -5248,6 +5391,20 @@ public class SoundifyMediaService extends Service {
         }
 
         sampleAccurateDspCrossfade = !fadeInOnly;
+        crossfadeIsCustomMix = matchedPlan != null && matchedPlan.isCustomPlaylistMix && !fadeInOnly;
+        if (crossfadeIsCustomMix && matchedPlan != null) {
+            crossfadeVolumeCurve = matchedPlan.volumeCurve;
+            crossfadeEqLowSwap = matchedPlan.eqLowSwap;
+            crossfadeBassSwapPoint = Math.max(0.2, Math.min(0.8, matchedPlan.bassSwapProgress));
+            crossfadeEqMidDip = matchedPlan.eqMidDip;
+            crossfadeEqHighBlend = matchedPlan.eqHighBlend;
+            crossfadeEffectType = matchedPlan.effectType;
+            crossfadeEffectIntensity = matchedPlan.effectIntensity;
+        } else {
+            crossfadeVolumeCurve = "equal-power";
+            crossfadeEffectType = "none";
+            crossfadeEffectIntensity = 0.0f;
+        }
         crossfadeTempoSync = matchedPlan != null && "BEAT_SYNC_PHRASE".equals(matchedPlan.mode) && !fadeInOnly;
         if (matchedPlan != null && !fadeInOnly) {
             crossfadeInitialTempoRatioB = matchedPlan.initialTempoRatioB;

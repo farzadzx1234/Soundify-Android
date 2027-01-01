@@ -51,6 +51,8 @@ public class NativeAudioPlugin extends Plugin {
     private BroadcastReceiver outputReceiver;
     private final Handler outputHandler = new Handler(Looper.getMainLooper());
     private final Runnable emitOutputRunnable = this::emitCurrentAudioOutput;
+    private final java.util.concurrent.ExecutorService mixProfileExecutor =
+        java.util.concurrent.Executors.newFixedThreadPool(2);
 
     @Override
     public void load() {
@@ -499,6 +501,13 @@ public class NativeAudioPlugin extends Plugin {
         Double tempoLockCompleteProgress = call.getDouble("tempoLockCompleteProgress", 0.75);
         Double bassSwapProgress = call.getDouble("bassSwapProgress", 0.50);
         Double gainCompensationDbB = call.getDouble("gainCompensationDbB", 0.0);
+        Boolean isCustomPlaylistMix = call.getBoolean("isCustomPlaylistMix", false);
+        String volumeCurve = call.getString("volumeCurve", "equal-power");
+        Double eqLowSwap = call.getDouble("eqLowSwap", 0.55);
+        Double eqMidDip = call.getDouble("eqMidDip", 0.35);
+        Double eqHighBlend = call.getDouble("eqHighBlend", 0.15);
+        String effectType = call.getString("effectType", "none");
+        Double effectIntensity = call.getDouble("effectIntensity", 0.0);
         Integer sampleRate = call.getInt("sampleRate", 44100);
         Double vol = call.getDouble("volume", 1.0);
         String title = call.getString("title", "Soundify");
@@ -522,7 +531,14 @@ public class NativeAudioPlugin extends Plugin {
                     targetTempoRatioA != null ? targetTempoRatioA.floatValue() : 1.0f,
                     tempoLockCompleteProgress != null ? tempoLockCompleteProgress : 0.75,
                     bassSwapProgress != null ? bassSwapProgress : 0.50,
-                    gainCompensationDbB != null ? gainCompensationDbB : 0.0
+                    gainCompensationDbB != null ? gainCompensationDbB : 0.0,
+                    Boolean.TRUE.equals(isCustomPlaylistMix),
+                    volumeCurve != null ? volumeCurve : "equal-power",
+                    eqLowSwap != null ? eqLowSwap.floatValue() : 0.55f,
+                    eqMidDip != null ? eqMidDip.floatValue() : 0.35f,
+                    eqHighBlend != null ? eqHighBlend.floatValue() : 0.15f,
+                    effectType != null ? effectType : "none",
+                    effectIntensity != null ? effectIntensity.floatValue() : 0.0f
                 ),
                 vol != null ? Math.max(0.0f, Math.min(1.0f, vol.floatValue())) : 1.0f,
                 title != null ? title : "Soundify",
@@ -702,5 +718,68 @@ public class NativeAudioPlugin extends Plugin {
     @PluginMethod
     public void getLastPlaybackSnapshot(PluginCall call) {
         call.resolve(SoundifyMediaService.getLastPlaybackSnapshot(getContext()));
+    }
+
+    @PluginMethod
+    public void analyzeTrackMixProfile(PluginCall call) {
+        final String url = call.getString("url", "");
+        final Double durationSec = call.getDouble("durationSec", 0.0);
+        final String userAgent = call.getString("userAgent", "");
+        if (url == null || url.trim().isEmpty()) {
+            JSObject empty = new JSObject();
+            empty.put("ok", false);
+            call.resolve(empty);
+            return;
+        }
+        final Context ctx = getContext();
+        mixProfileExecutor.execute(() -> {
+            JSObject ret = new JSObject();
+            try {
+                java.util.Map<String, String> headers = null;
+                if (userAgent != null && !userAgent.trim().isEmpty()) {
+                    headers = new java.util.HashMap<>();
+                    headers.put("User-Agent", userAgent.trim());
+                }
+                AutoMixPcmAnalyzer.TrackMixProfileNative prof = AutoMixPcmAnalyzer.analyzeSingleTrackProfile(
+                    ctx,
+                    url.trim(),
+                    durationSec != null && durationSec > 0 ? durationSec : 0.0,
+                    headers
+                );
+                if (prof == null) {
+                    ret.put("ok", false);
+                    call.resolve(ret);
+                    return;
+                }
+                ret.put("ok", true);
+                ret.put("bpm", prof.bpm);
+                ret.put("camelotCode", prof.camelotCode);
+                ret.put("camelotNum", prof.camelotNum);
+                ret.put("camelotLetter", String.valueOf(prof.camelotLetter));
+                ret.put("lufs", prof.lufs);
+                ret.put("durationSec", prof.durationSec);
+                ret.put("outroStartSec", prof.outroStartSec);
+
+                com.getcapacitor.JSArray outBars = new com.getcapacitor.JSArray();
+                for (double v : prof.outroBars) outBars.put(v);
+                ret.put("outroBars", outBars);
+
+                com.getcapacitor.JSArray inBars = new com.getcapacitor.JSArray();
+                for (double v : prof.introBars) inBars.put(v);
+                ret.put("introBars", inBars);
+
+                com.getcapacitor.JSArray outBeats = new com.getcapacitor.JSArray();
+                for (double v : prof.outroBeatsSec) outBeats.put(v);
+                ret.put("outroBeatsSec", outBeats);
+
+                com.getcapacitor.JSArray inBeats = new com.getcapacitor.JSArray();
+                for (double v : prof.introBeatsSec) inBeats.put(v);
+                ret.put("introBeatsSec", inBeats);
+                call.resolve(ret);
+            } catch (Throwable ex) {
+                ret.put("ok", false);
+                call.resolve(ret);
+            }
+        });
     }
 }
